@@ -25,6 +25,8 @@ export interface IPatientRepository {
   createProfileAuditLog(profileId: string, action: string, fieldChanged?: string, previousValue?: string, newValue?: string, performedByUserId?: string): Promise<void>;
   findProfileAuditLogs(profileId: string): Promise<any[]>;
 
-  getDashboardAggregates(profileId: string, userId: string): Promise<any>;
+  getDashboardAggregates(profileId: string, userId: string, familyMemberId?: string | null): Promise<any>;
+
+  deletePatientAccount(userId: string): Promise<{ success: boolean; message: string }>;
 }
 

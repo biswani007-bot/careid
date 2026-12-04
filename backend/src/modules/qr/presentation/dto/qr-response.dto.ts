@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class QrHistoryItemDto {
   @ApiProperty() id!: string;
@@ -49,14 +49,65 @@ export class QrResponseDto {
   @ApiProperty() updatedAt!: string;
 }
 
+export class QrVerifiedPatientSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() patientNumber!: string;
+  @ApiPropertyOptional() careIdNumber?: string;
+  @ApiProperty() fullName!: string;
+  @ApiProperty({ nullable: true }) firstName!: string | null;
+  @ApiProperty({ nullable: true }) lastName!: string | null;
+  @ApiProperty({ nullable: true }) dateOfBirth!: string | null;
+  @ApiProperty({ nullable: true }) gender!: string | null;
+  @ApiProperty({ nullable: true }) bloodGroup!: string | null;
+  @ApiProperty({ nullable: true }) photoUrl!: string | null;
+}
+
+export class QrVerifiedFamilyMemberSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() fullName!: string;
+  @ApiProperty({ nullable: true }) relationship!: string | null;
+  @ApiProperty({ nullable: true }) gender!: string | null;
+  @ApiProperty({ nullable: true }) dateOfBirth!: string | null;
+  @ApiProperty() careIdNumber!: string;
+}
+
+export class QrVerifiedGuardianSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() fullName!: string;
+}
+
+export class QrClinicalAccessSummaryDto {
+  @ApiProperty() hasRecordAccess!: boolean;
+  @ApiProperty() hasProfileAccess!: boolean;
+  @ApiProperty() accessSource!: string;
+  @ApiProperty() consentStatus!: string;
+  @ApiPropertyOptional() granted?: boolean;
+  @ApiPropertyOptional() accessLevel?: string;
+  @ApiPropertyOptional({ nullable: true }) reason?: string;
+}
+
 export class QrVerificationResultDto {
   @ApiProperty({ example: true }) isValid!: boolean;
+  @ApiPropertyOptional({ example: true }) valid?: boolean;
   @ApiProperty({ example: 'VALID' }) status!: string;
-  @ApiProperty({ example: 'HEALTH_CARD' }) entityType!: string;
+  @ApiPropertyOptional({ example: 'QR_EXPIRED', nullable: true }) errorCode?: string;
+  @ApiPropertyOptional({ example: 'CANONICAL_V1', nullable: true }) tokenFormat?: string;
+  @ApiPropertyOptional({ example: 'PATIENT_IDENTITY_QR' }) qrType?: string;
+  @ApiPropertyOptional({ example: 'SELF' }) clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+  @ApiPropertyOptional({ example: 'entity-uuid-123' }) clinicalSubjectId?: string;
+  @ApiPropertyOptional({ nullable: true }) familyMemberId?: string | null;
+  @ApiPropertyOptional({ example: 'owner-uuid-456' }) bookingAccountId?: string;
+  @ApiProperty({ example: 'PATIENT_IDENTITY' }) entityType!: string;
   @ApiProperty({ example: 'entity-uuid-123' }) entityId!: string;
   @ApiProperty({ example: 'owner-uuid-456' }) ownerId!: string;
-  @ApiProperty({ nullable: true }) failureReason?: string;
+  @ApiPropertyOptional({ nullable: true }) failureReason?: string;
   @ApiProperty() scannedAt!: string;
+  @ApiPropertyOptional({ type: QrVerifiedPatientSummaryDto }) patient?: QrVerifiedPatientSummaryDto;
+  @ApiPropertyOptional({ type: QrVerifiedFamilyMemberSummaryDto, nullable: true })
+  familyMember?: QrVerifiedFamilyMemberSummaryDto | null;
+  @ApiPropertyOptional({ type: QrVerifiedGuardianSummaryDto, nullable: true })
+  guardian?: QrVerifiedGuardianSummaryDto | null;
+  @ApiPropertyOptional({ type: QrClinicalAccessSummaryDto }) clinicalAccess?: QrClinicalAccessSummaryDto;
 }
 
 export class QrAnalyticsResponseDto {

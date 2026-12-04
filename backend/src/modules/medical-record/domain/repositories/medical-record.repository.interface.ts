@@ -14,19 +14,21 @@ export interface IMedicalRecordRepository {
   // ─── Medical Records ──────────────────────────────────────────────────────
   createRecord(patientProfileId: string, data: any): Promise<MedicalRecordEntity>;
   findRecordById(id: string, includeDeleted?: boolean): Promise<MedicalRecordEntity | null>;
-  findRecordsByProfile(patientProfileId: string, includeArchived?: boolean): Promise<MedicalRecordEntity[]>;
+  findRecordsByProfile(patientProfileId: string, includeArchived?: boolean, familyMemberId?: string | null): Promise<MedicalRecordEntity[]>;
   updateRecord(id: string, data: any): Promise<MedicalRecordEntity>;
   softDeleteRecord(id: string): Promise<void>;
+  hardDeleteRecord?(id: string): Promise<void>;
   restoreRecord(id: string): Promise<MedicalRecordEntity>;
-  searchRecords(patientProfileId: string, query: string): Promise<MedicalRecordEntity[]>;
-  getTimeline(patientProfileId: string): Promise<any[]>;
+  searchRecords(patientProfileId: string, query: string, familyMemberId?: string | null): Promise<MedicalRecordEntity[]>;
+  getTimeline(patientProfileId: string, familyMemberId?: string | null): Promise<any[]>;
 
   // ─── Medical Attachments ──────────────────────────────────────────────────
   createAttachment(data: any): Promise<MedicalAttachmentEntity>;
   updatePatientProfilePhoto(patientProfileId: string, photoUrl: string, photoKey?: string): Promise<void>;
   findAttachmentById(id: string, includeDeleted?: boolean): Promise<MedicalAttachmentEntity | null>;
+  findAttachmentByFileName?(fileName: string, includeDeleted?: boolean): Promise<MedicalAttachmentEntity | null>;
   findAttachmentsByRecord(medicalRecordId: string, includeDeleted?: boolean): Promise<MedicalAttachmentEntity[]>;
-  findAttachmentsByProfile(patientProfileId: string, includeDeleted?: boolean): Promise<MedicalAttachmentEntity[]>;
+  findAttachmentsByProfile(patientProfileId: string, includeDeleted?: boolean, familyMemberId?: string | null): Promise<MedicalAttachmentEntity[]>;
   updateAttachment(id: string, data: any): Promise<MedicalAttachmentEntity>;
   softDeleteAttachment(id: string): Promise<void>;
   restoreAttachment(id: string): Promise<MedicalAttachmentEntity>;

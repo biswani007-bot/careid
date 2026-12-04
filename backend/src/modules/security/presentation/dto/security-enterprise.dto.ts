@@ -2,10 +2,10 @@ import { IsNotEmpty, IsString, IsOptional, IsInt, IsBoolean, IsArray, IsEnum, Is
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateConsentDto {
-  @ApiProperty({ example: 'patient-uuid-1' })
-  @IsNotEmpty()
+  @ApiProperty({ example: 'patient-uuid-1', required: false })
+  @IsOptional()
   @IsString()
-  patientId!: string;
+  patientId?: string;
 
   @ApiProperty({ example: 'TREATMENT', enum: ['TREATMENT', 'DATA_COLLECTION', 'DATA_SHARING', 'RESEARCH', 'MARKETING', 'DOCUMENT_PROCESSING', 'OTHER'], required: false })
   @IsOptional()

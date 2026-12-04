@@ -16,6 +16,12 @@ export class ReferralAttachmentResponseDto {
   @ApiProperty() attachmentId!: string;
   @ApiProperty() attachedBy!: string;
   @ApiProperty() createdAt!: string;
+  @ApiProperty({ required: false }) fileName?: string;
+  @ApiProperty({ required: false }) originalName?: string;
+  @ApiProperty({ required: false }) fileSize?: number;
+  @ApiProperty({ required: false }) mimeType?: string;
+  @ApiProperty({ required: false }) storageUrl?: string;
+  @ApiProperty({ required: false }) category?: string;
 }
 
 export class ReferralStatusHistoryResponseDto {
@@ -32,6 +38,12 @@ export class ReferralResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() referralNumber!: string;
   @ApiProperty() patientId!: string;
+  @ApiProperty({ nullable: true, required: false }) familyMemberId?: string | null;
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'], required: false }) recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  @ApiProperty({ required: false }) clinicalSubjectName?: string;
+  @ApiProperty({ nullable: true, required: false }) clinicalSubjectRelationship?: string | null;
+  @ApiProperty({ required: false }) isAmbiguousOwnership?: boolean;
+  @ApiProperty({ required: false }) ownershipStatus?: string;
   @ApiProperty() referringDoctorId!: string;
   @ApiProperty() referringFacilityId!: string;
   @ApiProperty({ nullable: true }) receivingDoctorId?: string;

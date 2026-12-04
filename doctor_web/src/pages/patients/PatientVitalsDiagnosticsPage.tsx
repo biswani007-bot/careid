@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Activity,
@@ -14,10 +14,27 @@ import {
   X,
 } from 'lucide-react';
 import { patientService, PatientProfileDetail, VitalSignsDTO, RecordVitalSignsPayload, calculateAge } from '@/services/patientService';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
+import {
+  resolveProfileRoute,
+  resolveSubjectFromSearchParams,
+} from '@/utils/clinicalSubject';
 
 export const PatientVitalsDiagnosticsPage: React.FC = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id, familyMemberId } = useParams<{ id?: string; familyMemberId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { selectedSubject, setSelectedSubject } = useClinicalSubject();
+
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    searchParams,
+    { id, familyMemberId },
+    selectedSubject
+  );
+  const activeFamilyMemberId = resolvedSubject.familyMemberId;
+  const activeGuardianId = resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId;
+  const lookupId = resolvedSubject.profileLookupId;
 
   const [patient, setPatient] = useState<PatientProfileDetail | null>(null);
   const [vitalsList, setVitalsList] = useState<VitalSignsDTO[]>([]);
@@ -30,47 +47,72 @@ export const PatientVitalsDiagnosticsPage: React.FC = () => {
   const [modalError, setModalError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  const [formSystolic, setFormSystolic] = useState<number | ''>(120);
-  const [formDiastolic, setFormDiastolic] = useState<number | ''>(80);
-  const [formPulse, setFormPulse] = useState<number | ''>(72);
-  const [formSpO2, setFormSpO2] = useState<number | ''>(98);
-  const [formTemperature, setFormTemperature] = useState<number | ''>(36.8);
-  const [formRespiration, setFormRespiration] = useState<number | ''>(16);
-  const [formBloodSugar, setFormBloodSugar] = useState<number | ''>(95);
-  const [formWeight, setFormWeight] = useState<number | ''>(70);
-  const [formHeight, setFormHeight] = useState<number | ''>(175);
+  const [formSystolic, setFormSystolic] = useState<number | ''>('');
+  const [formDiastolic, setFormDiastolic] = useState<number | ''>('');
+  const [formPulse, setFormPulse] = useState<number | ''>('');
+  const [formSpO2, setFormSpO2] = useState<number | ''>('');
+  const [formTemperature, setFormTemperature] = useState<number | ''>('');
+  const [formRespiration, setFormRespiration] = useState<number | ''>('');
+  const [formBloodSugar, setFormBloodSugar] = useState<number | ''>('');
+  const [formWeight, setFormWeight] = useState<number | ''>('');
+  const [formHeight, setFormHeight] = useState<number | ''>('');
 
   const triggerToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const loadData = async () => {
-    if (!id) return;
+  const loadData = useCallback(async () => {
+    if (!lookupId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const [pt, vitals] = await Promise.all([
-        patientService.getPatientById(id),
-        patientService.getPatientVitals(id, { limit: 50 }),
+        patientService.getPatientById(lookupId),
+        patientService.getPatientVitals(activeGuardianId || lookupId, {
+          limit: 50,
+          familyMemberId: activeFamilyMemberId,
+          recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+        }),
       ]);
       setPatient(pt);
       setVitalsList(vitals || []);
-    } catch (err: any) {
+      const guardianId = pt.bookingAccountId || pt.patientProfileId || activeGuardianId || pt.id;
+      const fmId = activeFamilyMemberId || pt.familyMemberId || null;
+      setSelectedSubject({
+        subjectType: fmId ? 'FAMILY_MEMBER' : 'PATIENT',
+        clinicalSubjectType: fmId ? 'FAMILY_MEMBER' : 'SELF',
+        clinicalSubjectId: fmId || guardianId,
+        patientProfileId: guardianId,
+        bookingAccountId: guardianId,
+        familyMemberId: fmId,
+        displayName: pt.displayName || pt.fullName,
+        bookingUserName: pt.bookingUserName,
+        relationship: pt.relationship || null,
+        consentStatus: pt.consentStatus || null,
+      });
+    } catch (err: unknown) {
       console.error('Failed to load vitals:', err);
-      setError(err?.message || 'Failed to retrieve patient vital signs.');
+      setError(err instanceof Error ? err.message : 'Failed to retrieve patient vital signs.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [lookupId, activeGuardianId, activeFamilyMemberId, setSelectedSubject]);
 
   useEffect(() => {
     loadData();
-  }, [id]);
+  }, [loadData]);
+
+  const effectiveGuardianId =
+    patient?.bookingAccountId || patient?.patientProfileId || activeGuardianId || patient?.id || '';
+  const effectiveFmId = activeFamilyMemberId || patient?.familyMemberId || null;
 
   const handleRecordVitals = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!id) return;
+    if (!effectiveGuardianId) return;
 
     setIsSubmitting(true);
     setModalError(null);
@@ -87,13 +129,13 @@ export const PatientVitalsDiagnosticsPage: React.FC = () => {
         heightCm: formHeight !== '' ? Number(formHeight) : undefined,
       };
 
-      await patientService.recordPatientVitals(id, payload);
+      await patientService.recordPatientVitals(effectiveGuardianId, payload);
       triggerToast('Physiological vitals recorded successfully.');
       setIsRecordModalOpen(false);
       await loadData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to record vitals:', err);
-      setModalError(err?.message || 'Failed to record vitals. Please verify inputs.');
+      setModalError(err instanceof Error ? err.message : 'Failed to record vitals. Please verify inputs.');
     } finally {
       setIsSubmitting(false);
     }
@@ -140,14 +182,27 @@ export const PatientVitalsDiagnosticsPage: React.FC = () => {
         </div>
       )}
 
+      <ClinicalPatientSelector
+        onSelect={(subj) => {
+          navigate(
+            resolveProfileRoute(
+              subj.bookingAccountId || subj.patientProfileId,
+              subj.familyMemberId,
+              'vitals'
+            )
+          );
+        }}
+      />
+
       {/* Breadcrumb Navigation */}
       <div className="flex items-center gap-3">
         <button
-          onClick={() => navigate(`/patients/${id}`)}
+          type="button"
+          onClick={() => navigate(resolveProfileRoute(effectiveGuardianId, effectiveFmId))}
           className="p-2 hover:bg-gray-100 rounded-lg text-[#494552] transition flex items-center gap-1 text-sm font-medium"
         >
           <ArrowLeft className="size-4" />
-          <span>Back to Patient Profile</span>
+          <span>Back to {effectiveFmId ? 'Family Member' : 'Patient'} Profile</span>
         </button>
         <span className="text-gray-300">/</span>
         <span className="text-sm font-semibold text-[#1a1721]">Physiological Vitals & Diagnostics</span>
@@ -160,14 +215,19 @@ export const PatientVitalsDiagnosticsPage: React.FC = () => {
             {patient.fullName ? patient.fullName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase() : 'PT'}
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl font-bold text-[#1a1721]">{patient.fullName}</h1>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {patient.patientNumber || 'PT-VERIFIED'}
+                {patient.patientNumber || 'CareID Verified'}
               </span>
+              {effectiveFmId && (
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  Family Member{patient.relationship ? ` (${patient.relationship})` : ''}
+                </span>
+              )}
             </div>
             <p className="text-sm text-[#716d7a] mt-0.5">
-              {patient.gender || 'Not recorded'} • Age {calculateAge(patient.dateOfBirth)} • Blood Group: <span className="font-semibold text-[#1a1721]">{patient.bloodGroup || 'O+'}</span>
+              {patient.gender || 'Not recorded'} • Age {calculateAge(patient.dateOfBirth) ?? 'Unknown'} • Blood Group: <span className="font-semibold text-[#1a1721]">{patient.bloodGroup || 'Not recorded'}</span>
             </p>
           </div>
         </div>
@@ -175,7 +235,7 @@ export const PatientVitalsDiagnosticsPage: React.FC = () => {
         {/* Action Controls */}
         <div className="flex items-center gap-2">
           <Link
-            to={`/patients/${id}/history`}
+            to={resolveProfileRoute(effectiveGuardianId, effectiveFmId, 'history')}
             className="px-3.5 py-2 border border-[#e5e7eb] hover:bg-gray-50 rounded-xl text-xs font-semibold text-[#494552] transition flex items-center gap-1.5"
           >
             <Clock className="size-4 text-[#5b14b8]" />
@@ -296,7 +356,7 @@ export const PatientVitalsDiagnosticsPage: React.FC = () => {
                   <tr key={v.id || idx} className="hover:bg-purple-50/30 transition">
                     <td className="py-3 px-4 font-medium text-[#5b14b8] flex items-center gap-1.5">
                       <Clock className="size-3.5" />
-                      {new Date(v.recordedAt || (v as any).createdAt).toLocaleString('en-US', {
+                      {new Date(v.recordedAt || (v as { createdAt?: string }).createdAt || '').toLocaleString('en-US', {
                         month: 'short',
                         day: 'numeric',
                         year: 'numeric',

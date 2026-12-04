@@ -7,9 +7,10 @@ import { QrModule } from '@modules/qr/qr.module';
 
 import { ReportAuthGuard } from './infrastructure/guards/report-auth.guard';
 import { StorageModule } from '@modules/storage/storage.module';
+import { DoctorModule } from '@modules/doctor/doctor.module';
 
 @Module({
-  imports: [DatabaseModule, QrModule, StorageModule],
+  imports: [DatabaseModule, QrModule, StorageModule, DoctorModule],
 
   controllers: [ReportController],
   providers: [

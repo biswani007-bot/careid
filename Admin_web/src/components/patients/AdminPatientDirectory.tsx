@@ -1008,18 +1008,23 @@ export const AdminPatientDirectory: React.FC<AdminPatientDirectoryProps> = ({
                                     src={patient.avatarUrl}
                                     alt={patient.name}
                                     style={isInactive ? { filter: 'grayscale(1)' } : undefined}
-                                  />
-                                ) : (
-                                  <span
-                                    className="patients-avatar-initials size-full flex items-center justify-center"
-                                    style={{
-                                      backgroundColor: patient.avatarBg || '#edeef0',
-                                      color: patient.avatarColor || '#494552',
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = 'none';
+                                      const next = e.currentTarget.nextElementSibling as HTMLElement;
+                                      if (next) next.style.display = 'flex';
                                     }}
-                                  >
-                                    {patient.initials}
-                                  </span>
-                                )}
+                                  />
+                                ) : null}
+                                <span
+                                  className="patients-avatar-initials size-full flex items-center justify-center"
+                                  style={{
+                                    display: patient.avatarUrl ? 'none' : 'flex',
+                                    backgroundColor: patient.avatarBg || '#edeef0',
+                                    color: patient.avatarColor || '#494552',
+                                  }}
+                                >
+                                  {patient.initials}
+                                </span>
                               </div>
                               <div className="patients-name-box">
                                 <span className="patients-name" data-node-id="20:1796">

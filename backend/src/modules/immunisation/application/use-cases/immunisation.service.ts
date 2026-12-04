@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Inject } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Inject, Optional } from '@nestjs/common';
 import { IImmunisationRepository } from '../../domain/repositories/immunisation.repository.interface';
 import {
   CreateVaccineDto, CreateVaccinationScheduleDto, CreateVaccinationRecordDto,
@@ -11,6 +11,7 @@ import {
 import { QrService } from '@modules/qr/application/use-cases/qr.service';
 import { QrEntityType } from '@modules/qr/presentation/dto/generate-qr.dto';
 import { Logger } from 'nestjs-pino';
+import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
 @Injectable()
 export class ImmunisationService {
@@ -19,7 +20,56 @@ export class ImmunisationService {
     private readonly repository: IImmunisationRepository,
     private readonly qrService: QrService,
     private readonly logger: Logger,
+    @Optional()
+    private readonly scopeService?: ClinicalSubjectScopeService,
   ) {}
+
+  private async resolveSubject(
+    patientProfileId: string,
+    input?: { recipientType?: string | null; familyMemberId?: string | null },
+    requireActiveMember = true,
+  ): Promise<{
+    recipientType: 'SELF' | 'FAMILY_MEMBER';
+    familyMemberId: string | null;
+    clinicalSubjectName: string;
+    clinicalSubjectRelationship: string | null;
+  }> {
+    if (this.scopeService) {
+      const resolved = await this.scopeService.resolveSubjectScope(
+        patientProfileId,
+        { recipientType: input?.recipientType, familyMemberId: input?.familyMemberId },
+        { requireActiveMember },
+      );
+      return {
+        recipientType: resolved.recipientType,
+        familyMemberId: resolved.familyMemberId,
+        clinicalSubjectName: resolved.clinicalSubjectName,
+        clinicalSubjectRelationship: resolved.clinicalSubjectRelationship,
+      };
+    }
+
+    const rt = input?.recipientType ? String(input.recipientType).trim().toUpperCase() : undefined;
+    const fm =
+      input?.familyMemberId !== undefined && input?.familyMemberId !== null
+        ? String(input.familyMemberId).trim()
+        : undefined;
+    if (rt && rt !== 'SELF' && rt !== 'FAMILY_MEMBER') {
+      throw new BadRequestException(`Invalid recipientType '${input?.recipientType}'. Must be SELF or FAMILY_MEMBER.`);
+    }
+    const isSelfSentinel = !fm || fm.toUpperCase() === 'SELF' || fm.toLowerCase() === 'null';
+    if (rt === 'FAMILY_MEMBER' && isSelfSentinel) {
+      throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
+    }
+    if (rt === 'SELF' && !isSelfSentinel) {
+      throw new BadRequestException('familyMemberId must not be provided when recipientType is SELF');
+    }
+    return {
+      recipientType: isSelfSentinel ? 'SELF' : 'FAMILY_MEMBER',
+      familyMemberId: isSelfSentinel ? null : fm!,
+      clinicalSubjectName: isSelfSentinel ? 'Self (Account Holder)' : 'Family Member',
+      clinicalSubjectRelationship: null,
+    };
+  }
 
   private async resolveProfile(userId: string): Promise<string> {
     const profile = await this.repository.findProfileByUserId(userId);
@@ -61,9 +111,13 @@ export class ImmunisationService {
   }
 
   private mapRecord(r: any): VaccinationRecordResponseDto {
+    const familyMemberId = r.familyMemberId ?? null;
+    const recipientType: 'SELF' | 'FAMILY_MEMBER' = familyMemberId ? 'FAMILY_MEMBER' : 'SELF';
     return {
       id: r.id,
       patientProfileId: r.patientProfileId,
+      ...(familyMemberId !== undefined ? { familyMemberId, recipientType } : {}),
+      ...(r.familyMember ? { clinicalSubjectName: r.familyMember.fullName, clinicalSubjectRelationship: r.familyMember.relationship } : {}),
       vaccineId: r.vaccineId,
       scheduleId: r.scheduleId || undefined,
       doseNumber: r.doseNumber,
@@ -83,7 +137,7 @@ export class ImmunisationService {
       schedule: r.schedule ? this.mapSchedule(r.schedule) : undefined,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
-    };
+    } as any;
   }
 
   private mapCert(c: any): VaccinationCertificateResponseDto {
@@ -127,6 +181,18 @@ export class ImmunisationService {
 
   async createRecord(userId: string, dto: CreateVaccinationRecordDto): Promise<VaccinationRecordResponseDto> {
     const profileId = await this.resolveProfile(userId);
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: dto.recipientType, familyMemberId: dto.familyMemberId },
+      true,
+    );
+    if (dto.appointmentId && this.scopeService) {
+      await this.scopeService.validateAppointmentSubjectConsistency(
+        profileId,
+        resolvedSubject.familyMemberId,
+        dto.appointmentId,
+      );
+    }
     const vaccine = await this.repository.findVaccineById(dto.vaccineId);
 
     if (!vaccine) {
@@ -136,6 +202,7 @@ export class ImmunisationService {
     const record = await this.repository.createRecord({
       ...dto,
       patientProfileId: profileId,
+      familyMemberId: resolvedSubject.familyMemberId,
       status: 'SCHEDULED',
     });
 
@@ -149,9 +216,21 @@ export class ImmunisationService {
     return this.mapRecord(record);
   }
 
-  async getRecords(userId: string): Promise<VaccinationRecordResponseDto[]> {
+  async getRecords(
+    userId: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<VaccinationRecordResponseDto[]> {
     const profileId = await this.resolveProfile(userId);
-    const records = await this.repository.findRecordsByProfile(profileId);
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      true,
+    );
+    const records = await this.repository.findRecordsByProfile(
+      profileId,
+      false,
+      resolvedSubject.familyMemberId,
+    );
     return records.map((r) => this.mapRecord(r));
   }
 

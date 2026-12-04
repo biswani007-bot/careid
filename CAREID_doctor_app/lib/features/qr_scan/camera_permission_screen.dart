@@ -1,11 +1,98 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 
 /// Exact implementation of Figma Node 10:529
 /// "Care ID Doctor - Camera Permission"
-class CameraPermissionScreen extends StatelessWidget {
+class CameraPermissionScreen extends StatefulWidget {
   const CameraPermissionScreen({super.key});
+
+  @override
+  State<CameraPermissionScreen> createState() => _CameraPermissionScreenState();
+}
+
+class _CameraPermissionScreenState extends State<CameraPermissionScreen> {
+  static const MethodChannel _permissionsChannel =
+      MethodChannel('com.careid.doctor/permissions');
+  bool _permanentlyDenied = false;
+  bool _isRequesting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkExistingPermission();
+  }
+
+  Future<void> _checkExistingPermission() async {
+    try {
+      final status = await _permissionsChannel.invokeMethod<String>(
+        'checkCameraPermission',
+      );
+      if (status == 'granted' && mounted) {
+        _openScanner();
+      }
+    } catch (_) {
+      // MethodChannel unavailable in widget tests
+    }
+  }
+
+  void _openScanner() {
+    final args = ModalRoute.of(context)?.settings.arguments;
+    try {
+      Navigator.pushReplacementNamed(
+        context,
+        AppRoutes.liveQrScanner,
+        arguments: args,
+      );
+    } catch (_) {
+      Navigator.pushNamed(
+        context,
+        AppRoutes.qrProcessing,
+        arguments: args,
+      );
+    }
+  }
+
+  Future<void> _requestCameraPermission() async {
+    if (_isRequesting) return;
+    setState(() => _isRequesting = true);
+    try {
+      final status = await _permissionsChannel.invokeMethod<String>(
+        'requestCameraPermission',
+      );
+      if (!mounted) return;
+      if (status == 'granted') {
+        _openScanner();
+      } else if (status == 'permanentlyDenied') {
+        setState(() => _permanentlyDenied = true);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Camera permission permanently denied. Please enable it in App Settings.',
+            ),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Camera permission is required to scan CareID QR codes.'),
+          ),
+        );
+      }
+    } on MissingPluginException {
+      // Fallback for widget test environments without Android plugin
+      if (mounted) _openScanner();
+    } finally {
+      if (mounted) setState(() => _isRequesting = false);
+    }
+  }
+
+  Future<void> _openAppSettings() async {
+    try {
+      await _permissionsChannel.invokeMethod('openAppSettings');
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -212,28 +299,15 @@ class CameraPermissionScreen extends StatelessWidget {
                           color: Colors.transparent,
                           child: InkWell(
                             borderRadius: BorderRadius.circular(9999),
-                            onTap: () {
-                              final args = ModalRoute.of(context)?.settings.arguments;
-                              // In full app, navigate to live camera scanner.
-                              // If running in a test harness where liveQrScanner is omitted, navigate to qrProcessing.
-                              try {
-                                Navigator.pushReplacementNamed(
-                                  context,
-                                  AppRoutes.liveQrScanner,
-                                  arguments: args,
-                                );
-                              } catch (_) {
-                                Navigator.pushNamed(
-                                  context,
-                                  AppRoutes.qrProcessing,
-                                  arguments: args,
-                                );
-                              }
-                            },
-                            child: const Center(
+                            onTap: _permanentlyDenied
+                                ? _openAppSettings
+                                : _requestCameraPermission,
+                            child: Center(
                               child: Text(
-                                'Allow Camera',
-                                style: TextStyle(
+                                _permanentlyDenied
+                                    ? 'Open App Settings'
+                                    : (_isRequesting ? 'Requesting...' : 'Allow Camera'),
+                                style: const TextStyle(
                                   fontFamily: 'Plus Jakarta Sans',
                                   fontSize: 16,
                                   fontWeight: FontWeight.w600,

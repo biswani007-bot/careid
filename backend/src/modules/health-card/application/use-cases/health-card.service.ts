@@ -1,4 +1,12 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { IHealthCardRepository } from '../../domain/repositories/health-card.repository.interface';
 import { IssueCardDto, CardActionDto, UpdateCardDto } from '../../presentation/dto/issue-card.dto';
 import { FullHealthCardResponseDto, HealthCardHistoryItemDto } from '../../presentation/dto/full-health-card.dto';
@@ -9,6 +17,7 @@ import * as crypto from 'crypto';
 
 import { QrService } from '@modules/qr/application/use-cases/qr.service';
 import { QrEntityType } from '@modules/qr/presentation/dto/generate-qr.dto';
+import { GoogleWalletService } from '@modules/wallet/google-wallet.service';
 
 @Injectable()
 export class HealthCardService {
@@ -17,6 +26,7 @@ export class HealthCardService {
     private readonly repository: IHealthCardRepository,
     private readonly qrService: QrService,
     private readonly logger: Logger,
+    @Optional() private readonly googleWalletService?: GoogleWalletService,
   ) {}
 
 
@@ -404,11 +414,11 @@ export class HealthCardService {
     const card = await this.repository.findCardByNumber(dto.qrPayload);
 
     if (!card) {
-      return { isValid: false, status: 'EXPIRED' };
+      return { isValid: false, status: 'INVALID', message: 'Health card not found or invalid' };
     }
 
     if (card.status !== 'ACTIVE') {
-      await this.repository.recordQrScanLog(card.id, verifierUserId, 'SUSPENDED');
+      await this.repository.recordQrScanLog(card.id, verifierUserId, card.status);
       return { isValid: false, status: card.status as any };
     }
 
@@ -424,13 +434,17 @@ export class HealthCardService {
     return {
       isValid: true,
       status: 'VERIFIED',
-      patientDetails: {
-        patientNumber: profile?.patientNumber || 'PT-UNKNOWN',
-        firstName: profile?.firstName || 'Patient',
-        lastName: profile?.lastName || 'User',
-        dateOfBirth: profile?.dateOfBirth ? profile.dateOfBirth.toISOString().split('T')[0] : '1990-01-01',
-        bloodGroup: profile?.bloodGroup || 'N/A',
-      },
+      patientDetails: profile
+        ? {
+            patientNumber: profile.patientNumber || 'Not provided',
+            firstName: profile.firstName || 'Not provided',
+            lastName: profile.lastName || '',
+            dateOfBirth: profile.dateOfBirth
+              ? new Date(profile.dateOfBirth).toISOString().split('T')[0]
+              : 'Not provided',
+            bloodGroup: profile.bloodGroup || 'Not provided',
+          }
+        : undefined,
     };
   }
 
@@ -503,14 +517,27 @@ export class HealthCardService {
 
   async getGoogleWalletPass(userId: string, cardId?: string): Promise<any> {
     const card = cardId ? await this.getCardById(userId, cardId) : await this.getActiveCard(userId);
+    const normalizedStatus = String(card.status || '').toUpperCase();
+    if (!['ISSUED', 'ACTIVE'].includes(normalizedStatus)) {
+      throw new BadRequestException(
+        `Health card in status '${card.status}' cannot be added to Google Wallet`,
+      );
+    }
+    if (!this.googleWalletService) {
+      throw new ServiceUnavailableException('Google Wallet service is not configured.');
+    }
+
+    const walletPass = await this.googleWalletService.createSaveLink(userId, {
+      recipientType: 'SELF',
+    });
+
     return {
+      ...walletPass,
       passType: 'GOOGLE_WALLET',
       platform: 'GOOGLE_WALLET',
+      cardId: card.id,
       cardNumber: card.cardNumber,
       status: card.status,
-      classId: 'careid_health_pass_class',
-      objectId: `careid_pass_${card.id}`,
-      saveUrl: `https://pay.google.com/gp/v/save/${card.id}`,
     };
   }
 

@@ -70,7 +70,7 @@ describe('AppointmentController', () => {
     const req = { user: { userId: 'u-doc-1', roles: ['DOCTOR'] } };
     const result = await controller.getDoctorAppointments(req, {});
     expect(result.data).toHaveLength(1);
-    expect(service.getMyAppointmentsForDoctor).toHaveBeenCalledWith('u-doc-1', {});
+    expect(service.getMyAppointmentsForDoctor).toHaveBeenCalledWith('u-doc-1', {}, ['DOCTOR']);
   });
 
   it('should get patient appointments', async () => {

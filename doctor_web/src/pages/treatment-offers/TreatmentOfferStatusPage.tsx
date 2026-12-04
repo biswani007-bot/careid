@@ -34,47 +34,61 @@ export const TreatmentOfferStatusPage: React.FC = () => {
   const { user } = useAuth();
 
   // Load offer state from navigation payload or fetch live by offer ID
-  const incomingOffer = location.state as TreatmentOfferState | undefined;
-  const [offer, setOffer] = useState<TreatmentOfferState>(
-    incomingOffer || {
-      patientId: '',
-      patientName: 'Patient Record',
-      patientCid: '',
-      patientAge: '',
-      patientGender: '',
-      patientBlood: '',
-      patientAllergy: '',
-      insuranceStatus: 'Self-Pay / Clinical Financing',
-      referralId: '',
-      cptCode: '',
-      procedureName: 'Clinical Procedure',
-      department: 'Clinical Department',
-      facility: user.organization || 'Clinical Center',
-      clinicalNecessity: '',
-      baselineFee: 0,
-      discountEnabled: false,
-      discountMode: 'fixed',
-      discountValue: 0,
-      calculatedDiscount: 0,
-      netProcedureCost: 0,
-      financingPackageId: '',
-      financingPackageName: 'Pending Financing Plan',
-      monthlyInstallment: '$0.00',
-      termMonths: 12,
-      apr: '0.0%',
-      totalPayable: '$0.00',
-      offerTitle: 'Treatment Proposal',
-      expirationDate: '',
-      clinicalHoldDays: 14,
-      doctorNotes: '',
-      complianceConfirmed: false,
-      clinicianAttested: false,
-      offerId: id || '',
-      attendingDoctor: user.fullName || 'Attending Physician',
-      doctorSpecialty: user.specialty || 'Specialist',
-      auditHash: '',
-    }
-  );
+  const incomingOffer = location.state as Partial<TreatmentOfferState> | undefined;
+  const defaultOffer: TreatmentOfferState = {
+    patientId: '',
+    patientName: 'Patient Record',
+    patientCid: '',
+    patientAge: '',
+    patientGender: '',
+    patientBlood: '',
+    patientAllergy: '',
+    insuranceStatus: 'Self-Pay / Clinical Financing',
+    referralId: '',
+    cptCode: '',
+    procedureName: 'Clinical Procedure',
+    department: 'Clinical Department',
+    facility: user.organization || 'Clinical Center',
+    clinicalNecessity: '',
+    baselineFee: 0,
+    discountEnabled: false,
+    discountMode: 'fixed',
+    discountValue: 0,
+    calculatedDiscount: 0,
+    netProcedureCost: 0,
+    financingPackageId: '',
+    financingPackageName: 'Pending Financing Plan',
+    monthlyInstallment: '$0.00',
+    termMonths: 12,
+    apr: '0.0%',
+    totalPayable: '$0.00',
+    offerTitle: 'Treatment Proposal',
+    expirationDate: '',
+    clinicalHoldDays: 14,
+    doctorNotes: '',
+    complianceConfirmed: false,
+    clinicianAttested: false,
+    offerId: id || '',
+    attendingDoctor: user.fullName || 'Attending Physician',
+    doctorSpecialty: user.specialty || 'Specialist',
+    auditHash: '',
+  };
+
+  const [offer, setOffer] = useState<TreatmentOfferState>(() => {
+    return incomingOffer ? { ...defaultOffer, ...incomingOffer } : defaultOffer;
+  });
+
+  const formatCurrency = (val: number | undefined | null): string => {
+    return (val ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+  const formatInteger = (val: number | undefined | null): string => {
+    return (val ?? 0).toLocaleString('en-US');
+  };
+  const formatDateSafe = (val: string | undefined | null, fallback = 'N/A'): string => {
+    if (!val) return fallback;
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? fallback : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  };
 
   const [liveStatus, setLiveStatus] = useState<TreatmentOfferStatusResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -240,11 +254,11 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <div className="bg-white p-3.5 rounded-lg border border-slate-200 flex flex-col gap-2">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Standard Chargemaster Baseline:</span>
-                  <span className="font-bold">${offer.baselineFee.toLocaleString()}</span>
+                  <span className="font-bold">${formatInteger(offer.baselineFee)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-600 font-semibold">
                   <span>Prompt Cash Settlement Discount (15%):</span>
-                  <span>-${offer.calculatedDiscount.toLocaleString()}</span>
+                  <span>-${formatInteger(offer.calculatedDiscount)}</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-100 pt-1 font-bold text-slate-800">
                   <span>Net Patient Responsibility:</span>
@@ -384,7 +398,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
             <Clock className="w-3.5 h-3.5 text-slate-400" />
             <span>
               {offer.dispatchedAt
-                ? `Dispatched: ${new Date(offer.dispatchedAt).toLocaleString()}`
+                ? `Dispatched: ${formatDateSafe(offer.dispatchedAt)}`
                 : `Status: ${liveStatus?.status || offer.status || 'PENDING'}`}
             </span>
           </div>
@@ -420,8 +434,12 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>1. Draft Created</span>
             </div>
-            <span className="text-[11px] text-slate-500 font-medium">Oct 18, 10:30 AM</span>
-            <span className="text-[10px] text-slate-400">Dr. M. Chang</span>
+            <span className="text-[11px] text-slate-500 font-medium">
+              {formatDateSafe(offer.createdAt, 'Initial Draft')}
+            </span>
+            <span className="text-[10px] text-slate-400">
+              {offer.attendingDoctor || user.fullName || 'Attending Physician'}
+            </span>
           </div>
 
           {/* Phase 2: Dispatched */}
@@ -430,7 +448,9 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>2. Dispatched</span>
             </div>
-            <span className="text-[11px] text-slate-500 font-medium">Oct 18, 10:42 AM</span>
+            <span className="text-[11px] text-slate-500 font-medium">
+              {formatDateSafe(offer.dispatchedAt, 'Pending Dispatch')}
+            </span>
             <span className="text-[10px] text-slate-400">Care ID Gateway</span>
           </div>
 
@@ -494,7 +514,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
                   Baseline Fee
                 </span>
                 <span className="text-base font-extrabold text-[#0f172a]">
-                  ${offer.baselineFee.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  ${formatCurrency(offer.baselineFee)}
                 </span>
               </div>
             </div>
@@ -529,26 +549,26 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <div className="flex items-center justify-between p-3 border-b border-slate-100 bg-[#f8fafc]">
                 <span className="text-slate-600 font-medium">Standard Hospital Chargemaster Baseline</span>
                 <span className="font-bold text-slate-800">
-                  ${offer.baselineFee.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  ${formatCurrency(offer.baselineFee)}
                 </span>
               </div>
               <div className="flex items-center justify-between p-3 border-b border-slate-100 bg-emerald-50/40">
                 <div className="flex flex-col">
                   <span className="text-emerald-800 font-bold">
-                    Authorized Prompt Cash Settlement Discount ({offer.discountValue}.0%)
+                    Authorized Prompt Cash Settlement Discount ({offer.discountValue || 15}.0%)
                   </span>
                   <span className="text-[11px] text-emerald-600">
                     Authorized clinician prompt-payment incentive (Under 20% cap)
                   </span>
                 </div>
                 <span className="font-extrabold text-emerald-700 text-sm">
-                  -${offer.calculatedDiscount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  -${formatCurrency(offer.calculatedDiscount)}
                 </span>
               </div>
               <div className="flex items-center justify-between p-3 border-b border-slate-100 bg-[#f8fafc]">
                 <span className="text-slate-600 font-medium">Net Discounted Procedure Baseline</span>
                 <span className="font-bold text-slate-800">
-                  ${offer.netProcedureCost.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  ${formatCurrency(offer.netProcedureCost)}
                 </span>
               </div>
               <div className="flex items-center justify-between p-3 border-b border-slate-100 bg-white">
@@ -561,11 +581,11 @@ export const TreatmentOfferStatusPage: React.FC = () => {
                     Total Patient Payment Responsibility
                   </span>
                   <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                    ${offer.calculatedDiscount.toLocaleString()} USD • 15% Prompt Reduction
+                    ${formatInteger(offer.calculatedDiscount)} USD • {offer.discountValue || 15}% Prompt Reduction
                   </span>
                 </div>
                 <span className="text-base text-[#3f1d8b] font-extrabold">
-                  ${offer.netProcedureCost.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  ${formatCurrency(offer.netProcedureCost)}
                 </span>
               </div>
             </div>

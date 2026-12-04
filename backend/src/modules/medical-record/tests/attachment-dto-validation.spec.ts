@@ -1,6 +1,7 @@
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
 import { CreateAttachmentDto, ALLOWED_ATTACHMENT_MIME_TYPES } from '../presentation/dto/create-attachment.dto';
+import { AttachmentCategory } from '../presentation/dto/create-medical-record.dto';
 import { UploadReportDto, ReplaceReportFileDto, ALLOWED_REPORT_MIME_TYPES } from '../../report/presentation/dto/upload-report.dto';
 
 describe('Attachment DTO Validation (SEC-AUD-08)', () => {
@@ -16,6 +17,15 @@ describe('Attachment DTO Validation (SEC-AUD-08)', () => {
 
     it('passes validation for valid clinical attachments', async () => {
       const dto = plainToInstance(CreateAttachmentDto, validPayload);
+      const errors = await validate(dto);
+      expect(errors.length).toBe(0);
+    });
+
+    it('accepts INSURANCE_DOCUMENT as a valid AttachmentCategory', async () => {
+      const dto = plainToInstance(CreateAttachmentDto, {
+        ...validPayload,
+        category: AttachmentCategory.INSURANCE_DOCUMENT,
+      });
       const errors = await validate(dto);
       expect(errors.length).toBe(0);
     });

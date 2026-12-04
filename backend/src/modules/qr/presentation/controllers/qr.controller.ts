@@ -1,11 +1,13 @@
 import {
-  Controller, Post, Get, Put, Patch, Delete, Body, Param, Query, UseGuards, Req, HttpCode, HttpStatus,
+  Controller, Post, Get, Put, Patch, Delete, Body, Param, Query, UseGuards, UseFilters, Req, HttpCode, HttpStatus, Optional,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { RolesGuard } from '@modules/auth/infrastructure/guards/roles.guard';
 import { Roles } from '@modules/auth/infrastructure/decorators/roles.decorator';
 import { QrService } from '../../application/use-cases/qr.service';
+import { QrIdentityService } from '../../application/use-cases/qr-identity.service';
+import { QrExceptionFilter } from '../filters/qr-exception.filter';
 import {
   GenerateQrDto, VerifyQrPayloadDto, RotateQrDto, RevokeQrDto,
   BulkGenerateQrDto, BulkQrActionDto, UpdateQrDto,
@@ -14,13 +16,158 @@ import {
   QrResponseDto, QrVerificationResultDto, QrAnalyticsResponseDto,
   QrHistoryItemDto, QrScanLogItemDto,
 } from '../dto/qr-response.dto';
+import {
+  EnsureQrIdentityResponseDto,
+  QrAccessHistoryResponseDto,
+  QrIdentityMeResponseDto,
+  QrPreferencesResponseDto,
+  ReplaceQrIdentityResponseDto,
+  UpdateQrPreferencesDto,
+} from '../dto/qr-identity.dto';
 
 @ApiTags('Enterprise QR Subsystem')
 @Controller('qr')
 @UseGuards(AuthGuard('jwt'), RolesGuard)
 @ApiBearerAuth('JWT-Auth')
 export class QrController {
-  constructor(private readonly qrService: QrService) {}
+  constructor(
+    private readonly qrService: QrService,
+    @Optional() private readonly qrIdentityService?: QrIdentityService,
+  ) {}
+
+  private extractUserId(req: any): string {
+    return req.user?.userId || req.user?.id || req.user?.sub;
+  }
+
+  @Get('me')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get authenticated patient CareID identity QR state' })
+  @SwaggerResponse({ status: 200, type: QrIdentityMeResponseDto })
+  async getMyIdentityQr(@Req() req: any): Promise<QrIdentityMeResponseDto> {
+    return this.qrIdentityService!.getMyIdentityQr(this.extractUserId(req));
+  }
+
+  @Post('me/ensure')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Ensure active CareID identity QR exists (returns active or generates new)' })
+  @SwaggerResponse({ status: 200, type: EnsureQrIdentityResponseDto })
+  async ensureMyIdentityQr(@Req() req: any): Promise<EnsureQrIdentityResponseDto> {
+    return this.qrIdentityService!.ensureMyIdentityQr(this.extractUserId(req));
+  }
+
+  @Post('me/replace')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Explicitly revoke active identity QR and generate a new token' })
+  @SwaggerResponse({ status: 200, type: ReplaceQrIdentityResponseDto })
+  async replaceMyIdentityQr(@Req() req: any): Promise<ReplaceQrIdentityResponseDto> {
+    return this.qrIdentityService!.replaceMyIdentityQr(this.extractUserId(req));
+  }
+
+  @Post('me/revoke')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Revoke active CareID identity QR code' })
+  @SwaggerResponse({ status: 200, type: QrIdentityMeResponseDto })
+  async revokeMyIdentityQr(@Req() req: any): Promise<QrIdentityMeResponseDto> {
+    return this.qrIdentityService!.revokeMyIdentityQr(this.extractUserId(req));
+  }
+
+  @Get('family/:familyMemberId')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get dependent CareID identity QR state for an owned family member' })
+  @ApiParam({ name: 'familyMemberId', description: 'Family Member UUID' })
+  @SwaggerResponse({ status: 200, type: QrIdentityMeResponseDto })
+  async getFamilyIdentityQr(
+    @Req() req: any,
+    @Param('familyMemberId') familyMemberId: string,
+  ): Promise<QrIdentityMeResponseDto> {
+    return this.qrIdentityService!.getFamilyIdentityQr(this.extractUserId(req), familyMemberId);
+  }
+
+  @Post('family/:familyMemberId/ensure')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Ensure active dependent CareID identity QR exists for an owned family member' })
+  @ApiParam({ name: 'familyMemberId', description: 'Family Member UUID' })
+  @SwaggerResponse({ status: 200, type: EnsureQrIdentityResponseDto })
+  async ensureFamilyIdentityQr(
+    @Req() req: any,
+    @Param('familyMemberId') familyMemberId: string,
+  ): Promise<EnsureQrIdentityResponseDto> {
+    return this.qrIdentityService!.ensureFamilyIdentityQr(this.extractUserId(req), familyMemberId);
+  }
+
+  @Post('family/:familyMemberId/replace')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Explicitly revoke active dependent identity QR and generate a new token' })
+  @ApiParam({ name: 'familyMemberId', description: 'Family Member UUID' })
+  @SwaggerResponse({ status: 200, type: ReplaceQrIdentityResponseDto })
+  async replaceFamilyIdentityQr(
+    @Req() req: any,
+    @Param('familyMemberId') familyMemberId: string,
+  ): Promise<ReplaceQrIdentityResponseDto> {
+    return this.qrIdentityService!.replaceFamilyIdentityQr(this.extractUserId(req), familyMemberId);
+  }
+
+  @Post('family/:familyMemberId/revoke')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Revoke active dependent CareID identity QR code' })
+  @ApiParam({ name: 'familyMemberId', description: 'Family Member UUID' })
+  @SwaggerResponse({ status: 200, type: QrIdentityMeResponseDto })
+  async revokeFamilyIdentityQr(
+    @Req() req: any,
+    @Param('familyMemberId') familyMemberId: string,
+  ): Promise<QrIdentityMeResponseDto> {
+    return this.qrIdentityService!.revokeFamilyIdentityQr(this.extractUserId(req), familyMemberId);
+  }
+
+  @Get('preferences')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get patient public QR sharing preferences' })
+  @SwaggerResponse({ status: 200, type: QrPreferencesResponseDto })
+  async getMyPreferences(@Req() req: any): Promise<QrPreferencesResponseDto> {
+    return this.qrIdentityService!.getMyPreferences(this.extractUserId(req));
+  }
+
+  @Patch('preferences')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update patient public QR sharing preferences' })
+  @SwaggerResponse({ status: 200, type: QrPreferencesResponseDto })
+  async updateMyPreferences(
+    @Req() req: any,
+    @Body() dto: UpdateQrPreferencesDto,
+  ): Promise<QrPreferencesResponseDto> {
+    return this.qrIdentityService!.updateMyPreferences(this.extractUserId(req), dto);
+  }
+
+  @Get('access-history')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get CareID identity QR scan access history for authenticated patient' })
+  @SwaggerResponse({ status: 200, type: QrAccessHistoryResponseDto })
+  async getMyAccessHistory(@Req() req: any): Promise<QrAccessHistoryResponseDto> {
+    return this.qrIdentityService!.getMyAccessHistory(this.extractUserId(req));
+  }
+
+  @Get('access-history/:patientProfileId')
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Admin: get CareID identity QR scan access history for a patient profile' })
+  @ApiParam({ name: 'patientProfileId', description: 'Patient Profile UUID' })
+  @SwaggerResponse({ status: 200, type: QrAccessHistoryResponseDto })
+  async getPatientAccessHistoryForAdmin(
+    @Param('patientProfileId') patientProfileId: string,
+  ): Promise<QrAccessHistoryResponseDto> {
+    return this.qrIdentityService!.getPatientAccessHistoryForAdmin(patientProfileId);
+  }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -39,11 +186,16 @@ export class QrController {
   }
 
   @Post('verify')
+  @Roles('DOCTOR', 'ADMIN', 'SUPER_ADMIN')
+  @UseFilters(QrExceptionFilter)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Verify QR token signature, check validity status, and log scan details' })
   @SwaggerResponse({ status: 200, type: QrVerificationResultDto })
   async verifyQr(@Req() req: any, @Body() dto: VerifyQrPayloadDto): Promise<QrVerificationResultDto> {
-    return this.qrService.verifyQrPayload(dto, req.user.userId);
+    const userId = this.extractUserId(req);
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    const ipAddress = req.ip || req.socket?.remoteAddress;
+    return this.qrService.verifyQrPayload(dto, userId, roles, ipAddress);
   }
 
   @Post('rotate')
@@ -117,6 +269,7 @@ export class QrController {
   }
 
   @Get('search')
+  @Roles('ADMIN', 'SUPER_ADMIN', 'STAFF', 'FACILITY_ADMIN', 'DOCTOR')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Search QR tokens directory by token or entity ID' })
   @ApiQuery({ name: 'q', required: true })
@@ -126,6 +279,7 @@ export class QrController {
   }
 
   @Get('statistics')
+  @Roles('ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get QR scan and usage analytics' })
   @SwaggerResponse({ status: 200, type: QrAnalyticsResponseDto })

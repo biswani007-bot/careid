@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 
 /// Page 6: Add Insurance Info (Figma node 20:33068)
 ///
@@ -33,7 +35,24 @@ class _AddInsurancePageState extends State<AddInsurancePage> {
     super.dispose();
   }
 
-  void _onSaveAndContinue() {
+  void _onSaveAndContinue() async {
+    final provider = _providerController.text.trim();
+    final memberId = _memberIdController.text.trim();
+    final group = _groupNumberController.text.trim();
+
+    if (provider.isNotEmpty && memberId.isNotEmpty) {
+      try {
+        await ApiClient.instance.post('/patients/onboarding/insurance', body: {
+          'providerName': provider,
+          'policyNumber': memberId,
+          'coverageDetails': group.isNotEmpty ? group : 'Standard Medical Coverage',
+          'expiryDate': '2028-12-31',
+        });
+        await DemoPatientProfileStore.instance.loadFromBackend();
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
     Navigator.of(context).pushNamed(AppRoutes.privacyConsents);
   }
 

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/routes/app_routes.dart';
+import '../../data/models/api_models.dart';
 import '../../data/services/careid_api_services.dart';
 
 /// Professional Credentials Screen — Pixel-perfect reproduction of Figma node 10:8170
@@ -35,7 +37,19 @@ class ProfessionalCredentialsScreen extends StatefulWidget {
 
 class _ProfessionalCredentialsScreenState
     extends State<ProfessionalCredentialsScreen> {
+  static const MethodChannel _filePickerChannel = MethodChannel(
+    'com.careid.doctor/file_picker',
+  );
+
+  String? _doctorId;
   String? _liveLicense;
+  String? _liveCouncil;
+  String? _liveSpecialization;
+  String? _liveProviderId;
+  String? _liveVerificationStatus;
+  String? _liveCreatedAt;
+  List<DoctorDocumentItem> _documents = [];
+  bool _isUploading = false;
 
   @override
   void initState() {
@@ -46,11 +60,22 @@ class _ProfessionalCredentialsScreenState
   Future<void> _loadLiveCredentials() async {
     try {
       final profile = await DoctorService().getMyProfile();
-      if (profile.registrationNumber != null && mounted) {
-        setState(() {
-          _liveLicense = 'Active: ${profile.registrationNumber}';
-        });
-      }
+      List<DoctorDocumentItem> docs = [];
+      try {
+        docs = await DoctorService().getDocuments(profile.id);
+      } catch (_) {}
+      if (!mounted) return;
+      final reg = profile.registrationNumber ?? profile.licenseNumber;
+      setState(() {
+        _doctorId = profile.id;
+        _liveLicense = (reg != null && reg.isNotEmpty) ? reg : null;
+        _liveCouncil = profile.medicalCouncil;
+        _liveSpecialization = profile.primarySpecialization;
+        _liveProviderId = profile.providerIdentifier;
+        _liveVerificationStatus = profile.verificationStatus;
+        _liveCreatedAt = profile.createdAt;
+        _documents = docs;
+      });
     } catch (_) {}
   }
 
@@ -59,30 +84,41 @@ class _ProfessionalCredentialsScreenState
     final args =
         ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
 
-    // Dynamic values matching Figma frame 10:8170 defaults
     final deaLicense =
         _liveLicense ??
         widget.deaLicense ??
         args?['deaLicense'] as String? ??
-        'Active: AM774219';
+        'Not provided';
     final educationCredits =
         widget.educationCredits ??
         args?['educationCredits'] as String? ??
-        '12 Credits YTD';
+        (_liveCouncil != null && _liveCouncil!.isNotEmpty ? _liveCouncil! : 'Not provided');
     final certifications =
         widget.certifications ??
         args?['certifications'] as String? ??
-        'ABIM Certified';
+        (_liveSpecialization != null && _liveSpecialization!.isNotEmpty
+            ? _liveSpecialization!
+            : 'Not provided');
     final npdbStatus =
-        widget.npdbStatus ?? args?['npdbStatus'] as String? ?? 'No Flags Found';
+        widget.npdbStatus ??
+        args?['npdbStatus'] as String? ??
+        (_liveVerificationStatus != null && _liveVerificationStatus!.isNotEmpty
+            ? _liveVerificationStatus!
+            : 'Not verified');
     final npiNumber =
-        widget.npiNumber ?? args?['npiNumber'] as String? ?? '1982736450';
+        widget.npiNumber ??
+        args?['npiNumber'] as String? ??
+        (_liveProviderId != null && _liveProviderId!.isNotEmpty
+            ? _liveProviderId!
+            : 'Not provided');
     final einNumber =
-        widget.einNumber ?? args?['einNumber'] as String? ?? 'XX-XXX8842';
+        widget.einNumber ?? args?['einNumber'] as String? ?? 'Not provided';
     final lastSyncTime =
         widget.lastSyncTime ??
         args?['lastSyncTime'] as String? ??
-        'Last sync: Oct 24, 2024 at 10:45 AM';
+        (_liveCreatedAt != null && _liveCreatedAt!.length >= 10
+            ? 'Synced: ${_liveCreatedAt!.substring(0, 10)}'
+            : 'Status: ${_liveVerificationStatus ?? 'Unverified'}');
 
     return Scaffold(
       backgroundColor: const Color(0xFFFFF7ED),
@@ -132,6 +168,10 @@ class _ProfessionalCredentialsScreenState
 
                       // Card: Identity Verification (Node 10:8288)
                       _buildIdentityVerificationCard(),
+                      const SizedBox(height: 20),
+
+                      // Submitted Credential Documents
+                      _buildSubmittedDocumentsSection(),
                       const SizedBox(height: 20),
 
                       // Footer Verification Status & Sync (Node 10:8309)
@@ -558,17 +598,17 @@ class _ProfessionalCredentialsScreenState
           ),
           const SizedBox(height: 16),
 
-          // Row 1: Face Recognition
+          // Row 1: License Verification
           _buildVerificationRow(
-            label: 'Face Recognition',
-            isVerified: true,
+            label: 'License Verification',
+            isVerified: (_liveVerificationStatus ?? '').toUpperCase() == 'VERIFIED',
             hasDivider: true,
           ),
 
-          // Row 2: ID Card Scan
+          // Row 2: Identity & Council Check
           _buildVerificationRow(
-            label: 'ID Card Scan',
-            isVerified: true,
+            label: 'Identity & Council Check',
+            isVerified: (_liveVerificationStatus ?? '').toUpperCase() == 'VERIFIED',
             hasDivider: false,
           ),
         ],
@@ -648,18 +688,155 @@ class _ProfessionalCredentialsScreenState
   }
 
   // ==========================================
+  // Submitted Credential Documents
+  // ==========================================
+  Widget _buildSubmittedDocumentsSection() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D000000),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Submitted Documents',
+                style: TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF191C1D),
+                ),
+              ),
+              const Spacer(),
+              if (_isUploading)
+                const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_documents.isEmpty)
+            const Text(
+              'No credential documents uploaded yet.',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFF7A7583),
+              ),
+            )
+          else
+            ..._documents.map((doc) {
+              final statusUpper = doc.verificationStatus.toUpperCase();
+              final isVerified = statusUpper == 'VERIFIED';
+              final isRejected = statusUpper == 'REJECTED';
+              final statusLabel = isVerified
+                  ? 'Verified'
+                  : (isRejected ? 'Rejected' : 'Pending Review');
+              final statusBg = isVerified
+                  ? const Color(0x1A006971)
+                  : (isRejected
+                        ? const Color(0xFFFFDAD6)
+                        : const Color(0xFFFFF3E0));
+              final statusFg = isVerified
+                  ? const Color(0xFF006971)
+                  : (isRejected
+                        ? const Color(0xFFBA1A1A)
+                        : const Color(0xFFB45309));
+              final label = doc.documentType.replaceAll('_', ' ');
+              final fileLabel = doc.fileName ?? 'Document #${doc.id.substring(0, doc.id.length >= 6 ? 6 : doc.id.length)}';
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.description_outlined,
+                      size: 20,
+                      color: Color(0xFF28006D),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            label,
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF191C1D),
+                            ),
+                          ),
+                          Text(
+                            fileLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 11,
+                              color: Color(0xFF7A7583),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusBg,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        statusLabel,
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: statusFg,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
   // Footer Verification Status & Sync (Figma Node 10:8309)
-  // Verification Status: Full Access Approved
-  // Last sync: Oct 24, 2024 at 10:45 AM
   // ==========================================
   Widget _buildFooterStatus(String lastSyncTime) {
+    final statusText = (_liveVerificationStatus != null && _liveVerificationStatus!.isNotEmpty)
+        ? 'Verification Status: $_liveVerificationStatus'
+        : 'Verification Status: Pending Review';
     return Column(
       children: [
-        const Center(
+        Center(
           child: Text(
-            'Verification Status: Full Access Approved',
+            statusText,
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 12,
               fontWeight: FontWeight.normal,
@@ -772,6 +949,14 @@ class _ProfessionalCredentialsScreenState
   // Update Credentials Modal Sheet
   // ==========================================
   void _showUpdateModal(BuildContext context) {
+    String selectedDocType = 'MEDICAL_LICENSE';
+    const docTypes = <Map<String, String>>[
+      {'value': 'MEDICAL_LICENSE', 'label': 'Medical License'},
+      {'value': 'DEGREE_CERTIFICATE', 'label': 'Degree Certificate'},
+      {'value': 'BOARD_CERTIFICATE', 'label': 'Board Certificate'},
+      {'value': 'GOVERNMENT_ID', 'label': 'Government ID'},
+    ];
+
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
@@ -779,89 +964,191 @@ class _ProfessionalCredentialsScreenState
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE1E3E4),
-                    borderRadius: BorderRadius.circular(9999),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                'Update Clinical Credentials',
-                style: TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF191C1D),
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Submit revised medical licenses, certifications, or registration documents for administrative board verification.',
-                style: TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 14,
-                  fontWeight: FontWeight.normal,
-                  color: Color(0xFF494552),
-                  height: 1.42,
-                ),
-              ),
-              const SizedBox(height: 24),
-              Row(
+        return StatefulBuilder(
+          builder: (modalCtx, setModalState) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE1E3E4),
+                        borderRadius: BorderRadius.circular(9999),
                       ),
-                      child: const Text('Cancel'),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: ElevatedButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Credential upload portal initiated!',
+                  const SizedBox(height: 20),
+                  const Text(
+                    'Update Clinical Credentials',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF191C1D),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Submit revised medical licenses, certifications, or registration documents (PDF, JPG, PNG) for administrative board verification.',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 14,
+                      fontWeight: FontWeight.normal,
+                      color: Color(0xFF494552),
+                      height: 1.42,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedDocType,
+                    decoration: InputDecoration(
+                      labelText: 'Document Type',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                    ),
+                    items: docTypes
+                        .map(
+                          (item) => DropdownMenuItem<String>(
+                            value: item['value'],
+                            child: Text(item['label']!),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setModalState(() => selectedDocType = val);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(9999),
                             ),
                           ),
-                        );
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF28006D),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(9999),
+                          child: const Text('Cancel'),
                         ),
                       ),
-                      child: const Text('Upload Document'),
-                    ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: () {
+                            Navigator.pop(ctx);
+                            _pickAndUploadDocument(selectedDocType);
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF28006D),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(9999),
+                            ),
+                          ),
+                          child: const Text('Upload Document'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
+  }
+
+  Future<void> _pickAndUploadDocument(String documentType) async {
+    try {
+      final picked = await _filePickerChannel.invokeMapMethod<String, dynamic>(
+        'pickCredentialDocument',
+      );
+      if (picked == null || !mounted) return;
+
+      final fileName = picked['name']?.toString() ?? 'credential.pdf';
+      final rawBytes = picked['bytes'];
+      if (rawBytes is! Uint8List || rawBytes.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Selected file could not be read.'),
+            backgroundColor: Color(0xFFBA1A1A),
+          ),
+        );
+        return;
+      }
+
+      final lower = fileName.toLowerCase();
+      if (!lower.endsWith('.pdf') &&
+          !lower.endsWith('.jpg') &&
+          !lower.endsWith('.jpeg') &&
+          !lower.endsWith('.png')) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please select a PDF, JPG, JPEG, or PNG file.'),
+            backgroundColor: Color(0xFFBA1A1A),
+          ),
+        );
+        return;
+      }
+
+      var doctorId = _doctorId;
+      if (doctorId == null || doctorId.isEmpty) {
+        final profile = await DoctorService().getMyProfile();
+        doctorId = profile.id;
+      }
+
+      setState(() => _isUploading = true);
+      await DoctorService().uploadCredentialDocument(
+        doctorId: doctorId,
+        documentType: documentType,
+        fileName: fileName,
+        bytes: rawBytes,
+      );
+      await _loadLiveCredentials();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('$fileName uploaded — status: Pending Review'),
+          backgroundColor: const Color(0xFF006971),
+        ),
+      );
+    } on PlatformException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message ?? 'Could not pick credential document.'),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Upload failed: $e'),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isUploading = false);
+      }
+    }
   }
 
   // ==========================================

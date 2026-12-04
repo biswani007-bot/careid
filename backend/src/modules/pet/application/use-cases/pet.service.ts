@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException, ForbiddenException, Inject, Optional, Logger } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, ConflictException, Inject, Optional, Logger } from '@nestjs/common';
 import { IPetRepository } from '../../domain/repositories/pet.repository.interface';
 import { DatabaseService } from '../../../../database/database.service';
 import {
   CreatePetDto, UpdatePetDto, AddPetVaccinationDto, PetResponseDto, PetVaccinationResponseDto,
   CreatePetClinicalRecordDto, PetClinicalRecordResponseDto, PetTimelineItemDto,
 } from '../../presentation/dto/pet.dto';
+import { CreateSpeciesDto, PetSpeciesResponseDto } from '../../presentation/dto/species.dto';
 import { PetRecord, PetVaccination, PetClinicalRecord } from '../../domain/entities/pet.entity';
 
 @Injectable()
@@ -152,6 +153,7 @@ export class PetService {
           where: {
             doctorProfileId: doctorProfile.id,
             patientProfile: { userId: pet.ownerUserId },
+            isDeleted: false,
           },
         });
         if (directAppointment) {
@@ -164,6 +166,7 @@ export class PetService {
             where: {
               facilityId: { in: facilityIds },
               patientProfile: { userId: pet.ownerUserId },
+              isDeleted: false,
             },
           });
           if (sharedFacilityAppointment) {
@@ -315,12 +318,11 @@ export class PetService {
           where: { userId: doctorId },
           select: {
             facilities: { select: { facilityId: true } },
-            facilityDoctors: { select: { facilityId: true } },
           },
         });
-        const fromFacilities = (doctorProfile?.facilities || []).map((f: any) => f.facilityId);
-        const fromFacilityDoctors = (doctorProfile?.facilityDoctors || []).map((f: any) => f.facilityId);
-        facilityIds = Array.from(new Set([...fromFacilities, ...fromFacilityDoctors])).filter(Boolean);
+        facilityIds = Array.from(
+          new Set<string>((doctorProfile?.facilities || []).map((f: any) => f.facilityId).filter(Boolean)),
+        );
       } catch (err: any) {
         this.logger.warn({ msg: 'Failed to resolve facility affiliations for veterinarian', err: err?.message });
       }
@@ -573,20 +575,22 @@ export class PetService {
         try {
           const doctorProfile = await (this.db as any).doctorProfile.findFirst({
             where: { userId: doctorId },
-            select: { id: true, facilityDoctors: { select: { facilityId: true } } },
+            select: { id: true, facilities: { select: { facilityId: true } } },
           });
           if (doctorProfile) {
             const hasAppt = await (this.db as any).appointment.findFirst({
               where: {
-                doctorId: doctorProfile.id,
-                patientProfile: { id: patientProfileId },
+                doctorProfileId: doctorProfile.id,
+                patientProfileId,
+                isDeleted: false,
               },
             });
-            const facilityIds = (doctorProfile.facilityDoctors || []).map((fd: any) => fd.facilityId);
+            const facilityIds = (doctorProfile.facilities || []).map((fd: any) => fd.facilityId);
             const hasSharedFacility = facilityIds.length > 0 && await (this.db as any).appointment.findFirst({
               where: {
                 facilityId: { in: facilityIds },
-                patientProfile: { id: patientProfileId },
+                patientProfileId,
+                isDeleted: false,
               },
             });
 
@@ -602,6 +606,80 @@ export class PetService {
 
     const res = await this.petRepo.findPets({ ownerUserId, limit: 100 });
     return res.data.map((p) => this.mapPetToDto(p));
+  }
+
+  // ─── Dynamic Species Methods ──────────────────────────────────────────────
+
+  async getActiveSpecies(): Promise<PetSpeciesResponseDto[]> {
+    const list = await this.petRepo.findSpecies(true);
+    return list.map((s) => ({
+      id: s.id,
+      name: s.name,
+      label: s.label,
+      isActive: s.isActive,
+      createdAt: s.createdAt.toISOString(),
+      updatedAt: s.updatedAt.toISOString(),
+    }));
+  }
+
+  async getAllSpecies(): Promise<PetSpeciesResponseDto[]> {
+    const list = await this.petRepo.findSpecies(false);
+    return list.map((s) => ({
+      id: s.id,
+      name: s.name,
+      label: s.label,
+      isActive: s.isActive,
+      createdAt: s.createdAt.toISOString(),
+      updatedAt: s.updatedAt.toISOString(),
+    }));
+  }
+
+  async createSpecies(dto: CreateSpeciesDto): Promise<PetSpeciesResponseDto> {
+    const normalizedName = dto.name.trim().toUpperCase();
+    const existing = await this.petRepo.findSpeciesByName(normalizedName);
+    if (existing) {
+      throw new ConflictException(`Species '${normalizedName}' already exists`);
+    }
+
+    const created = await this.petRepo.createSpecies({
+      name: normalizedName,
+      label: dto.label.trim(),
+      isActive: dto.isActive ?? true,
+    });
+
+    return {
+      id: created.id,
+      name: created.name,
+      label: created.label,
+      isActive: created.isActive,
+      createdAt: created.createdAt.toISOString(),
+      updatedAt: created.updatedAt.toISOString(),
+    };
+  }
+
+  async toggleSpecies(id: string): Promise<PetSpeciesResponseDto> {
+    const all = await this.petRepo.findSpecies(false);
+    const target = all.find((s) => s.id === id);
+    if (!target) {
+      throw new NotFoundException(`Species with id ${id} not found`);
+    }
+
+    const updated = await this.petRepo.updateSpecies(id, {
+      isActive: !target.isActive,
+    });
+
+    if (!updated) {
+      throw new NotFoundException(`Species with id ${id} not found`);
+    }
+
+    return {
+      id: updated.id,
+      name: updated.name,
+      label: updated.label,
+      isActive: updated.isActive,
+      createdAt: updated.createdAt.toISOString(),
+      updatedAt: updated.updatedAt.toISOString(),
+    };
   }
 }
 

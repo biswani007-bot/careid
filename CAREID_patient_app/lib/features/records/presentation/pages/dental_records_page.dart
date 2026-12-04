@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import '../../../../core/utils/document_picker_helper.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
 import '../models/record_detail_data.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
@@ -107,20 +108,91 @@ class _DentalRecordsPageState extends State<DentalRecordsPage> {
               ListTile(
                 leading: const Icon(Icons.panorama_photosphere_select_rounded, color: Color(0xFF00696B)),
                 title: Text('Import Panoramic X-Ray', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600)),
-                onTap: () {
+                subtitle: Text('Pick X-Ray image or PDF', style: GoogleFonts.plusJakartaSans(fontSize: 12, color: Colors.grey.shade600)),
+                onTap: () async {
                   Navigator.pop(context);
-                  _navigateToDentalDetail();
+                  final res = await DocumentPickerHelper.instance.pickDocument();
+                  if (!mounted) return;
+                  if (res.isCancelled) return;
+                  if (res.errorMessage != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(res.errorMessage!), backgroundColor: Colors.red.shade700),
+                    );
+                    return;
+                  }
+                  if (res.document != null) {
+                    Navigator.of(context).pushNamed(
+                      AppRoutes.uploadMedicalRecord,
+                      arguments: {
+                        'fileBytes': res.document!.bytes,
+                        'filename': res.document!.name,
+                        'mimeType': res.document!.mimeType,
+                        'category': 'DENTAL',
+                        'subCategory': 'Dental X-Ray',
+                        'title': 'Dental Panoramic X-Ray',
+                      },
+                    );
+                  }
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF00696B)),
+                title: Text('Capture Dental Document', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600)),
+                subtitle: Text('Scan via live device camera', style: GoogleFonts.plusJakartaSans(fontSize: 12, color: Colors.grey.shade600)),
+                onTap: () async {
+                  Navigator.pop(context);
+                  final res = await DocumentPickerHelper.instance.captureFromCamera();
+                  if (!mounted) return;
+                  if (res.isCancelled) return;
+                  if (res.errorMessage != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(res.errorMessage!), backgroundColor: Colors.red.shade700),
+                    );
+                    return;
+                  }
+                  if (res.document != null) {
+                    Navigator.of(context).pushNamed(
+                      AppRoutes.uploadMedicalRecord,
+                      arguments: {
+                        'fileBytes': res.document!.bytes,
+                        'filename': res.document!.name,
+                        'mimeType': res.document!.mimeType,
+                        'category': 'DENTAL',
+                        'subCategory': 'Dental Report',
+                        'title': 'Dental Examination Scan',
+                      },
+                    );
+                  }
                 },
               ),
               ListTile(
                 leading: const Icon(Icons.description_outlined, color: Color(0xFF28006D)),
                 title: Text('Upload Dental Exam Report', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600)),
-                onTap: () {
+                subtitle: Text('Select PDF document', style: GoogleFonts.plusJakartaSans(fontSize: 12, color: Colors.grey.shade600)),
+                onTap: () async {
                   Navigator.pop(context);
-                  Navigator.of(context).pushNamed(
-                    AppRoutes.documentViewer,
-                    arguments: 'Dental Examination Report.pdf',
-                  );
+                  final res = await DocumentPickerHelper.instance.pickDocument(allowedExtensions: ['pdf']);
+                  if (!mounted) return;
+                  if (res.isCancelled) return;
+                  if (res.errorMessage != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(res.errorMessage!), backgroundColor: Colors.red.shade700),
+                    );
+                    return;
+                  }
+                  if (res.document != null) {
+                    Navigator.of(context).pushNamed(
+                      AppRoutes.uploadMedicalRecord,
+                      arguments: {
+                        'fileBytes': res.document!.bytes,
+                        'filename': res.document!.name,
+                        'mimeType': res.document!.mimeType,
+                        'category': 'DENTAL',
+                        'subCategory': 'Dental Report',
+                        'title': 'Dental Examination Report',
+                      },
+                    );
+                  }
                 },
               ),
             ],

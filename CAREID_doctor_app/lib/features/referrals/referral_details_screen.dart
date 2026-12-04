@@ -1,14 +1,21 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:printing/printing.dart';
+import '../../core/network/api_client.dart';
 import '../../core/routes/app_routes.dart';
-import '../../data/mock_data.dart';
+import '../../data/models/api_models.dart';
 import '../../data/models/clinical_models.dart';
+import '../../data/services/careid_api_services.dart';
 
 /// Referral Details Screen
 ///
 /// Pixel-accurate implementation of Figma Frame: Node `10:3572` (CAREID-AIO-FIGMA)
 /// "Referral Details - Refined Navigation"
+///
+/// 100% dynamic - backed by live backend referral records.
 class ReferralDetailsScreen extends StatefulWidget {
-  final ReferralItem? referralArg;
+  final dynamic referralArg;
 
   const ReferralDetailsScreen({super.key, this.referralArg});
 
@@ -17,19 +24,341 @@ class ReferralDetailsScreen extends StatefulWidget {
 }
 
 class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
-  late ReferralItem _referral;
+  ReferralModel? _referralModel;
+  bool _isLoading = true;
+  String? _errorMessage;
+  String? _referralId;
+  bool _isGeneratingPdf = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _referral =
-        widget.referralArg ??
-        (ModalRoute.of(context)?.settings.arguments as ReferralItem?) ??
-        MockData.referrals[0];
+    if (_referralId == null) {
+      _initReferral();
+    }
+  }
+
+  void _initReferral() {
+    final arg = widget.referralArg ?? ModalRoute.of(context)?.settings.arguments;
+
+    if (arg is ReferralModel) {
+      _referralModel = arg;
+      _referralId = arg.id;
+      _isLoading = false;
+      // Also fetch enriched details in background if missing nested objects
+      _fetchEnrichedReferral(arg.id);
+    } else if (arg is ReferralItem) {
+      _referralId = arg.id;
+      _fetchEnrichedReferral(arg.id);
+    } else if (arg is String) {
+      _referralId = arg;
+      _fetchEnrichedReferral(arg);
+    } else if (arg is Map<String, dynamic>) {
+      _referralId = arg['id']?.toString();
+      if (_referralId != null) {
+        _fetchEnrichedReferral(_referralId!);
+      }
+    } else {
+      // Default to fetching latest referrals
+      _loadDefaultReferral();
+    }
+  }
+
+  Future<void> _loadDefaultReferral() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final list = await ReferralService().getReferrals(limit: 1);
+      if (list.isNotEmpty) {
+        _referralId = list.first.id;
+        await _fetchEnrichedReferral(list.first.id);
+      } else {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _errorMessage = 'No referrals found.';
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Failed to load referral details: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _fetchEnrichedReferral(String id) async {
+    try {
+      final enriched = await ReferralService().getReferralById(id);
+      if (mounted) {
+        setState(() {
+          _referralModel = enriched;
+          _isLoading = false;
+          _errorMessage = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          if (_referralModel == null) {
+            _isLoading = false;
+            _errorMessage = 'Failed to load referral: $e';
+          }
+        });
+      }
+    }
+  }
+
+  Future<void> _downloadOrSharePdf() async {
+    final id = _referralModel?.id ?? _referralId;
+    if (id == null) return;
+
+    setState(() {
+      _isGeneratingPdf = true;
+    });
+
+    try {
+      final bytes = await ReferralService().getReferralPdf(id);
+      if (bytes != null && bytes.isNotEmpty) {
+        final refNum = _referralModel?.referralNumber ?? id.substring(0, 8);
+        await Printing.sharePdf(
+          bytes: bytes,
+          filename: 'CareID_Referral_$refNum.pdf',
+        );
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Could not generate PDF. Please try again.'),
+              backgroundColor: Color(0xFFBA1A1A),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error generating PDF: $e'),
+            backgroundColor: const Color(0xFFBA1A1A),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isGeneratingPdf = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _printReferral() async {
+    final id = _referralModel?.id ?? _referralId;
+    if (id == null) return;
+
+    setState(() {
+      _isGeneratingPdf = true;
+    });
+
+    try {
+      final bytes = await ReferralService().getReferralPdf(id);
+      if (bytes != null && bytes.isNotEmpty) {
+        final refNum = _referralModel?.referralNumber ?? id.substring(0, 8);
+        await Printing.layoutPdf(
+          name: 'CareID_Referral_$refNum',
+          onLayout: (format) async => bytes,
+        );
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Could not prepare print document. Please try again.'),
+              backgroundColor: Color(0xFFBA1A1A),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error printing referral: $e'),
+            backgroundColor: const Color(0xFFBA1A1A),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isGeneratingPdf = false;
+        });
+      }
+    }
+  }
+
+  String _normalizeApiPath(String url) {
+    if (url.startsWith('/api/v1/')) {
+      return url.substring('/api/v1'.length);
+    }
+    return url;
+  }
+
+  void _openAttachmentViewer(Map<String, dynamic> att) async {
+    final originalName = (att['originalName'] as String?)?.isNotEmpty == true
+        ? att['originalName'] as String
+        : ((att['fileName'] as String?) ?? 'Clinical_Document.pdf');
+    final rawUrl = att['storageUrl'] as String?;
+    final storageUrl = rawUrl != null ? _normalizeApiPath(rawUrl) : null;
+    final mimeType = (att['mimeType'] as String?) ?? 'application/pdf';
+    final isImage = mimeType.startsWith('image/') ||
+        originalName.toLowerCase().endsWith('.png') ||
+        originalName.toLowerCase().endsWith('.jpg') ||
+        originalName.toLowerCase().endsWith('.jpeg');
+
+    showDialog(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Text(
+            originalName,
+            style: const TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF191C1D),
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Category: ${att['category'] ?? 'CLINICAL'}',
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13,
+                  color: Color(0xFF494552),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Type: $mimeType',
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13,
+                  color: Color(0xFF494552),
+                ),
+              ),
+              const SizedBox(height: 16),
+              if (storageUrl != null && isImage)
+                FutureBuilder<Uint8List?>(
+                  future: ApiClient().getBytes(storageUrl),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(16.0),
+                          child: CircularProgressIndicator(color: Color(0xFF5B14B8)),
+                        ),
+                      );
+                    }
+                    if (snapshot.hasData && snapshot.data != null) {
+                      return SizedBox(
+                        height: 240,
+                        width: double.maxFinite,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: InteractiveViewer(
+                            minScale: 0.5,
+                            maxScale: 4.0,
+                            child: Image.memory(
+                              snapshot.data!,
+                              fit: BoxFit.contain,
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    return const Text('Preview not available.');
+                  },
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8F9FA),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFEDEEEF)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.description_outlined, color: Color(0xFF28006D), size: 28),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          originalName,
+                          style: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF191C1D),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close', style: TextStyle(color: Color(0xFF494552))),
+            ),
+            if (storageUrl != null)
+              ElevatedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  try {
+                    final bytes = await ApiClient().getBytes(storageUrl);
+                    if (bytes != null && bytes.isNotEmpty) {
+                      await Printing.sharePdf(bytes: bytes, filename: originalName);
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Error downloading document: $e')),
+                      );
+                    }
+                  }
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF5B14B8),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                icon: const Icon(Icons.download_rounded, size: 16, color: Colors.white),
+                label: const Text('Download', style: TextStyle(color: Colors.white)),
+              ),
+          ],
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewPadding.bottom > 0
+        ? MediaQuery.of(context).viewPadding.bottom
+        : MediaQuery.of(context).padding.bottom;
+
     return Scaffold(
       backgroundColor: const Color(0xFFFBF9FE),
       body: Stack(
@@ -48,7 +377,7 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
             ),
           ),
 
-          // Main Scrollable Content
+          // Main Content
           Positioned.fill(
             child: SafeArea(
               bottom: false,
@@ -57,54 +386,104 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                   // TopAppBar (Figma Node 10:3616 & 10:3611)
                   _buildTopAppBar(context),
 
-                  // Scrollable Body
+                  // Body
                   Expanded(
-                    child: SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.only(
-                        left: 24,
-                        right: 24,
-                        top: 24,
-                        bottom: 180, // Space for Sticky Actions & Bottom Nav
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // 1. Status & Priority Banner (Node 10:3623)
-                          _buildStatusAndPriorityBanner(),
-                          const SizedBox(height: 24),
+                    child: _isLoading
+                        ? const Center(
+                            child: CircularProgressIndicator(
+                              color: Color(0xFF5B14B8),
+                            ),
+                          )
+                        : _errorMessage != null
+                            ? Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.all(24.0),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.error_outline_rounded,
+                                        size: 48,
+                                        color: Color(0xFFBA1A1A),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      Text(
+                                        _errorMessage!,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontFamily: 'Plus Jakarta Sans',
+                                          fontSize: 14,
+                                          color: Color(0xFF494552),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                      ElevatedButton(
+                                        onPressed: () {
+                                          if (_referralId != null) {
+                                            _fetchEnrichedReferral(_referralId!);
+                                          } else {
+                                            _loadDefaultReferral();
+                                          }
+                                        },
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(0xFF5B14B8),
+                                        ),
+                                        child: const Text(
+                                          'Retry',
+                                          style: TextStyle(color: Colors.white),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : SingleChildScrollView(
+                                physics: const AlwaysScrollableScrollPhysics(),
+                                padding: EdgeInsets.only(
+                                  left: 24,
+                                  right: 24,
+                                  top: 24,
+                                  bottom: 120 + bottomInset,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    // 1. Status & Priority Banner (Node 10:3623)
+                                    _buildStatusAndPriorityBanner(),
+                                    const SizedBox(height: 24),
 
-                          // 2. Patient Summary Card (Node 10:3639)
-                          _buildPatientSummaryCard(context),
-                          const SizedBox(height: 24),
+                                    // 2. Patient Summary Card (Node 10:3639)
+                                    _buildPatientSummaryCard(context),
+                                    const SizedBox(height: 24),
 
-                          // 3. Clinical Justification & Notes (Node 10:3668)
-                          _buildClinicalNotesSection(context),
-                          const SizedBox(height: 24),
+                                    // 3. Clinical Justification & Notes (Node 10:3668)
+                                    _buildClinicalNotesSection(context),
+                                    const SizedBox(height: 24),
 
-                          // 4. Routing Network (Node 10:3707)
-                          _buildRoutingNetworkSection(),
-                          const SizedBox(height: 24),
+                                    // 4. Routing Network (Node 10:3707)
+                                    _buildRoutingNetworkSection(),
+                                    const SizedBox(height: 24),
 
-                          // 5. Activity Timeline (Node 10:3735)
-                          _buildActivityTimelineSection(),
-                          const SizedBox(height: 24),
-                        ],
-                      ),
-                    ),
+                                    // 5. Activity Timeline (Node 10:3735)
+                                    _buildActivityTimelineSection(),
+                                    const SizedBox(height: 24),
+                                  ],
+                                ),
+                              ),
                   ),
                 ],
               ),
             ),
           ),
 
-          // Sticky Actions (Figma Node 10:3602)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0, // Sits at bottom of screen
-            child: _buildStickyActions(context),
-          ),
+          // Sticky Actions (Figma Node 10:3602) elevated above Android system navigation bar
+          if (!_isLoading && _referralModel != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _buildStickyActions(context, bottomInset),
+            ),
         ],
       ),
     );
@@ -112,9 +491,6 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
 
   // ---------------------------------------------------------------------------
   // TopAppBar (Figma Nodes 10:3616 and 10:3611)
-  // Shared Header:
-  //   - Top bar: CareID logo in center, Doctor Avatar on right
-  //   - Sub-bar: Back button + "Referral Details" (24px Bold #191C1D)
   // ---------------------------------------------------------------------------
   Widget _buildTopAppBar(BuildContext context) {
     return Container(
@@ -145,8 +521,7 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const SizedBox(width: 40), // Balance doctor avatar
-                // Center: CareID Logo - 98px x 22.05px
+                const SizedBox(width: 40),
                 GestureDetector(
                   onTap: () {
                     Navigator.pushReplacementNamed(
@@ -171,8 +546,6 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                     ),
                   ),
                 ),
-
-                // Right: Doctor Profile Avatar - 40px circle
                 GestureDetector(
                   onTap: () {
                     Navigator.pushNamed(context, AppRoutes.doctorProfile);
@@ -216,7 +589,7 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
             ),
           ),
 
-          // Sub-bar: Back Arrow + "Referral Details" (Node 10:3611)
+          // Sub-bar: Back Arrow + "Referral Details" (Node 10:3611) + Action Buttons
           Container(
             height: 48,
             padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -237,18 +610,42 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                     ),
                   ),
                 ),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Referral Details',
-                    style: TextStyle(
+                    _referralModel?.referralNumber != null
+                        ? 'Referral ${_referralModel!.referralNumber}'
+                        : 'Referral Details',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
                       fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 24,
+                      fontSize: 18,
                       fontWeight: FontWeight.w700,
                       color: Color(0xFF191C1D),
                       height: 1.33,
                     ),
                   ),
                 ),
+                if (_isGeneratingPdf)
+                  const SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Color(0xFF5B14B8),
+                    ),
+                  )
+                else ...[
+                  IconButton(
+                    icon: const Icon(Icons.print_outlined, size: 20, color: Color(0xFF28006D)),
+                    tooltip: 'Print Referral',
+                    onPressed: _printReferral,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.download_rounded, size: 20, color: Color(0xFF28006D)),
+                    tooltip: 'Download PDF',
+                    onPressed: _downloadOrSharePdf,
+                  ),
+                ],
               ],
             ),
           ),
@@ -259,21 +656,17 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
 
   // ---------------------------------------------------------------------------
   // 1. Status & Priority Banner (Figma Node 10:3623)
-  // White card, border #E1E3E4, radius 12px, shadow 0px 2px 4px rgba(0,0,0,0.05)
-  //   - REFERRAL STATUS: "Accepted - Awaiting Scheduling" with teal check icon
-  //   - CLINICAL PRIORITY: Maroon capsule (#74001E) + coral text "HIGH - Urgent Consult"
   // ---------------------------------------------------------------------------
   Widget _buildStatusAndPriorityBanner() {
-    final statusText = _referral.status.toLowerCase().contains('accept')
+    final status = _referralModel?.status.toUpperCase() ?? 'PENDING';
+    final statusText = status.contains('ACCEPT')
         ? 'Accepted - Awaiting Scheduling'
-        : _referral.status.toLowerCase().contains('complete')
-        ? 'Completed - Visit Concluded'
-        : '${_referral.status} - Awaiting Scheduling';
+        : status.contains('COMPLETE')
+            ? 'Completed - Visit Concluded'
+            : '$status - Awaiting Review';
 
-    final isHighPriority =
-        _referral.urgency == 'Critical' ||
-        _referral.urgency == 'Urgent' ||
-        _referral.urgency.isEmpty;
+    final priority = _referralModel?.priority.toUpperCase() ?? 'ROUTINE';
+    final isHighPriority = priority == 'URGENT' || priority == 'CRITICAL' || priority == 'HIGH';
 
     return Container(
       padding: const EdgeInsets.all(21),
@@ -386,25 +779,41 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
 
   // ---------------------------------------------------------------------------
   // 2. Patient Summary Card (Figma Node 10:3639)
-  // Header: Patient Icon + "Patient Summary" (20px SemiBold #28006D)
-  // Body:
-  //   - 64x64 Circle Avatar
-  //   - Full Name: Robert J. Thorne (or dynamic referral patient name)
-  //   - MRN / Patient ID: HV-8849-201A (or dynamic careId)
-  //   - DOB & Age: 14 Mar 1954 (69 yo) (or dynamic age)
-  //   - Primary Contact: +1 (555) 234-9988
   // ---------------------------------------------------------------------------
   Widget _buildPatientSummaryCard(BuildContext context) {
-    final patient = _referral.patient;
-    final patientName = patient.name.isNotEmpty
-        ? patient.name
-        : 'Robert J. Thorne';
-    final patientId = patient.careId.isNotEmpty
-        ? patient.careId
-        : 'HV-8849-201A';
-    final patientAgeText = patient.age > 0
-        ? '14 Mar 1954 (${patient.age} yo)'
-        : '14 Mar 1954 (69 yo)';
+    final patient = _referralModel?.patient;
+    final patientName = (patient?['fullName'] as String?)?.isNotEmpty == true
+        ? patient!['fullName'] as String
+        : ((patient?['name'] as String?)?.isNotEmpty == true
+            ? patient!['name'] as String
+            : 'Not available');
+    final patientId = (patient?['patientNumber'] as String?) ??
+        (patient?['careId'] as String?) ??
+        'Not available';
+
+    // Calculate DOB & Age
+    String patientDobAndAge = '--';
+    final dobStr = patient?['dateOfBirth'] as String?;
+    if (dobStr != null && dobStr.isNotEmpty) {
+      try {
+        final dob = DateTime.parse(dobStr);
+        final now = DateTime.now();
+        int age = now.year - dob.year;
+        if (now.month < dob.month || (now.month == dob.month && now.day < dob.day)) {
+          age--;
+        }
+        final months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        patientDobAndAge = '${dob.day} ${months[dob.month - 1]} ${dob.year} ($age yo)';
+      } catch (_) {
+        patientDobAndAge = dobStr;
+      }
+    } else if (patient?['age'] != null) {
+      patientDobAndAge = '${patient!['age']} yo';
+    }
+
+    final contact = (patient?['phoneNumber'] as String?) ??
+        (patient?['contact'] as String?) ??
+        '--';
 
     return Container(
       padding: const EdgeInsets.all(21),
@@ -451,15 +860,25 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                     ),
                   ),
                 ),
-                // Preserving navigation to Patient Medical Chart
+                // View Chart button
                 GestureDetector(
                   key: const Key('referral_details_view_chart_button'),
                   onTap: () {
-                    Navigator.pushNamed(
-                      context,
-                      AppRoutes.patientProfile,
-                      arguments: _referral.patient,
-                    );
+                    if (patient != null) {
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.patientProfile,
+                        arguments: Patient(
+                          id: patient['id'] ?? '',
+                          name: patientName,
+                          age: 0,
+                          gender: patient['gender'] ?? '',
+                          bloodGroup: patient['bloodGroup'] ?? '',
+                          careId: patientId,
+                          primaryComplaint: '',
+                        ),
+                      );
+                    }
                   },
                   behavior: HitTestBehavior.opaque,
                   child: const Padding(
@@ -489,22 +908,18 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
               color: Color(0xFFE1E3E4),
             ),
             child: ClipOval(
-              child: Image.asset(
-                'assets/images/doctor_avatar.png',
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Container(
-                  color: const Color(0xFF3F1D8B),
-                  alignment: Alignment.center,
-                  child: Text(
-                    patientName.isNotEmpty
-                        ? patientName.substring(0, 1).toUpperCase()
-                        : 'P',
-                    style: const TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFFAB8EFD),
-                    ),
+              child: Container(
+                color: const Color(0xFF3F1D8B),
+                alignment: Alignment.center,
+                child: Text(
+                  patientName.isNotEmpty
+                      ? patientName.substring(0, 1).toUpperCase()
+                      : 'P',
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 24,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFAB8EFD),
                   ),
                 ),
               ),
@@ -517,9 +932,9 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
           const SizedBox(height: 16),
           _buildInfoItem('MRN / Patient ID', patientId),
           const SizedBox(height: 16),
-          _buildInfoItem('DOB & Age', patientAgeText),
+          _buildInfoItem('DOB & Age', patientDobAndAge),
           const SizedBox(height: 16),
-          _buildInfoItem('Primary Contact', '+1 (555) 234-9988'),
+          _buildInfoItem('Primary Contact', contact),
         ],
       ),
     );
@@ -557,21 +972,17 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
 
   // ---------------------------------------------------------------------------
   // 3. Clinical Justification & Notes (Figma Node 10:3668)
-  // Header: Document Icon + "Clinical Justification & Notes" (20px SemiBold #28006D)
-  //   - Diagnosis / Reason
-  //   - Referring Physician Notes (box with #F8F9FA, border #EDEEEF)
-  //   - Attached Clinical Documents (Doc Card 1 & Doc Card 2)
   // ---------------------------------------------------------------------------
   Widget _buildClinicalNotesSection(BuildContext context) {
-    final reasonText = _referral.reason.isNotEmpty
-        ? _referral.reason
-        : 'Suspected Coronary Artery Disease - Exertional Angina';
+    final reasonText = (_referralModel?.reasonForReferral.isNotEmpty == true)
+        ? _referralModel!.reasonForReferral
+        : 'Specialist consultation and clinical assessment';
 
-    final notesText =
-        _referral.clinicalNotes.isNotEmpty &&
-            _referral.clinicalNotes.length > 50
-        ? _referral.clinicalNotes
-        : 'Patient presents with increasing frequency of chest tightness upon exertion, radiating to the left jaw. Symptoms are relieved by rest within 5 minutes.\n\nRecent ECG showed non-specific ST-T wave changes. Stress test indicated possible ischemia in the inferior wall.\n\nRequesting formal cardiology consult and possible angiography evaluation. Patient has history of hypertension and hyperlipidemia, currently managed on Amlodipine and Atorvastatin.';
+    final notesText = (_referralModel?.clinicalSummary?.isNotEmpty == true)
+        ? _referralModel!.clinicalSummary!
+        : 'No additional clinical summary notes entered for this referral.';
+
+    final attachments = _referralModel?.attachments ?? [];
 
     return Container(
       padding: const EdgeInsets.all(21),
@@ -683,9 +1094,9 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
           const SizedBox(height: 24),
 
           // Attached Clinical Documents
-          const Text(
-            'Attached Clinical Documents',
-            style: TextStyle(
+          Text(
+            'Attached Clinical Documents (${attachments.length})',
+            style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 12,
               fontWeight: FontWeight.w500,
@@ -696,26 +1107,65 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Doc Card 1: Recent_ECG_Results.pdf (Node 10:3688)
-          _buildDocumentCard(
-            context,
-            icon: Icons.description_outlined,
-            iconBg: const Color(0x1A28006D), // rgba(40,0,109,0.1)
-            iconColor: const Color(0xFF28006D),
-            fileName: 'Recent_ECG_Results.pdf',
-            fileMeta: 'Oct 12, 2023 • 1.2 MB',
-          ),
-          const SizedBox(height: 12),
+          if (attachments.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8F9FA),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFEDEEEF)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.info_outline, size: 18, color: Color(0xFF7A7583)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'No attached clinical documents for this referral.',
+                      style: TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 13,
+                        color: Color(0xFF7A7583),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            ...attachments.map((att) {
+              final fileName = (att['originalName'] as String?)?.isNotEmpty == true
+                  ? att['originalName'] as String
+                  : ((att['fileName'] as String?) ?? 'Clinical_Document.pdf');
+              final fileSize = att['fileSize'];
+              String sizeFormatted = '';
+              if (fileSize is num) {
+                if (fileSize > 1024 * 1024) {
+                  sizeFormatted = '${(fileSize / (1024 * 1024)).toStringAsFixed(1)} MB';
+                } else {
+                  sizeFormatted = '${(fileSize / 1024).toStringAsFixed(1)} KB';
+                }
+              }
+              final mime = (att['mimeType'] as String?) ?? 'Document';
+              final meta = sizeFormatted.isNotEmpty ? '$mime • $sizeFormatted' : mime;
 
-          // Doc Card 2: Lipid_Panel_Sep.pdf (Node 10:3697)
-          _buildDocumentCard(
-            context,
-            icon: Icons.science_outlined,
-            iconBg: const Color(0x1A006971), // rgba(0,105,113,0.1)
-            iconColor: const Color(0xFF006971),
-            fileName: 'Lipid_Panel_Sep.pdf',
-            fileMeta: 'Sep 28, 2023 • 0.8 MB',
-          ),
+              final isImg = mime.startsWith('image/') ||
+                  fileName.toLowerCase().endsWith('.png') ||
+                  fileName.toLowerCase().endsWith('.jpg');
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 12.0),
+                child: _buildDocumentCard(
+                  context,
+                  icon: isImg ? Icons.image_outlined : Icons.description_outlined,
+                  iconBg: const Color(0x1A28006D),
+                  iconColor: const Color(0xFF28006D),
+                  fileName: fileName,
+                  fileMeta: meta,
+                  onTap: () => _openAttachmentViewer(att),
+                ),
+              );
+            }),
         ],
       ),
     );
@@ -728,17 +1178,10 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
     required Color iconColor,
     required String fileName,
     required String fileMeta,
+    required VoidCallback onTap,
   }) {
     return GestureDetector(
-      onTap: () {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Opening $fileName in secure document viewer...'),
-            duration: const Duration(seconds: 1),
-            backgroundColor: const Color(0xFF28006D),
-          ),
-        );
-      },
+      onTap: onTap,
       behavior: HitTestBehavior.opaque,
       child: Container(
         padding: const EdgeInsets.all(13),
@@ -803,17 +1246,38 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
 
   // ---------------------------------------------------------------------------
   // 4. Routing Network (Figma Node 10:3707)
-  // Header: Network icon + "Routing Network" (16px SemiBold #28006D)
-  //   - REFERRED BY: Dr. Sarah Jenkins, Primary Care Physician, Valley Health Clinic
-  //   - REFERRED TO: Dr. Michael Chang, Cardiology Specialist, Memorial General Hospital
   // ---------------------------------------------------------------------------
   Widget _buildRoutingNetworkSection() {
-    final targetDoctorName = _referral.targetDoctor.isNotEmpty
-        ? _referral.targetDoctor
-        : 'Dr. Michael Chang';
-    final specialtyName = _referral.specialty.isNotEmpty
-        ? '${_referral.specialty} Specialist'
-        : 'Cardiology Specialist';
+    final referringDoc = _referralModel?.referringDoctor;
+    final referringFacility = _referralModel?.referringFacility;
+    final referringName = (referringDoc?['fullName'] as String?)?.isNotEmpty == true
+        ? referringDoc!['fullName'] as String
+        : ((referringDoc?['name'] as String?)?.isNotEmpty == true
+            ? referringDoc!['name'] as String
+            : 'Not available');
+    final referringSpecialty = (referringDoc?['primarySpecialization'] as String?)?.isNotEmpty == true
+        ? referringDoc!['primarySpecialization'] as String
+        : ((referringDoc?['specialty'] as String?)?.isNotEmpty == true
+            ? referringDoc!['specialty'] as String
+            : 'Attending Physician');
+    final referringFacilityName = (referringFacility?['name'] as String?)?.isNotEmpty == true
+        ? referringFacility!['name'] as String
+        : 'Primary Care Facility';
+
+    final receivingDoc = _referralModel?.receivingDoctor;
+    final receivingFacility = _referralModel?.receivingFacility;
+    final receivingName = (receivingDoc?['fullName'] as String?)?.isNotEmpty == true
+        ? receivingDoc!['fullName'] as String
+        : ((receivingDoc?['name'] as String?)?.isNotEmpty == true
+            ? receivingDoc!['name'] as String
+            : 'Not available');
+    final specialtyRequired = _referralModel?.specialtyRequired ??
+        (receivingDoc?['primarySpecialization'] as String?) ??
+        (receivingDoc?['specialty'] as String?) ??
+        'Cardiology';
+    final receivingFacilityName = (receivingFacility?['name'] as String?)?.isNotEmpty == true
+        ? receivingFacility!['name'] as String
+        : 'Referral Center';
 
     return Container(
       padding: const EdgeInsets.all(20),
@@ -920,9 +1384,9 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Text(
-                      'Dr. Sarah Jenkins',
-                      style: TextStyle(
+                    Text(
+                      referringName,
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 16,
                         fontWeight: FontWeight.w500,
@@ -930,9 +1394,9 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                         height: 1.5,
                       ),
                     ),
-                    const Text(
-                      'Primary Care Physician',
-                      style: TextStyle(
+                    Text(
+                      referringSpecialty,
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
                         fontWeight: FontWeight.w400,
@@ -940,9 +1404,9 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                         height: 1.43,
                       ),
                     ),
-                    const Text(
-                      'Valley Health Clinic',
-                      style: TextStyle(
+                    Text(
+                      referringFacilityName,
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
                         fontWeight: FontWeight.w400,
@@ -966,7 +1430,7 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      targetDoctorName,
+                      receivingName,
                       style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 16,
@@ -976,7 +1440,7 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                       ),
                     ),
                     Text(
-                      specialtyName,
+                      '$specialtyRequired Specialist',
                       style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
@@ -986,18 +1450,18 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    const Row(
+                    Row(
                       children: [
-                        Icon(
+                        const Icon(
                           Icons.apartment_rounded,
                           size: 14,
                           color: Color(0xFF006971),
                         ),
-                        SizedBox(width: 4),
+                        const SizedBox(width: 4),
                         Expanded(
                           child: Text(
-                            'Memorial General Hospital',
-                            style: TextStyle(
+                            receivingFacilityName,
+                            style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
                               fontSize: 14,
                               fontWeight: FontWeight.w500,
@@ -1020,12 +1484,10 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
 
   // ---------------------------------------------------------------------------
   // 5. Activity Timeline (Figma Node 10:3735)
-  // Header: Clock icon + "Activity Timeline" (16px SemiBold #28006D)
-  //   - Event 1: Today, 09:42 AM - Patient Contacted - Admin team left voicemail
-  //   - Event 2: Yesterday, 14:15 PM - Referral Accepted - Accepted by Dr. Chang's office
-  //   - Event 3: Oct 12, 2023, 11:30 AM - Referral Submitted - Created by Dr. Jenkins
   // ---------------------------------------------------------------------------
   Widget _buildActivityTimelineSection() {
+    final history = _referralModel?.statusHistory ?? [];
+
     return Container(
       padding: const EdgeInsets.all(21),
       decoration: BoxDecoration(
@@ -1070,38 +1532,60 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Event 1
-          _buildTimelineEvent(
-            badgeBg: const Color(0xFFEDEEEF),
-            icon: Icons.access_time_rounded,
-            iconColor: const Color(0xFF494552),
-            timestamp: 'Today, 09:42 AM',
-            title: 'Patient Contacted',
-            description: 'Admin team left voicemail for scheduling.',
-            showDivider: true,
-          ),
+          if (history.isNotEmpty)
+            ...history.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final item = entry.value;
+              final isLast = idx == history.length - 1;
+              final status = (item['toStatus'] as String?) ?? (item['status'] as String?) ?? 'UPDATED';
+              final createdAtStr = item['createdAt'] as String?;
+              String timeFormatted = 'Recent';
+              if (createdAtStr != null) {
+                try {
+                  final dt = DateTime.parse(createdAtStr).toLocal();
+                  timeFormatted = DateFormat('d MMM yyyy, hh:mm a').format(dt);
+                } catch (_) {
+                  timeFormatted = createdAtStr;
+                }
+              }
 
-          // Event 2
-          _buildTimelineEvent(
-            badgeBg: const Color(0xFF76F1FF),
-            icon: Icons.check_rounded,
-            iconColor: const Color(0xFF004F55),
-            timestamp: 'Yesterday, 14:15 PM',
-            title: 'Referral Accepted',
-            description: "Accepted by Dr. Chang's office.",
-            showDivider: true,
-          ),
+              Color badgeBg = const Color(0xFFEDEEEF);
+              Color iconColor = const Color(0xFF494552);
+              IconData icon = Icons.access_time_rounded;
 
-          // Event 3
-          _buildTimelineEvent(
-            badgeBg: const Color(0xFF3F1D8B),
-            icon: Icons.send_rounded,
-            iconColor: Colors.white,
-            timestamp: '${_referral.date}, 11:30 AM',
-            title: 'Referral Submitted',
-            description: 'Created by Dr. Jenkins.',
-            showDivider: false,
-          ),
+              if (status.contains('ACCEPT')) {
+                badgeBg = const Color(0xFF76F1FF);
+                iconColor = const Color(0xFF004F55);
+                icon = Icons.check_rounded;
+              } else if (status.contains('SUBMIT')) {
+                badgeBg = const Color(0xFF3F1D8B);
+                iconColor = Colors.white;
+                icon = Icons.send_rounded;
+              }
+
+              return _buildTimelineEvent(
+                badgeBg: badgeBg,
+                icon: icon,
+                iconColor: iconColor,
+                timestamp: timeFormatted,
+                title: 'Referral $status',
+                description: (item['reason'] as String?) ?? (item['comment'] as String?) ?? 'Referral status updated in system.',
+                showDivider: !isLast,
+              );
+            })
+          else
+            _buildTimelineEvent(
+              badgeBg: const Color(0xFF3F1D8B),
+              icon: Icons.send_rounded,
+              iconColor: Colors.white,
+              timestamp: _referralModel?.createdAt != null
+                  ? DateFormat('d MMM yyyy, hh:mm a')
+                      .format(DateTime.tryParse(_referralModel!.createdAt!)?.toLocal() ?? DateTime.now())
+                  : 'Referral Active',
+              title: 'Referral Submitted',
+              description: 'Created by ${_referralModel?.referringDoctor?['name'] ?? "Referring Physician"}.',
+              showDivider: false,
+            ),
         ],
       ),
     );
@@ -1195,13 +1679,16 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
 
   // ---------------------------------------------------------------------------
   // Mobile Sticky Actions (Figma Node 10:3602)
-  // Background white, border-top #E1E3E4, drop shadow 0px -4px 5px rgba(0,0,0,0.05)
-  //   - Share Button (176px / flex 1, rounded 20px, #F8F9FA, border #7A7583)
-  //   - Edit Button (174px / flex 1, rounded 9999px, gradient #A44CFF to #5B14B8)
+  // Elevated safely above Android 3-button system navigation
   // ---------------------------------------------------------------------------
-  Widget _buildStickyActions(BuildContext context) {
+  Widget _buildStickyActions(BuildContext context, double bottomInset) {
     return Container(
-      padding: const EdgeInsets.only(left: 16, right: 16, top: 14, bottom: 12),
+      padding: EdgeInsets.only(
+        left: 16,
+        right: 16,
+        top: 14,
+        bottom: bottomInset > 0 ? bottomInset + 10 : 16,
+      ),
       decoration: const BoxDecoration(
         color: Colors.white,
         border: Border(top: BorderSide(color: Color(0xFFE1E3E4), width: 1)),
@@ -1215,21 +1702,11 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
       ),
       child: Row(
         children: [
-          // 1. Share Button (Node 10:3603)
+          // 1. Print Button (Node 10:3603)
           Expanded(
             child: GestureDetector(
-              key: const Key('referral_details_share_button'),
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                      'Referral packet exported for external sharing.',
-                    ),
-                    duration: Duration(seconds: 2),
-                    backgroundColor: Color(0xFF28006D),
-                  ),
-                );
-              },
+              key: const Key('referral_details_print_button'),
+              onTap: _printReferral,
               behavior: HitTestBehavior.opaque,
               child: Container(
                 height: 46,
@@ -1242,13 +1719,13 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
-                      Icons.share_outlined,
-                      size: 16,
+                      Icons.print_outlined,
+                      size: 18,
                       color: Color(0xFF494552),
                     ),
                     SizedBox(width: 8),
                     Text(
-                      'Share',
+                      'Print',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
@@ -1265,19 +1742,11 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
           ),
           const SizedBox(width: 12),
 
-          // 2. Edit Button (Node 10:3607)
+          // 2. Download / Share PDF Button (Node 10:3607)
           Expanded(
             child: GestureDetector(
-              key: const Key('referral_details_edit_button'),
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Opening referral update editor...'),
-                    duration: Duration(seconds: 2),
-                    backgroundColor: Color(0xFF5B14B8),
-                  ),
-                );
-              },
+              key: const Key('referral_details_download_pdf_button'),
+              onTap: _downloadOrSharePdf,
               behavior: HitTestBehavior.opaque,
               child: Container(
                 height: 46,
@@ -1299,10 +1768,10 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                 child: const Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.edit_outlined, size: 16, color: Colors.white),
+                    Icon(Icons.download_rounded, size: 18, color: Colors.white),
                     SizedBox(width: 8),
                     Text(
-                      'Edit',
+                      'Download PDF',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,

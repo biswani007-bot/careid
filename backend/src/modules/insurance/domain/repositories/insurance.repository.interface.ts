@@ -10,6 +10,14 @@ import {
 
 export interface IInsuranceRepository {
   findProfileByUserId(userId: string): Promise<{ id: string } | null>;
+  findAttachmentById?(attachmentId: string): Promise<{
+    id: string;
+    patientProfileId: string;
+    storageUrl: string;
+    originalName: string;
+    fileName: string;
+    mimeType: string;
+  } | null>;
 
   createProvider(data: any): Promise<InsuranceProviderEntity>;
   findProviders(): Promise<InsuranceProviderEntity[]>;

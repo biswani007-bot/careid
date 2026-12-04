@@ -754,8 +754,8 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                 child: GestureDetector(
                   onTap: () {
                     Navigator.of(context).pushNamed(
-                      AppRoutes.bookAppointmentDateTime,
-                      arguments: {'doctor': apt.doctor},
+                      AppRoutes.rescheduleAppointment,
+                      arguments: apt,
                     );
                   },
                   behavior: HitTestBehavior.opaque,

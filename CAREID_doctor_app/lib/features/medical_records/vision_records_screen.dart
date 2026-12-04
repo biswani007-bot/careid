@@ -86,66 +86,7 @@ class _VisionRecordsScreenState extends State<VisionRecordsScreen> {
   }
 
   List<_VisionTimelineItem> _getVisionTimelineItems(Patient patient) {
-    // Exact records shown in Figma Node 10:7803
-    final List<_VisionTimelineItem> defaultItems = [
-      _VisionTimelineItem(
-        record: MedicalRecordItem(
-          id: 'vision-1',
-          patientId: patient.id,
-          title: 'Comprehensive Eye Exam',
-          category: 'Vision',
-          date: 'Dec 05, 2023',
-          doctor: 'Dr. Alice Wong',
-          facility: 'ClearView Optometry',
-          summary:
-              'Visual acuity assessment, refraction check, slit-lamp examination, and IOP measurement.',
-          flags: ['Verified', 'Standard Checkup'],
-        ),
-        subtitle: 'Standard Checkup',
-        status: 'Verified',
-        isVerified: true,
-        isLatest: true,
-        iconData: Icons.remove_red_eye_outlined,
-      ),
-      _VisionTimelineItem(
-        record: MedicalRecordItem(
-          id: 'vision-2',
-          patientId: patient.id,
-          title: 'Contact Lens Fitting',
-          category: 'Vision',
-          date: 'Dec 05, 2023',
-          doctor: 'Dr. Alice Wong',
-          facility: 'ClearView Optometry',
-          summary:
-              'Corneal curvature topography, tear film stability testing, and trial lens evaluation.',
-          flags: ['Verified', 'Specialized Exam'],
-        ),
-        subtitle: 'Specialized Exam',
-        status: 'Verified',
-        isVerified: true,
-        isLatest: false,
-        iconData: Icons.center_focus_strong_outlined,
-      ),
-      _VisionTimelineItem(
-        record: MedicalRecordItem(
-          id: 'vision-3',
-          patientId: patient.id,
-          title: 'Retinal Imaging',
-          category: 'Vision',
-          date: 'May 12, 2023',
-          doctor: 'Dr. James Carter',
-          facility: 'Vision Care Center',
-          summary:
-              'Digital ultra-widefield retinal fundus photography evaluating macula and vasculature.',
-          flags: ['Verified', 'Advanced Diagnostics'],
-        ),
-        subtitle: 'Advanced Diagnostics',
-        status: 'Verified',
-        isVerified: true,
-        isLatest: false,
-        iconData: Icons.document_scanner_outlined,
-      ),
-    ];
+    final List<_VisionTimelineItem> defaultItems = [];
 
     // If search is active, filter items
     final query = _searchController.text.trim().toLowerCase();

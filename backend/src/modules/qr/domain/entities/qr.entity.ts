@@ -1,9 +1,67 @@
+export interface QrSharedFieldsConfig {
+  fullName: boolean;
+  careIdNumber: boolean;
+  dateOfBirth: boolean;
+  bloodGroup: boolean;
+  gender: boolean;
+  profilePhoto: boolean;
+  mobileNumber: boolean;
+  emailAddress: boolean;
+  residentialAddress: boolean;
+}
+
+export interface PatientIdentityProfileEntity {
+  id: string;
+  userId: string;
+  patientNumber?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  dateOfBirth?: Date | null;
+  gender?: string | null;
+  bloodGroup?: string | null;
+  address?: string | null;
+  currentAddressLine1?: string | null;
+  currentAddressLine2?: string | null;
+  currentCity?: string | null;
+  currentState?: string | null;
+  currentDistrict?: string | null;
+  currentPostalCode?: string | null;
+  currentCountry?: string | null;
+  photoUrl?: string | null;
+  photoKey?: string | null;
+  qrSharingEnabled: boolean;
+  qrSharedFields?: unknown;
+  qrPreferencesUpdatedAt?: Date | null;
+  user?: {
+    phone?: string | null;
+    email?: string | null;
+    status?: string | null;
+  } | null;
+}
+
+export interface FamilyMemberIdentityEntity {
+  id: string;
+  patientProfileId: string;
+  fullName: string;
+  relationship: string;
+  relationshipType?: string | null;
+  phone?: string | null;
+  status: string;
+  archivedAt?: Date | null;
+  patientProfile?: PatientIdentityProfileEntity | null;
+}
+
 export class QrCodeEntity {
   id!: string;
   entityId!: string;
   entityType!: string;
   ownerId!: string;
+  familyMemberId?: string | null;
   token!: string;
+  tokenHash?: string | null;
+  encryptedToken?: string | null;
+  tokenPreview?: string | null;
+  environment?: 'LOCAL' | 'LIVE' | string;
   signature!: string;
   status!: string;
   version!: number;
@@ -40,6 +98,9 @@ export class QrScanLogEntity {
   entityType!: string;
   verifierUserId?: string | null;
   validationResult!: string;
+  accessOutcome?: string | null;
+  disclosedFields?: unknown;
+  viewerIdentity?: string | null;
   failureReason?: string | null;
   deviceInfo?: string | null;
   ipAddress?: string | null;

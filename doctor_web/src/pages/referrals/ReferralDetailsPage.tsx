@@ -17,9 +17,10 @@ import {
   Loader2,
   AlertCircle,
 } from 'lucide-react';
-import { ReferralRecord, mapBackendReferralToRecord } from './types';
+import { ReferralRecord, mapBackendReferralToRecord, ReferralAttachment } from './types';
 import { referralService } from '@/services/referralService';
 import { authService } from '@/services/authService';
+import { apiClient, triggerBrowserDownload } from '@/services/apiClient';
 import doctorAvatarPrimary from '@/assets/avatars/doctor-profile-primary.png';
 
 export const ReferralDetailsPage: React.FC = () => {
@@ -94,6 +95,37 @@ export const ReferralDetailsPage: React.FC = () => {
       triggerToast(`Download Error: ${msg}`);
     } finally {
       setIsDownloadingPdf(false);
+    }
+  };
+
+  const handleViewOrDownloadAttachment = async (file: ReferralAttachment, isDownload = false) => {
+    try {
+      triggerToast(`${isDownload ? 'Downloading' : 'Opening'} ${file.name}...`);
+      let downloadUrl = file.url;
+      try {
+        const presigned = await apiClient.get<{ downloadUrl?: string; url?: string }>(
+          `/api/v1/attachments/${encodeURIComponent(file.attachmentId)}/download-url`
+        );
+        if (presigned.data?.downloadUrl || presigned.data?.url) {
+          downloadUrl = presigned.data.downloadUrl || presigned.data.url;
+        }
+      } catch {
+        // Fallback to direct stream
+      }
+
+      if (downloadUrl && !isDownload && !downloadUrl.startsWith('blob:')) {
+        window.open(downloadUrl, '_blank');
+        return;
+      }
+
+      const targetEndpoint = file.url || `/api/v1/attachments/file/${encodeURIComponent(file.name)}`;
+      const res = await apiClient.download(targetEndpoint);
+      if (res?.blob) {
+        triggerBrowserDownload(res.blob, file.name);
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Unable to access attachment file.';
+      triggerToast(`Attachment error: ${msg}`);
     }
   };
 
@@ -448,12 +480,22 @@ export const ReferralDetailsPage: React.FC = () => {
                 referral.attachments.map((file) => (
                   <div
                     key={file.id}
-                    onClick={() => triggerToast(`Viewing ${file.name}...`)}
+                    onClick={() => handleViewOrDownloadAttachment(file, false)}
                     className="bg-slate-50/70 hover:bg-purple-50/40 border border-slate-200/80 hover:border-purple-200 rounded-xl p-3.5 transition-all cursor-pointer group flex flex-col justify-between"
                   >
                     <div className="flex items-center justify-between">
                       <FileText className="size-4.5 text-[#5b14b8]" />
-                      <Download className="size-3.5 text-slate-400 group-hover:text-[#5b14b8] transition-colors" />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleViewOrDownloadAttachment(file, true);
+                        }}
+                        className="p-1 hover:bg-purple-100 rounded-md transition-colors"
+                        title="Download attachment"
+                      >
+                        <Download className="size-3.5 text-slate-400 group-hover:text-[#5b14b8] transition-colors" />
+                      </button>
                     </div>
                     <div className="mt-3">
                       <div className="text-xs font-semibold text-slate-900 group-hover:text-[#5b14b8] truncate">

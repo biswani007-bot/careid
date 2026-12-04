@@ -7,6 +7,7 @@ export class DentalRepository {
 
   async create(data: {
     patientProfileId: string;
+    familyMemberId?: string | null;
     doctorId: string;
     toothNumber?: string;
     toothSurface?: string;
@@ -20,6 +21,7 @@ export class DentalRepository {
     return this.db.dentalRecord.create({
       data: {
         patientProfileId: data.patientProfileId,
+        familyMemberId: data.familyMemberId ?? null,
         doctorId: data.doctorId,
         toothNumber: data.toothNumber || null,
         toothSurface: data.toothSurface || null,
@@ -32,6 +34,7 @@ export class DentalRepository {
       },
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
@@ -41,19 +44,26 @@ export class DentalRepository {
       where: { id },
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
 
-  async findByPatient(patientProfileId: string, includeArchived = false) {
+  async findByPatient(
+    patientProfileId: string,
+    includeArchived = false,
+    familyMemberId?: string | null,
+  ) {
     return this.db.dentalRecord.findMany({
       where: {
         patientProfileId,
         ...(includeArchived ? {} : { isArchived: false }),
+        ...(familyMemberId !== undefined ? { familyMemberId } : {}),
       },
       orderBy: { treatmentDate: 'desc' },
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
@@ -64,6 +74,7 @@ export class DentalRepository {
       data,
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
@@ -74,6 +85,7 @@ export class DentalRepository {
       data: { isArchived },
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }

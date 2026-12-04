@@ -279,4 +279,38 @@ describe('PatientService', () => {
       expect(upload1.photoUrl).not.toEqual(upload2.photoUrl);
     });
   });
+
+  describe('F4 — Photo File & Family Consent IDOR Hardening', () => {
+    it('rejects unlinked doctor on servePhotoFile and rejects unauthorized user on updateFamilyConsent', async () => {
+      const { ForbiddenException } = require('@nestjs/common');
+      const mockDoctorAccess = {
+        verifyClinicalRelationship: jest.fn().mockRejectedValue(new ForbiddenException('Denied')),
+      };
+      const hardenedService = new PatientService(
+        mockPatientRepository,
+        undefined,
+        mockDoctorAccess as any,
+      );
+
+      await expect(
+        hardenedService.servePhotoFile(
+          'patient-11111111-1111-1111-1111-111111111111-1700000000-abcd.jpg',
+          'doc-user-unlinked',
+          ['DOCTOR'],
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Unlinked patient cannot update someone else's family consent
+      mockPatientRepository.findConsentById.mockResolvedValueOnce({
+        id: 'consent-1',
+        patientProfileId: 'victim-profile-1',
+        inviteePhone: '+19999999999',
+        status: 'PENDING',
+      });
+      mockPatientRepository.findProfileByUserId.mockResolvedValueOnce({ id: 'attacker-profile-1' });
+      await expect(
+        hardenedService.updateFamilyConsent('consent-1', { status: 'ACCEPTED' } as any, 'attacker-user-1', ['PATIENT']),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
 });

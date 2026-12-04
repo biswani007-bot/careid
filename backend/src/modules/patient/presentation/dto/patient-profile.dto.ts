@@ -10,6 +10,12 @@ export class PatientProfileResponseDto {
   @ApiProperty({ example: 'Doe', nullable: true })
   lastName?: string;
 
+  @ApiProperty({ example: '+16505550004', nullable: true })
+  phone?: string;
+
+  @ApiProperty({ example: 'patient@careid.com', nullable: true })
+  email?: string;
+
   @ApiProperty({ example: '1990-01-01', nullable: true })
   dateOfBirth?: string;
 

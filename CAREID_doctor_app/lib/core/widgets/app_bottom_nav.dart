@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../routes/app_routes.dart';
 
 /// AppBottomNav — Centralized, Figma-standardized floating bottom navigation shell
@@ -39,7 +40,9 @@ class AppBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bottomInset = MediaQuery.of(context).padding.bottom;
+    final viewBottom = MediaQuery.of(context).viewPadding.bottom;
+    final paddingBottom = MediaQuery.of(context).padding.bottom;
+    final bottomInset = viewBottom > 0 ? viewBottom : paddingBottom;
     // Responsive bottom safe-area spacing preventing double-margin or overlap
     final double bottomSpacing = bottomInset > 0 ? bottomInset + 8 : 24.0;
 
@@ -138,8 +141,18 @@ class AppBottomNav extends StatelessWidget {
             Positioned(
               top: -24,
               child: GestureDetector(
-                onTap: () {
-                  Navigator.pushNamed(context, AppRoutes.cameraPermission);
+                onTap: () async {
+                  const channel = MethodChannel('com.careid.doctor/permissions');
+                  String status = 'denied';
+                  try {
+                    status = await channel.invokeMethod<String>('checkCameraPermission') ?? 'denied';
+                  } catch (_) {}
+                  if (!context.mounted) return;
+                  if (status == 'granted') {
+                    Navigator.pushNamed(context, AppRoutes.liveQrScanner);
+                  } else {
+                    Navigator.pushNamed(context, AppRoutes.cameraPermission);
+                  }
                 },
                 behavior: HitTestBehavior.opaque,
                 child: Container(

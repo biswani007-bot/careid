@@ -6,6 +6,7 @@ import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
+import '../../../../core/state/app_data_sync_manager.dart';
 import '../../data/family_service.dart';
 
 /// Page 38: Family Dashboard (Figma node 20:21675)
@@ -20,12 +21,20 @@ class FamilyDashboardPage extends StatefulWidget {
 class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
   List<Map<String, dynamic>> _members = [];
   List<Map<String, dynamic>> _consents = [];
+  List<Map<String, dynamic>> _invitations = [];
   bool _isLoading = false;
 
   @override
   void initState() {
     super.initState();
     _loadFamilySummary();
+    AppDataSyncManager.instance.familyTick.addListener(_loadFamilySummary);
+  }
+
+  @override
+  void dispose() {
+    AppDataSyncManager.instance.familyTick.removeListener(_loadFamilySummary);
+    super.dispose();
   }
 
   Future<void> _loadFamilySummary() async {
@@ -35,6 +44,7 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
       final results = await Future.wait([
         FamilyService.instance.getMembers(),
         FamilyService.instance.getConsents(),
+        FamilyService.instance.getInvitations(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -43,6 +53,9 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
         }
         if (results[1].isSuccess && results[1].data != null) {
           _consents = results[1].data!;
+        }
+        if (results[2].isSuccess && results[2].data != null) {
+          _invitations = results[2].data!;
         }
         _isLoading = false;
       });
@@ -345,9 +358,10 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
               ),
               const SizedBox(height: 16),
               Text(
-                DemoPatientProfileStore.instance.isTestMode
-                    ? '02'
-                    : _consents.length.toString().padLeft(2, '0'),
+                (_invitations.where((i) => (i['status']?.toString().toUpperCase() ?? '') == 'PENDING').length +
+                        _consents.where((c) => (c['status']?.toString().toUpperCase() ?? '') == 'PENDING' || c['isPending'] == true).length)
+                    .toString()
+                    .padLeft(2, '0'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 22,
                   fontWeight: FontWeight.w700,
@@ -416,8 +430,9 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
               iconColor: const Color(0xFF006971),
               iconBgColor: const Color(0xFF006971).withValues(alpha: 0.1),
               title: 'Add Family Member',
-              onTap: () {
-                Navigator.of(context).pushNamed(AppRoutes.addFamilyMemberForm);
+              onTap: () async {
+                await Navigator.of(context).pushNamed(AppRoutes.addFamilyMemberForm);
+                if (mounted) _loadFamilySummary();
               },
             ),
             const SizedBox(height: 12),
@@ -428,7 +443,14 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
               iconBgColor: const Color(0xFF28006D).withValues(alpha: 0.1),
               title: 'Manage Permissions',
               onTap: () {
-                Navigator.of(context).pushNamed(AppRoutes.memberPermissionsSharing);
+                if (_members.length == 1) {
+                  Navigator.of(context).pushNamed(
+                    AppRoutes.memberPermissionsSharing,
+                    arguments: _members.first,
+                  );
+                } else {
+                  Navigator.of(context).pushNamed(AppRoutes.familyMemberList);
+                }
               },
             ),
             const SizedBox(height: 12),
@@ -545,44 +567,80 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
                     child: CircularProgressIndicator(color: Color(0xFF28006D)),
                   ),
                 )
-              : Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(24),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: const Color(0xFFCBC4D4).withValues(alpha: 0.3),
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      const Icon(
-                        Icons.family_restroom_outlined,
-                        size: 36,
-                        color: Color(0xFF7A7583),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'No family members added yet',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF0B1C30),
+              : _members.isNotEmpty
+                  ? Column(
+                      children: [
+                        for (final m in _members.take(3)) ...[
+                          _buildActivityItem(
+                            context: context,
+                            avatarBg: const Color(0xFFDCE9FF),
+                            avatarChild: const Icon(Icons.person_rounded, color: Color(0xFF28006D), size: 26),
+                            title: "${m['fullName'] ?? m['name'] ?? 'Family Member'}\n(${m['relationship'] ?? 'Family'})",
+                            timestamp: m['status'] == 'ACTIVE' ? 'ACTIVE' : 'LINKED',
+                            description: "Clinical permissions and record access active in vault.",
+                            onTap: () {
+                              Navigator.of(context).pushNamed(
+                                AppRoutes.sharedHealthCardDependent,
+                                arguments: m,
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                      ],
+                    )
+                  : Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: const Color(0xFFCBC4D4).withValues(alpha: 0.3),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Family updates and consent activity will appear here once linked.',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 13,
-                          color: const Color(0xFF494552),
-                        ),
+                      child: Column(
+                        children: [
+                          const Icon(
+                            Icons.family_restroom_outlined,
+                            size: 36,
+                            color: Color(0xFF7A7583),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'No family members added yet',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0B1C30),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Family updates and consent activity will appear here once linked.',
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13,
+                              color: const Color(0xFF494552),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.of(context).pushNamed(AppRoutes.addFamilyMemberForm);
+                            },
+                            icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                            label: const Text('Add Family Member'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF006971),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
+                              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                )
+                    )
         else
           Column(
             children: [
@@ -623,7 +681,14 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
                 timestamp: 'YESTERDAY',
                 description: "Family data encryption key rotated successfully.",
                 onTap: () {
-                  Navigator.of(context).pushNamed(AppRoutes.memberPermissionsSharing);
+                  if (_members.isNotEmpty) {
+                    Navigator.of(context).pushNamed(
+                      AppRoutes.memberPermissionsSharing,
+                      arguments: _members.first,
+                    );
+                  } else {
+                    Navigator.of(context).pushNamed(AppRoutes.familyMemberList);
+                  }
                 },
               ),
             ],

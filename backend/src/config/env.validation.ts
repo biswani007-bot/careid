@@ -1,11 +1,82 @@
-import { IsEnum, IsNumber, IsOptional, IsString, validateSync } from 'class-validator';
-import { plainToInstance } from 'class-transformer';
+import { IsEnum, IsNumber, IsOptional, IsString, Max, Min, validateSync } from 'class-validator';
+import { plainToInstance, Transform } from 'class-transformer';
+import { isPrivateOrReservedIp } from '../common/utils/file-security.util';
 
 export enum Environment {
   Development = 'development',
   Staging = 'staging',
   Test = 'test',
   Production = 'production',
+}
+
+export enum QrDeploymentMode {
+  LOCAL = 'LOCAL',
+  LIVE = 'LIVE',
+}
+
+const DISALLOWED_QR_HOSTS = new Set([
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  '[::1]',
+  '0.0.0.0',
+]);
+
+export function validateQrPublicBaseUrl(rawUrl: string, mode: QrDeploymentMode): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    throw new Error('Environment Validation Error: QR_PUBLIC_BASE_URL cannot be empty when configured.');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Environment Validation Error: QR_PUBLIC_BASE_URL='${trimmed}' is not a valid URL.`);
+  }
+
+  if (mode === QrDeploymentMode.LIVE && parsed.protocol !== 'https:') {
+    throw new Error(
+      `Environment Validation Error: QR_PUBLIC_BASE_URL must use https: when QR_DEPLOYMENT_MODE=LIVE (got '${parsed.protocol}').`,
+    );
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(
+      `Environment Validation Error: QR_PUBLIC_BASE_URL must use http: or https: protocol (got '${parsed.protocol}').`,
+    );
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const normalizedHost = host.replace(/^\[/, '').replace(/\]$/, '');
+  if (
+    DISALLOWED_QR_HOSTS.has(host) ||
+    DISALLOWED_QR_HOSTS.has(normalizedHost) ||
+    normalizedHost.endsWith('.localhost') ||
+    normalizedHost.startsWith('127.')
+  ) {
+    throw new Error(
+      `Environment Validation Error: QR_PUBLIC_BASE_URL cannot use loopback or unshareable host '${parsed.hostname}' in ${mode} mode.`,
+    );
+  }
+
+  if (mode === QrDeploymentMode.LIVE) {
+    if (
+      normalizedHost.endsWith('.local') ||
+      normalizedHost.endsWith('.internal') ||
+      normalizedHost.endsWith('.lan') ||
+      normalizedHost.endsWith('.corp') ||
+      /^\d+$/.test(normalizedHost) ||
+      /^0x[0-9a-fA-F]+$/.test(normalizedHost) ||
+      isPrivateOrReservedIp(normalizedHost)
+    ) {
+      throw new Error(
+        `Environment Validation Error: QR_PUBLIC_BASE_URL cannot use a private, LAN, or reserved host '${parsed.hostname}' when QR_DEPLOYMENT_MODE=LIVE.`,
+      );
+    }
+  }
+
+  return trimmed.replace(/\/+$/, '');
 }
 
 export class EnvironmentVariablesDto {
@@ -108,6 +179,41 @@ export class EnvironmentVariablesDto {
   @IsOptional()
   @IsString()
   FINANCING_ENCRYPTION_KEY?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value))
+  @IsEnum(QrDeploymentMode)
+  QR_DEPLOYMENT_MODE?: QrDeploymentMode;
+
+  @IsOptional()
+  @IsString()
+  QR_PUBLIC_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  QR_TOKEN_PEPPER?: string;
+
+  @IsOptional()
+  @IsString()
+  QR_TOKEN_ENC_KEY?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(8760)
+  QR_DEFAULT_TTL_HOURS?: number;
+
+  @IsOptional()
+  @IsString()
+  GOOGLE_WALLET_CREDENTIALS_PATH?: string;
+
+  @IsOptional()
+  @IsString()
+  GOOGLE_WALLET_ISSUER_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  GOOGLE_WALLET_ENVIRONMENT?: string;
 }
 
 export function validateEnvironment(config: Record<string, unknown>) {
@@ -227,6 +333,62 @@ export function validateEnvironment(config: Record<string, unknown>) {
     if (!/^[0-9a-fA-F]{64}$/.test(rawKey)) {
       throw new Error(
         'Environment Validation Error: FINANCING_ENCRYPTION_KEY must be a 64-character hexadecimal string (32 bytes).',
+      );
+    }
+  }
+
+  // QR Identity Sharing configuration validation
+  const isTestEnv = rawNodeEnv === Environment.Test || resolvedAppEnv === Environment.Test;
+  const qrMode = (
+    config.QR_DEPLOYMENT_MODE !== undefined && String(config.QR_DEPLOYMENT_MODE).trim() !== ''
+      ? String(config.QR_DEPLOYMENT_MODE).trim().toUpperCase()
+      : QrDeploymentMode.LOCAL
+  ) as QrDeploymentMode;
+
+  if (config.QR_PUBLIC_BASE_URL !== undefined && String(config.QR_PUBLIC_BASE_URL).trim() !== '') {
+    validateQrPublicBaseUrl(String(config.QR_PUBLIC_BASE_URL), qrMode);
+  }
+
+  const rawPepper = config.QR_TOKEN_PEPPER !== undefined ? String(config.QR_TOKEN_PEPPER).trim() : '';
+  const rawQrEncKey = config.QR_TOKEN_ENC_KEY !== undefined ? String(config.QR_TOKEN_ENC_KEY).trim() : '';
+
+  const knownWeakPeppers = [
+    'replace_with_a_secure_random_qr_pepper_minimum_32_chars',
+    'local_qr_pepper_placeholder',
+    'changeme',
+    'secret',
+  ];
+
+  if (rawPepper !== '') {
+    if (knownWeakPeppers.includes(rawPepper.toLowerCase()) || rawPepper.length < 32) {
+      throw new Error(
+        'Environment Validation Error: QR_TOKEN_PEPPER must be at least 32 characters and cannot use a placeholder value.',
+      );
+    }
+  }
+
+  if (rawQrEncKey !== '') {
+    if (!/^[0-9a-fA-F]{64}$/.test(rawQrEncKey)) {
+      throw new Error(
+        'Environment Validation Error: QR_TOKEN_ENC_KEY must be a 64-character hexadecimal string (32 bytes).',
+      );
+    }
+  }
+
+  if ((isProduction || (isStaging && !isTestEnv)) || qrMode === QrDeploymentMode.LIVE) {
+    if (!rawPepper) {
+      throw new Error(
+        'Environment Validation Error: QR_TOKEN_PEPPER (minimum 32 characters) is required in staging, production, and LIVE QR mode.',
+      );
+    }
+    if (!rawQrEncKey) {
+      throw new Error(
+        'Environment Validation Error: QR_TOKEN_ENC_KEY (64-hex AES-256-GCM key) is required in staging, production, and LIVE QR mode.',
+      );
+    }
+    if (qrMode === QrDeploymentMode.LIVE && (!config.QR_PUBLIC_BASE_URL || String(config.QR_PUBLIC_BASE_URL).trim() === '')) {
+      throw new Error(
+        'Environment Validation Error: QR_PUBLIC_BASE_URL (https://...) is required when QR_DEPLOYMENT_MODE=LIVE.',
       );
     }
   }

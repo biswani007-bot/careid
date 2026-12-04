@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -5,9 +6,10 @@ import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import 'package:care_id_patient_app/features/family/data/family_service.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
+import '../../../../features/records/data/health_records_service.dart';
 
 /// Page 42: Add Family Member – Review (Figma node 20:19238)
-/// Exact implementation matching Figma node 20:19238
+/// Fully connected family member creation & invitation workflow
 class AddFamilyMemberReviewPage extends StatefulWidget {
   const AddFamilyMemberReviewPage({super.key});
 
@@ -18,9 +20,10 @@ class AddFamilyMemberReviewPage extends StatefulWidget {
 class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
   bool _consentCertified = true;
   bool _isSending = false;
+  bool _isCreating = false;
 
   void _onSendInvitation(Map<String, dynamic> data) async {
-    if (_isSending) return;
+    if (_isSending || _isCreating) return;
     if (!_consentCertified) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -39,8 +42,8 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
 
     final rawPhone = data['phone']?.toString().replaceAll(RegExp(r'[^\d+]'), '') ?? '';
     final phone = rawPhone.startsWith('+') ? rawPhone : (rawPhone.isNotEmpty ? '+$rawPhone' : '+16505550005');
-    final relationship = data['relationship']?.toString() ?? 'Sister';
-    final name = data['name']?.toString() ?? 'Maya Thompson';
+    final relationship = data['relationship']?.toString() ?? 'Family Member';
+    final name = data['name']?.toString() ?? 'Family Member';
 
     String relType = 'OTHER';
     final relLower = relationship.toLowerCase();
@@ -86,18 +89,200 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
     }
   }
 
+  void _onAddFamilyMemberDirect(Map<String, dynamic> data) async {
+    if (_isSending || _isCreating) return;
+    if (!_consentCertified) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Please certify HIPAA authorization before proceeding.',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13),
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isCreating = true);
+
+    final String fullName = (data['name']?.toString() ?? '').trim();
+    final String rawPhone = data['phone']?.toString().replaceAll(RegExp(r'[^\d+]'), '') ?? '';
+    final String? phone = rawPhone.isNotEmpty
+        ? (rawPhone.startsWith('+') ? rawPhone : '+$rawPhone')
+        : null;
+    final String relationship = data['relationship']?.toString() ?? 'Other';
+    final String? dob = (data['dob']?.toString() ?? '').trim().isNotEmpty ? data['dob']?.toString() : null;
+    final String? notes = data['notes']?.toString();
+
+    String relType = 'OTHER';
+    final relLower = relationship.toLowerCase();
+    if (relLower.contains('sister') || relLower.contains('brother') || relLower.contains('sibling')) {
+      relType = 'SIBLING';
+    } else if (relLower.contains('spouse') || relLower.contains('partner') || relLower.contains('wife') || relLower.contains('husband')) {
+      relType = 'SPOUSE';
+    } else if (relLower.contains('child') || relLower.contains('son') || relLower.contains('daughter')) {
+      relType = 'CHILD';
+    } else if (relLower.contains('parent') || relLower.contains('mother') || relLower.contains('father')) {
+      relType = 'PARENT';
+    } else if (relLower.contains('caregiver')) {
+      relType = 'CAREGIVER';
+    }
+
+    final bool isGuardian = relType == 'PARENT';
+    final bool isDependent = relType == 'CHILD';
+
+    // Step 1: Upload supporting document if attached
+    String? uploadedDocUrl;
+    final docBytes = data['documentBytes'];
+    final docName = data['document']?.toString();
+    if (docBytes is Uint8List && docName != null && docName.isNotEmpty) {
+      try {
+        final uploadRes = await HealthRecordsService.instance.uploadRecordDirect(
+          title: 'Family Supporting Document - $fullName',
+          fileBytes: docBytes,
+          fileName: docName,
+          category: 'GENERAL_MEDICAL',
+          recordType: 'Family Supporting Document',
+          mimeType: data['documentMime']?.toString(),
+          notes: 'Supporting document for family member $fullName ($relationship)',
+        );
+        if (uploadRes.isSuccess && uploadRes.data != null) {
+          final resData = uploadRes.data!;
+          uploadedDocUrl = resData['fileUrl']?.toString() ??
+              resData['attachment']?['url']?.toString() ??
+              resData['attachment']?['id']?.toString() ??
+              resData['record']?['id']?.toString();
+        }
+      } catch (_) {}
+    }
+
+    final String memberPhone = (phone != null && phone.isNotEmpty) ? phone : '+16505550005';
+    final List<String> notesParts = [];
+    if (notes != null && notes.isNotEmpty) notesParts.add(notes);
+    if (dob != null && dob.isNotEmpty) notesParts.add('DOB: $dob');
+    if (uploadedDocUrl != null) notesParts.add('Doc: $uploadedDocUrl');
+    final String? combinedNotes = notesParts.isNotEmpty ? notesParts.join(' | ') : null;
+
+    // Step 2: Create family member record on backend
+    final res = await FamilyService.instance.createFamilyMember(
+      fullName: fullName.isNotEmpty ? fullName : 'Family Member',
+      relationship: relationship,
+      phone: memberPhone,
+      isGuardian: isGuardian,
+      isDependent: isDependent,
+      relationshipType: relType,
+      notes: combinedNotes,
+    );
+
+    if (!res.isSuccess) {
+      if (mounted) {
+        setState(() => _isCreating = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res.errorMessage ?? 'Failed to add family member'),
+            backgroundColor: const Color(0xFFBA1A1A),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
+
+    // Step 3: Grant permissions / consents to the created member
+    final dynamic memberData = res.data;
+    String? memberId;
+    if (memberData is Map) {
+      memberId = memberData['id']?.toString() ?? memberData['data']?['id']?.toString();
+    }
+
+    if (memberId != null && memberId.isNotEmpty) {
+      String? expiresAt;
+      if (data['temporaryAccess'] == true) {
+        final durStr = (data['duration'] ?? '12 months').toString().toLowerCase();
+        int days = 365;
+        if (durStr.contains('30 day') || durStr.contains('1 month')) {
+          days = 30;
+        } else if (durStr.contains('3 month')) {
+          days = 90;
+        } else if (durStr.contains('6 month')) {
+          days = 180;
+        } else if (durStr.contains('12 month') || durStr.contains('1 year')) {
+          days = 365;
+        }
+        expiresAt = DateTime.now().add(Duration(days: days)).toIso8601String().split('T').first;
+      }
+
+      final bool shareMedical = data['shareMedical'] ?? true;
+      final bool shareDental = data['shareDental'] ?? true;
+      final bool shareVision = data['shareVision'] ?? false;
+      final bool sharePrescriptions = data['sharePrescriptions'] ?? true;
+      final bool shareImmunizations = data['shareImmunizations'] ?? true;
+      final bool shareEmergency = data['shareEmergency'] ?? true;
+
+      if (shareMedical || shareDental || shareVision || sharePrescriptions || shareImmunizations) {
+        await FamilyService.instance.grantConsent(
+          familyMemberId: memberId,
+          category: 'MEDICAL_RECORDS',
+          expiresAt: expiresAt,
+          notes: 'Standard clinical record sharing',
+        );
+      }
+
+      if (shareEmergency) {
+        await FamilyService.instance.grantConsent(
+          familyMemberId: memberId,
+          category: 'EMERGENCY_ACCESS',
+          expiresAt: expiresAt,
+          notes: 'Emergency medical access',
+        );
+      }
+
+      // Also register health card access
+      await FamilyService.instance.grantConsent(
+        familyMemberId: memberId,
+        category: 'HEALTH_CARD',
+        expiresAt: expiresAt,
+        notes: 'Smart Health Card viewer access',
+      );
+    }
+
+    AppDataSyncManager.instance.notifyFamilyUpdated();
+
+    if (mounted) {
+      setState(() => _isCreating = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '$fullName added to Family Vault successfully',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: const Color(0xFF006971),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      Navigator.of(context).pushNamedAndRemoveUntil(
+        AppRoutes.familyMemberList,
+        (route) => route.isFirst || route.settings.name == AppRoutes.familyDashboard,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final args = ModalRoute.of(context)?.settings.arguments;
     final data = args is Map<String, dynamic> ? args : <String, dynamic>{};
 
-    final String fullName = data['name'] ?? 'Maya Thompson';
+    final String fullName = data['name'] ?? 'Family Member';
     final String firstName = fullName.split(' ').first;
-    final String dob = data['dob'] ?? '16 Aug 1989';
-    final String ssn = data['ssn'] ?? '4821';
-    final String relationship = data['relationship'] ?? 'Sister';
-    final String phone = data['phone'] ?? '+1 (415) 555-0184';
-    final String email = data['email'] ?? 'maya.t@example.com';
+    final String dob = data['dob'] ?? '';
+    final String ssn = data['ssn'] ?? '';
+    final String relationship = data['relationship'] ?? 'Family Member';
+    final String phone = data['phone'] ?? '';
+    final String email = data['email'] ?? '';
+    final String? documentName = data['document']?.toString();
+    final dynamic documentSize = data['documentSize'];
 
     final bool shareMedical = data['shareMedical'] ?? true;
     final bool shareDental = data['shareDental'] ?? true;
@@ -105,6 +290,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
     final bool sharePrescriptions = data['sharePrescriptions'] ?? true;
     final bool shareImmunizations = data['shareImmunizations'] ?? true;
     final bool shareEmergency = data['shareEmergency'] ?? true;
+    final bool temporaryAccess = data['temporaryAccess'] ?? false;
     final String duration = data['duration'] ?? '12 months';
 
     return Scaffold(
@@ -123,7 +309,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
 
             // Review Introduction
             Text(
-              'Review $firstName’s invitation',
+              'Review $firstName’s details',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 22,
                 fontWeight: FontWeight.w700,
@@ -132,7 +318,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
             ),
             const SizedBox(height: 4),
             Text(
-              'Confirm the details below before sending secure access to her health records.',
+              'Confirm member information and access rules before adding to your clinical vault.',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 color: const Color(0xFF494552),
@@ -156,25 +342,125 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
             _buildReviewCard(
               icon: Icons.person_outline_rounded,
               title: 'Personal Details',
-              onEdit: () => Navigator.of(context).pop(),
+              onEdit: () {
+                Navigator.of(context).pushReplacementNamed(
+                  AppRoutes.addFamilyMemberForm,
+                  arguments: data,
+                );
+              },
               content: Column(
                 children: [
                   _buildDetailRow('Full name', fullName),
                   const SizedBox(height: 8),
-                  _buildDetailRow('Date of birth', dob),
-                  const SizedBox(height: 8),
-                  _buildDetailRow('Identity check', 'SSN ending $ssn'),
+                  _buildDetailRow('Date of birth', dob.isNotEmpty ? dob : 'Not specified'),
+                  if (ssn.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    _buildDetailRow('Identity check', 'SSN ending $ssn'),
+                  ],
                 ],
               ),
             ),
 
             const SizedBox(height: 16),
 
-            // Card 2: Relationship
+            // Card 2: Supporting Document
+            _buildReviewCard(
+              icon: Icons.attach_file_rounded,
+              title: 'Supporting Document',
+              onEdit: () {
+                Navigator.of(context).pushReplacementNamed(
+                  AppRoutes.addFamilyMemberForm,
+                  arguments: data,
+                );
+              },
+              content: documentName != null && documentName.isNotEmpty
+                  ? Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD9FAFC),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Icon(
+                            Icons.description_outlined,
+                            size: 20,
+                            color: Color(0xFF006971),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                documentName,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF0B1C30),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              if (documentSize != null)
+                                Text(
+                                  documentSize is int
+                                      ? '${(documentSize / 1024).toStringAsFixed(1)} KB'
+                                      : documentSize.toString(),
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    color: const Color(0xFF7A7583),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD9FAFC),
+                            borderRadius: BorderRadius.circular(9999),
+                          ),
+                          child: Text(
+                            'Attached',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF006971),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        const Icon(Icons.info_outline_rounded, size: 16, color: Color(0xFF7A7583)),
+                        const SizedBox(width: 8),
+                        Text(
+                          'No document attached (optional)',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            color: const Color(0xFF7A7583),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // Card 3: Relationship
             _buildReviewCard(
               icon: Icons.people_outline_rounded,
               title: 'Relationship',
-              onEdit: () => Navigator.of(context).pop(),
+              onEdit: () {
+                Navigator.of(context).pushReplacementNamed(
+                  AppRoutes.addFamilyMemberForm,
+                  arguments: data,
+                );
+              },
               content: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
@@ -206,27 +492,39 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
 
             const SizedBox(height: 16),
 
-            // Card 3: Contact
+            // Card 4: Contact
             _buildReviewCard(
-              icon: Icons.mail_outline_rounded,
+              icon: Icons.contact_phone_outlined,
               title: 'Contact',
-              onEdit: () => Navigator.of(context).pop(),
+              onEdit: () {
+                Navigator.of(context).pushReplacementNamed(
+                  AppRoutes.addFamilyMemberForm,
+                  arguments: data,
+                );
+              },
               content: Column(
                 children: [
-                  _buildDetailRow('Email', email),
-                  const SizedBox(height: 8),
-                  _buildDetailRow('Mobile', phone),
+                  _buildDetailRow('Mobile Phone', phone.isNotEmpty ? phone : 'Not specified'),
+                  if (email.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    _buildDetailRow('Email', email),
+                  ],
                 ],
               ),
             ),
 
             const SizedBox(height: 16),
 
-            // Card 4: Access Permissions
+            // Card 5: Access Permissions
             _buildReviewCard(
               icon: Icons.shield_outlined,
               title: 'Access Permissions',
-              onEdit: () => Navigator.of(context).pop(),
+              onEdit: () {
+                Navigator.of(context).pushReplacementNamed(
+                  AppRoutes.addFamilyMemberAccess,
+                  arguments: data,
+                );
+              },
               content: Column(
                 children: [
                   _buildAccessSummaryItem(Icons.menu_book_rounded, 'Medical Records', shareMedical),
@@ -252,11 +550,11 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
                         ),
                       ),
                       Text(
-                        'Expires after $duration',
+                        temporaryAccess ? 'Expires after $duration' : 'Ongoing Full Access',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: const Color(0xFF006971),
+                          color: temporaryAccess ? const Color(0xFF006971) : const Color(0xFF28006D),
                         ),
                       ),
                     ],
@@ -267,7 +565,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
 
             const SizedBox(height: 16),
 
-            // Card 5: Consent Acknowledgement
+            // Card 6: Consent Acknowledgement
             _buildReviewCard(
               icon: Icons.verified_user_outlined,
               title: 'Consent Acknowledgement',
@@ -297,10 +595,63 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
 
             const SizedBox(height: 24),
 
-            // Send Invitation Button
+            // Dual Action CTA 1: Add Family Member (Direct persistence + permissions)
             Container(
               width: double.infinity,
-              height: 56,
+              height: 54,
+              decoration: BoxDecoration(
+                color: const Color(0xFF006971),
+                borderRadius: BorderRadius.circular(9999),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF006971).withValues(alpha: 0.25),
+                    blurRadius: 14,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.transparent,
+                  shadowColor: Colors.transparent,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
+                ),
+                onPressed: (_isSending || _isCreating) ? null : () => _onAddFamilyMemberDirect(data),
+                child: _isCreating
+                    ? const Center(
+                        child: SizedBox(
+                          width: 24,
+                          height: 24,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        ),
+                      )
+                    : Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.person_add_rounded, color: Colors.white, size: 20),
+                          const SizedBox(width: 8),
+                          Text(
+                            'Add Family Member',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+
+            const SizedBox(height: 12),
+
+            // Dual Action CTA 2: Send Invitation (Invite via phone)
+            Container(
+              width: double.infinity,
+              height: 54,
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   begin: Alignment.topCenter,
@@ -322,7 +673,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
                   shadowColor: Colors.transparent,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
                 ),
-                onPressed: _isSending ? null : () => _onSendInvitation(data),
+                onPressed: (_isSending || _isCreating) ? null : () => _onSendInvitation(data),
                 child: _isSending
                     ? const Center(
                         child: SizedBox(

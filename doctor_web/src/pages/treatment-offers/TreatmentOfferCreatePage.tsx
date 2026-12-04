@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -28,7 +28,8 @@ import {
   dtoToOfferState,
 } from './types';
 import { useAuth } from '@/context/AuthContext';
-import { usePatientProfile } from '@/hooks/usePatients';
+import { usePatientProfile, usePatientList } from '@/hooks/usePatients';
+import { PatientAvatar } from '@/components/shared/PatientAvatar';
 import { consultationService } from '@/services/consultationService';
 import { treatmentOfferService, formatTreatmentOfferError } from '@/services/treatmentOfferService';
 import { cptService, CptProcedureDTO } from '@/services/cptService';
@@ -62,6 +63,26 @@ export const TreatmentOfferCreatePage: React.FC = () => {
     isLoading: isPatientLoading,
     error: patientError,
   } = usePatientProfile(targetPatientId || undefined);
+
+  // Patient Selector for when no targetPatientId is present
+  const [patientSearchTerm, setPatientSearchTerm] = useState<string>('');
+  const {
+    patients: directoryPatients,
+    isLoading: isDirectoryLoading,
+    error: directoryError,
+  } = usePatientList();
+
+  const filteredPatients = useMemo(() => {
+    if (!patientSearchTerm.trim()) return directoryPatients;
+    const q = patientSearchTerm.toLowerCase().trim();
+    return directoryPatients.filter(
+      (p) =>
+        p.fullName?.toLowerCase().includes(q) ||
+        (p.mrn && p.mrn.toLowerCase().includes(q)) ||
+        (p.patientNumber && p.patientNumber.toLowerCase().includes(q)) ||
+        (p.phone && p.phone.toLowerCase().includes(q))
+    );
+  }, [directoryPatients, patientSearchTerm]);
 
   // Dynamic backend CPT catalogue
   const [cptCatalog, setCptCatalog] = useState<CptProcedureDTO[]>([]);
@@ -485,16 +506,6 @@ export const TreatmentOfferCreatePage: React.FC = () => {
     ? `Insured (${matchingLivePatient.insurancePolicy.providerName})`
     : 'Self-Pay / Clinical Financing';
 
-  const monogram = hasSelectedPatient && patientName !== 'No Patient Selected' && patientName !== 'Loading Patient...'
-    ? patientName
-        .split(' ')
-        .filter(Boolean)
-        .map((n) => n[0])
-        .join('')
-        .slice(0, 2)
-        .toUpperCase() || 'PT'
-    : 'PT';
-
   // Available packages list from live backend (plus PROMPT_CASH_OPTION)
   const availablePackages = useMemo(() => {
     return dynamicPackages;
@@ -770,12 +781,127 @@ export const TreatmentOfferCreatePage: React.FC = () => {
         </div>
       )}
 
-      {/* 1. PATIENT CONTEXT HEADER BANNER (Figma 1:7041) */}
-      <div className="bg-white border border-[#e2e8f0]/90 content-stretch flex items-center justify-between p-[25px] relative rounded-[16px] shadow-[0px_1px_1px_rgba(0,0,0,0.05)] w-full">
-        <div className="flex items-center gap-4">
-          <div className="w-[52px] h-[52px] rounded-[12px] bg-[#3f1d8b] text-white flex items-center justify-center font-bold text-[18px] tracking-wide shrink-0 shadow-sm">
-            {isResolvingPatient ? <Loader2 className="w-5 h-5 animate-spin text-white" /> : monogram}
+      {/* 0. PATIENT SELECTION SCREEN IF NO PATIENT CONTEXT */}
+      {!targetPatientId ? (
+        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-6 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#e1e3e4]">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-[#191c1d] flex items-center gap-2">
+                <User className="size-5 text-[#28006d]" />
+                <span>Select Patient to Schedule Consultation</span>
+              </h2>
+              <p className="text-xs text-[#494552]">
+                CareID requires an explicit clinical patient context. Select an authorized patient from your registry to schedule an appointment and configure treatment proposals.
+              </p>
+            </div>
           </div>
+
+          {/* Search Bar */}
+          <div className="relative">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#7a7583]" />
+            <input
+              type="text"
+              value={patientSearchTerm}
+              onChange={(e) => setPatientSearchTerm(e.target.value)}
+              placeholder="Search patients by name, CareID (e.g. PT-...), or phone number..."
+              className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-[#cbc4d4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#28006d] transition-all"
+            />
+          </div>
+
+          {/* Patient Selection Directory */}
+          {isDirectoryLoading ? (
+            <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
+              <Loader2 className="size-6 animate-spin text-[#28006d]" />
+              <span className="text-xs font-medium">Loading patient directory...</span>
+            </div>
+          ) : directoryError ? (
+            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-center gap-2">
+              <AlertTriangle className="size-4 shrink-0" />
+              <span>{directoryError}</span>
+            </div>
+          ) : filteredPatients.length === 0 ? (
+            <div className="py-10 text-center text-slate-500 space-y-2 border border-dashed border-[#cbc4d4] rounded-xl">
+              <User className="size-8 mx-auto text-slate-300" />
+              <p className="text-sm font-semibold text-[#191c1d]">No patients found matching your search</p>
+              <p className="text-xs text-[#7a7583]">Try a different search term or register a new patient.</p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#e1e3e4] border border-[#e1e3e4] rounded-xl overflow-hidden">
+              {filteredPatients.map((p) => (
+                <div
+                  key={p.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <PatientAvatar
+                      photoUrl={p.photoUrl}
+                      name={p.fullName}
+                      firstName={p.firstName}
+                      lastName={p.lastName}
+                      className="size-10"
+                      textClassName="text-sm font-bold"
+                    />
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-sm text-[#191c1d]">{p.fullName}</span>
+                        <span className="bg-[#3f1d8b]/15 text-[#28006d] text-xs font-semibold px-2 py-0.5 rounded">
+                          #{p.patientNumber || p.mrn}
+                        </span>
+                      </div>
+                      <div className="text-xs text-[#494552] flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
+                        <span>Phone: {p.phone || 'N/A'}</span>
+                        <span>•</span>
+                        <span>Gender: {p.gender || 'N/A'}</span>
+                        {p.dateOfBirth && (
+                          <>
+                            <span>•</span>
+                            <span>DOB: {String(p.dateOfBirth).substring(0, 10)}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                    <Link
+                      to={`/patients/${p.id}`}
+                      className="px-3 py-1.5 rounded-lg border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors"
+                    >
+                      View Profile
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => setSearchParams({ patientId: p.id })}
+                      className="px-3.5 py-1.5 rounded-lg bg-[#28006d] hover:bg-[#3f1d8b] text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <span>Select Patient</span>
+                      <ArrowRight className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          {/* 1. PATIENT CONTEXT HEADER BANNER (Figma 1:7041) */}
+          <div className="bg-white border border-[#e2e8f0]/90 content-stretch flex items-center justify-between p-[25px] relative rounded-[16px] shadow-[0px_1px_1px_rgba(0,0,0,0.05)] w-full">
+            <div className="flex items-center gap-4">
+              <div className="w-[52px] h-[52px] rounded-[12px] bg-[#3f1d8b] text-white flex items-center justify-center font-bold text-[18px] tracking-wide shrink-0 shadow-sm overflow-hidden">
+                {isResolvingPatient ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-white" />
+                ) : (
+                  <PatientAvatar
+                    photoUrl={matchingLivePatient?.photoUrl}
+                    name={patientName}
+                    firstName={matchingLivePatient?.firstName}
+                    lastName={matchingLivePatient?.lastName}
+                    className="size-[52px] rounded-[12px]"
+                    textClassName="text-[18px] font-bold"
+                  />
+                )}
+              </div>
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-3">
               <h1 className="text-[18px] font-bold text-[#0f172a] leading-tight tracking-tight">
@@ -1696,6 +1822,8 @@ export const TreatmentOfferCreatePage: React.FC = () => {
           </div>
         </div>
       </div>
-    </div>
+    </>
+  )}
+</div>
   );
 };

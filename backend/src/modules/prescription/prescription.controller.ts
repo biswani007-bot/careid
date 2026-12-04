@@ -57,6 +57,20 @@ export class PrescriptionController {
     return this.service.createForPatient(userId, patientProfileId, dto, roles);
   }
 
+  @Get('patients/me/prescriptions')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List chronological prescriptions issued for current logged in patient' })
+  @SwaggerResponse({ status: 200, type: [PrescriptionResponseDto] })
+  async getMyPrescriptions(
+    @Req() req: any,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<PrescriptionResponseDto[]> {
+    const userId = req.user?.userId || req.user?.id;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.service.getMyPrescriptions(userId, roles, familyMemberId, recipientType);
+  }
+
   @Get(['doctors/patients/:patientProfileId/prescriptions', 'patients/:patientProfileId/prescriptions'])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List chronological prescriptions issued for a patient' })
@@ -65,10 +79,12 @@ export class PrescriptionController {
   async getPatientPrescriptions(
     @Req() req: any,
     @Param('patientProfileId') patientProfileId: string,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
   ): Promise<PrescriptionResponseDto[]> {
     const userId = req.user?.userId || req.user?.id;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
-    return this.service.getPatientPrescriptions(userId, patientProfileId, roles);
+    return this.service.getPatientPrescriptions(userId, patientProfileId, roles, familyMemberId, recipientType);
   }
 
   @Get('prescriptions')
@@ -81,14 +97,16 @@ export class PrescriptionController {
     @Query('status') status?: string,
     @Query('limit') limit?: number,
     @Query('page') page?: number,
+    @Query('familyMemberId') familyMemberId?: string,
   ): Promise<PrescriptionResponseDto[]> {
     const userId = req.user?.userId || req.user?.id;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
-    return this.service.getAllPrescriptions(userId, roles, { status, limit, page });
+    return this.service.getAllPrescriptions(userId, roles, { status, limit, page, familyMemberId });
   }
 
   @Patch(['prescriptions/:id/collect', 'doctors/patients/:patientProfileId/prescriptions/:id/collect'])
-  @Roles('ADMIN', 'SUPER_ADMIN', 'STAFF', 'DOCTOR', 'FACILITY_ADMIN')
+  @Post(['prescriptions/:id/collect', 'doctors/patients/:patientProfileId/prescriptions/:id/collect'])
+  @Roles('ADMIN', 'SUPER_ADMIN', 'STAFF', 'DOCTOR', 'PRACTITIONER', 'FACILITY_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark prescription medication as collected by patient (CR-08 pickup reminder termination)' })
   @ApiParam({ name: 'id', description: 'Prescription UUID' })

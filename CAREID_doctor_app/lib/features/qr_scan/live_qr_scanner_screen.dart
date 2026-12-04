@@ -100,10 +100,82 @@ class _LiveQrScannerScreenState extends State<LiveQrScannerScreen>
   }
 
   void _onTriggerScan() {
-    // When center button is tapped, trigger scan with active CareID card token
     if (_isHandlingScan) return;
     _isHandlingScan = true;
-    _handleScannedValue('HVQR-9596203EE8FF1D57');
+    final controller = TextEditingController();
+    showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 20,
+            bottom: MediaQuery.of(sheetContext).viewInsets.bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Enter CareID QR Payload',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Paste or enter a verified CareID patient, dependent, or appointment QR code.',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13,
+                  color: const Color(0xFF494552),
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  hintText: 'CAREID-QR-V1:... / CAREID-DEP-QR-V1:... / CAREID-APPT-QR-V1:...',
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (val) => Navigator.of(sheetContext).pop(val.trim()),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: 8),
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(sheetContext).pop(controller.text.trim()),
+                    child: const Text('Verify QR'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    ).then((entered) {
+      controller.dispose();
+      if (!mounted) return;
+      if (entered != null && entered.isNotEmpty) {
+        _handleScannedValue(entered);
+      } else {
+        setState(() {
+          _isHandlingScan = false;
+        });
+      }
+    });
   }
 
 

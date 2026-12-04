@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
+import '../../core/network/api_client.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/clinical_subject_selector.dart';
 import '../../core/routes/app_routes.dart';
-import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
-import '../../data/models/api_models.dart';
+import '../../core/utils/record_category_mapper.dart';
 import 'filter_records_bottom_sheet.dart';
 import 'share_record_modal.dart';
 
@@ -12,7 +13,7 @@ import 'share_record_modal.dart';
 /// Exact Figma Source of Truth: Node 10:1887 ("Medical Records - Timeline & Vault")
 /// CAREID-AIO-FIGMA: https://www.figma.com/design/9nUU700n9WAPQAXoGT17N6/CAREID-AIO-FIGMA?node-id=10-1887&m=dev
 class MedicalRecordsTimelineScreen extends StatefulWidget {
-  final Patient? patientArg;
+  final dynamic patientArg;
 
   const MedicalRecordsTimelineScreen({super.key, this.patientArg});
 
@@ -24,10 +25,14 @@ class MedicalRecordsTimelineScreen extends StatefulWidget {
 class _MedicalRecordsTimelineScreenState
     extends State<MedicalRecordsTimelineScreen> {
   int _selectedCategoryIndex = 0;
-  bool _isNavigating = false;
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   List<MedicalRecordItem> _liveRecords = [];
+  bool _isLoading = true;
+  String? _errorMessage;
+  Patient? _activePatient;
+  String? _loadedSubjectKey;
+  List<ClinicalSubject> _availableSubjects = [];
 
   /// Categories matching Figma node 10:1932 + mock data categories
   final List<String> _categories = [
@@ -35,6 +40,7 @@ class _MedicalRecordsTimelineScreenState
     'Medical',
     'Dental',
     'Vision',
+    'PET',
     'Clinical Notes',
     'Lab Reports',
   ];
@@ -47,47 +53,248 @@ class _MedicalRecordsTimelineScreenState
     });
   }
 
+  String _subjectKeyFor(Patient p) =>
+      '${p.isFamilyMember ? 'FAMILY_MEMBER' : 'SELF'}:${p.resolvedBookingAccountId}:${p.familyMemberId ?? 'SELF'}';
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _loadLiveRecords();
+    final patient = _activePatient ?? _resolvePatient(context);
+    if (patient == null) {
+      if (_loadedSubjectKey != null || _isLoading) {
+        _loadedSubjectKey = null;
+        _liveRecords = [];
+        _isLoading = false;
+        _errorMessage = null;
+      }
+      return;
+    }
+    final key = _subjectKeyFor(patient);
+    if (_loadedSubjectKey != key) {
+      _loadedSubjectKey = key;
+      _activePatient = patient;
+      _liveRecords = [];
+      _errorMessage = null;
+      _isLoading = true;
+      _loadLiveRecords(patient);
+      _loadHouseholdSubjectsIfNeeded(patient);
+    }
   }
 
-  Future<void> _loadLiveRecords() async {
-    final patient = _resolvePatient(context);
+  Future<void> _loadHouseholdSubjectsIfNeeded(Patient patient) async {
+    final bookingId = patient.resolvedBookingAccountId;
+    if (bookingId.isEmpty || _availableSubjects.isNotEmpty) return;
     try {
-      List<MedicalRecordModel> rawRecords = [];
-      if (patient != null && patient.id.isNotEmpty && !patient.id.startsWith('p')) {
-        final docRecords = await DoctorService().getPatientMedicalRecords(patient.id);
-        if (docRecords.isNotEmpty) {
-          rawRecords = docRecords.map((j) => MedicalRecordModel.fromJson(j)).toList();
+      final profile = await DoctorService().getPatientById(bookingId);
+      if (!mounted || profile.isEmpty) return;
+      final selfName = (profile['fullName'] ??
+              '${profile['firstName'] ?? ''} ${profile['lastName'] ?? ''}')
+          .toString()
+          .trim();
+      final list = <ClinicalSubject>[
+        ClinicalSubject(
+          subjectType: 'SELF',
+          patientProfileId: bookingId,
+          displayName: selfName.isNotEmpty ? selfName : patient.name,
+        ),
+      ];
+      final members = profile['familyMembers'];
+      if (members is List) {
+        for (final m in members) {
+          if (m is Map) {
+            final fmId = m['id']?.toString() ?? '';
+            if (fmId.isEmpty) continue;
+            final fmName = (m['fullName'] ??
+                    '${m['firstName'] ?? ''} ${m['lastName'] ?? ''}')
+                .toString()
+                .trim();
+            list.add(
+              ClinicalSubject(
+                subjectType: 'FAMILY_MEMBER',
+                patientProfileId: bookingId,
+                familyMemberId: fmId,
+                displayName: fmName.isNotEmpty ? fmName : 'Dependent',
+                bookingUserName: selfName.isNotEmpty ? selfName : null,
+                relationship: m['relationship']?.toString(),
+              ),
+            );
+          }
         }
       }
-      if (rawRecords.isEmpty) {
-        rawRecords = await MedicalRecordService().getMedicalRecords(limit: 50);
-      }
-      if (rawRecords.isNotEmpty && mounted) {
-        final mapped = rawRecords.map((r) {
-          return MedicalRecordItem(
-            id: r.id,
-            patientId: r.patientProfileId,
-            title: r.title,
-            category: r.recordType,
-            date: r.recordedAt != null && r.recordedAt!.length >= 10
-                ? r.recordedAt!.substring(0, 10)
-                : 'Recent',
-            doctor: 'Dr. Specialist',
-            facility: 'CareID Health Center',
-            summary: r.description ?? r.diagnosis ?? r.notes ?? 'Clinical record',
-            flags: [r.recordType, if (r.status.isNotEmpty) r.status],
-            hasDocument: r.attachments.isNotEmpty,
-          );
-        }).toList();
+      if (list.length > 1 && mounted) {
         setState(() {
-          _liveRecords = mapped;
+          _availableSubjects = list;
         });
       }
     } catch (_) {}
+  }
+
+  void _onSubjectChanged(ClinicalSubject subject) {
+    final isFam = subject.isFamilyMember;
+    final fmId = isFam ? subject.familyMemberId : null;
+    final nextId = (isFam && fmId != null && fmId.isNotEmpty)
+        ? fmId
+        : subject.patientProfileId;
+    final nextPatient = Patient(
+      id: nextId,
+      name: subject.displayName,
+      age: 0,
+      gender: 'Not Specified',
+      bloodGroup: '',
+      careId: '',
+      clinicalSubjectType: subject.normalizedSubjectType,
+      clinicalSubjectId: nextId,
+      familyMemberId: fmId,
+      bookingAccountId: subject.patientProfileId,
+      guardianName: subject.bookingUserName,
+      relationship: subject.relationship,
+    );
+    final nextKey = _subjectKeyFor(nextPatient);
+    if (_loadedSubjectKey == nextKey) return;
+    setState(() {
+      _activePatient = nextPatient;
+      _loadedSubjectKey = nextKey;
+      _liveRecords = [];
+      _errorMessage = null;
+      _isLoading = true;
+    });
+    _loadLiveRecords(nextPatient);
+  }
+
+  Future<void> _loadLiveRecords([Patient? explicitPatient]) async {
+    final patient = explicitPatient ?? _activePatient ?? _resolvePatient(context);
+    if (patient == null || patient.id.isEmpty || patient.id.startsWith('p-figma')) {
+      if (mounted) {
+        setState(() {
+          _liveRecords = [];
+          _isLoading = false;
+          _errorMessage = null;
+        });
+      }
+      return;
+    }
+
+    try {
+      final List<dynamic> allDocRecords = [];
+      final seenIds = <String>{};
+      final docService = DoctorService();
+      final isFamily = patient.isFamilyMember;
+      final fmId = patient.familyMemberId ?? '';
+      final bookingId = patient.resolvedBookingAccountId;
+
+      int page = 1;
+      while (true) {
+        final pageRecords = (isFamily && fmId.isNotEmpty)
+            ? await docService.getFamilyClinicalSubjectMedicalRecords(
+                fmId,
+                page: page,
+                limit: 50,
+              )
+            : await docService.getPatientMedicalRecords(
+                bookingId,
+                page: page,
+                limit: 50,
+              );
+        if (pageRecords.isEmpty) break;
+        for (final rec in pageRecords) {
+          final recId = rec['id']?.toString() ?? '';
+          if (recId.isEmpty || seenIds.add(recId)) {
+            allDocRecords.add(rec);
+          }
+        }
+        if (pageRecords.length < 50) break;
+        page++;
+        if (page > 20) break;
+      }
+
+      final mapped = allDocRecords.map((r) {
+        final id = r['id']?.toString() ?? '';
+        final title = r['title']?.toString() ?? 'Medical Record';
+        final category = r['category']?.toString() ?? r['recordType']?.toString() ?? 'Medical';
+        final dateRaw = r['createdAt']?.toString() ?? r['recordedAt']?.toString() ?? '';
+        final date = dateRaw.length >= 10 ? dateRaw.substring(0, 10) : 'Recent';
+        final summary = r['chiefComplaint']?.toString() ??
+            r['clinicalNotes']?.toString() ??
+            r['treatmentPlan']?.toString() ??
+            'Clinical Consultation Note';
+        final status = r['status']?.toString() ?? 'FINAL';
+        final encounters = r['encounters'] as List?;
+        String doctorName = 'Not recorded';
+        String facilityName = 'Not recorded';
+        if (encounters != null && encounters.isNotEmpty && encounters.first is Map) {
+          final enc = encounters.first as Map;
+          if (enc['providerName'] != null && enc['providerName'].toString().isNotEmpty) {
+            doctorName = enc['providerName'].toString();
+          }
+          if (enc['facilityName'] != null && enc['facilityName'].toString().isNotEmpty) {
+            facilityName = enc['facilityName'].toString();
+          }
+        }
+        final attachments = r['attachments'] as List?;
+        final hasDoc = (attachments != null && attachments.isNotEmpty);
+        String? docUrl;
+        String? mime;
+        String? origName;
+        int? fSize;
+        if (hasDoc && attachments.first is Map) {
+          final att = attachments.first as Map;
+          final rawUrl = att['storageUrl'] ?? att['url'] ?? att['fileUrl'];
+          if (rawUrl != null && rawUrl.toString().isNotEmpty) {
+            final s = rawUrl.toString();
+            docUrl = s.startsWith('http') ? s : 'http://127.0.0.1:3001$s';
+          }
+          mime = att['mimeType']?.toString();
+          origName = att['originalName']?.toString() ?? att['fileName']?.toString();
+          if (att['fileSize'] is int) fSize = att['fileSize'] as int;
+        }
+        return MedicalRecordItem(
+          id: id,
+          patientId: patient.id,
+          patientName: patient.name,
+          title: title,
+          category: category,
+          date: date,
+          doctor: doctorName,
+          facility: facilityName,
+          summary: summary,
+          flags: [category, status],
+          hasDocument: hasDoc,
+          documentUrl: docUrl,
+          mimeType: mime,
+          originalFileName: origName,
+          fileSize: fSize,
+        );
+      }).toList();
+
+      if (mounted) {
+        setState(() {
+          _liveRecords = mapped;
+          _isLoading = false;
+          _errorMessage = null;
+        });
+      }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.statusCode == 403) {
+        Navigator.pushReplacementNamed(
+          context,
+          AppRoutes.accessDenied,
+          arguments: {'reason': e.message},
+        );
+        return;
+      }
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.message;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Failed to load health records: $e';
+        });
+      }
+    }
   }
 
   @override
@@ -99,40 +306,66 @@ class _MedicalRecordsTimelineScreenState
 
   /// Resolve current patient from direct widget argument or ModalRoute settings
   Patient? _resolvePatient(BuildContext context) {
-    if (widget.patientArg != null) return widget.patientArg;
-    final args = ModalRoute.of(context)?.settings.arguments;
-    if (args is Patient) return args;
-    if (args is Map<String, dynamic>) {
-      if (args['patient'] is Patient) return args['patient'] as Patient;
-      if (args['patientId'] is String) {
-        final pid = args['patientId'] as String;
-        try {
-          return MockData.patients.firstWhere((p) => p.id == pid);
-        } catch (_) {}
+    final raw = widget.patientArg ?? ModalRoute.of(context)?.settings.arguments;
+    if (raw is Patient) return raw;
+    if (raw is Map) {
+      if (raw['patient'] is Patient) return raw['patient'] as Patient;
+      final fmId = raw['familyMemberId']?.toString();
+      final subjType = (raw['clinicalSubjectType'] ??
+              raw['recipientType'] ??
+              ((fmId != null && fmId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF'))
+          .toString()
+          .toUpperCase();
+      final isFam = subjType == 'FAMILY_MEMBER' || (fmId != null && fmId.isNotEmpty);
+      final bookingId = (raw['bookingAccountId'] ??
+              raw['patientProfileId'] ??
+              (!isFam ? (raw['patientId'] ?? raw['id']) : null))
+          ?.toString();
+      final pid = (raw['clinicalSubjectId'] ??
+              (isFam ? fmId : bookingId) ??
+              raw['patientId'] ??
+              raw['id'])
+          ?.toString() ??
+          '';
+      if (pid.isNotEmpty) {
+        return Patient(
+          id: pid,
+          name: (raw['clinicalSubjectName'] ?? raw['patientName'] ?? raw['fullName'] ?? 'Patient').toString(),
+          age: 0,
+          gender: 'Unknown',
+          bloodGroup: '',
+          careId: pid.length >= 6 ? pid.substring(0, 6).toUpperCase() : pid,
+          primaryComplaint: '',
+          clinicalSubjectType: isFam ? 'FAMILY_MEMBER' : 'SELF',
+          clinicalSubjectId: pid,
+          familyMemberId: isFam ? fmId : null,
+          bookingAccountId: bookingId,
+          guardianName: raw['guardianName']?.toString(),
+          relationship: raw['relationship']?.toString(),
+        );
       }
     }
-    if (args is String) {
-      try {
-        return MockData.patients.firstWhere(
-          (p) => p.id == args || p.careId == args,
-        );
-      } catch (_) {}
+    if (raw is String && raw.isNotEmpty) {
+      return Patient(
+        id: raw,
+        name: 'Patient',
+        age: 0,
+        gender: 'Unknown',
+        bloodGroup: '',
+        careId: raw.length >= 6 ? raw.substring(0, 6).toUpperCase() : raw,
+        primaryComplaint: '',
+      );
     }
     return null;
   }
 
   /// Get medical records filtered by category and search query
   List<MedicalRecordItem> _getFilteredRecords(Patient? patient) {
-    List<MedicalRecordItem> source = _liveRecords.isNotEmpty ? _liveRecords : MockData.records;
+    List<MedicalRecordItem> source = _liveRecords;
 
-    // If patient is specified and has records, filter by patientId
+    // Strictly isolate by subject ID
     if (patient != null) {
-      final patientRecords = source
-          .where((r) => r.patientId == patient.id)
-          .toList();
-      if (patientRecords.isNotEmpty) {
-        source = patientRecords;
-      }
+      source = source.where((r) => r.patientId == patient.id).toList();
     }
 
     // Filter by Category
@@ -142,22 +375,11 @@ class _MedicalRecordsTimelineScreenState
     } else {
       final selectedCat = _categories[_selectedCategoryIndex];
       categoryFiltered = source.where((r) {
-        final catLower = r.category.toLowerCase();
-        final selectedLower = selectedCat.toLowerCase();
-        if (selectedLower == 'medical') {
-          return catLower.contains('cardiology') ||
-              catLower.contains('lab') ||
-              catLower.contains('general') ||
-              catLower.contains('medical') ||
-              catLower.contains('imaging');
-        }
-        if (selectedLower == 'lab reports') {
-          return catLower.contains('lab');
-        }
-        if (selectedLower == 'clinical notes') {
-          return catLower.contains('clinical') || catLower.contains('notes');
-        }
-        return catLower.contains(selectedLower);
+        return RecordCategoryMapper.matchesCategory(
+          selectedCat,
+          category: r.category,
+          title: r.title,
+        );
       }).toList();
     }
 
@@ -229,6 +451,25 @@ class _MedicalRecordsTimelineScreenState
 
                             // Page Title → Heading 2 (Figma Node 10:1922, 10:1923)
                             _buildPageTitle(),
+
+                            if (patient != null) ...[
+                              const SizedBox(height: 16),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 24),
+                                child: ClinicalSubjectSelector(
+                                  selected: ClinicalSubject(
+                                    subjectType: patient.isFamilyMember ? 'FAMILY_MEMBER' : 'SELF',
+                                    patientProfileId: patient.resolvedBookingAccountId,
+                                    familyMemberId: patient.familyMemberId,
+                                    displayName: patient.name,
+                                    bookingUserName: patient.guardianName,
+                                    relationship: patient.relationship,
+                                  ),
+                                  subjects: _availableSubjects,
+                                  onChanged: _onSubjectChanged,
+                                ),
+                              ),
+                            ],
 
                             const SizedBox(height: 24),
 
@@ -340,21 +581,13 @@ class _MedicalRecordsTimelineScreenState
               height: 40,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
+                color: const Color(0xFFE8DDFF),
                 border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
               ),
-              child: ClipOval(
-                child: Image.asset(
-                  'assets/images/doctor_profile_avatar_appbar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Container(
-                    color: const Color(0xFFE8DDFF),
-                    child: const Icon(
-                      Icons.person,
-                      size: 20,
-                      color: Color(0xFF28006D),
-                    ),
-                  ),
-                ),
+              child: const Icon(
+                Icons.person,
+                size: 20,
+                color: Color(0xFF28006D),
               ),
             ),
           ),
@@ -508,64 +741,9 @@ class _MedicalRecordsTimelineScreenState
             padding: const EdgeInsets.only(right: 8),
             child: GestureDetector(
               onTap: () {
-                final category = _categories[index];
-                if (category == 'Dental') {
-                  if (_isNavigating) return;
-                  _isNavigating = true;
-                  final targetPatient =
-                      patient ??
-                      (() {
-                        try {
-                          return MockData.patients.first;
-                        } catch (_) {
-                          return null;
-                        }
-                      })();
-                  Navigator.pushNamed(
-                    context,
-                    AppRoutes.dentalRecords,
-                    arguments: {
-                      'patient': targetPatient,
-                      'patientId': targetPatient?.id,
-                    },
-                  ).then((_) {
-                    if (mounted) {
-                      setState(() {
-                        _isNavigating = false;
-                      });
-                    }
-                  });
-                } else if (category == 'Vision') {
-                  if (_isNavigating) return;
-                  _isNavigating = true;
-                  final targetPatient =
-                      patient ??
-                      (() {
-                        try {
-                          return MockData.patients.first;
-                        } catch (_) {
-                          return null;
-                        }
-                      })();
-                  Navigator.pushNamed(
-                    context,
-                    AppRoutes.visionRecords,
-                    arguments: {
-                      'patient': targetPatient,
-                      'patientId': targetPatient?.id,
-                    },
-                  ).then((_) {
-                    if (mounted) {
-                      setState(() {
-                        _isNavigating = false;
-                      });
-                    }
-                  });
-                } else {
-                  setState(() {
-                    _selectedCategoryIndex = index;
-                  });
-                }
+                setState(() {
+                  _selectedCategoryIndex = index;
+                });
               },
               behavior: HitTestBehavior.opaque,
               child: Container(
@@ -620,6 +798,55 @@ class _MedicalRecordsTimelineScreenState
     List<MedicalRecordItem> records, [
     Patient? patient,
   ]) {
+    if (_isLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 24, vertical: 64),
+        child: Center(
+          child: CircularProgressIndicator(color: Color(0xFF5B14B8)),
+        ),
+      );
+    }
+    if (_errorMessage != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.cloud_off_rounded,
+                size: 48,
+                color: Color(0xFFBA1A1A),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _errorMessage!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 14,
+                  color: Color(0xFF494552),
+                ),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton(
+                onPressed: () {
+                  setState(() {
+                    _isLoading = true;
+                    _errorMessage = null;
+                  });
+                  _loadLiveRecords();
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF5B14B8),
+                ),
+                child: const Text('Retry', style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     if (records.isEmpty) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 48),
@@ -761,17 +988,15 @@ class _MedicalRecordsTimelineScreenState
                   GestureDetector(
                     onTap: () {
                       final cat = record.category.toLowerCase();
-                      final targetPatient =
-                          patient ??
-                          (() {
-                            try {
-                              return MockData.patients.firstWhere(
-                                (p) => p.id == record.patientId,
-                              );
-                            } catch (_) {
-                              return MockData.patients.first;
-                            }
-                          })();
+                      final targetPatient = patient ??
+                          Patient(
+                            id: record.patientId,
+                            name: record.patientName ?? 'Patient',
+                            age: 0,
+                            gender: 'Unknown',
+                            bloodGroup: '',
+                            careId: record.patientId,
+                          );
                       final targetArgs = {
                         'patient': targetPatient,
                         'patientId': patient?.id ?? record.patientId,

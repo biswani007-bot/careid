@@ -348,6 +348,13 @@ describe('ReferralService (Milestone 6)', () => {
     });
 
     it('19. should preserve original REFERRAL_ONLY scope during status mutation', async () => {
+      mockRepo.findReferralById.mockResolvedValueOnce({
+        id: 'ref-scope-2',
+        referringDoctorId: 'doc-1',
+        status: 'ACCEPTED',
+        accessScope: 'REFERRAL_ONLY',
+      });
+      mockRepo.findDoctorProfileByUserId.mockResolvedValueOnce({ id: 'doc-1' });
       mockRepo.updateReferralStatus.mockResolvedValue({
         id: 'ref-scope-2',
         status: 'COMPLETED',
@@ -356,7 +363,7 @@ describe('ReferralService (Milestone 6)', () => {
         updatedAt: new Date(),
       });
 
-      const res = await service.updateStatus('ref-scope-2', 'user-1', {
+      const res = await service.updateStatus('ref-scope-2', { userId: 'user-1', roles: ['DOCTOR'] }, {
         status: 'COMPLETED',
         reason: 'Treatment finished',
       });
@@ -373,7 +380,11 @@ describe('ReferralService (Milestone 6)', () => {
 
   describe('Clinical Coordination Notes & Attachments', () => {
     it('should add clinical note to referral', async () => {
-      mockRepo.findReferralById.mockResolvedValue({ id: 'ref-1' });
+      mockRepo.findReferralById.mockResolvedValueOnce({
+        id: 'ref-1',
+        referringDoctorId: 'doc-profile-1',
+      });
+      mockRepo.findDoctorProfileByUserId.mockResolvedValueOnce({ id: 'doc-profile-1' });
       mockRepo.addNote.mockResolvedValue({
         id: 'note-1',
         referralId: 'ref-1',
@@ -629,7 +640,7 @@ describe('ReferralService (Milestone 6)', () => {
     });
 
     it('should allow getReferralById for authorized doctor affiliated with receiving facility', async () => {
-      mockRepo.findReferralById.mockResolvedValue({
+      mockRepo.findReferralById.mockResolvedValueOnce({
         id: 'ref-by-id-1',
         referralNumber: 'REF-2026-00010',
         patientId: 'p-1',
@@ -652,7 +663,7 @@ describe('ReferralService (Milestone 6)', () => {
     });
 
     it('should reject getReferralById for unauthorized doctor from unrelated facility', async () => {
-      mockRepo.findReferralById.mockResolvedValue({
+      mockRepo.findReferralById.mockResolvedValueOnce({
         id: 'ref-by-id-2',
         referralNumber: 'REF-2026-00020',
         patientId: 'p-1',
@@ -892,6 +903,62 @@ describe('ReferralService (Milestone 6)', () => {
           },
         ),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('F4 — Referral Endpoint Authorization & Private Note Filtering', () => {
+    it('enforces caller authorization on updateStatus, addNote, getNotes, addAttachment, getAttachments, getHistory, and getDashboardStats', async () => {
+      const sampleRef = {
+        id: 'ref-auth-1',
+        referralNumber: 'REF-2026-AUTH1',
+        patientId: 'pat-1',
+        referringDoctorId: 'doc-ref-1',
+        receivingDoctorId: 'doc-rec-1',
+        referringFacilityId: 'fac-1',
+        receivingFacilityId: 'fac-2',
+        status: 'ACCEPTED',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      mockRepo.findDoctorProfileByUserId.mockResolvedValue({ id: 'doc-unrelated' });
+      mockRepo.findDoctorActiveFacilityIds.mockResolvedValue(['fac-99']);
+      mockRepo.findPatientProfileIdByUserId.mockResolvedValue('pat-other');
+
+      // Unauthorized doctor denied across all endpoints
+      mockRepo.findReferralById.mockResolvedValue(sampleRef);
+      await expect(
+        service.updateStatus('ref-auth-1', { userId: 'u-unrelated', roles: ['DOCTOR'] }, { status: 'IN_PROGRESS' } as any),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.addNote('ref-auth-1', { userId: 'u-unrelated', roles: ['DOCTOR'] }, { noteText: 'Note', isPrivate: false } as any),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.getNotes('ref-auth-1', { userId: 'u-unrelated', roles: ['DOCTOR'] }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.addAttachment('ref-auth-1', { userId: 'u-unrelated', roles: ['DOCTOR'] }, { attachmentId: 'att-1' }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.getAttachments('ref-auth-1', { userId: 'u-unrelated', roles: ['DOCTOR'] }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.getHistory('ref-auth-1', { userId: 'u-unrelated', roles: ['DOCTOR'] }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.getDashboardStats('fac-2', { userId: 'u-unrelated', roles: ['DOCTOR'] }),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Patient caller on getNotes never sees private notes (includePrivate=false) and cannot post isPrivate=true
+      mockRepo.findDoctorProfileByUserId.mockResolvedValue(null);
+      mockRepo.findPatientProfileByIdOrUserId.mockResolvedValue({ id: 'pat-1', userId: 'u-pat-1' });
+      mockRepo.findNotes.mockResolvedValue([]);
+      await service.getNotes('ref-auth-1', { userId: 'u-pat-1', roles: ['PATIENT'] });
+      expect(mockRepo.findNotes).toHaveBeenCalledWith('ref-auth-1', false);
+
+      await expect(
+        service.addNote('ref-auth-1', { userId: 'u-pat-1', roles: ['PATIENT'] }, { noteText: 'Secret', isPrivate: true } as any),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

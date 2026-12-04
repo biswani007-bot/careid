@@ -1,0 +1,724 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../core/network/api_client.dart';
+import '../../core/routes/app_routes.dart';
+import '../../core/widgets/country_code_picker.dart';
+import '../../data/services/careid_api_services.dart';
+
+class DoctorRegistrationScreen extends StatefulWidget {
+  const DoctorRegistrationScreen({super.key});
+
+  @override
+  State<DoctorRegistrationScreen> createState() =>
+      _DoctorRegistrationScreenState();
+}
+
+class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _firstNameCtrl = TextEditingController();
+  final _lastNameCtrl = TextEditingController();
+  final _dobCtrl = TextEditingController();
+  final _licenseCtrl = TextEditingController();
+  final _issuingBodyCtrl = TextEditingController();
+  final _licenseExpiryCtrl = TextEditingController();
+  final _experienceCtrl = TextEditingController();
+  final _subSpecialtyCtrl = TextEditingController();
+  final _departmentCtrl = TextEditingController();
+  final _officeNumberCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  CountryDialCode _selectedCountry = defaultCountryDialCode();
+
+  String _gender = 'MALE';
+  String? _practiceType;
+  String? _primarySpecialty;
+  String? _additionalSpecialty;
+  String? _primaryFacilityId;
+  bool _acceptedTerms = false;
+
+  bool _loadingDropdowns = false;
+  bool _submitting = false;
+  File? _profilePhotoFile;
+  String? _profilePhotoError;
+  String? _licenseDocName;
+  String? _govIdDocName;
+  String? _affiliationDocName;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDynamicDropdowns();
+  }
+
+  List<Map<String, dynamic>> _practiceTypes = [];
+  List<Map<String, dynamic>> _specialties = [];
+  List<Map<String, dynamic>> _facilities = [];
+
+  final Map<String, String> _uploadedDocs = {};
+  static const MethodChannel _filePickerChannel = MethodChannel(
+    'com.careid.doctor/file_picker',
+  );
+
+  @override
+  void dispose() {
+    _firstNameCtrl.dispose();
+    _lastNameCtrl.dispose();
+    _dobCtrl.dispose();
+    _licenseCtrl.dispose();
+    _issuingBodyCtrl.dispose();
+    _licenseExpiryCtrl.dispose();
+    _experienceCtrl.dispose();
+    _subSpecialtyCtrl.dispose();
+    _departmentCtrl.dispose();
+    _officeNumberCtrl.dispose();
+    _emailCtrl.dispose();
+    _phoneCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickProfilePhoto(ImageSource source) async {
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+      final file = File(picked.path);
+      final bytes = await file.length();
+      if (bytes > 2 * 1024 * 1024) {
+        setState(() => _profilePhotoError = 'Photo must be under 2 MB');
+        return;
+      }
+      setState(() {
+        _profilePhotoFile = file;
+        _profilePhotoError = null;
+      });
+    } catch (e) {
+      setState(() => _profilePhotoError = 'Failed to pick photo: $e');
+    }
+  }
+
+  Future<void> _loadDynamicDropdowns() async {
+    setState(() {
+      _loadingDropdowns = true;
+    });
+    try {
+      final client = ApiClient();
+      final ptRes = await client.get<List<Map<String, dynamic>>>(
+        '/doctors/clinical-practice-types',
+        requiresAuth: false,
+        fromJsonT: (json) => json is List
+            ? json.whereType<Map<String, dynamic>>().toList()
+            : [],
+      );
+      final spRes = await client.get<List<Map<String, dynamic>>>(
+        '/doctors/specialties',
+        requiresAuth: false,
+        fromJsonT: (json) => json is List
+            ? json.whereType<Map<String, dynamic>>().toList()
+            : [],
+      );
+      final facRes = await client.get<List<Map<String, dynamic>>>(
+        '/facilities',
+        requiresAuth: false,
+        fromJsonT: (json) {
+          if (json is List) return json.whereType<Map<String, dynamic>>().toList();
+          if (json is Map && json['data'] is List) {
+            return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
+          }
+          return [];
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _practiceTypes = ptRes.data ?? [];
+        _specialties = spRes.data ?? [];
+        _facilities = facRes.data ?? [];
+        _loadingDropdowns = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingDropdowns = false;
+      });
+    }
+  }
+
+  Future<void> _pickDocument(String key) async {
+    try {
+      final picked = await _filePickerChannel.invokeMapMethod<String, dynamic>(
+        'pickCredentialDocument',
+      );
+      if (picked == null || !mounted) return;
+      setState(() {
+        _uploadedDocs[key] = picked['name']?.toString() ?? 'Selected file';
+      });
+    } catch (e) {
+      _showSnack('Could not pick file: $e', isError: true);
+    }
+  }
+
+  Future<void> _submitRegistration() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (!_acceptedTerms) {
+      _showSnack('Please accept Terms & Privacy Policy', isError: true);
+      return;
+    }
+
+    setState(() => _submitting = true);
+    try {
+      final fullName =
+          'Dr. ${_firstNameCtrl.text.trim()} ${_lastNameCtrl.text.trim()}'.trim();
+      final body = <String, dynamic>{
+        'fullName': fullName,
+        'firstName': _firstNameCtrl.text.trim(),
+        'lastName': _lastNameCtrl.text.trim(),
+        'gender': _gender,
+        'dateOfBirth': _dobCtrl.text.trim(),
+        'registrationNumber': _licenseCtrl.text.trim(),
+        'licenseNumber': _licenseCtrl.text.trim(),
+        'medicalCouncil': _issuingBodyCtrl.text.trim(),
+        'licenseExpiryDate': _licenseExpiryCtrl.text.trim(),
+        'yearsOfExperience': int.tryParse(_experienceCtrl.text.trim()) ?? 0,
+        if (_practiceType != null) 'clinicalPracticeType': _practiceType,
+        if (_primarySpecialty != null) 'primarySpecialization': _primarySpecialty,
+        if (_additionalSpecialty != null)
+          'additionalSpecializations': [_additionalSpecialty],
+        if (_subSpecialtyCtrl.text.trim().isNotEmpty)
+          'subSpecialty': _subSpecialtyCtrl.text.trim(),
+        if (_primaryFacilityId != null) 'primaryFacilityId': _primaryFacilityId,
+        'department': _departmentCtrl.text.trim(),
+        'officeNumber': _officeNumberCtrl.text.trim(),
+        'email': _emailCtrl.text.trim(),
+        'phone': _selectedCountry.formatE164(_phoneCtrl.text),
+      };
+
+      await ApiClient().post(
+        '/doctors/self-register',
+        body: body,
+        requiresAuth: false,
+      );
+      if (!mounted) return;
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const DoctorRegistrationSuccessScreen(),
+        ),
+        (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _showSnack('Registration failed: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  void _showSnack(String msg, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor:
+            isError ? const Color(0xFFBA1A1A) : const Color(0xFF006971),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8F9FA),
+      appBar: AppBar(
+        title: Text(
+          'Doctor Registration',
+          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
+        ),
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xFF191C1D),
+        elevation: 0.5,
+      ),
+      body: SafeArea(
+        child: Form(
+          key: _formKey,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _sectionTitle('1. Account Security & Mobile OTP'),
+                TextFormField(
+                  controller: _emailCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Email Address *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    CountryCodeSelectorButton(
+                      selected: _selectedCountry,
+                      onSelected: (country) =>
+                          setState(() => _selectedCountry = country),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _phoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                        decoration: const InputDecoration(
+                          labelText: 'Mobile Number *',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: _selectedCountry.validateNationalNumber,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+
+                _sectionTitle('2. Personal Details'),
+                Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 32,
+                      backgroundColor: const Color(0xFFEDE7F6),
+                      backgroundImage: _profilePhotoFile != null
+                          ? FileImage(_profilePhotoFile!)
+                          : null,
+                      child: _profilePhotoFile == null
+                          ? const Icon(Icons.person, size: 32, color: Color(0xFF28006D))
+                          : null,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          OutlinedButton.icon(
+                            key: const Key('upload_photo_gallery_btn'),
+                            onPressed: () => _pickProfilePhoto(ImageSource.gallery),
+                            icon: const Icon(Icons.photo_library_outlined, size: 18),
+                            label: Text(_profilePhotoFile == null ? 'Upload Photo' : 'Replace'),
+                          ),
+                          OutlinedButton.icon(
+                            key: const Key('upload_photo_camera_btn'),
+                            onPressed: () => _pickProfilePhoto(ImageSource.camera),
+                            icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                            label: const Text('Camera'),
+                          ),
+                          if (_profilePhotoFile != null)
+                            TextButton(
+                              onPressed: () => setState(() => _profilePhotoFile = null),
+                              child: const Text('Remove'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (_profilePhotoError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      _profilePhotoError!,
+                      style: const TextStyle(color: Color(0xFFBA1A1A), fontSize: 12),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _firstNameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'First Name *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _lastNameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Last Name *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: _gender,
+                  decoration: const InputDecoration(
+                    labelText: 'Gender *',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'MALE', child: Text('Male')),
+                    DropdownMenuItem(value: 'FEMALE', child: Text('Female')),
+                    DropdownMenuItem(value: 'OTHER', child: Text('Other')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _gender = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  key: const Key('dob_field'),
+                  controller: _dobCtrl,
+                  readOnly: true,
+                  onTap: () async {
+                    final now = DateTime.now();
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: DateTime(now.year - 30, now.month, now.day),
+                      firstDate: DateTime(1920),
+                      lastDate: now,
+                    );
+                    if (picked != null) {
+                      _dobCtrl.text =
+                          '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                    }
+                  },
+                  decoration: const InputDecoration(
+                    labelText: 'Date of Birth (YYYY-MM-DD) *',
+                    border: OutlineInputBorder(),
+                    suffixIcon: Icon(Icons.calendar_today),
+                  ),
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) return 'Required';
+                    final parsed = DateTime.tryParse(v.trim());
+                    if (parsed == null) return 'Invalid date format (YYYY-MM-DD)';
+                    if (parsed.isAfter(DateTime.now())) {
+                      return 'Date of birth cannot be in the future';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 20),
+
+                _sectionTitle('3. Professional Details'),
+                TextFormField(
+                  controller: _licenseCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Medical License Number *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _issuingBodyCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Issuing Body *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  key: const Key('license_expiry_field'),
+                  controller: _licenseExpiryCtrl,
+                  readOnly: true,
+                  onTap: () async {
+                    final now = DateTime.now();
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: DateTime(now.year + 1, now.month, now.day),
+                      firstDate: DateTime(now.year - 10),
+                      lastDate: DateTime(2100),
+                    );
+                    if (picked != null) {
+                      _licenseExpiryCtrl.text =
+                          '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                    }
+                  },
+                  decoration: const InputDecoration(
+                    labelText: 'License Expiry Date (YYYY-MM-DD) *',
+                    border: OutlineInputBorder(),
+                    suffixIcon: Icon(Icons.calendar_today),
+                  ),
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) return 'Required';
+                    final parsed = DateTime.tryParse(v.trim());
+                    if (parsed == null) return 'Invalid date format (YYYY-MM-DD)';
+                    final today = DateTime.now();
+                    final todayOnly = DateTime(today.year, today.month, today.day);
+                    if (parsed.isBefore(todayOnly)) {
+                      return 'Medical license is expired';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _experienceCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Experience in Years *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                ),
+                const SizedBox(height: 10),
+                if (_loadingDropdowns)
+                  const LinearProgressIndicator()
+                else ...[
+                  DropdownButtonFormField<String>(
+                    initialValue: _practiceType,
+                    decoration: const InputDecoration(
+                      labelText: 'Clinical Practice Type *',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: _practiceTypes
+                        .map(
+                          (pt) => DropdownMenuItem<String>(
+                            value: pt['code']?.toString() ?? pt['name']?.toString(),
+                            child: Text(pt['name']?.toString() ?? pt['code']?.toString() ?? ''),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) => setState(() => _practiceType = v),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: _primarySpecialty,
+                    decoration: const InputDecoration(
+                      labelText: 'Primary Specialty *',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: _specialties
+                        .map(
+                          (sp) => DropdownMenuItem<String>(
+                            value: sp['name']?.toString() ?? sp['id']?.toString(),
+                            child: Text(sp['name']?.toString() ?? ''),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) => setState(() => _primarySpecialty = v),
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: _additionalSpecialty,
+                    decoration: const InputDecoration(
+                      labelText: 'Additional Specialty (Optional)',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: _specialties
+                        .where((sp) => (sp['name']?.toString() ?? '') != _primarySpecialty)
+                        .map(
+                          (sp) => DropdownMenuItem<String>(
+                            value: sp['name']?.toString() ?? sp['id']?.toString(),
+                            child: Text(sp['name']?.toString() ?? ''),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (v) => setState(() => _additionalSpecialty = v),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _subSpecialtyCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Sub-specialty (Optional)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                _sectionTitle('4. Hospital Assignment'),
+                DropdownButtonFormField<String>(
+                  initialValue: _primaryFacilityId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Primary Hospital *',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: _facilities
+                      .map(
+                        (f) => DropdownMenuItem<String>(
+                          value: f['id']?.toString(),
+                          child: Text(
+                            f['name']?.toString() ?? 'Facility',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) => setState(() => _primaryFacilityId = v),
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _departmentCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Department *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _officeNumberCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Office Number *',
+                    border: OutlineInputBorder(),
+                  ),
+                  validator: (v) =>
+                      (v == null || v.trim().isEmpty) ? 'Required' : null,
+                ),
+                const SizedBox(height: 20),
+
+                _sectionTitle('5. Verification Documents'),
+                _docPickerRow('Medical License (PDF, max 5MB)', 'MEDICAL_LICENSE'),
+                _docPickerRow('Government ID (PDF/Image)', 'GOVERNMENT_ID'),
+                _docPickerRow('Affiliation Letter (PDF, max 5MB)', 'AFFILIATION_LETTER'),
+                const SizedBox(height: 12),
+
+                CheckboxListTile(
+                  value: _acceptedTerms,
+                  onChanged: (v) => setState(() => _acceptedTerms = v ?? false),
+                  title: const Text(
+                    'I accept the CareID Terms of Service and Privacy Policy.',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                  contentPadding: EdgeInsets.zero,
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton(
+                  onPressed: _submitting ? null : _submitRegistration,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF28006D),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Submit Registration'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String title) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text(
+        title,
+        style: GoogleFonts.plusJakartaSans(
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: const Color(0xFF28006D),
+        ),
+      ),
+    );
+  }
+
+  Widget _docPickerRow(String label, String key) {
+    final pickedName = _uploadedDocs[key];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: OutlinedButton.icon(
+        onPressed: () => _pickDocument(key),
+        icon: const Icon(Icons.upload_file_rounded),
+        label: Text(pickedName != null ? '$label: $pickedName' : label),
+      ),
+    );
+  }
+}
+
+class DoctorRegistrationSuccessScreen extends StatelessWidget {
+  const DoctorRegistrationSuccessScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.check_circle_outline,
+                  size: 72, color: Color(0xFF006971)),
+              const SizedBox(height: 20),
+              Text(
+                'Registration Submitted Successfully',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Your doctor registration has been submitted for verification. Please wait for administrator approval.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 14,
+                  color: const Color(0xFF494552),
+                ),
+              ),
+              const SizedBox(height: 28),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton(
+                  onPressed: () => Navigator.pushNamedAndRemoveUntil(
+                    context,
+                    AppRoutes.pendingApproval,
+                    (route) => false,
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF28006D),
+                    foregroundColor: Colors.white,
+                  ),
+                  child: const Text('Check Approval Status'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton(
+                  onPressed: () => Navigator.pushNamedAndRemoveUntil(
+                    context,
+                    AppRoutes.login,
+                    (route) => false,
+                  ),
+                  child: const Text('Back to Login'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

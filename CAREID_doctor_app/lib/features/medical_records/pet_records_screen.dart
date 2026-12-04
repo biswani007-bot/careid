@@ -95,66 +95,7 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
   }
 
   List<_PetTimelineItem> _getPetTimelineItems(Patient patient) {
-    // Exact records shown in Figma Node 10:7985
-    final List<_PetTimelineItem> defaultItems = [
-      _PetTimelineItem(
-        record: MedicalRecordItem(
-          id: 'pet-1',
-          patientId: patient.id,
-          title: 'Annual Vaccination - Buddy',
-          category: 'Pet',
-          date: 'Jan 10, 2024',
-          doctor: 'Dr. Kevin Miller',
-          facility: 'Paws & Claws Vet',
-          summary:
-              'Routine annual core vaccinations administered including rabies and DHPP boosters. Patient in good health.',
-          flags: ['Verified', 'Vaccination Record'],
-        ),
-        subtitle: 'Vaccination Record',
-        status: 'Verified',
-        isVerified: true,
-        isLatest: true,
-        iconData: Icons.vaccines_outlined,
-      ),
-      _PetTimelineItem(
-        record: MedicalRecordItem(
-          id: 'pet-2',
-          patientId: patient.id,
-          title: 'Flea & Tick Prevention',
-          category: 'Pet',
-          date: 'Jan 10, 2024',
-          doctor: 'Dr. Kevin Miller',
-          facility: 'Paws & Claws Vet',
-          summary:
-              'Oral parasiticide preventive prescribed and initial dose administered. Next dose in 30 days.',
-          flags: ['Verified', 'Routine Preventive'],
-        ),
-        subtitle: 'Routine Preventive',
-        status: 'Verified',
-        isVerified: true,
-        isLatest: false,
-        iconData: Icons.shield_outlined,
-      ),
-      _PetTimelineItem(
-        record: MedicalRecordItem(
-          id: 'pet-3',
-          patientId: patient.id,
-          title: 'Dental Scaling (Canine)',
-          category: 'Pet',
-          date: 'Aug 22, 2023',
-          doctor: 'Dr. Susan Gray',
-          facility: 'Pet Health Center',
-          summary:
-              'Full ultrasonic dental scaling and subgingival curettage under general anesthesia. Gingival score: healthy.',
-          flags: ['Verified', 'Specialized Treatment'],
-        ),
-        subtitle: 'Specialized Treatment',
-        status: 'Verified',
-        isVerified: true,
-        isLatest: false,
-        iconData: Icons.medical_services_outlined,
-      ),
-    ];
+    final List<_PetTimelineItem> defaultItems = [];
 
     // If search is active, filter items
     final query = _searchController.text.trim().toLowerCase();

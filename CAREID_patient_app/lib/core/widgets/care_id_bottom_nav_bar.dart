@@ -3,7 +3,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../localization/app_locale_manager.dart';
 import '../routing/app_routes.dart';
+import '../utils/document_picker_helper.dart';
+import '../utils/document_capture_session_manager.dart';
 
 /// Unified CareID Frosted Bottom Navigation Bar with interactive center QR FAB
 /// and animated Scan Health Record / Scan Insurance option bubbles.
@@ -67,14 +70,77 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
     }
   }
 
-  void _onScanHealthRecordTapped() {
+  Future<void> _onScanHealthRecordTapped() async {
     _closeMenu();
-    Navigator.of(context).pushNamed(AppRoutes.scanReports);
+    final result = await DocumentPickerHelper.instance.captureFromCamera(
+      maxSizeBytes: DocumentPickerHelper.maxMedicalFileSizeBytes,
+    );
+    if (!mounted) return;
+    if (result.isCancelled) return;
+    if (result.errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.errorMessage!),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+      return;
+    }
+    if (result.document != null) {
+      final doc = result.document!;
+      Navigator.of(context).pushNamed(
+        AppRoutes.uploadMedicalRecord,
+        arguments: {
+          'fileBytes': doc.bytes,
+          'filename': doc.name,
+          'mimeType': doc.mimeType,
+          'category': 'GENERAL_MEDICAL',
+        },
+      );
+    }
   }
 
-  void _onScanInsuranceTapped() {
+  Future<void> _onScanInsuranceTapped() async {
     _closeMenu();
-    Navigator.of(context).pushNamed(AppRoutes.insuranceCameraCapture);
+    if (!mounted) return;
+    await DocumentCaptureSessionManager.instance.savePendingSession(
+      category: 'INSURANCE_CARD',
+    );
+    final result = await DocumentPickerHelper.instance.captureFromCamera(
+      maxSizeBytes: DocumentPickerHelper.maxInsuranceFileSizeBytes,
+    );
+    if (!mounted) return;
+    if (result.isCancelled) {
+      await DocumentCaptureSessionManager.instance.clearSession();
+      return;
+    }
+    if (result.errorMessage != null) {
+      await DocumentCaptureSessionManager.instance.clearSession();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.errorMessage!),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+      return;
+    }
+    if (result.document != null) {
+      final doc = result.document!;
+      await DocumentCaptureSessionManager.instance.savePendingSession(
+        category: 'INSURANCE_CARD',
+        imageBytes: doc.bytes,
+      );
+      Navigator.of(context).pushNamed(
+        AppRoutes.capturedDocumentPreview,
+        arguments: {
+          'imageBytes': doc.bytes,
+          'filename': doc.name,
+          'mimeType': doc.mimeType,
+          'category': 'INSURANCE_CARD',
+          'isDirectScan': true,
+        },
+      );
+    }
   }
 
   void _handleTabTap(int index) {
@@ -174,7 +240,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                           // Tab 0: Home
                           Expanded(
                             child: _buildNavItem(
-                              label: 'Home',
+                              label: context.tr('nav_home'),
                               iconPath: 'assets/icons/nav_home_clean.svg',
                               isActive: widget.currentIndex == 0,
                               onTap: () => _handleTabTap(0),
@@ -184,7 +250,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                           // Tab 1: Records
                           Expanded(
                             child: _buildNavItem(
-                              label: 'Records',
+                              label: context.tr('nav_records'),
                               iconPath: 'assets/icons/nav_records_clean.svg',
                               isActive: widget.currentIndex == 1,
                               onTap: () => _handleTabTap(1),
@@ -197,7 +263,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                           // Tab 2: Doctor / Family
                           Expanded(
                             child: _buildNavItem(
-                              label: 'Doctor',
+                              label: context.tr('nav_doctors'),
                               iconPath: 'assets/icons/nav_doctor_clean.svg',
                               isActive: widget.currentIndex == 2,
                               onTap: () => _handleTabTap(2),
@@ -207,7 +273,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                           // Tab 3: Profile
                           Expanded(
                             child: _buildNavItem(
-                              label: 'Profile',
+                              label: context.tr('nav_profile'),
                               iconPath: 'assets/icons/nav_profile_clean.svg',
                               isActive: widget.currentIndex == 3,
                               onTap: () => _handleTabTap(3),
@@ -283,31 +349,39 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                 opacity: _expandAnimation,
                 child: IgnorePointer(
                   ignoring: !_isMenuOpen,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Option Bubble 1: Scan Health Record
-                      _buildOptionBubble(
-                        title: 'Scan Health Record',
-                        icon: Icons.document_scanner_rounded,
-                        iconColor: const Color(0xFF006D76),
-                        backgroundColor: Colors.white,
-                        textColor: const Color(0xFF0B1C30),
-                        onTap: _onScanHealthRecordTapped,
-                      ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: (MediaQuery.sizeOf(context).width - 16).clamp(240.0, 600.0),
+                    ),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // Option Bubble 1: Scan Health Record
+                          _buildOptionBubble(
+                            title: context.tr('upload_record'),
+                            icon: Icons.document_scanner_rounded,
+                            iconColor: const Color(0xFF006D76),
+                            backgroundColor: Colors.white,
+                            textColor: const Color(0xFF0B1C30),
+                            onTap: _onScanHealthRecordTapped,
+                          ),
 
-                      const SizedBox(width: 10),
+                          const SizedBox(width: 10),
 
-                      // Option Bubble 2: Scan Insurance
-                      _buildOptionBubble(
-                        title: 'Scan Insurance',
-                        icon: Icons.credit_card_rounded,
-                        iconColor: Colors.white,
-                        backgroundColor: const Color(0xFF5B14B8),
-                        textColor: Colors.white,
-                        onTap: _onScanInsuranceTapped,
+                          // Option Bubble 2: Scan Insurance
+                          _buildOptionBubble(
+                            title: context.tr('scan_insurance'),
+                            icon: Icons.credit_card_rounded,
+                            iconColor: Colors.white,
+                            backgroundColor: const Color(0xFF5B14B8),
+                            textColor: Colors.white,
+                            onTap: _onScanInsuranceTapped,
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -400,12 +474,19 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
               ),
             ),
             const SizedBox(height: 3),
-            Text(
-              label,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 10,
-                fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                color: isActive ? const Color(0xFF0B1C30) : const Color(0xFF494552),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 10,
+                    fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                    color: isActive ? const Color(0xFF0B1C30) : const Color(0xFF494552),
+                  ),
+                ),
               ),
             ),
           ],

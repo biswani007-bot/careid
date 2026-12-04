@@ -18,12 +18,26 @@ import {
 import { patientService, MedicalRecord, PatientProfileDetail } from '@/services/patientService';
 import { reportService } from '@/services/reportService';
 import { usePatientList } from '@/hooks/usePatients';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import {
+  appendSubjectQueryParams,
+  buildSubjectSearchParams,
+  resolveProfileRoute,
+  resolveSubjectFromSearchParams,
+} from '@/utils/clinicalSubject';
 
 export const LabReportPage: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const queryPatientId = searchParams.get('patientId') || searchParams.get('id');
+  const { selectedSubject } = useClinicalSubject();
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    searchParams,
+    undefined,
+    selectedSubject
+  );
+  const queryPatientId = resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || null;
+  const queryFamilyMemberId = resolvedSubject.familyMemberId;
 
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [zoomLevel, setZoomLevel] = useState(100);
@@ -33,19 +47,36 @@ export const LabReportPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const { patients: patientList, isLoading: isListLoading } = usePatientList({ limit: 1 });
-  const activePatientId = queryPatientId || (patientList.length > 0 ? patientList[0].id : undefined);
+  const fallbackFirst = !queryPatientId && !queryFamilyMemberId && patientList.length > 0 ? patientList[0] : null;
+  const activePatientId =
+    queryPatientId ||
+    fallbackFirst?.bookingAccountId ||
+    fallbackFirst?.patientProfileId ||
+    fallbackFirst?.id ||
+    undefined;
+  const activeFamilyMemberId = queryFamilyMemberId || fallbackFirst?.familyMemberId || null;
+  const activeProfileLookupId = activeFamilyMemberId
+    ? `family:${activeFamilyMemberId}`
+    : activePatientId;
 
-  // Synchronize URL search params once active patient ID is resolved
+  // Synchronize URL search params once active patient/subject ID is resolved
   useEffect(() => {
-    if (!queryPatientId && activePatientId) {
-      setSearchParams({ patientId: activePatientId }, { replace: true });
+    if (!queryPatientId && !queryFamilyMemberId && (activePatientId || activeFamilyMemberId)) {
+      setSearchParams(
+        buildSubjectSearchParams({
+          patientId: activePatientId,
+          familyMemberId: activeFamilyMemberId,
+          recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+        }),
+        { replace: true }
+      );
     }
-  }, [queryPatientId, activePatientId, setSearchParams]);
+  }, [queryPatientId, queryFamilyMemberId, activePatientId, activeFamilyMemberId, setSearchParams]);
 
-  const awaitingListResolution = !activePatientId && isListLoading;
+  const awaitingListResolution = !activePatientId && !activeFamilyMemberId && isListLoading;
 
   const fetchLabData = useCallback(async () => {
-    if (!activePatientId) {
+    if (!activePatientId && !activeFamilyMemberId) {
       setError('No active patient selected for laboratory report review.');
       setIsLoading(false);
       return;
@@ -53,11 +84,21 @@ export const LabReportPage: React.FC = () => {
 
     setIsLoading(true);
     setError(null);
+    const subjectOptions = activeFamilyMemberId
+      ? { familyMemberId: activeFamilyMemberId, recipientType: 'FAMILY_MEMBER' as const }
+      : { recipientType: 'SELF' as const };
     try {
       if (id) {
-        const rec = await patientService.getMedicalRecordById(id, activePatientId);
+        const rec = await patientService.getMedicalRecordById(
+          id,
+          activePatientId || (activeFamilyMemberId ? `family:${activeFamilyMemberId}` : undefined),
+          subjectOptions
+        );
         setRecord(rec);
-        const pId = rec.patientProfileId || activePatientId;
+        const recFmId = activeFamilyMemberId || rec.familyMemberId || null;
+        const pId = recFmId
+          ? `family:${recFmId}`
+          : rec.patientProfileId || activePatientId;
         if (!pId) {
           throw new Error('No patient identifier associated with this laboratory report.');
         }
@@ -68,8 +109,11 @@ export const LabReportPage: React.FC = () => {
         setPatient(p);
       } else {
         const [p, records] = await Promise.all([
-          patientService.getPatientById(activePatientId),
-          patientService.getPatientMedicalRecords(activePatientId),
+          patientService.getPatientById(activeProfileLookupId || ''),
+          patientService.getPatientMedicalRecords(
+            activePatientId || activeProfileLookupId || '',
+            subjectOptions
+          ),
         ]);
 
         if (!p || (!p.id && !p.patientNumber && !p.firstName && !p.fullName)) {
@@ -95,7 +139,7 @@ export const LabReportPage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [id, activePatientId]);
+  }, [id, activePatientId, activeFamilyMemberId, activeProfileLookupId]);
 
   useEffect(() => {
     if (awaitingListResolution) {
@@ -163,7 +207,17 @@ export const LabReportPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => navigate('/records')}
+            onClick={() =>
+              navigate(
+                activePatientId || activeFamilyMemberId
+                  ? appendSubjectQueryParams('/records', {
+                      patientId: activePatientId,
+                      familyMemberId: activeFamilyMemberId,
+                      recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+                    })
+                  : '/records'
+              )
+            }
             className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="size-3.5" />
@@ -195,7 +249,17 @@ export const LabReportPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => navigate('/records')}
+            onClick={() =>
+              navigate(
+                activePatientId || activeFamilyMemberId
+                  ? appendSubjectQueryParams('/records', {
+                      patientId: activePatientId,
+                      familyMemberId: activeFamilyMemberId,
+                      recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+                    })
+                  : '/records'
+              )
+            }
             className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="size-3.5" />
@@ -288,7 +352,16 @@ export const LabReportPage: React.FC = () => {
           {/* Canonical Primary Action Button (Figma node 1:40) */}
           <button
             type="button"
-            onClick={() => navigate(patient?.id ? `/patients/${patient.id}` : (activePatientId ? `/patients/${activePatientId}` : '/patients'))}
+            onClick={() =>
+              navigate(
+                patient?.id || activePatientId || activeFamilyMemberId
+                  ? resolveProfileRoute(
+                      patient?.bookingAccountId || patient?.patientProfileId || activePatientId,
+                      activeFamilyMemberId || patient?.familyMemberId || null
+                    )
+                  : '/patients'
+              )
+            }
             className="h-10 px-5 rounded-lg bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-semibold hover:opacity-95 transition-all shadow-sm flex items-center gap-2 focus:outline-none cursor-pointer"
           >
             <FolderOpen className="size-4" aria-hidden="true" />

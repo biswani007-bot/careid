@@ -1,0 +1,265 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import * as crypto from 'crypto';
+import { GoogleWalletService } from '../google-wallet.service';
+import { GoogleWalletController } from '../google-wallet.controller';
+
+const mockExistsSync = jest.fn();
+const mockReadFileSync = jest.fn();
+
+jest.mock('fs', () => {
+  const actual = jest.requireActual('fs');
+  return {
+    ...actual,
+    existsSync: (...args: any[]) => mockExistsSync(...args),
+    readFileSync: (...args: any[]) => mockReadFileSync(...args),
+  };
+});
+
+describe('GoogleWalletService & Controller (R3)', () => {
+  const originalEnv = { ...process.env };
+  const originalFetch = global.fetch;
+  const fakeCredPath = '/app/secrets/test-wallet-service.json';
+  let fakeCredJson: string;
+  let mockPrisma: any;
+  let service: GoogleWalletService;
+
+  beforeAll(() => {
+    const { privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    fakeCredJson = JSON.stringify({
+      type: 'service_account',
+      project_id: 'careid-test',
+      client_email: 'wallet-test@careid-test.iam.gserviceaccount.com',
+      private_key: privateKey,
+      token_uri: 'https://oauth2.googleapis.com/token',
+    });
+  });
+
+  afterAll(() => {
+    process.env = originalEnv;
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    process.env = { ...originalEnv };
+    process.env.GOOGLE_WALLET_CREDENTIALS_PATH = fakeCredPath;
+    process.env.GOOGLE_WALLET_ISSUER_ID = '3388000000023253229';
+    process.env.GOOGLE_WALLET_ENVIRONMENT = 'TEST';
+    delete process.env.GOOGLE_WALLET_VERIFY_IN_TEST;
+    global.fetch = originalFetch;
+
+    mockExistsSync.mockImplementation((p: any) => p === fakeCredPath);
+    mockReadFileSync.mockImplementation((p: any) => {
+      if (p === fakeCredPath) return fakeCredJson;
+      throw new Error('ENOENT');
+    });
+
+    mockPrisma = {
+      patientProfile: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'pat-prof-1',
+          status: 'ACTIVE',
+          firstName: 'Aarav',
+          lastName: 'Sharma',
+          patientNumber: 'CID-10001',
+        }),
+      },
+      familyMember: {
+        findUnique: jest.fn(),
+      },
+    };
+    service = new GoogleWalletService(mockPrisma);
+  });
+
+  it('throws ServiceUnavailableException when credentials file is missing without leaking secrets', async () => {
+    mockExistsSync.mockReturnValue(false);
+    await expect(service.createSaveLink('user-1', {})).rejects.toThrow(ServiceUnavailableException);
+    expect(mockReadFileSync).not.toHaveBeenCalled();
+  });
+
+  it('generates SELF signed save link with shared classId, real non-PHI identity, and no clinical data', async () => {
+    const res = await service.createSaveLink('user-1', {});
+    expect(res.success).toBe(true);
+    expect(res.subjectType).toBe('SELF');
+    expect(res.classId).toBe('3388000000023253229.careid_health_id_test_v1');
+    expect(res.objectId).toBe('3388000000023253229.careid_self_pat-prof-1');
+    expect(res.saveUrl.startsWith('https://pay.google.com/gp/v/save/')).toBe(true);
+
+    const jwt = res.saveUrl.replace('https://pay.google.com/gp/v/save/', '');
+    const payloadJson = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'));
+    expect(payloadJson.iss).toBe('wallet-test@careid-test.iam.gserviceaccount.com');
+    expect(payloadJson.typ).toBe('savetowallet');
+    expect(payloadJson.payload.genericClasses).toHaveLength(1);
+    expect(payloadJson.payload.genericObjects).toHaveLength(1);
+    const obj = payloadJson.payload.genericObjects[0];
+    expect(obj.classId).toBe(res.classId);
+    expect(obj.header.defaultValue.value).toBe('Aarav Sharma');
+    expect(obj.subheader.defaultValue.value).toBe('CID-10001 • TEST MODE');
+    expect(JSON.stringify(payloadJson)).not.toContain('Test Patient');
+    expect(JSON.stringify(payloadJson)).not.toContain('CAREID-TEST-001');
+    expect(JSON.stringify(payloadJson)).not.toContain('private_key');
+    expect(JSON.stringify(payloadJson)).not.toContain('diagnosis');
+  });
+
+  it('generates shared classId and distinct FAMILY_MEMBER objectId with dependent name for owned active member', async () => {
+    mockPrisma.familyMember.findUnique.mockResolvedValue({
+      id: 'fm-active-1',
+      patientProfileId: 'pat-prof-1',
+      fullName: 'Riya Sharma',
+      relationship: 'DAUGHTER',
+      status: 'ACTIVE',
+      archivedAt: null,
+    });
+
+    const res = await service.createSaveLink('user-1', {
+      recipientType: 'FAMILY_MEMBER',
+      familyMemberId: 'fm-active-1',
+    });
+
+    expect(res.subjectType).toBe('FAMILY_MEMBER');
+    expect(res.classId).toBe('3388000000023253229.careid_health_id_test_v1');
+    expect(res.objectId).toBe('3388000000023253229.careid_fm_fm-active-1');
+
+    const jwt = res.saveUrl.replace('https://pay.google.com/gp/v/save/', '');
+    const payloadJson = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'));
+    const obj = payloadJson.payload.genericObjects[0];
+    expect(obj.header.defaultValue.value).toBe('Riya Sharma');
+    expect(obj.subheader.defaultValue.value).toContain('CID-10001-FM-');
+    expect(obj.textModulesData[0].body).toBe('FAMILY_MEMBER (DAUGHTER)');
+  });
+
+  it('rejects foreign familyMemberId with ForbiddenException and inactive with BadRequestException', async () => {
+    mockPrisma.familyMember.findUnique.mockResolvedValue({
+      id: 'fm-foreign-1',
+      patientProfileId: 'other-patient-profile',
+      fullName: 'Other Child',
+      relationship: 'SON',
+      status: 'ACTIVE',
+      archivedAt: null,
+    });
+
+    await expect(
+      service.createSaveLink('user-1', { familyMemberId: 'fm-foreign-1' }),
+    ).rejects.toThrow(ForbiddenException);
+
+    mockPrisma.familyMember.findUnique.mockResolvedValue({
+      id: 'fm-inactive-1',
+      patientProfileId: 'pat-prof-1',
+      fullName: 'Inactive Member',
+      relationship: 'OTHER',
+      status: 'INACTIVE',
+      archivedAt: null,
+    });
+
+    await expect(
+      service.createSaveLink('user-1', { familyMemberId: 'fm-inactive-1' }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('rejects archived or missing familyMemberId with NotFoundException', async () => {
+    mockPrisma.familyMember.findUnique.mockResolvedValue({
+      id: 'fm-archived-1',
+      patientProfileId: 'pat-prof-1',
+      fullName: 'Archived Member',
+      relationship: 'SON',
+      status: 'ARCHIVED',
+      archivedAt: new Date(),
+    });
+
+    await expect(
+      service.createSaveLink('user-1', { familyMemberId: 'fm-archived-1' }),
+    ).rejects.toThrow(NotFoundException);
+
+    mockPrisma.familyMember.findUnique.mockResolvedValue(null);
+    await expect(
+      service.createSaveLink('user-1', { familyMemberId: 'fm-missing' }),
+    ).rejects.toThrow(NotFoundException);
+  });
+
+  it('rejects inconsistent recipientType and familyMemberId including FAMILY_MEMBER with SELF sentinel', async () => {
+    await expect(
+      service.createSaveLink('user-1', { recipientType: 'FAMILY_MEMBER' }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.createSaveLink('user-1', { recipientType: 'FAMILY_MEMBER', familyMemberId: 'SELF' }),
+    ).rejects.toThrow(BadRequestException);
+
+    await expect(
+      service.createSaveLink('user-1', { recipientType: 'SELF', familyMemberId: 'fm-1' }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('syncs genericClass and existing genericObject via PATCH when already present in Google Wallet API', async () => {
+    process.env.GOOGLE_WALLET_VERIFY_IN_TEST = 'true';
+    const fetchMock = jest.fn(async (url: string, init?: any) => {
+      if (url.includes('oauth2.googleapis.com/token')) {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'fake-access-token' }) } as any;
+      }
+      if (url.includes('/genericClass/') && init?.method === 'GET') {
+        return { ok: true, status: 200 } as any;
+      }
+      if (url.includes('/genericObject/') && init?.method === 'GET') {
+        return { ok: true, status: 200 } as any;
+      }
+      if (url.includes('/genericObject/') && init?.method === 'PATCH') {
+        return { ok: true, status: 200 } as any;
+      }
+      return { ok: false, status: 500 } as any;
+    });
+    global.fetch = fetchMock as any;
+
+    const res = await service.createSaveLink('user-1', {});
+    expect(res.walletApiVerified).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/genericObject/3388000000023253229.careid_self_pat-prof-1'),
+      expect.objectContaining({ method: 'PATCH' }),
+    );
+  });
+
+  it('handles 409 Conflict race cleanly during genericClass and genericObject creation', async () => {
+    process.env.GOOGLE_WALLET_VERIFY_IN_TEST = 'true';
+    const fetchMock = jest.fn(async (url: string, init?: any) => {
+      if (url.includes('oauth2.googleapis.com/token')) {
+        return { ok: true, status: 200, json: async () => ({ access_token: 'fake-access-token' }) } as any;
+      }
+      if (url.includes('/genericClass/') && init?.method === 'GET') {
+        return { ok: false, status: 404 } as any;
+      }
+      if (url.endsWith('/genericClass') && init?.method === 'POST') {
+        return { ok: false, status: 409 } as any;
+      }
+      if (url.includes('/genericObject/') && init?.method === 'GET') {
+        return { ok: false, status: 404 } as any;
+      }
+      if (url.endsWith('/genericObject') && init?.method === 'POST') {
+        return { ok: false, status: 409 } as any;
+      }
+      return { ok: false, status: 500 } as any;
+    });
+    global.fetch = fetchMock as any;
+
+    const res = await service.createSaveLink('user-1', {});
+    expect(res.walletApiVerified).toBe(true);
+  });
+
+  it('enforces @Roles(PATIENT) and RolesGuard on GoogleWalletController and supports req.user.sub', async () => {
+    const roles = Reflect.getMetadata('roles', GoogleWalletController.prototype.createSaveLink);
+    expect(roles).toEqual(['PATIENT']);
+
+    const mockService = { createSaveLink: jest.fn().mockResolvedValue({ success: true }) };
+    const controller = new GoogleWalletController(mockService as any);
+    await controller.createSaveLink({ user: { sub: 'sub-user-1' } }, {});
+    expect(mockService.createSaveLink).toHaveBeenCalledWith('sub-user-1', {});
+  });
+});

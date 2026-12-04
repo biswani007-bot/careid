@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../data/appointments_service.dart';
 import '../../domain/models/appointment_models.dart';
 
 /// Care ID - Full Kiosk Pass (Figma Node 20:32906).
@@ -16,6 +19,8 @@ class FullKioskPassPage extends StatefulWidget {
 
 class _FullKioskPassPageState extends State<FullKioskPassPage> {
   late PatientAppointment _appointment;
+  AppointmentQrPass? _qrPass;
+  bool _isLoadingQr = false;
 
   @override
   void initState() {
@@ -25,35 +30,61 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
           id: 'CR-89421',
           doctor: const Doctor(
             id: 'doc-1',
-            name: 'Dr. Sarah Jenkins, MD',
-            specialty: 'Cardiology & Internal Medicine',
-            category: 'Medical',
-            clinic: 'Mount Sinai Heart Center',
-            avatarAsset: 'assets/images/doctor_sarah_jenkins.png',
+            name: 'Dr. Emily Thorne, DVM',
+            specialty: 'Veterinary Surgery & Medicine',
+            category: 'Veterinary',
+            clinic: 'Metropolitan Veterinary Center',
+            avatarAsset: 'assets/images/veterinarian_thorne.png',
             rating: 4.9,
             reviewsCount: 128,
             yearsExperience: 14,
             isVerified: true,
-            address: '1190 5th Ave, Suite 400, New York, NY 10029',
-            bio: 'Cardiology specialist at Mount Sinai Heart Center.',
-            education: ['Harvard Medical School'],
+            address: '452 Animal Hospital Way, New York, NY 10029',
+            bio: 'Veterinary specialist at Metropolitan Veterinary Center.',
+            education: ['Cornell University College of Veterinary Medicine'],
           ),
           consultationType: const ConsultationOption(
             id: 'in-person',
             title: 'In-Person Consultation (45 mins)',
-            description: 'Mount Sinai Heart Center',
+            description: 'Metropolitan Veterinary Center',
             duration: '45 mins',
             price: r'$75.00',
             iconSvg: 'assets/icons/513884ae2258b985a1c95505f4a361bc054e051d.svg',
           ),
-          appointmentDate: DateTime(2023, 11, 16, 9, 30),
+          appointmentDate: DateTime.now().add(const Duration(days: 3)),
           timeSlot: '09:30 AM',
           status: AppointmentStatus.upcoming,
-          patientName: 'Sarah Jenkins',
+          patientName: 'Patient User',
           careIdNumber: 'CID #8472-9901',
-          reasonForVisit: 'Annual preventative heart checkup',
-          qrPassRef: 'KP-99214-MSH',
+          reasonForVisit: 'Veterinary consultation',
+          qrPassRef: 'KP-99214-METRO',
         );
+    _loadQrPass();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is PatientAppointment) {
+      _appointment = args;
+      _loadQrPass();
+    }
+  }
+
+  Future<void> _loadQrPass() async {
+    if (_appointment.id.isEmpty) return;
+    setState(() => _isLoadingQr = true);
+    try {
+      final res = await AppointmentsService.instance.getAppointmentQrPass(_appointment.id);
+      if (mounted && res.isSuccess && res.data != null) {
+        setState(() => _qrPass = res.data);
+      }
+    } catch (_) {
+      // Best effort load
+    } finally {
+      if (mounted) setState(() => _isLoadingQr = false);
+    }
   }
 
   @override
@@ -230,13 +261,17 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
                             BlendMode.srcIn,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Express Kiosk Pass',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Express Kiosk Pass',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ],
@@ -248,7 +283,7 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
                   Container(
                     width: 200,
                     height: 200,
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(20),
@@ -260,35 +295,22 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
                         ),
                       ],
                     ),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        // Sharp High-Contrast QR Pattern (for terminal laser / optical reading)
-                        _buildHighContrastQrPattern(),
-                        // Center Brand Emblem
-                        Container(
-                          width: 44,
-                          height: 44,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: const Color(0xFF28006D), width: 2),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x26000000),
-                                blurRadius: 4,
-                                offset: Offset(0, 2),
-                              ),
-                            ],
-                          ),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.qr_code_2_rounded,
-                            size: 28,
-                            color: Color(0xFF28006D),
-                          ),
+                    child: Center(
+                      child: QrImageView(
+                        data: _qrPass?.verificationUrl ??
+                            _qrPass?.token ??
+                            'CAREID:${_appointment.id}',
+                        version: QrVersions.auto,
+                        size: 176,
+                        eyeStyle: const QrEyeStyle(
+                          eyeShape: QrEyeShape.square,
+                          color: Color(0xFF28006D),
                         ),
-                      ],
+                        dataModuleStyle: const QrDataModuleStyle(
+                          dataModuleShape: QrDataModuleShape.square,
+                          color: Color(0xFF28006D),
+                        ),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 20),
@@ -326,14 +348,18 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
                             BlendMode.srcIn,
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          'Pre-authorized with ${_appointment.vaultRecordsSynced} Care ID Vault records',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w400,
-                            color: Colors.white,
-                            letterSpacing: -0.2,
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Pre-authorized with ${_appointment.vaultRecordsSynced} Care ID Vault records',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w400,
+                              color: Colors.white,
+                              letterSpacing: -0.2,
+                            ),
                           ),
                         ),
                       ],
@@ -455,7 +481,7 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
               ClipRRect(
                 borderRadius: BorderRadius.circular(9999),
                 child: Image.asset(
-                  'assets/images/doctor_sarah_jenkins.png',
+                  _appointment.doctor.avatarAsset,
                   width: 56,
                   height: 56,
                   fit: BoxFit.cover,
@@ -516,7 +542,7 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
           _buildDetailRow(
             iconAsset: 'assets/icons/5df430729f16be381d73258f2546d5351fefc201.svg',
             label: 'APPOINTMENT TIME',
-            value: 'Thursday, Nov 16 • 09:30 AM',
+            value: '${DateFormat("EEEE, MMM d").format(_appointment.appointmentDate)} • ${_appointment.timeSlot}',
           ),
           const SizedBox(height: 16),
 
@@ -524,22 +550,30 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
           _buildDetailRow(
             iconAsset: 'assets/icons/4c282d66aeba000af51dab6bacf90591801088dc.svg',
             label: 'LOCATION',
-            value: '1190 5th Ave, Suite 400, New York, NY 10029',
+            value: _appointment.doctor.address.isNotEmpty
+                ? '${_appointment.doctor.clinic}, ${_appointment.doctor.address}'
+                : _appointment.doctor.clinic,
           ),
           const SizedBox(height: 16),
 
           // Detail Row 3: Patient Info
           _buildDetailRow(
             iconAsset: 'assets/icons/4eb37b87e08e9a45a2f31da626493886126de722.svg',
-            label: 'PATIENT INFO',
+            label: _appointment.isVeterinary ? 'PET PATIENT' : 'PATIENT INFO',
             customValueWidget: Row(
               children: [
-                Text(
-                  _appointment.patientName,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF0B1C30),
+                Flexible(
+                  child: Text(
+                    _appointment.isVeterinary
+                        ? '${_appointment.pet?.name ?? "Pet"} (${_appointment.pet?.species ?? "Veterinary"})'
+                        : _appointment.patientName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF0B1C30),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -658,19 +692,24 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 SvgPicture.asset(
                   'assets/icons/f1231a2829acd157845ee69559d4b4645dee0746.svg',
                   width: 18,
                   height: 24,
                 ),
-                const SizedBox(width: 12),
-                Text(
-                  'Add to Apple Wallet',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Text(
+                    'Add to Apple Wallet',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ],

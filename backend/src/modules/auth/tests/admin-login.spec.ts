@@ -435,7 +435,9 @@ describe('Admin Email/Password Authentication & Seeding Security', () => {
           create: jest.fn().mockResolvedValue({ id: 'att-1' }),
         },
         insurancePolicy: {
-          upsert: jest.fn().mockResolvedValue({ id: 'ins-1' }),
+          findFirst: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockResolvedValue({ id: 'ins-1' }),
+          update: jest.fn().mockResolvedValue({ id: 'ins-1' }),
         },
         qrCode: {
           upsert: jest.fn().mockResolvedValue({ id: 'qr-1' }),

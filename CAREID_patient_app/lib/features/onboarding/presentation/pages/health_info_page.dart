@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
+import '../../../profile/data/patient_profile_service.dart';
 
 /// Page 5: Health_info (Figma node 20:30900)
 ///
@@ -65,7 +68,33 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
     super.dispose();
   }
 
-  void _onSaveAndContinue() {
+  void _onSaveAndContinue() async {
+    String bg = _selectedBloodGroup;
+    if (bg == 'O+') bg = 'O_POSITIVE';
+    if (bg == 'O-') bg = 'O_NEGATIVE';
+    if (bg == 'A+') bg = 'A_POSITIVE';
+    if (bg == 'A-') bg = 'A_NEGATIVE';
+    if (bg == 'B+') bg = 'B_POSITIVE';
+    if (bg == 'B-') bg = 'B_NEGATIVE';
+    if (bg == 'AB+') bg = 'AB_POSITIVE';
+    if (bg == 'AB-') bg = 'AB_NEGATIVE';
+
+    final allergies = _recordedAllergies.isNotEmpty ? _recordedAllergies : <String>[];
+    final conditions = _selectedMedicalHistory.isNotEmpty ? _selectedMedicalHistory.toList() : <String>[];
+
+    try {
+      await ApiClient.instance.patch('/patients/me/medical-summary', body: {
+        'bloodGroup': bg,
+        'knownAllergies': allergies,
+        'chronicConditions': conditions,
+      });
+      await ApiClient.instance.patch('/patients/me/basic', body: {
+        'bloodGroup': bg,
+      });
+      await DemoPatientProfileStore.instance.loadFromBackend();
+    } catch (_) {}
+
+    if (!mounted) return;
     Navigator.of(context).pushNamed(AppRoutes.addInsurance);
   }
 

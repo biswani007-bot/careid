@@ -17,8 +17,11 @@ void main() {
     return MaterialApp(
       routes: {
         AppRoutes.cameraPermission: (context) => const CameraPermissionScreen(),
+        AppRoutes.liveQrScanner: (context) =>
+            const Scaffold(body: Text('Live QR Scanner Screen')),
         AppRoutes.qrProcessing: (context) => QrProcessingScreen(
           autoNavigate: autoNavigate,
+          processingDuration: const Duration(milliseconds: 50),
           shouldFail: shouldFail,
           qrData: qrData,
           failureTitle: failureTitle,
@@ -43,6 +46,7 @@ void main() {
       },
       home: QrProcessingScreen(
         autoNavigate: autoNavigate,
+        processingDuration: const Duration(milliseconds: 50),
         shouldFail: shouldFail,
         qrData: qrData,
         failureTitle: failureTitle,
@@ -65,36 +69,17 @@ void main() {
     await tester.pumpWidget(createTestWidget(autoNavigate: false));
     await tester.pump();
 
-    // Central Title
     expect(find.text('Verifying Secure QR'), findsOneWidget);
-
-    // Checklist Steps Card items
     expect(find.text('Reading QR'), findsOneWidget);
     expect(find.text('Verifying Identity'), findsOneWidget);
     expect(find.text('Checking Access\nPermission'), findsOneWidget);
     expect(find.text('IN\nPROGRESS'), findsOneWidget);
     expect(find.text('Loading Patient Summary'), findsOneWidget);
-
-    // Encryption Note
-    expect(
-      find.text(
-        'This verification uses end-to-end encryption to\nensure patient data remains confidential.',
-      ),
-      findsOneWidget,
-    );
-
-    // QR center icon
     expect(find.byIcon(Icons.qr_code_2_rounded), findsOneWidget);
-
-    // Bottom Navigation
-    expect(find.text('Home'), findsOneWidget);
-    expect(find.text('Patients'), findsOneWidget);
-    expect(find.text('Schedule'), findsOneWidget);
-    expect(find.text('Profile'), findsOneWidget);
   });
 
   testWidgets(
-    'Required sequence: QR Processing screen navigates to QR Error screen after processing finishes',
+    'Empty/missing qrData routes to Invalid or Unsupported QR Code (non-retryable)',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.0;
@@ -103,33 +88,21 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
-      // Default autoNavigate flow
       await tester.pumpWidget(createTestWidget(autoNavigate: true));
-
-      // 1. First, QR Processing screen is displayed while running
       expect(find.text('Verifying Secure QR'), findsOneWidget);
-      expect(find.text('QR Code Expired'), findsNothing);
 
-      // 2. Fast-forward past the processing duration (1600ms)
-      await tester.pump(const Duration(milliseconds: 1700));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
-      // 3. Afterward, QR Error screen appears matching Figma 10:802
-      expect(find.text('QR Code Expired'), findsOneWidget);
-      expect(
-        find.text(
-          'This code is no longer valid or not\nrecognized by the system.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('Try Again'), findsOneWidget);
+      expect(find.text('Invalid or Unsupported QR Code'), findsOneWidget);
+      expect(find.text('Try Again'), findsNothing);
       expect(find.text('Manual Patient Search'), findsOneWidget);
       expect(find.text('Verification Success Screen'), findsNothing);
     },
   );
 
   testWidgets(
-    'Preserve success flow: When successful verification is specified, navigates to qrVerificationSuccess',
+    'When successful verification is specified, navigates to qrVerificationSuccess',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.0;
@@ -143,40 +116,15 @@ void main() {
       );
       expect(find.text('Verifying Secure QR'), findsOneWidget);
 
-      await tester.pump(const Duration(milliseconds: 1700));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
       expect(find.text('Verification Success Screen'), findsOneWidget);
-      expect(find.text('QR Code Expired'), findsNothing);
     },
   );
 
   testWidgets(
-    'Invalid or expired token triggers QR Error screen after processing completes',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 2.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      await tester.pumpWidget(
-        createTestWidget(autoNavigate: true, qrData: 'EXPIRED_CODE_400'),
-      );
-
-      expect(find.text('Verifying Secure QR'), findsOneWidget);
-
-      await tester.pump(const Duration(milliseconds: 1700));
-      await tester.pumpAndSettle();
-
-      expect(find.text('QR Code Expired'), findsOneWidget);
-      expect(find.text('Try Again'), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'Processing exception automatically navigates to QR Error screen with details',
+    'Processing exception maps to Verification Failed with message details',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.0;
@@ -194,21 +142,20 @@ void main() {
         ),
       );
 
-      expect(find.text('Verifying Secure QR'), findsOneWidget);
-
-      await tester.pump(const Duration(milliseconds: 1700));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
-      expect(find.text('QR Code Expired'), findsOneWidget);
+      expect(find.text('Verification Failed'), findsOneWidget);
       expect(
         find.text('Cryptographic verification gateway timeout'),
         findsOneWidget,
       );
+      expect(find.text('Try Again'), findsOneWidget);
     },
   );
 
   testWidgets(
-    'Retry and Back flow: Tapping Try Again navigates to CameraPermission and resumes',
+    'Retryable error: Tapping Try Again navigates to CameraPermission -> LiveQrScannerScreen',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.0;
@@ -217,30 +164,28 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
-      await tester.pumpWidget(createTestWidget(autoNavigate: true));
+      await tester.pumpWidget(
+        createTestWidget(
+          autoNavigate: true,
+          shouldFail: true,
+          failureTitle: 'Service Unavailable',
+          failureMessage: 'Temporary backend outage.',
+        ),
+      );
 
-      await tester.pump(const Duration(milliseconds: 1700));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
-      // On error screen
+      expect(find.text('Service Unavailable'), findsOneWidget);
       expect(find.text('Try Again'), findsOneWidget);
 
-      // Tap Try Again -> navigates to Camera Permission
       await tester.tap(find.text('Try Again'));
       await tester.pumpAndSettle();
-
       expect(find.text('Camera Access\nRequired'), findsOneWidget);
 
-      // Tap Allow Camera -> navigates back to QR Processing
       await tester.tap(find.text('Allow Camera'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-
-      expect(find.text('Verifying Secure QR'), findsOneWidget);
-
-      // Flush remaining duration to settle
-      await tester.pump(const Duration(milliseconds: 1700));
       await tester.pumpAndSettle();
+      expect(find.text('Live QR Scanner Screen'), findsOneWidget);
     },
   );
 
@@ -257,9 +202,7 @@ void main() {
       await tester.pumpWidget(createTestWidget(autoNavigate: false));
       await tester.pump();
 
-      final bellBtn = find.byIcon(Icons.notifications_none_rounded);
-      expect(bellBtn, findsOneWidget);
-      await tester.tap(bellBtn);
+      await tester.tap(find.byIcon(Icons.notifications_none_rounded));
       await tester.pumpAndSettle();
 
       expect(find.text('Notification Center Screen'), findsOneWidget);

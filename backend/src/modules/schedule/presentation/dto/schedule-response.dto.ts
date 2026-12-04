@@ -56,6 +56,15 @@ export class ScheduleFullResponseDto {
   @ApiProperty() updatedAt!: string;
 }
 
+export class SlotConsultationServiceSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() consultationType!: string;
+  @ApiProperty() durationMinutes!: number;
+  @ApiProperty() price!: number;
+  @ApiProperty() currency!: string;
+}
+
 export class GeneratedSlotResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() scheduleId!: string;
@@ -65,7 +74,14 @@ export class GeneratedSlotResponseDto {
   @ApiProperty() durationMinutes!: number;
   @ApiProperty() status!: string;
   @ApiProperty({ nullable: true }) statusReason?: string;
+  @ApiProperty({ required: false }) source?: string;
+  @ApiProperty({ nullable: true, required: false }) consultationServiceId?: string | null;
+  @ApiProperty({ type: SlotConsultationServiceSummaryDto, nullable: true, required: false })
+  consultationService?: SlotConsultationServiceSummaryDto | null;
+  @ApiProperty({ nullable: true, required: false }) notes?: string | null;
+  @ApiProperty({ required: false }) timezone?: string;
   @ApiProperty() createdAt!: string;
+  @ApiProperty({ required: false }) updatedAt?: string;
 }
 
 export class ShiftAssignmentResponseDto {

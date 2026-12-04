@@ -32,17 +32,36 @@ export interface AppointmentPatientDTO {
   id: string;
   firstName: string;
   lastName: string;
+  fullName?: string;
   mrn?: string;
+  patientNumber?: string;
+  careIdNumber?: string;
   gender?: string;
   phone?: string;
   dateOfBirth?: string;
+  knownAllergies?: string[];
+  chronicConditions?: string[];
+}
+
+export interface AppointmentFamilyMemberDTO {
+  id: string;
+  fullName: string;
+  relationship?: string | null;
+  gender?: string | null;
+  dateOfBirth?: string | null;
+  phone?: string | null;
+  careIdNumber?: string | null;
+  knownAllergies?: string[];
+  chronicConditions?: string[];
 }
 
 export interface AppointmentDoctorDTO {
   id: string;
-  firstName: string;
-  lastName: string;
+  firstName?: string;
+  lastName?: string;
+  fullName?: string;
   specialization?: string;
+  primarySpecialization?: string;
   registrationNumber?: string;
   phone?: string;
 }
@@ -53,6 +72,19 @@ export interface AppointmentFacilityDTO {
   city?: string;
   phone?: string;
   address?: string;
+}
+
+export interface StartVisitResponse {
+  appointmentId: string;
+  encounterId: string;
+  medicalRecordId?: string;
+  doctorId: string;
+  bookingAccountId: string;
+  clinicalSubjectType: 'SELF' | 'FAMILY_MEMBER';
+  clinicalSubjectId: string;
+  familyMemberId: string | null;
+  status: string;
+  resumed: boolean;
 }
 
 export interface AppointmentDTO {
@@ -67,11 +99,23 @@ export interface AppointmentDTO {
   startTime: string; // HH:MM
   endTime: string; // HH:MM
   durationMinutes: number;
-  type: AppointmentType;
+  type: AppointmentType | string;
+  consultationType?: string;
+  timezone?: string;
   status: AppointmentStatus;
   reason?: string;
+  reasonForVisit?: string;
   notes?: string;
   bookedBy?: string;
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  familyMemberId?: string | null;
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+  clinicalSubjectId?: string;
+  bookingAccountId?: string;
+  patientDisplayName?: string;
+  encounterId?: string | null;
+  clinicalAlerts?: Record<string, unknown> | Array<unknown> | null;
+  preAuthorizedVaultRecords?: Array<Record<string, unknown>> | null;
   cancelledAt?: string;
   cancellationReason?: string;
   cancelledBy?: string;
@@ -79,7 +123,9 @@ export interface AppointmentDTO {
   createdAt: string;
   updatedAt: string;
   patient?: AppointmentPatientDTO;
+  familyMember?: AppointmentFamilyMemberDTO | null;
   doctor?: AppointmentDoctorDTO;
+  doctorProfile?: AppointmentDoctorDTO;
   facility?: AppointmentFacilityDTO;
 }
 
@@ -352,6 +398,28 @@ export const appointmentService = {
       payload
     );
     return unwrapAppointmentDTO(res);
+  },
+
+  /**
+   * 7b. Start or resume an idempotent clinical visit / encounter for an appointment
+   * Endpoint: POST /api/v1/appointments/:id/start-visit
+   */
+  async startVisit(appointmentId: string): Promise<StartVisitResponse> {
+    if (!appointmentId || !appointmentId.trim()) {
+      throw new Error('Appointment ID is required to start visit.');
+    }
+    const res = await apiClient.post<StartVisitResponse | { data: StartVisitResponse }>(
+      `/api/v1/appointments/${encodeURIComponent(appointmentId.trim())}/start-visit`,
+      {}
+    );
+    const payload = res.data;
+    if (payload && typeof payload === 'object' && 'data' in payload && (payload as { data: StartVisitResponse }).data) {
+      return (payload as { data: StartVisitResponse }).data;
+    }
+    if (payload && typeof payload === 'object') {
+      return payload as StartVisitResponse;
+    }
+    throw new Error('Malformed start-visit response received from server');
   },
 
   /**

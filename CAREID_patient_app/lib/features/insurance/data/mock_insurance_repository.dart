@@ -1,87 +1,183 @@
+import 'package:flutter/foundation.dart';
+
+import '../../../core/network/api_client.dart';
+import '../../../core/state/app_data_sync_manager.dart';
+import '../../profile/data/demo_patient_profile_store.dart';
 import '../domain/models/insurance_models.dart';
 import 'insurance_service.dart';
-import '../../profile/data/demo_patient_profile_store.dart';
 
-class MockInsuranceRepository {
+class MockInsuranceRepository extends ChangeNotifier {
   MockInsuranceRepository._();
   static final MockInsuranceRepository instance = MockInsuranceRepository._();
 
   bool isTestMode = false;
+  int _sessionEpoch = 0;
   bool _hasPolicyFromBackend = false;
   bool _hasOffersFromBackend = false;
+  bool _isLoading = false;
+  String? _selectedPolicyId;
+  String? _lastError;
+
   bool get hasPolicyFromBackend => _hasPolicyFromBackend;
+  bool get isLoading => _isLoading;
+  String? get selectedPolicyId => _selectedPolicyId;
+  String? get lastError => _lastError;
 
   List<TreatmentOfferItem> _apiTreatmentOffers = [];
   List<Map<String, dynamic>> _apiFinancingOptions = [];
   List<Map<String, dynamic>> _apiConsents = [];
 
-  List<Map<String, dynamic>> get financingOptions => List.unmodifiable(_apiFinancingOptions);
-  List<Map<String, dynamic>> get activeConsents => List.unmodifiable(_apiConsents);
+  List<Map<String, dynamic>> get financingOptions =>
+      List.unmodifiable(_apiFinancingOptions);
+  List<Map<String, dynamic>> get activeConsents =>
+      List.unmodifiable(_apiConsents);
+
+  List<InsurancePolicy> _allPolicies = [];
+  List<InsurancePolicy> get allPolicies => List.unmodifiable(_allPolicies);
+
+  final Map<String, Uint8List> _documentBytesCache = {};
+
+  /// Returns the explicitly designated primary policy (`isPrimary == true`), or
+  /// `null` if none is designated. Never assumes index 0 is primary.
+  InsurancePolicy? get designatedPrimaryPolicy {
+    for (final policy in _allPolicies) {
+      if (policy.isPrimary == true) {
+        return policy;
+      }
+    }
+    return null;
+  }
+
+  /// Compile-compatibility alias for [designatedPrimaryPolicy].
+  InsurancePolicy? get primaryPolicy => designatedPrimaryPolicy;
+
+  InsurancePolicy? get selectedPolicy {
+    if (_selectedPolicyId == null || _selectedPolicyId!.isEmpty) return null;
+    for (final policy in _allPolicies) {
+      if (policy.id == _selectedPolicyId) {
+        return policy;
+      }
+    }
+    return null;
+  }
+
+  void selectPolicy(String? id) {
+    final normalized = (id != null && id.trim().isNotEmpty) ? id.trim() : null;
+    if (_selectedPolicyId != normalized) {
+      _selectedPolicyId = normalized;
+      notifyListeners();
+    }
+  }
+
+  /// Compatibility helper for legacy widget tests.
+  void updatePrimaryPolicy(InsurancePolicy? updated) {
+    if (updated == null) {
+      _allPolicies = _allPolicies.where((p) => p.isPrimary != true).toList();
+      if (_selectedPolicyId != null &&
+          !_allPolicies.any((p) => p.id == _selectedPolicyId)) {
+        _selectedPolicyId = null;
+      }
+      notifyListeners();
+      return;
+    }
+
+    if (updated.isPrimary == true) {
+      _allPolicies = _allPolicies
+          .map((p) => p.id != updated.id && p.isPrimary == true
+              ? p.copyWith(isPrimary: false)
+              : p)
+          .toList();
+    }
+
+    final index = _allPolicies.indexWhere((p) => p.id == updated.id);
+    if (index >= 0) {
+      _allPolicies[index] = updated;
+    } else {
+      _allPolicies.add(updated);
+    }
+    notifyListeners();
+  }
+
+  void addPolicy(InsurancePolicy policy) {
+    if (policy.isPrimary == true) {
+      _allPolicies = _allPolicies
+          .map((p) => p.id != policy.id && p.isPrimary == true
+              ? p.copyWith(isPrimary: false)
+              : p)
+          .toList();
+    }
+    final index = _allPolicies.indexWhere((p) => p.id == policy.id && policy.id.isNotEmpty);
+    if (index >= 0) {
+      _allPolicies[index] = policy;
+    } else {
+      _allPolicies.add(policy);
+    }
+    notifyListeners();
+  }
+
+  /// Clears all user-scoped insurance state and cached document bytes on
+  /// logout or account switch.
+  void reset() {
+    _sessionEpoch++;
+    isTestMode = false;
+    _isLoading = false;
+    _hasPolicyFromBackend = false;
+    _hasOffersFromBackend = false;
+    _apiTreatmentOffers = [];
+    _apiFinancingOptions = [];
+    _apiConsents = [];
+    _allPolicies = [];
+    _selectedPolicyId = null;
+    _lastError = null;
+    _documentBytesCache.clear();
+    notifyListeners();
+  }
+
+  Map<String, dynamic>? _unwrapMap(dynamic raw) {
+    if (raw is Map) {
+      if (raw['data'] is Map) {
+        return Map<String, dynamic>.from(raw['data'] as Map);
+      }
+      return Map<String, dynamic>.from(raw);
+    }
+    return null;
+  }
 
   Future<void> syncWithBackend() async {
     if (isTestMode || DemoPatientProfileStore.instance.isTestMode) return;
+    final int epoch = _sessionEpoch;
+    _isLoading = true;
+    _lastError = null;
+
     try {
       final polRes = await InsuranceService.instance.getPolicies();
-      if (polRes.isSuccess && polRes.data != null && polRes.data!.isNotEmpty) {
-        final pol = polRes.data!.first;
-        final provider = pol['providerName']?.toString() ?? 'Cigna';
-        final policyNo = pol['policyNumber']?.toString() ?? 'CIG-112233';
-        final groupNo = pol['groupNumber']?.toString() ?? '';
-        final member = DemoPatientProfileStore.instance.fullName.isNotEmpty
-            ? DemoPatientProfileStore.instance.fullName
-            : 'Patient';
-        final deductible = pol['deductibleAmount'] != null ? '\$${pol['deductibleAmount']}.00 / Year' : r'$500.00 / Year';
-        final status = pol['status']?.toString() ?? 'Active';
-        final isVerified = pol['verificationStatus']?.toString().toUpperCase() == 'VERIFIED';
-        final planType = pol['coverageDetails']?.toString() ?? 'Comprehensive Health Coverage';
-        final expiry = pol['expiryDate']?.toString() ?? '12 / 2027';
+      if (epoch != _sessionEpoch) return;
 
-        _primaryPolicy = InsurancePolicy(
-          id: pol['id']?.toString() ?? 'pol-cigna',
-          providerName: provider,
-          memberName: member,
-          policyNumber: policyNo,
-          groupNumber: groupNo,
-          payerId: 'PAYER-$provider-01',
-          rxBin: '004336',
-          rxPcn: 'ADV',
-          rxGroup: groupNo,
-          planType: planType,
-          effectiveDate: pol['startDate']?.toString() ?? 'January 01, 2024',
-          expiryDate: expiry,
-          deductibleAnnual: deductible,
-          totalBenefitsUsed: 1240.0,
-          totalBenefitsMax: (pol['maxLimit'] as num?)?.toDouble() ?? 5000.0,
-          inpatientCoveragePercent: 95,
-          prescriptionCoveragePercent: 80,
-          isVerified: isVerified,
-          status: status,
-          emergencyPhone: '1-800-HEALTH-360',
-        );
-        _hasPolicyFromBackend = true;
-      } else {
-        final res = await InsuranceService.instance.getInsuranceCards();
-        if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
-          final card = res.data!.first;
-          final provider = card['providerName']?.toString() ?? card['provider']?.toString() ?? 'Cigna';
-          final policyNo = card['policyNumber']?.toString() ?? card['cardNumber']?.toString() ?? 'CIG-112233';
-          final member = DemoPatientProfileStore.instance.fullName.isNotEmpty
-              ? DemoPatientProfileStore.instance.fullName
-              : 'Patient';
-          _primaryPolicy = _primaryPolicy.copyWith(
-            providerName: provider,
-            policyNumber: policyNo,
-            memberName: member,
-          );
-          _hasPolicyFromBackend = true;
+      ApiResponse<List<Map<String, dynamic>>> effectiveRes = polRes;
+      if (!polRes.isSuccess && polRes.statusCode != 401) {
+        effectiveRes = await InsuranceService.instance.getInsuranceCards();
+        if (epoch != _sessionEpoch) return;
+      }
+
+      if (effectiveRes.isSuccess) {
+        final rawList = effectiveRes.data ?? const <Map<String, dynamic>>[];
+        _allPolicies = rawList.map(InsurancePolicy.fromJson).toList();
+        _hasPolicyFromBackend = _allPolicies.isNotEmpty;
+        if (_selectedPolicyId != null &&
+            !_allPolicies.any((p) => p.id == _selectedPolicyId)) {
+          _selectedPolicyId = null;
         }
+      } else {
+        _lastError = effectiveRes.errorMessage ?? 'Failed to load insurance policies';
       }
 
       // PA-09 READ-ONLY: Treatment Offers
       final offersRes = await InsuranceService.instance.getTreatmentOffers();
+      if (epoch != _sessionEpoch) return;
       if (offersRes.isSuccess && offersRes.data != null) {
         _apiTreatmentOffers = offersRes.data!.map((o) {
-          final rawStatus = (o['status']?.toString() ?? 'DISPATCHED').toUpperCase();
+          final rawStatus =
+              (o['status']?.toString() ?? 'DISPATCHED').toUpperCase();
           final mappedStatus = rawStatus == 'DISPATCHED'
               ? 'Pending'
               : (rawStatus.contains('ACCEPT')
@@ -97,15 +193,18 @@ class MockInsuranceRepository {
               ? '\$${(net / tenure).toStringAsFixed(2)} / mo'
               : null;
           final docName = o['doctorName']?.toString() ?? 'Attending Specialist';
-          final facName = o['facilityName']?.toString() ?? 'CareID Partner Facility';
+          final facName =
+              o['facilityName']?.toString() ?? 'CareID Partner Facility';
           final validRaw = o['validUntil']?.toString() ?? '';
-          final validDate = validRaw.isNotEmpty ? validRaw.split('T').first : 'Active';
+          final validDate =
+              validRaw.isNotEmpty ? validRaw.split('T').first : 'Active';
 
           return TreatmentOfferItem(
             id: o['id']?.toString() ?? '',
             category: 'Treatment Plan',
             providerName: facName,
-            title: o['clinicalIndication']?.toString() ?? 'Recommended Clinical Treatment',
+            title: o['clinicalIndication']?.toString() ??
+                'Recommended Clinical Treatment',
             subtitle: '$facName • $docName',
             doctorAttribution: 'Recommended by $docName',
             doctorAvatar: 'assets/images/doctor_sarah_jenkins.png',
@@ -113,7 +212,9 @@ class MockInsuranceRepository {
             originalAmount: gross,
             discountBadge: discPct > 0
                 ? '$discPct% Clinic Discount'
-                : (o['financingEligible'] == true ? 'Financing Eligible' : 'Standard Estimate'),
+                : (o['financingEligible'] == true
+                    ? 'Financing Eligible'
+                    : 'Standard Estimate'),
             status: mappedStatus,
             validUntil: validDate,
             monthlyInstallment: monthly,
@@ -125,72 +226,377 @@ class MockInsuranceRepository {
 
       // PA-10 READ-ONLY: Financing options catalog
       final finRes = await InsuranceService.instance.getFinancingOptions();
+      if (epoch != _sessionEpoch) return;
       if (finRes.isSuccess && finRes.data != null) {
         _apiFinancingOptions = List.from(finRes.data!);
       }
 
       // PA-11 READ-ONLY: Active Consents
       final consentRes = await InsuranceService.instance.getSecurityConsents();
+      if (epoch != _sessionEpoch) return;
       if (consentRes.isSuccess && consentRes.data != null) {
         _apiConsents = List.from(consentRes.data!);
       }
-    } catch (_) {}
+    } catch (e) {
+      if (epoch != _sessionEpoch) return;
+      _lastError = e.toString();
+    } finally {
+      if (epoch == _sessionEpoch) {
+        _isLoading = false;
+        notifyListeners();
+        AppDataSyncManager.instance.notifyInsuranceUpdated();
+      }
+    }
   }
 
-  InsurancePolicy _primaryPolicy = const InsurancePolicy(
-    id: 'pol-cigna',
-    providerName: 'Cigna',
-    memberName: 'Sarah yo',
-    policyNumber: 'CIG-112233',
-    groupNumber: 'GRP-998877',
-    payerId: 'BCBS-GLOBAL-88',
-    rxBin: '004336',
-    rxPcn: 'ADV',
-    rxGroup: 'GRP-998877',
-    planType: 'Co-pay \$20, Deductible \$500',
-    effectiveDate: 'January 01, 2024',
-    expiryDate: '12 / 2027',
-    deductibleAnnual: r'$500.00 / Year',
-    totalBenefitsUsed: 0.0,
-    totalBenefitsMax: 1000000.0,
-    inpatientCoveragePercent: 95,
-    prescriptionCoveragePercent: 80,
-    isVerified: true,
-    status: 'Active',
-    emergencyPhone: '1-800-HEALTH-360',
-  );
+  /// Creates a backend policy (optionally uploading front/back attachments first
+  /// with `category: 'INSURANCE_DOCUMENT'`), refreshes from backend, and retains
+  /// the created policy with its backend-assigned `id`.
+  Future<ApiResponse<InsurancePolicy>> createPolicy(
+    Map<String, dynamic> payload, {
+    List<int>? frontFileBytes,
+    String? frontFilename,
+    String? frontMimeType,
+    List<int>? backFileBytes,
+    String? backFilename,
+    String? backMimeType,
+    bool usePatientCardsEndpoint = false,
+    String? patientId,
+  }) async {
+    final int epoch = _sessionEpoch;
+    _lastError = null;
+    final body = Map<String, dynamic>.from(payload);
 
-  InsurancePolicy get primaryPolicy => _primaryPolicy;
+    if (frontFileBytes != null &&
+        frontFilename != null &&
+        frontFilename.trim().isNotEmpty) {
+      final uploadRes = await InsuranceService.instance.uploadAttachment(
+        fileBytes: frontFileBytes,
+        filename: frontFilename.trim(),
+        mimeType: frontMimeType ?? 'image/jpeg',
+        category: 'INSURANCE_DOCUMENT',
+      );
+      if (epoch != _sessionEpoch) {
+        return ApiResponse.error(499, 'Session changed');
+      }
+      if (!uploadRes.isSuccess) {
+        _lastError = uploadRes.errorMessage ?? 'Failed to upload front document';
+        notifyListeners();
+        return ApiResponse.error(uploadRes.statusCode, _lastError!);
+      }
+      final att = _unwrapMap(uploadRes.data);
+      if (att != null) {
+        if (att['id'] != null) body['attachmentId'] = att['id'].toString();
+        if (att['storageUrl'] != null) {
+          body['documentUrl'] = att['storageUrl'].toString();
+        }
+        body['documentName'] =
+            att['originalName']?.toString() ?? frontFilename.trim();
+        body['documentMimeType'] =
+            att['mimeType']?.toString() ?? (frontMimeType ?? 'image/jpeg');
+      }
+    }
 
-  void updatePrimaryPolicy(InsurancePolicy updated) {
-    _primaryPolicy = updated;
+    if (backFileBytes != null &&
+        backFilename != null &&
+        backFilename.trim().isNotEmpty) {
+      final backUploadRes = await InsuranceService.instance.uploadAttachment(
+        fileBytes: backFileBytes,
+        filename: backFilename.trim(),
+        mimeType: backMimeType ?? 'image/jpeg',
+        category: 'INSURANCE_DOCUMENT',
+      );
+      if (epoch != _sessionEpoch) {
+        return ApiResponse.error(499, 'Session changed');
+      }
+      if (!backUploadRes.isSuccess) {
+        _lastError =
+            backUploadRes.errorMessage ?? 'Failed to upload back document';
+        notifyListeners();
+        return ApiResponse.error(backUploadRes.statusCode, _lastError!);
+      }
+      final att = _unwrapMap(backUploadRes.data);
+      if (att != null) {
+        if (att['id'] != null) body['backAttachmentId'] = att['id'].toString();
+        if (att['storageUrl'] != null) {
+          body['backDocumentUrl'] = att['storageUrl'].toString();
+        }
+        body['backDocumentName'] =
+            att['originalName']?.toString() ?? backFilename.trim();
+        body['backDocumentMimeType'] =
+            att['mimeType']?.toString() ?? (backMimeType ?? 'image/jpeg');
+      }
+    }
+
+    final createRes = usePatientCardsEndpoint
+        ? await InsuranceService.instance.createInsuranceCard(
+            body,
+            patientId: patientId,
+          )
+        : await InsuranceService.instance.createPolicy(body);
+    if (epoch != _sessionEpoch) {
+      return ApiResponse.error(499, 'Session changed');
+    }
+
+    if (!createRes.isSuccess) {
+      _lastError = createRes.errorMessage ?? 'Failed to save insurance policy';
+      notifyListeners();
+      return ApiResponse.error(createRes.statusCode, _lastError!);
+    }
+
+    final createdMap = _unwrapMap(createRes.data);
+    final created = createdMap != null
+        ? InsurancePolicy.fromJson(createdMap)
+        : InsurancePolicy.fromJson(body);
+
+    await syncWithBackend();
+    if (epoch != _sessionEpoch) {
+      return ApiResponse.error(499, 'Session changed');
+    }
+
+    if (created.id.isNotEmpty) {
+      final existsAfterSync = _allPolicies.any((p) => p.id == created.id);
+      if (!existsAfterSync) {
+        var nextPolicies = _allPolicies;
+        if (created.isPrimary == true) {
+          nextPolicies = nextPolicies
+              .map((p) => p.isPrimary == true ? p.copyWith(isPrimary: false) : p)
+              .toList();
+        }
+        _allPolicies = [created, ...nextPolicies];
+        _hasPolicyFromBackend = true;
+      }
+      _selectedPolicyId = created.id;
+      notifyListeners();
+    }
+
+    final resolved = created.id.isNotEmpty
+        ? _allPolicies.firstWhere(
+            (p) => p.id == created.id,
+            orElse: () => created,
+          )
+        : created;
+    return ApiResponse.success(createRes.statusCode, resolved);
   }
 
-  final List<InsuranceActivityItem> _activities = [
-    const InsuranceActivityItem(
-      id: 'act-01',
-      title: 'Policy Verified',
-      description: 'Your BlueCross PPO was successfully re-verified.',
-      timestamp: '2d ago',
-      type: 'verified',
-    ),
-    const InsuranceActivityItem(
-      id: 'act-02',
-      title: 'New Claim Submitted',
-      description: 'Annual physical exam claim #920-X.',
-      timestamp: '5d ago',
-      type: 'claim',
-    ),
-    const InsuranceActivityItem(
-      id: 'act-03',
-      title: 'Details Updated',
-      description: 'You updated the emergency contact info.',
-      timestamp: '1w ago',
-      type: 'updated',
-    ),
-  ];
+  /// Updates an existing backend policy (optionally uploading new front/back
+  /// attachments first) and refreshes the repository from backend.
+  Future<ApiResponse<InsurancePolicy>> updatePolicy(
+    String id,
+    Map<String, dynamic> payload, {
+    List<int>? frontFileBytes,
+    String? frontFilename,
+    String? frontMimeType,
+    List<int>? backFileBytes,
+    String? backFilename,
+    String? backMimeType,
+  }) async {
+    final int epoch = _sessionEpoch;
+    _lastError = null;
+    final body = Map<String, dynamic>.from(payload);
 
-  List<InsuranceActivityItem> get activities => List.unmodifiable(_activities);
+    if (frontFileBytes != null &&
+        frontFilename != null &&
+        frontFilename.trim().isNotEmpty) {
+      final uploadRes = await InsuranceService.instance.uploadAttachment(
+        fileBytes: frontFileBytes,
+        filename: frontFilename.trim(),
+        mimeType: frontMimeType ?? 'image/jpeg',
+        category: 'INSURANCE_DOCUMENT',
+      );
+      if (epoch != _sessionEpoch) {
+        return ApiResponse.error(499, 'Session changed');
+      }
+      if (!uploadRes.isSuccess) {
+        _lastError = uploadRes.errorMessage ?? 'Failed to upload front document';
+        notifyListeners();
+        return ApiResponse.error(uploadRes.statusCode, _lastError!);
+      }
+      final att = _unwrapMap(uploadRes.data);
+      if (att != null) {
+        if (att['id'] != null) body['attachmentId'] = att['id'].toString();
+        if (att['storageUrl'] != null) {
+          body['documentUrl'] = att['storageUrl'].toString();
+        }
+        body['documentName'] =
+            att['originalName']?.toString() ?? frontFilename.trim();
+        body['documentMimeType'] =
+            att['mimeType']?.toString() ?? (frontMimeType ?? 'image/jpeg');
+      }
+    }
+
+    if (backFileBytes != null &&
+        backFilename != null &&
+        backFilename.trim().isNotEmpty) {
+      final backUploadRes = await InsuranceService.instance.uploadAttachment(
+        fileBytes: backFileBytes,
+        filename: backFilename.trim(),
+        mimeType: backMimeType ?? 'image/jpeg',
+        category: 'INSURANCE_DOCUMENT',
+      );
+      if (epoch != _sessionEpoch) {
+        return ApiResponse.error(499, 'Session changed');
+      }
+      if (!backUploadRes.isSuccess) {
+        _lastError =
+            backUploadRes.errorMessage ?? 'Failed to upload back document';
+        notifyListeners();
+        return ApiResponse.error(backUploadRes.statusCode, _lastError!);
+      }
+      final att = _unwrapMap(backUploadRes.data);
+      if (att != null) {
+        if (att['id'] != null) body['backAttachmentId'] = att['id'].toString();
+        if (att['storageUrl'] != null) {
+          body['backDocumentUrl'] = att['storageUrl'].toString();
+        }
+        body['backDocumentName'] =
+            att['originalName']?.toString() ?? backFilename.trim();
+        body['backDocumentMimeType'] =
+            att['mimeType']?.toString() ?? (backMimeType ?? 'image/jpeg');
+      }
+    }
+
+    final updateRes = await InsuranceService.instance.updatePolicy(id, body);
+    if (epoch != _sessionEpoch) {
+      return ApiResponse.error(499, 'Session changed');
+    }
+    if (!updateRes.isSuccess) {
+      _lastError =
+          updateRes.errorMessage ?? 'Failed to update insurance policy';
+      notifyListeners();
+      return ApiResponse.error(updateRes.statusCode, _lastError!);
+    }
+
+    final updatedMap = _unwrapMap(updateRes.data);
+    final updated = updatedMap != null
+        ? InsurancePolicy.fromJson(updatedMap)
+        : InsurancePolicy.fromJson({...body, 'id': id});
+
+    // Apply local update before sync so a transient refresh failure preserves
+    // the updated policy rather than wiping or showing stale fields.
+    var nextPolicies = _allPolicies.map((p) {
+      if (p.id == id) return updated;
+      if (updated.isPrimary == true && p.isPrimary == true) {
+        return p.copyWith(isPrimary: false);
+      }
+      return p;
+    }).toList();
+    if (!nextPolicies.any((p) => p.id == id)) {
+      nextPolicies = [updated, ...nextPolicies];
+    }
+    _allPolicies = nextPolicies;
+    _hasPolicyFromBackend = _allPolicies.isNotEmpty;
+    notifyListeners();
+
+    await syncWithBackend();
+    if (epoch != _sessionEpoch) {
+      return ApiResponse.error(499, 'Session changed');
+    }
+
+    final resolved = _allPolicies.firstWhere(
+      (p) => p.id == id,
+      orElse: () => updated,
+    );
+    return ApiResponse.success(updateRes.statusCode, resolved);
+  }
+
+  /// Soft-deletes a backend policy and refreshes the repository.
+  Future<ApiResponse<bool>> deletePolicy(String id) async {
+    final int epoch = _sessionEpoch;
+    _lastError = null;
+    final res = await InsuranceService.instance.deletePolicy(id);
+    if (epoch != _sessionEpoch) {
+      return ApiResponse.error(499, 'Session changed', false);
+    }
+    if (!res.isSuccess) {
+      _lastError = res.errorMessage ?? 'Failed to delete insurance policy';
+      notifyListeners();
+      return ApiResponse.error(res.statusCode, _lastError!, false);
+    }
+
+    _allPolicies = _allPolicies.where((p) => p.id != id).toList();
+    if (_selectedPolicyId == id) {
+      _selectedPolicyId = null;
+    }
+    _hasPolicyFromBackend = _allPolicies.isNotEmpty;
+    notifyListeners();
+    await syncWithBackend();
+    if (epoch != _sessionEpoch) {
+      return ApiResponse.error(499, 'Session changed', false);
+    }
+    return ApiResponse.success(res.statusCode, true);
+  }
+
+  /// Looks up a policy by exact backend [id], fetching from backend if absent
+  /// locally or when [forceRefresh] is true.
+  Future<InsurancePolicy?> getPolicyById(
+    String id, {
+    bool forceRefresh = false,
+  }) async {
+    final trimmedId = id.trim();
+    if (trimmedId.isEmpty) return null;
+    final int epoch = _sessionEpoch;
+
+    if (!forceRefresh) {
+      for (final p in _allPolicies) {
+        if (p.id == trimmedId) return p;
+      }
+    }
+
+    final res = await InsuranceService.instance.getPolicyById(trimmedId);
+    if (epoch != _sessionEpoch) return null;
+    if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+      final fetched = InsurancePolicy.fromJson(res.data!);
+      if (fetched.id.isNotEmpty) {
+        final idx = _allPolicies.indexWhere((p) => p.id == fetched.id);
+        if (idx >= 0) {
+          _allPolicies[idx] = fetched;
+        } else {
+          _allPolicies = [..._allPolicies, fetched];
+        }
+        _hasPolicyFromBackend = true;
+        notifyListeners();
+      }
+      return fetched;
+    }
+
+    _lastError = res.errorMessage;
+    return null;
+  }
+
+  /// Fetches and caches attachment bytes in memory for the current session only.
+  /// Cache is wiped on [reset()] / logout / account switch.
+  void cacheDocumentBytes(String key, Uint8List bytes) {
+    if (key.trim().isNotEmpty && bytes.isNotEmpty) {
+      _documentBytesCache[key.trim()] = bytes;
+    }
+  }
+
+  Future<Uint8List?> fetchAttachmentBytes(
+    String urlOrFilename, {
+    bool forceRefresh = false,
+  }) async {
+    final key = urlOrFilename.trim();
+    if (key.isEmpty) return null;
+    final int epoch = _sessionEpoch;
+
+    if (!forceRefresh && _documentBytesCache.containsKey(key)) {
+      return _documentBytesCache[key];
+    }
+
+    final res = await InsuranceService.instance.downloadAttachmentBytes(key);
+    if (epoch != _sessionEpoch) return null;
+    if (res.isSuccess && res.data != null) {
+      final bytes = Uint8List.fromList(res.data!);
+      _documentBytesCache[key] = bytes;
+      return bytes;
+    }
+    return null;
+  }
+
+  /// Fake activity fixtures removed: returns empty list until real backend
+  /// activity feed exists.
+  List<InsuranceActivityItem> get activities => const [];
 
   final List<TreatmentOfferItem> _treatmentOffers = [
     const TreatmentOfferItem(
@@ -258,7 +664,9 @@ class MockInsuranceRepository {
 
   List<TreatmentOfferItem> get treatmentOffers {
     if (!isTestMode && !DemoPatientProfileStore.instance.isTestMode) {
-      return _hasOffersFromBackend ? List.unmodifiable(_apiTreatmentOffers) : const [];
+      return _hasOffersFromBackend
+          ? List.unmodifiable(_apiTreatmentOffers)
+          : const [];
     }
     return List.unmodifiable(_treatmentOffers);
   }
@@ -273,7 +681,8 @@ class MockInsuranceRepository {
     ),
   ];
 
-  List<PartnerHospital> get partnerHospitals => List.unmodifiable(_partnerHospitals);
+  List<PartnerHospital> get partnerHospitals =>
+      List.unmodifiable(_partnerHospitals);
 
   final List<HistoricalOfferItem> _historicalOffers = [
     const HistoricalOfferItem(
@@ -326,6 +735,6 @@ class MockInsuranceRepository {
     ),
   ];
 
-  List<HistoricalOfferItem> get historicalOffers => List.unmodifiable(_historicalOffers);
+  List<HistoricalOfferItem> get historicalOffers =>
+      List.unmodifiable(_historicalOffers);
 }
-

@@ -328,6 +328,7 @@ export interface TreatmentOfferState {
   offerTitle: string;
   expirationDate: string;
   validUntil?: string;
+  createdAt?: string;
   clinicalHoldDays: number;
   doctorNotes: string;
   termsAndConditions?: string;
@@ -480,6 +481,7 @@ export function dtoToOfferState(dto: TreatmentOfferDTO): TreatmentOfferState {
     offerTitle: dto.offerNumber || '',
     expirationDate: dto.validUntil ? new Date(dto.validUntil).toLocaleDateString() : '',
     validUntil: dto.validUntil,
+    createdAt: dto.createdAt,
     clinicalHoldDays: 14,
     doctorNotes: dto.clinicalNotes || '',
     termsAndConditions: dto.termsAndConditions || '',

@@ -5,8 +5,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/session/session_manager.dart';
+import '../../../../core/utils/country_code_helper.dart';
 import '../../data/auth_service.dart';
 
 /// Page 10: Login - Refined Auth Flow v2 (Figma node 20:24965)
@@ -73,25 +75,22 @@ class _LoginPageState extends State<LoginPage> {
     }
 
     final rawInput = _mobileController.text.trim();
-    String fullPhone;
+    String code = _selectedCountryCode;
+    String mobile = rawInput;
     if (rawInput.startsWith('+')) {
-      fullPhone = '+${rawInput.replaceAll(RegExp(r'\D'), '')}';
-    } else {
-      String digits = rawInput.replaceAll(RegExp(r'\D'), '');
-      final countryDigits = _selectedCountryCode.replaceAll(RegExp(r'\D'), '');
-      if (digits.startsWith(countryDigits) && digits.length > 10) {
-        digits = digits.substring(countryDigits.length);
-      }
-      fullPhone = '$_selectedCountryCode$digits';
+      code = '';
+      mobile = rawInput;
     }
-
-    final digitsOnly = fullPhone.replaceAll(RegExp(r'\D'), '');
-    if (digitsOnly.length < 10) {
+    final phoneResult = CountryCodeHelper.normalizeAndValidate(
+      countryCode: code,
+      rawMobile: mobile,
+    );
+    if (!phoneResult.isValid) {
       setState(() => _hasError = true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Please enter a valid mobile number with at least 10 digits',
+            phoneResult.errorMessage ?? 'Please enter a valid mobile number',
             style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFFBA1A1A),
@@ -100,47 +99,65 @@ class _LoginPageState extends State<LoginPage> {
       );
       return;
     }
+    final fullPhone = phoneResult.normalizedE164;
 
     setState(() {
       _hasError = false;
       _isSendingOtp = true;
     });
 
-    final response = await AuthService.instance.requestOtp(
-      fullPhone,
-      role: 'PATIENT',
-    );
-
-    if (!mounted) return;
-    setState(() => _isSendingOtp = false);
-
-    if (response.isSuccess && response.data != null) {
-      final challengeId = response.data!;
-      SessionManager.instance.setChallengeId(challengeId);
-      SessionManager.instance.setPhone(fullPhone);
-      Navigator.of(context).pushNamed(
-        AppRoutes.loginOtp,
-        arguments: fullPhone,
+    try {
+      final response = await AuthService.instance.requestOtp(
+        fullPhone,
+        role: 'PATIENT',
       );
-    } else {
-      if (response.statusCode == 429) {
-        int waitSec = 60;
-        final match = RegExp(r'(\d+)\s*seconds').firstMatch(response.errorMessage ?? '');
-        if (match != null) {
-          waitSec = int.tryParse(match.group(1) ?? '60') ?? 60;
+
+      if (!mounted) return;
+
+      if (response.isSuccess && response.data != null) {
+        final challengeId = response.data!;
+        SessionManager.instance.setChallengeId(challengeId);
+        SessionManager.instance.setPhone(fullPhone);
+        Navigator.of(context).pushNamed(
+          AppRoutes.loginOtp,
+          arguments: fullPhone,
+        );
+      } else {
+        if (response.statusCode == 429) {
+          int waitSec = 60;
+          final match = RegExp(r'(\d+)\s*seconds').firstMatch(response.errorMessage ?? '');
+          if (match != null) {
+            waitSec = int.tryParse(match.group(1) ?? '60') ?? 60;
+          }
+          _startCooldown(waitSec);
         }
-        _startCooldown(waitSec);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              response.errorMessage ?? 'Failed to send verification code. Please try again.',
+              style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+            ),
+            backgroundColor: const Color(0xFFBA1A1A),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
       }
+    } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            response.errorMessage ?? 'Failed to send verification code. Please try again.',
+            'Unable to send verification code: $e',
             style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFFBA1A1A),
           behavior: SnackBarBehavior.floating,
         ),
       );
+    } finally {
+      if (mounted) {
+        setState(() => _isSendingOtp = false);
+      }
     }
   }
 
@@ -198,22 +215,29 @@ class _LoginPageState extends State<LoginPage> {
               width: double.infinity,
               height: 48,
               child: ElevatedButton(
-                onPressed: () {
+                onPressed: () async {
                   Navigator.of(ctx).pop();
                   if (!SessionManager.instance.isAuthenticated) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Please sign in with your phone number and OTP first.',
-                          style: GoogleFonts.plusJakartaSans(fontSize: 13),
-                        ),
-                        backgroundColor: const Color(0xFFBA1A1A),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                    return;
+                    final ok = await AuthService.instance.ensureAuthenticatedSession();
+                    if (!ok) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Please sign in with your phone number and OTP first.',
+                              style: GoogleFonts.plusJakartaSans(fontSize: 13),
+                            ),
+                            backgroundColor: const Color(0xFFBA1A1A),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                      return;
+                    }
                   }
-                  Navigator.of(context).pushReplacementNamed(AppRoutes.home);
+                  if (mounted) {
+                    Navigator.of(context).pushReplacementNamed(AppRoutes.home);
+                  }
                 },
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF5B14B8),
@@ -281,16 +305,10 @@ class _LoginPageState extends State<LoginPage> {
       body: SafeArea(
         child: Stack(
           children: [
-            // Ambient Decorative Glow Surfaces
             _buildAmbientBackground(),
-
-            // Foreground Content
             Column(
               children: [
-                // Top Header with Dead-Centered CareID Logo & Language Switch
                 _buildTopHeader(),
-
-                // Scrollable Form Canvas
                 Expanded(
                   child: SingleChildScrollView(
                     physics: const BouncingScrollPhysics(),
@@ -300,20 +318,11 @@ class _LoginPageState extends State<LoginPage> {
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           const SizedBox(height: 8),
-
-                          // Main Login Canvas (Frosted Card)
                           _buildMainLoginCard(),
-
                           const SizedBox(height: 20),
-
-                          // Security AES-256 Info Card
                           _buildSecurityInfoCard(),
-
                           const SizedBox(height: 20),
-
-                          // Security Badge & Compliance Links
                           _buildSecurityBadgeAndCompliance(),
-
                           const SizedBox(height: 24),
                         ],
                       ),
@@ -394,9 +403,9 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Widget _buildLanguageButton(String lang) {
-    final bool isSelected = _selectedLanguage == lang;
+    final bool isSelected = AppLocaleManager.instance.currentLanguage == lang;
     return GestureDetector(
-      onTap: () => setState(() => _selectedLanguage = lang),
+      onTap: () => AppLocaleManager.instance.setLanguage(lang),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         decoration: BoxDecoration(
@@ -442,7 +451,7 @@ class _LoginPageState extends State<LoginPage> {
             children: [
               // Header: "Welcome Back" & Subtitle
               Text(
-                'Welcome Back',
+                context.tr('welcome_back'),
                 textAlign: TextAlign.center,
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 28,
@@ -454,7 +463,7 @@ class _LoginPageState extends State<LoginPage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Secure access to your medical\necosystem.',
+                context.tr('login_subtitle'),
                 textAlign: TextAlign.center,
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 16,
@@ -472,7 +481,7 @@ class _LoginPageState extends State<LoginPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Mobile Number',
+                    context.tr('phone_number'),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
@@ -497,25 +506,37 @@ class _LoginPageState extends State<LoginPage> {
                     child: Row(
                       children: [
                         // Country Code Prefix (+1)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _selectedCountryCode,
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w400,
-                                color: const Color(0xFF181C23),
-                                letterSpacing: 0.5,
+                        GestureDetector(
+                          onTap: () async {
+                            final code = await CountryCodeHelper.showCountryPicker(
+                              context,
+                              currentCode: _selectedCountryCode,
+                            );
+                            if (code != null && mounted) {
+                              setState(() => _selectedCountryCode = code);
+                            }
+                          },
+                          behavior: HitTestBehavior.opaque,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _selectedCountryCode,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w400,
+                                  color: const Color(0xFF181C23),
+                                  letterSpacing: 0.5,
+                                ),
                               ),
-                            ),
-                            const SizedBox(width: 4),
-                            SvgPicture.asset(
-                              'assets/icons/dropdown_chevron_country.svg',
-                              width: 6,
-                              height: 3,
-                            ),
-                          ],
+                              const SizedBox(width: 4),
+                              SvgPicture.asset(
+                                'assets/icons/dropdown_chevron_country.svg',
+                                width: 6,
+                                height: 3,
+                              ),
+                            ],
+                          ),
                         ),
 
                         const SizedBox(width: 12),
@@ -527,7 +548,7 @@ class _LoginPageState extends State<LoginPage> {
                             keyboardType: TextInputType.phone,
                             inputFormatters: [
                               FilteringTextInputFormatter.digitsOnly,
-                              LengthLimitingTextInputFormatter(10),
+                              LengthLimitingTextInputFormatter(_selectedCountryCode == '+1' ? 10 : 15),
                             ],
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 16,
@@ -622,7 +643,9 @@ class _LoginPageState extends State<LoginPage> {
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   Text(
-                                    _cooldownSeconds > 0 ? 'Wait ${_cooldownSeconds}s' : 'Send OTP',
+                                    _cooldownSeconds > 0
+                                        ? 'Wait ${_cooldownSeconds}s'
+                                        : (_isSendingOtp ? context.tr('sending_otp') : context.tr('send_otp')),
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w700,

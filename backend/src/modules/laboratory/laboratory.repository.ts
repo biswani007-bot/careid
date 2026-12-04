@@ -7,6 +7,7 @@ export class LaboratoryRepository {
 
   async createReport(data: {
     patientProfileId: string;
+    familyMemberId?: string | null;
     doctorId?: string;
     laboratoryName: string;
     specimenType?: string;
@@ -14,12 +15,15 @@ export class LaboratoryRepository {
     reportedDate?: Date;
     status?: string;
     overallNotes?: string;
+    sourceType?: string;
+    isVerified?: boolean;
     attachmentId?: string;
     testItems: any[];
   }) {
     return this.db.laboratoryReport.create({
       data: {
         patientProfileId: data.patientProfileId,
+        familyMemberId: data.familyMemberId ?? null,
         doctorId: data.doctorId || null,
         laboratoryName: data.laboratoryName,
         specimenType: data.specimenType || null,
@@ -27,6 +31,8 @@ export class LaboratoryRepository {
         reportedDate: data.reportedDate || new Date(),
         status: data.status || 'FINAL',
         overallNotes: data.overallNotes || null,
+        sourceType: data.sourceType || 'Prescribed by Doctor',
+        isVerified: data.isVerified ?? true,
         attachmentId: data.attachmentId || null,
         testItems: {
           create: (data.testItems || []).map((ti) => ({
@@ -46,6 +52,7 @@ export class LaboratoryRepository {
       include: {
         testItems: true,
         attachment: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
@@ -56,17 +63,22 @@ export class LaboratoryRepository {
       include: {
         testItems: true,
         attachment: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
 
-  async findReportsByPatient(patientProfileId: string) {
+  async findReportsByPatient(patientProfileId: string, familyMemberId?: string | null) {
     return this.db.laboratoryReport.findMany({
-      where: { patientProfileId },
+      where: {
+        patientProfileId,
+        familyMemberId: familyMemberId ?? null,
+      },
       orderBy: { reportedDate: 'desc' },
       include: {
         testItems: true,
         attachment: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
@@ -78,6 +90,7 @@ export class LaboratoryRepository {
       include: {
         testItems: true,
         attachment: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }

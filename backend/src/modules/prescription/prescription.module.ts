@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from '@database/database.module';
+import { DoctorModule } from '@modules/doctor/doctor.module';
 import { PrescriptionController } from './prescription.controller';
 import { PrescriptionService } from './prescription.service';
 import { PrescriptionRepository } from './prescription.repository';
@@ -9,7 +10,7 @@ import { PrescriptionReminderScheduler } from './prescription-reminder.scheduler
 import { InternalOnlyDeliveryAdapter } from './adapters/notification-delivery.adapter';
 
 @Module({
-  imports: [DatabaseModule],
+  imports: [DatabaseModule, DoctorModule],
   controllers: [PrescriptionController],
   providers: [
     PrescriptionService,

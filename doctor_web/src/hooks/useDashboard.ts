@@ -8,6 +8,7 @@ import {
   AppointmentStatus,
 } from '@/services/dashboardService';
 import { authService } from '@/services/authService';
+import { appointmentService } from '@/services/appointmentService';
 
 export interface ScheduleItem {
   id: string;
@@ -281,9 +282,12 @@ export function useDashboard(): UseDashboardReturn {
     }
 
     return appointments.map((appt, idx) => {
+      const bookingName = appt.patient?.fullName || appt.patientName;
       const patientName =
-        appt.patient?.fullName ||
-        appt.patientName ||
+        appt.patientDisplayName ||
+        (appt.recipientType === 'FAMILY_MEMBER' && appt.familyMember?.fullName
+          ? (bookingName ? `${appt.familyMember.fullName} (${bookingName})` : appt.familyMember.fullName)
+          : bookingName) ||
         (appt.patientProfileId ? `Patient #${appt.patientProfileId.slice(-4)}` : `Patient #${idx + 1}`);
       const initials = getInitials(patientName);
       const visuals = mapStatusToVisuals(appt.status);
@@ -354,17 +358,13 @@ export function useDashboard(): UseDashboardReturn {
     };
   }, [appointments, appointmentsError, recentLabs, labsError, notifications, notificationsError]);
 
-  // Action: Start Consultation (PUT /api/v1/appointments/:id/status)
+  // Action: Start Consultation (POST /api/v1/appointments/:id/start-visit)
   const startConsultation = useCallback(
     async (appointmentId: string): Promise<boolean> => {
       setIsActionLoading(true);
       setActionError(null);
       try {
-        await dashboardService.updateAppointmentStatus(
-          appointmentId,
-          'IN_PROGRESS',
-          'Consultation started by doctor via Web Portal'
-        );
+        await appointmentService.startVisit(appointmentId);
         await fetchAppointments();
         return true;
       } catch (err: unknown) {

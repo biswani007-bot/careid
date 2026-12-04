@@ -5,6 +5,8 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 
 /// Page 20: Access Verification (Figma node 20:23745)
 ///
@@ -235,9 +237,14 @@ class _AccessVerificationPageState extends State<AccessVerificationPage> {
                   ),
                 ),
                 child: ClipOval(
-                  child: Image.asset(
-                    'assets/images/patient_avatar.png',
-                    fit: BoxFit.cover,
+                  child: ListenableBuilder(
+                    listenable: DemoPatientProfileStore.instance,
+                    builder: (context, _) => CareIDAvatarImage(
+                      avatarUrl: DemoPatientProfileStore.instance.currentProfile.avatarAsset,
+                      width: 40,
+                      height: 40,
+                      fit: BoxFit.cover,
+                    ),
                   ),
                 ),
               ),

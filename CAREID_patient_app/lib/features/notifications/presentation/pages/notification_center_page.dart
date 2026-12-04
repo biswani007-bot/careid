@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
@@ -370,15 +371,16 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
+      bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 0),
       body: Stack(
         children: [
           // 1. Main Scrollable Content
           SafeArea(
-            bottom: false,
+            bottom: true,
             child: SingleChildScrollView(
               key: const Key('notification_scroll_view'),
               physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.only(top: 72, bottom: 120),
+              padding: const EdgeInsets.only(top: 72, bottom: 24),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 448),
@@ -480,14 +482,6 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
             right: 0,
             child: _buildTopAppBar(),
           ),
-
-          // 3. Persistent Unified Bottom Navigation Bar (Figma node 20:23926)
-          const Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: CareIDBottomNavBar(currentIndex: 0),
-          ),
         ],
       ),
     );
@@ -550,7 +544,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    'Notifications',
+                    context.tr('notifications'),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 20,
                       fontWeight: FontWeight.w700,
@@ -643,6 +637,28 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
     );
   }
 
+  String _getFilterLabel(String filter) {
+    if (!context.isSpanish) return filter;
+    switch (filter) {
+      case 'All':
+        return 'Todos';
+      case 'Unread':
+        return 'No leídos';
+      case 'Medication':
+        return 'Medicamentos';
+      case 'Appointments':
+        return 'Citas';
+      case 'Insurance':
+        return 'Seguro';
+      case 'Family':
+        return 'Familia';
+      case 'Emergency':
+        return 'Emergencia';
+      default:
+        return filter;
+    }
+  }
+
   /// Section 1: Category Filter Chips (Figma node 20:23814)
   Widget _buildCategoryFilters() {
     return SingleChildScrollView(
@@ -681,7 +697,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                       : null,
                 ),
                 child: Text(
-                  filter,
+                  _getFilterLabel(filter),
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 16,
                     fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,

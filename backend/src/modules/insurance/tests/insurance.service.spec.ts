@@ -1,9 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { InsuranceService } from '../application/use-cases/insurance.service';
-import { NotFoundException, BadRequestException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { NotFoundException, BadRequestException, ForbiddenException, ServiceUnavailableException, InternalServerErrorException, ValidationPipe } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
 import { QrService } from '@modules/qr/application/use-cases/qr.service';
 import { OcrWorkerClient } from '@modules/ocr/infrastructure/clients/ocr-worker.client';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
+import { CreateFullPolicyDto, UpdateInsurancePolicyDto } from '../presentation/dto/create-provider.dto';
 
 const mockProfileId = 'profile-uuid-1';
 const mockUserId = 'user-uuid-1';
@@ -11,6 +13,7 @@ const mockPolicyId = 'policy-uuid-1';
 
 const mockRepo = {
   findProfileByUserId: jest.fn(),
+  findAttachmentById: jest.fn(),
   createProvider: jest.fn(),
   findProviders: jest.fn(),
   createPlan: jest.fn(),
@@ -65,9 +68,13 @@ const mockOcrWorkerClient = {
 
 describe('InsuranceService', () => {
   let service: InsuranceService;
+  const mockDoctorAccessService = {
+    verifyClinicalRelationship: jest.fn().mockResolvedValue({ isAuthorized: true }),
+  };
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockDoctorAccessService.verifyClinicalRelationship.mockResolvedValue({ isAuthorized: true });
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         InsuranceService,
@@ -75,6 +82,7 @@ describe('InsuranceService', () => {
         { provide: QrService, useValue: mockQrService },
         { provide: Logger, useValue: mockLogger },
         { provide: OcrWorkerClient, useValue: mockOcrWorkerClient },
+        { provide: DoctorPatientAccessService, useValue: mockDoctorAccessService },
       ],
     }).compile();
     service = module.get<InsuranceService>(InsuranceService);
@@ -282,6 +290,24 @@ describe('InsuranceService', () => {
       ).rejects.toThrow(ServiceUnavailableException);
     });
 
+    it('should throw ServiceUnavailableException (503) when OCR worker isReady returns false or secret is unconfigured', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      const pdfBuffer = Buffer.from('%PDF-1.4\n%test');
+
+      mockOcrWorkerClient.isReady.mockResolvedValueOnce(false);
+      await expect(
+        service.scanInsuranceCard(mockUserId, ['PATIENT'], undefined, { buffer: pdfBuffer, size: 16 }),
+      ).rejects.toThrow(ServiceUnavailableException);
+
+      mockOcrWorkerClient.isReady.mockResolvedValueOnce(true);
+      mockOcrWorkerClient.processBuffer.mockRejectedValueOnce(
+        new InternalServerErrorException('OCR worker authentication secret is not configured in environment.'),
+      );
+      await expect(
+        service.scanInsuranceCard(mockUserId, ['PATIENT'], undefined, { buffer: pdfBuffer, size: 16 }),
+      ).rejects.toThrow(ServiceUnavailableException);
+    });
+
     it('should throw BadRequestException if neither file nor imageUrl is provided', async () => {
       mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
       await expect(
@@ -375,6 +401,315 @@ describe('InsuranceService', () => {
       await expect(
         service.serveCardFile('card-victim-id-12345.pdf', mockUserId, ['PATIENT']),
       ).rejects.toThrow('You do not have access to view this card document');
+    });
+  });
+
+  describe('M0 multi-policy, attachment ownership, IDOR & DTO validation', () => {
+    it('should auto-fill front and back attachment metadata when attachmentId/backAttachmentId belong to caller', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findAttachmentById
+        .mockResolvedValueOnce({
+          id: 'att-front',
+          patientProfileId: mockProfileId,
+          storageUrl: '/api/v1/attachments/file/att-front.jpg',
+          originalName: 'front.jpg',
+          fileName: 'att-front.jpg',
+          mimeType: 'image/jpeg',
+        })
+        .mockResolvedValueOnce({
+          id: 'att-back',
+          patientProfileId: mockProfileId,
+          storageUrl: '/api/v1/attachments/file/att-back.jpg',
+          originalName: 'back.jpg',
+          fileName: 'att-back.jpg',
+          mimeType: 'image/jpeg',
+        });
+
+      mockRepo.createFullPolicy.mockImplementation(async (data: any) => ({
+        id: 'policy-multi-1',
+        ...data,
+        status: 'ACTIVE',
+        verificationStatus: 'PENDING',
+        isDeleted: false,
+        beneficiaries: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+      mockQrService.generateQr.mockResolvedValue({ token: 'QR-1' });
+      mockRepo.createAuditLog.mockResolvedValue({});
+
+      const result = await service.createFullPolicy(mockUserId, {
+        providerName: 'CareShield',
+        policyNumber: 'POL-2026-MULTI',
+        insuranceType: 'Dental',
+        isPrimary: true,
+        attachmentId: 'att-front',
+        backAttachmentId: 'att-back',
+      });
+
+      expect(result.insuranceType).toBe('Dental');
+      expect(result.isPrimary).toBe(true);
+      expect(result.documentUrl).toBe('/api/v1/attachments/file/att-front.jpg');
+      expect(result.documentName).toBe('front.jpg');
+      expect(result.documentMimeType).toBe('image/jpeg');
+      expect(result.backDocumentUrl).toBe('/api/v1/attachments/file/att-back.jpg');
+      expect(result.backDocumentName).toBe('back.jpg');
+      expect(result.backDocumentMimeType).toBe('image/jpeg');
+    });
+
+    it('should forbid linking another patient attachmentId and throw 404 for missing attachmentId', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findAttachmentById.mockResolvedValueOnce({
+        id: 'att-victim',
+        patientProfileId: 'victim-profile-id',
+        storageUrl: '/api/v1/attachments/file/att-victim.jpg',
+        originalName: 'victim.jpg',
+        fileName: 'att-victim.jpg',
+        mimeType: 'image/jpeg',
+      });
+
+      await expect(
+        service.createFullPolicy(mockUserId, {
+          providerName: 'CareShield',
+          policyNumber: 'POL-X',
+          attachmentId: 'att-victim',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockRepo.findAttachmentById.mockResolvedValueOnce(null);
+      await expect(
+        service.createFullPolicy(mockUserId, {
+          providerName: 'CareShield',
+          policyNumber: 'POL-Y',
+          attachmentId: 'missing-att',
+        }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('should preserve undefined for unset insuranceType and isPrimary (never assume defaults)', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.createFullPolicy.mockResolvedValue({
+        id: 'policy-unset',
+        patientProfileId: mockProfileId,
+        providerName: 'BasicHealth',
+        policyNumber: 'POL-UNSET',
+        insuranceType: null,
+        isPrimary: null,
+        status: 'ACTIVE',
+        verificationStatus: 'PENDING',
+        isDeleted: false,
+        beneficiaries: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+      mockQrService.generateQr.mockResolvedValue({ token: 'QR-2' });
+      mockRepo.createAuditLog.mockResolvedValue({});
+
+      const result = await service.createFullPolicy(mockUserId, {
+        providerName: 'BasicHealth',
+        policyNumber: 'POL-UNSET',
+      });
+
+      expect(result.insuranceType).toBeUndefined();
+      expect(result.isPrimary).toBeUndefined();
+    });
+
+    it('should soft-delete policy on deletePolicy for owner and forbid non-owner', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findPolicyById.mockResolvedValueOnce(null);
+      await expect(service.deletePolicy(mockUserId, 'missing')).rejects.toThrow(NotFoundException);
+
+      mockRepo.findPolicyById.mockResolvedValueOnce({
+        id: 'other-pol',
+        patientProfileId: 'victim-profile-id',
+      });
+      await expect(service.deletePolicy(mockUserId, 'other-pol')).rejects.toThrow(ForbiddenException);
+
+      mockRepo.findPolicyById.mockResolvedValueOnce({
+        id: mockPolicyId,
+        patientProfileId: mockProfileId,
+      });
+      mockRepo.softDeletePolicy.mockResolvedValue(undefined);
+      mockRepo.createAuditLog.mockResolvedValue({});
+
+      const res = await service.deletePolicy(mockUserId, mockPolicyId);
+      expect(res.message).toBe('Insurance policy deleted successfully');
+      expect(mockRepo.softDeletePolicy).toHaveBeenCalledWith(mockPolicyId);
+    });
+
+    it('should enforce role and ownership rules on insurance-cards endpoints', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findPoliciesByProfile.mockResolvedValue([
+        {
+          id: mockPolicyId,
+          patientProfileId: mockProfileId,
+          providerName: 'CareShield',
+          policyNumber: 'POL-1',
+          status: 'ACTIVE',
+          verificationStatus: 'PENDING',
+          isDeleted: false,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ]);
+
+      // PATIENT 'me' and own profileId succeed
+      const cardsMe = await service.getPatientInsuranceCards(mockUserId, ['PATIENT'], 'me');
+      expect(cardsMe).toHaveLength(1);
+      const cardsSelf = await service.getPatientInsuranceCards(mockUserId, ['PATIENT'], mockProfileId);
+      expect(cardsSelf).toHaveLength(1);
+
+      // PATIENT foreign UUID throws ForbiddenException
+      await expect(
+        service.getPatientInsuranceCards(mockUserId, ['PATIENT'], 'victim-profile-uuid'),
+      ).rejects.toThrow(ForbiddenException);
+
+      // DOCTOR can read target patient cards, but cannot create/update/delete
+      mockRepo.findProfileByUserId.mockResolvedValueOnce({ id: 'target-profile-id' });
+      const doctorCards = await service.getPatientInsuranceCards('doctor-user-id', ['DOCTOR'], 'target-patient-user-id');
+      expect(doctorCards).toHaveLength(1);
+
+      await expect(
+        service.createPatientInsuranceCard('doctor-user-id', ['DOCTOR'], 'target-patient-user-id', {
+          providerName: 'X',
+          policyNumber: 'Y',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.updateInsuranceCard('doctor-user-id', ['DOCTOR'], mockPolicyId, { providerName: 'Z' }),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.deleteInsuranceCard('doctor-user-id', ['DOCTOR'], mockPolicyId),
+      ).rejects.toThrow(ForbiddenException);
+
+      // PATIENT cannot read/update/delete another patient card by ID
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findPolicyById.mockResolvedValue({
+        id: 'victim-pol',
+        patientProfileId: 'victim-profile-id',
+        status: 'ACTIVE',
+      });
+      await expect(service.getInsuranceCardById(mockUserId, ['PATIENT'], 'victim-pol')).rejects.toThrow(ForbiddenException);
+      await expect(service.updateInsuranceCard(mockUserId, ['PATIENT'], 'victim-pol', { providerName: 'Hacked' })).rejects.toThrow(ForbiddenException);
+      await expect(service.deleteInsuranceCard(mockUserId, ['PATIENT'], 'victim-pol')).rejects.toThrow(ForbiddenException);
+
+      // ARCHIVED policy update is blocked with BadRequestException
+      mockRepo.findPolicyById.mockResolvedValueOnce({
+        id: mockPolicyId,
+        patientProfileId: mockProfileId,
+        status: 'ARCHIVED',
+      });
+      await expect(
+        service.updateInsuranceCard(mockUserId, ['PATIENT'], mockPolicyId, { providerName: 'Updated' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('should validate CreateFullPolicyDto and UpdateInsurancePolicyDto cleanly through ValidationPipe', async () => {
+      const pipe = new ValidationPipe({
+        whitelist: true,
+        transform: true,
+        forbidNonWhitelisted: true,
+        transformOptions: { enableImplicitConversion: true },
+      });
+
+      const createdDto = await pipe.transform(
+        {
+          providerName: 'Aetna',
+          policyNumber: 'AET-001',
+          insuranceType: 'Vision',
+          isPrimary: 'false',
+          attachmentId: 'att-1',
+          documentUrl: '/api/v1/attachments/file/att-1.png',
+        },
+        { type: 'body', metatype: CreateFullPolicyDto },
+      );
+      expect(createdDto.isPrimary).toBe(false);
+      expect(createdDto.insuranceType).toBe('Vision');
+
+      const updatedDto = await pipe.transform(
+        {
+          isPrimary: null,
+          insuranceType: null,
+          expiryDate: null,
+        },
+        { type: 'body', metatype: UpdateInsurancePolicyDto },
+      );
+      expect(updatedDto.isPrimary).toBeNull();
+      expect(updatedDto.insuranceType).toBeNull();
+      expect(updatedDto.expiryDate).toBeNull();
+
+      await expect(
+        pipe.transform(
+          { providerName: 'Aetna', bogusField: 'bad' },
+          { type: 'body', metatype: UpdateInsurancePolicyDto },
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('F4 — Doctor Insurance IDOR Hardening', () => {
+    it('denies unlinked doctor and fails closed when doctorAccessService is absent, allows doctor with clinical relationship', async () => {
+      // 1. Fail closed when doctorAccessService is not injected
+      const failClosedService = new InsuranceService(
+        mockRepo as any,
+        mockQrService as any,
+        mockLogger as any,
+        undefined,
+        mockOcrWorkerClient as any,
+      );
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: 'victim-profile-id' });
+      await expect(
+        failClosedService.getPatientInsuranceCards('doc-user-1', ['DOCTOR'], 'victim-profile-id'),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        failClosedService.serveCardFile('card-11111111-1111-1111-1111-111111111111-1234567890-abcd.jpg', 'doc-user-1', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+
+      // 2. With DoctorPatientAccessService injected
+      const mockDoctorAccess = {
+        verifyClinicalRelationship: jest.fn(),
+      };
+      const hardenedService = new InsuranceService(
+        mockRepo as any,
+        mockQrService as any,
+        mockLogger as any,
+        undefined,
+        mockOcrWorkerClient as any,
+        mockDoctorAccess as any,
+      );
+
+      mockDoctorAccess.verifyClinicalRelationship.mockRejectedValueOnce(new ForbiddenException('Access denied'));
+      mockRepo.findPolicyById.mockResolvedValueOnce({
+        id: 'pol-victim',
+        patientProfileId: 'victim-profile-id',
+        status: 'ACTIVE',
+      });
+      await expect(
+        hardenedService.getInsuranceCardById('doc-user-1', ['DOCTOR'], 'pol-victim'),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockDoctorAccess.verifyClinicalRelationship.mockRejectedValueOnce(new ForbiddenException('Access denied'));
+      mockRepo.findOcrRecordById.mockResolvedValueOnce({
+        id: 'ocr-victim',
+        patientProfileId: 'victim-profile-id',
+      });
+      await expect(
+        hardenedService.getOcrRecord('ocr-victim', 'doc-user-1', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Allowed when clinical relationship is verified
+      mockDoctorAccess.verifyClinicalRelationship.mockResolvedValueOnce({ isAuthorized: true });
+      mockRepo.findPoliciesByProfile.mockResolvedValueOnce([]);
+      const allowed = await hardenedService.getPatientInsuranceCards('doc-user-1', ['DOCTOR'], 'victim-profile-id');
+      expect(allowed).toEqual([]);
+      expect(mockDoctorAccess.verifyClinicalRelationship).toHaveBeenCalledWith(
+        'doc-user-1',
+        'victim-profile-id',
+        ['DOCTOR'],
+      );
     });
   });
 });

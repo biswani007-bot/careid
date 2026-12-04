@@ -542,8 +542,10 @@ export const DayOfCheckinPage: React.FC = () => {
                 </div>
                 <div className="text-xs text-slate-500 font-medium">Pre-Op Anesthesia Evaluation</div>
                 <div className="bg-slate-50 rounded-lg p-2.5 flex justify-between text-xs border border-slate-100">
-                  <span className="text-slate-700 font-semibold">Mallampati Class II</span>
-                  <strong className="text-teal-800 font-bold">MAC Tier 1 Standby Approved</strong>
+                  <span className="text-slate-700 font-semibold">Anesthesia Clearance</span>
+                  <strong className="text-teal-800 font-bold">
+                    {anesthesiaCleared ? 'Protocol Cleared' : 'Pending Verification'}
+                  </strong>
                 </div>
               </div>
 
@@ -562,8 +564,10 @@ export const DayOfCheckinPage: React.FC = () => {
                 </div>
                 <div className="text-xs text-slate-500 font-medium">Triage RN Verification</div>
                 <div className="bg-slate-50 rounded-lg p-2.5 text-xs border border-slate-100 flex flex-col gap-0.5">
-                  <span className="text-[11px] text-slate-500">Strict Fasting Window:</span>
-                  <span className="font-bold text-slate-900">NPO since 01:30 AM EST (6h 00m)</span>
+                  <span className="text-[11px] text-slate-500">Fasting Window Status:</span>
+                  <span className="font-bold text-slate-900">
+                    {consentSigned ? 'Pre-Op Fasting Verified on Check-In' : 'Pending Check-In Verification'}
+                  </span>
                 </div>
               </div>
 
@@ -580,19 +584,19 @@ export const DayOfCheckinPage: React.FC = () => {
                     ATTENTION
                   </span>
                 </div>
-                <div className="text-xs text-amber-700 font-semibold">Active Allergy Precaution</div>
+                <div className="text-xs text-amber-700 font-semibold">Medication &amp; Allergy Review</div>
                 <div className="bg-amber-50/60 rounded-lg p-2.5 flex flex-col gap-1.5 text-[11px] border border-amber-100">
                   <div className="flex items-center gap-2 text-slate-700">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Metformin held &gt; 48 hrs confirmed</span>
+                    <span>Pre-procedure medication hold orders verified</span>
                   </div>
                   <div className="flex items-center gap-2 text-rose-700 font-bold">
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                    <span>Penicillin allergy red wristband placed</span>
+                    <span>{offer.patientAllergy || 'Allergy screening reviewed'}</span>
                   </div>
                   <div className="flex items-center gap-2 text-slate-600">
                     <Info className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
-                    <span>Vancomycin prophylaxis manifold prepped</span>
+                    <span>Clinical safety prophylaxis checklist reviewed</span>
                   </div>
                 </div>
               </div>
@@ -606,20 +610,20 @@ export const DayOfCheckinPage: React.FC = () => {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-bold text-slate-900">
-                        7. Cath Lab Suite 3 Technical & Staff Readiness
+                        7. Procedure Suite Technical &amp; Staff Readiness
                       </span>
                       <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded">
                         READY
                       </span>
                     </div>
                     <div className="text-xs text-slate-600 mt-0.5">
-                      Suite equipment calibrated • Sterile angio pack verified • Clinical staff assigned
+                      {offer.facility || user?.organization || 'Authorized Facility'} • Equipment calibrated • Clinical staff assigned
                     </div>
                   </div>
                 </div>
 
                 <div className="bg-teal-50 border border-teal-200 px-3 py-1.5 rounded-lg text-teal-900 text-xs font-bold shrink-0 text-center">
-                  Room 3 Temp: 68.2°F
+                  Suite Status: Ready
                 </div>
               </div>
             </div>

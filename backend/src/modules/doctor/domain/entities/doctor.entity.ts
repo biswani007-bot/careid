@@ -11,6 +11,7 @@ export class DoctorProfileEntity {
   yearsOfExperience!: number;
   primarySpecialization!: string;
   secondarySpecializations!: string[];
+  clinicalPracticeType?: string | null;
   medicalCouncil!: string;
   registrationNumber!: string;
   licenseNumber!: string;

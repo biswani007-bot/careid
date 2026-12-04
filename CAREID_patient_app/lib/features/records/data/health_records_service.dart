@@ -13,14 +13,25 @@ class HealthRecordsService {
   bool get isTestModeInstance => isTestMode;
 
   /// Fetches clinical records from GET /records
-  Future<ApiResponse<List<RecordDetailData>>> getRecords({String? patientName}) async {
+  Future<ApiResponse<List<RecordDetailData>>> getRecords({
+    String? category,
+    String? patientName,
+    String? familyMemberId,
+  }) async {
     if (isTestMode) {
       return ApiResponse.success(200, [
         RecordDetailData.fullBloodCount(),
         RecordDetailData.chronicAllergy(),
       ]);
     }
-    final response = await _client.get('/records');
+    final queryParams = <String>[
+      if (category != null && category.isNotEmpty) 'category=$category',
+      if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'familyMemberId=${Uri.encodeComponent(familyMemberId)}',
+      'recipientType=${(familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF'}',
+    ];
+    final endpoint = '/records?${queryParams.join('&')}';
+    final response = await _client.get(endpoint);
     if (response.isSuccess) {
       final List<RecordDetailData> records = [];
       dynamic listData;
@@ -51,6 +62,16 @@ class HealthRecordsService {
     );
   }
 
+  /// Downloads binary bytes for an attachment by filename or relative path
+  Future<ApiResponse<List<int>>> downloadAttachmentBytes(String filenameOrPath) async {
+    final cleanPath = filenameOrPath.startsWith('/api/v1/')
+        ? filenameOrPath.substring(7)
+        : (filenameOrPath.startsWith('/')
+            ? filenameOrPath
+            : '/attachments/file/$filenameOrPath');
+    return await _client.downloadBytes(cleanPath);
+  }
+
   /// Fetches single record by ID
   Future<ApiResponse<RecordDetailData>> getRecordById(String id, {String? patientName}) async {
     final response = await _client.get('/records/$id');
@@ -75,16 +96,28 @@ class HealthRecordsService {
   }
 
   /// Fetches dental category records
-  Future<ApiResponse<List<RecordDetailData>>> getDentalRecords({String? patientName}) async {
+  Future<ApiResponse<List<RecordDetailData>>> getDentalRecords({
+    String? patientName,
+    String? familyMemberId,
+  }) async {
     if (isTestMode) {
       return ApiResponse.success(200, []);
     }
-    final response = await _client.get('/records/dental');
+    final queryParams = <String>[
+      if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'familyMemberId=${Uri.encodeComponent(familyMemberId)}',
+      'recipientType=${(familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF'}',
+    ];
+    final response = await _client.get('/records/dental?${queryParams.join('&')}');
     if (response.isSuccess) {
       return _parseRecordsList(response, patientName: patientName, fallbackCategory: 'Dental');
     }
     // Fallback to filtering all records
-    final allRes = await getRecords(patientName: patientName);
+    final allRes = await getRecords(
+      category: 'DENTAL',
+      patientName: patientName,
+      familyMemberId: familyMemberId,
+    );
     if (allRes.isSuccess && allRes.data != null) {
       final filtered = allRes.data!.where((r) => r.category.toLowerCase().contains('dent')).toList();
       return ApiResponse.success(allRes.statusCode, filtered);
@@ -93,16 +126,28 @@ class HealthRecordsService {
   }
 
   /// Fetches vision category records
-  Future<ApiResponse<List<RecordDetailData>>> getVisionRecords({String? patientName}) async {
+  Future<ApiResponse<List<RecordDetailData>>> getVisionRecords({
+    String? patientName,
+    String? familyMemberId,
+  }) async {
     if (isTestMode) {
       return ApiResponse.success(200, []);
     }
-    final response = await _client.get('/records/vision');
+    final queryParams = <String>[
+      if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'familyMemberId=${Uri.encodeComponent(familyMemberId)}',
+      'recipientType=${(familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF'}',
+    ];
+    final response = await _client.get('/records/vision?${queryParams.join('&')}');
     if (response.isSuccess) {
       return _parseRecordsList(response, patientName: patientName, fallbackCategory: 'Vision');
     }
     // Fallback to filtering all records
-    final allRes = await getRecords(patientName: patientName);
+    final allRes = await getRecords(
+      category: 'VISION',
+      patientName: patientName,
+      familyMemberId: familyMemberId,
+    );
     if (allRes.isSuccess && allRes.data != null) {
       final filtered = allRes.data!.where((r) =>
         r.category.toLowerCase().contains('opt') ||
@@ -118,11 +163,15 @@ class HealthRecordsService {
   Future<ApiResponse<List<RecordDetailData>>> getPatientPrescriptions(
     String patientProfileId, {
     String? patientName,
+    String? familyMemberId,
   }) async {
-    if (isTestMode || patientProfileId.isEmpty) {
-      return ApiResponse.success(200, []);
-    }
-    final response = await _client.get('/patients/$patientProfileId/prescriptions');
+    final baseEndpoint = (patientProfileId.isNotEmpty && patientProfileId != 'me')
+        ? '/patients/$patientProfileId/prescriptions'
+        : '/patients/me/prescriptions';
+    final endpoint = (familyMemberId != null && familyMemberId.isNotEmpty)
+        ? '$baseEndpoint?familyMemberId=${Uri.encodeComponent(familyMemberId)}'
+        : baseEndpoint;
+    final response = await _client.get(endpoint);
     if (response.isSuccess) {
       dynamic listData = response.data;
       if (listData is Map && listData['data'] is List) {
@@ -223,6 +272,7 @@ class HealthRecordsService {
     String? attendingDoctor,
     String? facilityName,
     String? date,
+    String? familyMemberId,
   }) async {
     final body = <String, dynamic>{
       'title': title,
@@ -231,6 +281,8 @@ class HealthRecordsService {
       if (chiefComplaint != null) 'chiefComplaint': chiefComplaint,
       if (clinicalNotes != null) 'clinicalNotes': clinicalNotes,
       if (treatmentPlan != null) 'treatmentPlan': treatmentPlan,
+      if (familyMemberId != null && familyMemberId.isNotEmpty) 'familyMemberId': familyMemberId,
+      'recipientType': (familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF',
       if (attendingDoctor != null || facilityName != null || date != null)
         'encounter': {
           if (attendingDoctor != null) 'providerName': attendingDoctor,
@@ -267,10 +319,15 @@ class HealthRecordsService {
     required String fileName,
     String category = 'LAB_RESULT',
     String? mimeType,
+    String? familyMemberId,
   }) async {
     final response = await _client.uploadMultipart(
       '/records/$recordId/attachments',
-      fields: {'category': category},
+      fields: {
+        'category': category,
+        if (familyMemberId != null && familyMemberId.isNotEmpty) 'familyMemberId': familyMemberId,
+        'recipientType': (familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF',
+      },
       fileBytes: fileBytes,
       fileField: 'file',
       filename: fileName,
@@ -284,6 +341,87 @@ class HealthRecordsService {
   }
 
   /// Atomically creates record and uploads attachment via POST /records/upload
+  /// Extracts health report metadata via Gemini AI OCR (POST /ocr/health-record/extract)
+  Future<ApiResponse<Map<String, dynamic>>> extractHealthRecordOcr({
+    required List<int> fileBytes,
+    required String fileName,
+    String? mimeType,
+  }) async {
+    final cleanMime = mimeType ??
+        (fileName.toLowerCase().endsWith('.pdf')
+            ? 'application/pdf'
+            : (fileName.toLowerCase().endsWith('.png')
+                ? 'image/png'
+                : 'image/jpeg'));
+
+    final response = await _client.uploadMultipart(
+      '/ocr/health-record/extract',
+      fileBytes: fileBytes,
+      fileField: 'file',
+      filename: fileName,
+      mimeType: cleanMime,
+    );
+
+    if (response.isSuccess && response.data is Map) {
+      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+    }
+    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to extract health record via Gemini AI');
+  }
+
+  /// Extracts dental report metadata via Gemini AI OCR (POST /ocr/dental-record/extract)
+  Future<ApiResponse<Map<String, dynamic>>> extractDentalRecordOcr({
+    required List<int> fileBytes,
+    required String fileName,
+    String? mimeType,
+  }) async {
+    final cleanMime = mimeType ??
+        (fileName.toLowerCase().endsWith('.pdf')
+            ? 'application/pdf'
+            : (fileName.toLowerCase().endsWith('.png')
+                ? 'image/png'
+                : 'image/jpeg'));
+
+    final response = await _client.uploadMultipart(
+      '/ocr/dental-record/extract',
+      fileBytes: fileBytes,
+      fileField: 'file',
+      filename: fileName,
+      mimeType: cleanMime,
+    );
+
+    if (response.isSuccess && response.data is Map) {
+      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+    }
+    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to extract dental record via Gemini AI');
+  }
+
+  /// Extracts vision / optometry report metadata via Gemini AI OCR (POST /ocr/vision-record/extract)
+  Future<ApiResponse<Map<String, dynamic>>> extractVisionRecordOcr({
+    required List<int> fileBytes,
+    required String fileName,
+    String? mimeType,
+  }) async {
+    final cleanMime = mimeType ??
+        (fileName.toLowerCase().endsWith('.pdf')
+            ? 'application/pdf'
+            : (fileName.toLowerCase().endsWith('.png')
+                ? 'image/png'
+                : 'image/jpeg'));
+
+    final response = await _client.uploadMultipart(
+      '/ocr/vision-record/extract',
+      fileBytes: fileBytes,
+      fileField: 'file',
+      filename: fileName,
+      mimeType: cleanMime,
+    );
+
+    if (response.isSuccess && response.data is Map) {
+      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+    }
+    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to extract vision record via Gemini AI');
+  }
+
   Future<ApiResponse<Map<String, dynamic>>> uploadRecordDirect({
     required String title,
     required List<int> fileBytes,
@@ -293,7 +431,15 @@ class HealthRecordsService {
     String? doctorName,
     String? facilityName,
     String? notes,
+    String? mimeType,
+    String? familyMemberId,
   }) async {
+    final cleanMime = mimeType ?? (fileName.toLowerCase().endsWith('.pdf')
+        ? 'application/pdf'
+        : (fileName.toLowerCase().endsWith('.png')
+            ? 'image/png'
+            : (fileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
+
     final response = await _client.uploadMultipart(
       '/records/upload',
       fields: {
@@ -303,11 +449,13 @@ class HealthRecordsService {
         if (doctorName != null) 'doctorName': doctorName,
         if (facilityName != null) 'facilityName': facilityName,
         if (notes != null) 'notes': notes,
+        if (familyMemberId != null && familyMemberId.isNotEmpty) 'familyMemberId': familyMemberId,
+        'recipientType': (familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF',
       },
       fileBytes: fileBytes,
       fileField: 'file',
       filename: fileName,
-      mimeType: fileName.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg',
+      mimeType: cleanMime,
     );
 
     if (response.isSuccess && response.data is Map) {

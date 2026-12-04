@@ -1,5 +1,5 @@
 import {
-  Injectable, NotFoundException, ForbiddenException, BadRequestException, Inject,
+  Injectable, NotFoundException, ForbiddenException, BadRequestException, Inject, Optional,
 } from '@nestjs/common';
 import { IReferralRepository } from '../../domain/repositories/referral.repository.interface';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../presentation/dto/referral-enterprise.dto';
 import { Logger } from 'nestjs-pino';
 import { ClinicalPdfBuilder } from '@common/utils/clinical-pdf.builder';
+import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
 @Injectable()
 export class ReferralService {
@@ -18,7 +19,56 @@ export class ReferralService {
     @Inject('IReferralRepository')
     private readonly referralRepository: IReferralRepository,
     private readonly logger: Logger,
+    @Optional()
+    private readonly scopeService?: ClinicalSubjectScopeService,
   ) {}
+
+  private async resolveSubject(
+    patientProfileId: string,
+    input?: { recipientType?: string | null; familyMemberId?: string | null },
+    requireActiveMember = true,
+  ): Promise<{
+    recipientType: 'SELF' | 'FAMILY_MEMBER';
+    familyMemberId: string | null;
+    clinicalSubjectName: string;
+    clinicalSubjectRelationship: string | null;
+  }> {
+    if (this.scopeService) {
+      const resolved = await this.scopeService.resolveSubjectScope(
+        patientProfileId,
+        { recipientType: input?.recipientType, familyMemberId: input?.familyMemberId },
+        { requireActiveMember },
+      );
+      return {
+        recipientType: resolved.recipientType,
+        familyMemberId: resolved.familyMemberId,
+        clinicalSubjectName: resolved.clinicalSubjectName,
+        clinicalSubjectRelationship: resolved.clinicalSubjectRelationship,
+      };
+    }
+
+    const rt = input?.recipientType ? String(input.recipientType).trim().toUpperCase() : undefined;
+    const fm =
+      input?.familyMemberId !== undefined && input?.familyMemberId !== null
+        ? String(input.familyMemberId).trim()
+        : undefined;
+    if (rt && rt !== 'SELF' && rt !== 'FAMILY_MEMBER') {
+      throw new BadRequestException(`Invalid recipientType '${input?.recipientType}'. Must be SELF or FAMILY_MEMBER.`);
+    }
+    const isSelfSentinel = !fm || fm.toUpperCase() === 'SELF' || fm.toLowerCase() === 'null';
+    if (rt === 'FAMILY_MEMBER' && isSelfSentinel) {
+      throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
+    }
+    if (rt === 'SELF' && !isSelfSentinel) {
+      throw new BadRequestException('familyMemberId must not be provided when recipientType is SELF');
+    }
+    return {
+      recipientType: isSelfSentinel ? 'SELF' : 'FAMILY_MEMBER',
+      familyMemberId: isSelfSentinel ? null : fm!,
+      clinicalSubjectName: isSelfSentinel ? 'Self (Account Holder)' : 'Family Member',
+      clinicalSubjectRelationship: null,
+    };
+  }
 
   async createReferral(
     caller: string | { userId: string; roles?: string[]; role?: string },
@@ -61,6 +111,19 @@ export class ReferralService {
       const patientExists = await this.referralRepository.validatePatientExists(dto.patientId);
       if (!patientExists) {
         throw new NotFoundException(`Patient not found: ${dto.patientId}`);
+      }
+    }
+
+    // 2b. Validate medical record belongs to the referred patient if provided
+    if (dto.medicalRecordId) {
+      if (typeof this.referralRepository.validateMedicalRecordBelongsToPatient === 'function') {
+        const belongs = await this.referralRepository.validateMedicalRecordBelongsToPatient(
+          dto.medicalRecordId,
+          canonicalPatientProfileId,
+        );
+        if (!belongs) {
+          throw new BadRequestException('The selected medical record does not belong to the referred patient');
+        }
       }
     }
 
@@ -165,9 +228,23 @@ export class ReferralService {
       }
     }
 
+    const resolvedSubject = await this.resolveSubject(
+      canonicalPatientProfileId,
+      { recipientType: dto.recipientType, familyMemberId: dto.familyMemberId },
+      true,
+    );
+    if (dto.appointmentId && this.scopeService) {
+      await this.scopeService.validateAppointmentSubjectConsistency(
+        canonicalPatientProfileId,
+        resolvedSubject.familyMemberId,
+        dto.appointmentId,
+      );
+    }
+
     const referral = await this.referralRepository.createReferral({
       ...dto,
       patientId: canonicalPatientProfileId,
+      familyMemberId: resolvedSubject.familyMemberId,
       accessScope: effectiveScope,
       referringDoctorId,
       referringFacilityId,
@@ -175,7 +252,23 @@ export class ReferralService {
       callerUserId,
     });
 
-    const mapped = this.mapReferral(referral);
+    if (Array.isArray(dto.attachmentIds) && dto.attachmentIds.length > 0) {
+      const uniqueIds = Array.from(new Set(dto.attachmentIds.filter(Boolean)));
+      for (const attId of uniqueIds) {
+        try {
+          await this.referralRepository.addAttachment({
+            referralId: referral.id,
+            attachmentId: attId,
+            attachedBy: callerUserId,
+          });
+        } catch (err: any) {
+          this.logger.warn?.(`Failed to link attachment ${attId} to referral ${referral.id}: ${err.message}`);
+        }
+      }
+    }
+
+    const freshRef = await this.referralRepository.findReferralById(referral.id);
+    const mapped = this.mapReferral(freshRef || referral);
     const enriched = await this.enrichReferralList([mapped]);
     return enriched[0] || mapped;
   }
@@ -238,6 +331,8 @@ export class ReferralService {
   async getReferrals(
     filters: {
       patientId?: string;
+      recipientType?: string;
+      familyMemberId?: string;
       referringDoctorId?: string;
       receivingDoctorId?: string;
       receivingFacilityId?: string;
@@ -285,6 +380,13 @@ export class ReferralService {
             throw new ForbiddenException('You are not authorized to view referrals of another patient');
           }
           appliedFilters.patientId = canonicalPatientProfileId || caller.userId;
+
+          const resolvedSubject = await this.resolveSubject(
+            appliedFilters.patientId,
+            { recipientType: filters?.recipientType, familyMemberId: filters?.familyMemberId },
+            true,
+          );
+          appliedFilters.familyMemberId = resolvedSubject.familyMemberId;
         } else if (roles.includes('DOCTOR')) {
           const docProfile = typeof this.referralRepository.findDoctorProfileByUserId === 'function'
             ? await this.referralRepository.findDoctorProfileByUserId(caller.userId)
@@ -344,6 +446,36 @@ export class ReferralService {
           }
         } else {
           throw new ForbiddenException('Insufficient permissions to view referrals');
+        }
+      }
+    }
+
+    if (!caller || !caller.roles?.includes('PATIENT') || caller.roles?.includes('ADMIN') || caller.roles?.includes('SUPER_ADMIN')) {
+      if (filters?.familyMemberId !== undefined || filters?.recipientType !== undefined) {
+        if (appliedFilters.patientId) {
+          const resolvedSubject = await this.resolveSubject(
+            appliedFilters.patientId,
+            { recipientType: filters?.recipientType, familyMemberId: filters?.familyMemberId },
+            true,
+          );
+          appliedFilters.familyMemberId = resolvedSubject.familyMemberId;
+        } else {
+          const rt = filters?.recipientType ? String(filters.recipientType).trim().toUpperCase() : undefined;
+          const fm =
+            filters?.familyMemberId !== undefined && filters?.familyMemberId !== null
+              ? String(filters.familyMemberId).trim()
+              : undefined;
+          if (rt && rt !== 'SELF' && rt !== 'FAMILY_MEMBER') {
+            throw new BadRequestException(`Invalid recipientType '${filters?.recipientType}'. Must be SELF or FAMILY_MEMBER.`);
+          }
+          const isSelfSentinel = !fm || fm.toUpperCase() === 'SELF' || fm.toLowerCase() === 'null';
+          if (rt === 'FAMILY_MEMBER' && isSelfSentinel) {
+            throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
+          }
+          if (rt === 'SELF' && !isSelfSentinel) {
+            throw new BadRequestException('familyMemberId must not be provided when recipientType is SELF');
+          }
+          appliedFilters.familyMemberId = isSelfSentinel ? null : fm!;
         }
       }
     }
@@ -532,21 +664,89 @@ export class ReferralService {
     return this.mapReferral(updated);
   }
 
-  async updateStatus(id: string, userId: string, dto: UpdateReferralStatusDto): Promise<ReferralResponseDto> {
-    const ref = await this.referralRepository.updateReferralStatus(id, dto.status, userId, dto.reason);
-    return this.mapReferral(ref);
+  private normalizeCaller(
+    callerOrUserId: string | { userId?: string; id?: string; sub?: string; roles?: any[]; role?: string },
+    fallbackRole?: string,
+  ): { userId: string; roles: string[] } {
+    if (typeof callerOrUserId === 'string') {
+      return {
+        userId: callerOrUserId,
+        roles: fallbackRole ? [String(fallbackRole).toUpperCase()] : [],
+      };
+    }
+    const userId = callerOrUserId?.userId || callerOrUserId?.id || callerOrUserId?.sub || '';
+    const rawRoles = Array.isArray(callerOrUserId?.roles)
+      ? callerOrUserId.roles
+      : callerOrUserId?.role
+        ? [callerOrUserId.role]
+        : fallbackRole
+          ? [fallbackRole]
+          : [];
+    const roles = rawRoles
+      .map((r: any) => (typeof r === 'string' ? r : r?.name))
+      .filter(Boolean)
+      .map((r: string) => String(r).toUpperCase());
+    return { userId, roles };
   }
 
-  async addNote(id: string, userId: string, userRole: string, dto: AddReferralNoteDto): Promise<ReferralNoteResponseDto> {
+  async updateStatus(
+    id: string,
+    callerOrUserId: string | { userId?: string; id?: string; sub?: string; roles?: any[]; role?: string },
+    dto: UpdateReferralStatusDto,
+  ): Promise<ReferralResponseDto> {
     const ref = await this.referralRepository.findReferralById(id);
     if (!ref) throw new NotFoundException('Referral not found');
 
+    const caller = this.normalizeCaller(callerOrUserId);
+    const isAdmin = caller.roles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    const isClinicianOrStaff = caller.roles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+    );
+    if (!isAdmin && !isClinicianOrStaff) {
+      throw new ForbiddenException('Only authorized clinicians or facility staff may update referral status');
+    }
+
+    const authorized = await this.isUserAuthorizedForReferral(ref, caller);
+    if (!authorized) {
+      throw new ForbiddenException('You are not authorized to update this referral status');
+    }
+
+    const updated = await this.referralRepository.updateReferralStatus(id, dto.status, caller.userId, dto.reason);
+    return this.mapReferral(updated);
+  }
+
+  async addNote(
+    id: string,
+    callerOrUserId: string | { userId?: string; id?: string; sub?: string; roles?: any[]; role?: string },
+    userRoleOrDto: string | AddReferralNoteDto,
+    maybeDto?: AddReferralNoteDto,
+  ): Promise<ReferralNoteResponseDto> {
+    const ref = await this.referralRepository.findReferralById(id);
+    if (!ref) throw new NotFoundException('Referral not found');
+
+    const dto = (typeof userRoleOrDto === 'string' ? maybeDto : userRoleOrDto) as AddReferralNoteDto;
+    const fallbackRole = typeof userRoleOrDto === 'string' ? userRoleOrDto : undefined;
+    const caller = this.normalizeCaller(callerOrUserId, fallbackRole);
+
+    const authorized = await this.isUserAuthorizedForReferral(ref, caller);
+    if (!authorized) {
+      throw new ForbiddenException('You are not authorized to add notes to this referral');
+    }
+
+    const isClinicianOrAdminOrStaff = caller.roles.some((r) =>
+      ['ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+    );
+    if (!isClinicianOrAdminOrStaff && dto.isPrivate) {
+      throw new ForbiddenException('Patients cannot create private clinical referral notes');
+    }
+
+    const primaryRole = caller.roles[0] || fallbackRole || 'DOCTOR';
     const note = await this.referralRepository.addNote({
       referralId: id,
-      authorId: userId,
-      authorRole: userRole || 'DOCTOR',
+      authorId: caller.userId,
+      authorRole: primaryRole,
       noteText: dto.noteText,
-      isPrivate: dto.isPrivate,
+      isPrivate: isClinicianOrAdminOrStaff ? Boolean(dto.isPrivate) : false,
     });
 
     return {
@@ -560,8 +760,26 @@ export class ReferralService {
     };
   }
 
-  async getNotes(id: string): Promise<ReferralNoteResponseDto[]> {
-    const notes = await this.referralRepository.findNotes(id, true);
+  async getNotes(
+    id: string,
+    callerOrUserId?: string | { userId?: string; id?: string; sub?: string; roles?: any[]; role?: string },
+  ): Promise<ReferralNoteResponseDto[]> {
+    const ref = await this.referralRepository.findReferralById(id);
+    if (!ref) throw new NotFoundException('Referral not found');
+
+    if (!callerOrUserId) {
+      throw new ForbiddenException('Caller authorization required to view referral notes');
+    }
+    const caller = this.normalizeCaller(callerOrUserId);
+    const authorized = await this.isUserAuthorizedForReferral(ref, caller);
+    if (!authorized) {
+      throw new ForbiddenException('You are not authorized to view notes for this referral');
+    }
+
+    const includePrivate = caller.roles.some((r) =>
+      ['ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+    );
+    const notes = await this.referralRepository.findNotes(id, includePrivate);
     return (notes || []).map((n) => ({
       id: n.id,
       referralId: n.referralId,
@@ -573,14 +791,45 @@ export class ReferralService {
     }));
   }
 
-  async addAttachment(id: string, userId: string, dto: AddReferralAttachmentDto): Promise<ReferralAttachmentResponseDto> {
+  async addAttachment(
+    id: string,
+    callerOrUserId: string | { userId?: string; id?: string; sub?: string; roles?: any[]; role?: string },
+    dto: AddReferralAttachmentDto,
+  ): Promise<ReferralAttachmentResponseDto> {
     const ref = await this.referralRepository.findReferralById(id);
     if (!ref) throw new NotFoundException('Referral not found');
+
+    const caller = this.normalizeCaller(callerOrUserId);
+    const authorized = await this.isUserAuthorizedForReferral(ref, caller);
+    if (!authorized) {
+      throw new ForbiddenException('You are not authorized to attach documents to this referral');
+    }
+
+    if (typeof this.referralRepository.findMedicalAttachmentsByIds === 'function') {
+      const attachments = await this.referralRepository.findMedicalAttachmentsByIds([dto.attachmentId]);
+      const attachment = attachments?.[0];
+      if (!attachment) {
+        throw new NotFoundException('Medical attachment not found');
+      }
+      if (attachment.patientProfileId) {
+        const validPatientIds = [ref.patientId];
+        if (typeof this.referralRepository.findPatientProfileByIdOrUserId === 'function') {
+          const pat = await this.referralRepository.findPatientProfileByIdOrUserId(ref.patientId);
+          if (pat) {
+            if (pat.id) validPatientIds.push(pat.id);
+            if (pat.userId) validPatientIds.push(pat.userId);
+          }
+        }
+        if (!validPatientIds.includes(attachment.patientProfileId)) {
+          throw new ForbiddenException('Attachment does not belong to the referral patient');
+        }
+      }
+    }
 
     const att = await this.referralRepository.addAttachment({
       referralId: id,
       attachmentId: dto.attachmentId,
-      attachedBy: userId,
+      attachedBy: caller.userId,
     });
 
     return {
@@ -592,7 +841,22 @@ export class ReferralService {
     };
   }
 
-  async getAttachments(id: string): Promise<ReferralAttachmentResponseDto[]> {
+  async getAttachments(
+    id: string,
+    callerOrUserId?: string | { userId?: string; id?: string; sub?: string; roles?: any[]; role?: string },
+  ): Promise<ReferralAttachmentResponseDto[]> {
+    const ref = await this.referralRepository.findReferralById(id);
+    if (!ref) throw new NotFoundException('Referral not found');
+
+    if (!callerOrUserId) {
+      throw new ForbiddenException('Caller authorization required to view referral attachments');
+    }
+    const caller = this.normalizeCaller(callerOrUserId);
+    const authorized = await this.isUserAuthorizedForReferral(ref, caller);
+    if (!authorized) {
+      throw new ForbiddenException('You are not authorized to view attachments for this referral');
+    }
+
     const atts = await this.referralRepository.findAttachments(id);
     return (atts || []).map((a) => ({
       id: a.id,
@@ -603,7 +867,22 @@ export class ReferralService {
     }));
   }
 
-  async getHistory(id: string): Promise<ReferralStatusHistoryResponseDto[]> {
+  async getHistory(
+    id: string,
+    callerOrUserId?: string | { userId?: string; id?: string; sub?: string; roles?: any[]; role?: string },
+  ): Promise<ReferralStatusHistoryResponseDto[]> {
+    const ref = await this.referralRepository.findReferralById(id);
+    if (!ref) throw new NotFoundException('Referral not found');
+
+    if (!callerOrUserId) {
+      throw new ForbiddenException('Caller authorization required to view referral history');
+    }
+    const caller = this.normalizeCaller(callerOrUserId);
+    const authorized = await this.isUserAuthorizedForReferral(ref, caller);
+    if (!authorized) {
+      throw new ForbiddenException('You are not authorized to view status history for this referral');
+    }
+
     const history = await this.referralRepository.findStatusHistory(id);
     return (history || []).map((h) => ({
       id: h.id,
@@ -616,8 +895,51 @@ export class ReferralService {
     }));
   }
 
-  async getDashboardStats(facilityId?: string): Promise<ReferralDashboardStatsResponseDto> {
-    return this.referralRepository.getDashboardStats(facilityId);
+  async getDashboardStats(
+    facilityId?: string,
+    callerOrUserId?: string | { userId?: string; id?: string; sub?: string; roles?: any[]; role?: string },
+  ): Promise<ReferralDashboardStatsResponseDto> {
+    if (!callerOrUserId) {
+      throw new ForbiddenException('Caller authorization required to view referral statistics');
+    }
+    const caller = this.normalizeCaller(callerOrUserId);
+    const isAdmin = caller.roles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    if (isAdmin) {
+      return this.referralRepository.getDashboardStats(facilityId);
+    }
+
+    const isClinicianOrStaff = caller.roles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+    );
+    if (!isClinicianOrStaff) {
+      throw new ForbiddenException('Insufficient permissions to view referral dashboard statistics');
+    }
+
+    const allowedFacilityIds = new Set<string>();
+    if (typeof this.referralRepository.findDoctorProfileByUserId === 'function') {
+      const doc = await this.referralRepository.findDoctorProfileByUserId(caller.userId);
+      if (doc && typeof this.referralRepository.findDoctorActiveFacilityIds === 'function') {
+        const docFacilities = await this.referralRepository.findDoctorActiveFacilityIds(doc.id);
+        for (const fId of docFacilities || []) {
+          if (fId) allowedFacilityIds.add(fId);
+        }
+      }
+    }
+    if (typeof this.referralRepository.findStaffFacilitiesByUserId === 'function') {
+      const staff = await this.referralRepository.findStaffFacilitiesByUserId(caller.userId);
+      if (staff?.primaryFacilityId) allowedFacilityIds.add(staff.primaryFacilityId);
+      if (staff?.secondaryFacilityId) allowedFacilityIds.add(staff.secondaryFacilityId);
+    }
+
+    const allowedList = Array.from(allowedFacilityIds);
+    if (allowedList.length === 0) {
+      throw new ForbiddenException('Active facility affiliation is required to view referral statistics');
+    }
+    if (facilityId && !allowedFacilityIds.has(facilityId)) {
+      throw new ForbiddenException('You are not authorized to view referral statistics for this facility');
+    }
+
+    return this.referralRepository.getDashboardStats(facilityId, allowedList);
   }
 
   async exportReferrals(
@@ -713,6 +1035,22 @@ export class ReferralService {
       let patientMap = new Map<string, any>();
       let doctorMap = new Map<string, any>();
       let facilityMap = new Map<string, any>();
+      let medAttMap = new Map<string, any>();
+
+      const allAttachmentIds = Array.from(
+        new Set(dtos.flatMap((d) => d.attachments?.map((a) => a.attachmentId) || []).filter(Boolean)),
+      ) as string[];
+
+      if (typeof this.referralRepository.findMedicalAttachmentsByIds === 'function' && allAttachmentIds.length > 0) {
+        try {
+          const medAtts = await this.referralRepository.findMedicalAttachmentsByIds(allAttachmentIds);
+          for (const m of medAtts) {
+            if (m?.id) medAttMap.set(m.id, m);
+          }
+        } catch (err: any) {
+          this.logger.warn?.(`Failed to load medical attachments for referrals: ${err.message}`);
+        }
+      }
 
       if (typeof this.referralRepository.findPatientsSummaries === 'function' && patientIds.length > 0) {
         patientMap = await this.referralRepository.findPatientsSummaries(patientIds);
@@ -763,6 +1101,19 @@ export class ReferralService {
         if (dto.receivingFacilityId && facilityMap.has(dto.receivingFacilityId)) {
           dto.receivingFacility = facilityMap.get(dto.receivingFacilityId);
         }
+        if (Array.isArray(dto.attachments) && dto.attachments.length > 0) {
+          for (const att of dto.attachments) {
+            const med = medAttMap.get(att.attachmentId);
+            if (med) {
+              att.fileName = med.fileName;
+              att.originalName = med.originalName;
+              att.fileSize = med.fileSize;
+              att.mimeType = med.mimeType;
+              att.storageUrl = med.storageUrl;
+              att.category = med.category;
+            }
+          }
+        }
       }
     } catch (err: any) {
       this.logger.warn?.(`Failed to enrich referral list summaries: ${err.message}`);
@@ -772,10 +1123,31 @@ export class ReferralService {
   }
 
   private mapReferral(r: any): ReferralResponseDto {
+    const familyMemberId = r.familyMemberId ?? null;
+    const recipientType: 'SELF' | 'FAMILY_MEMBER' = familyMemberId ? 'FAMILY_MEMBER' : 'SELF';
+    const ownership = this.scopeService
+      ? this.scopeService.computeAmbiguousOwnership({
+          familyMemberId,
+          sourceType: 'Prescribed by Doctor',
+          title: r.reasonForReferral,
+        })
+      : {
+          isAmbiguousOwnership: familyMemberId === null,
+          ownershipStatus: familyMemberId ? 'ATTRIBUTED' : 'LEGACY_UNSCOPED',
+        };
+
     return {
       id: r.id,
       referralNumber: r.referralNumber,
       patientId: r.patientId,
+      familyMemberId,
+      recipientType,
+      clinicalSubjectName: familyMemberId
+        ? r.familyMember?.fullName || 'Family Member'
+        : 'Self (Account Holder)',
+      clinicalSubjectRelationship: familyMemberId ? r.familyMember?.relationship || null : null,
+      isAmbiguousOwnership: ownership.isAmbiguousOwnership,
+      ownershipStatus: ownership.ownershipStatus,
       referringDoctorId: r.referringDoctorId,
       referringFacilityId: r.referringFacilityId,
       receivingDoctorId: r.receivingDoctorId || undefined,

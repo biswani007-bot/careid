@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:http/http.dart' as http;
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
 import '../../core/services/session_service.dart';
@@ -37,6 +40,23 @@ class AuthService {
       accessToken: result.accessToken,
       refreshToken: result.refreshToken,
     );
+    if (result.user != null) {
+      await _session.saveUserProfile(
+        userId: result.user!['id']?.toString() ?? '',
+        phone: result.user!['phone']?.toString() ?? '',
+        roles: (result.user!['roles'] as List?)?.map((e) => e.toString()).toList(),
+        permissions: (result.user!['permissions'] as List?)?.map((e) => e.toString()).toList(),
+      );
+    }
+    if (result.doctorProfile != null) {
+      await _session.saveDoctorProfile(
+        doctorId: result.doctorProfile!['id']?.toString() ?? '',
+        fullName: result.doctorProfile!['fullName']?.toString() ?? '',
+        specialization: result.doctorProfile!['primarySpecialization']?.toString() ?? '',
+        licenseNumber: result.doctorProfile!['licenseNumber']?.toString() ?? result.doctorProfile!['registrationNumber']?.toString() ?? '',
+        practiceType: result.doctorProfile!['clinicalPracticeType']?.toString(),
+      );
+    }
     return result;
   }
 
@@ -125,6 +145,7 @@ class DoctorService {
       fullName: profile.fullName,
       specialization: profile.primarySpecialization,
       licenseNumber: profile.registrationNumber,
+      practiceType: profile.clinicalPracticeType,
     );
     return profile;
   }
@@ -172,6 +193,45 @@ class DoctorService {
     return response.data ?? [];
   }
 
+  Future<DoctorDocumentItem> uploadCredentialDocument({
+    required String doctorId,
+    required String documentType,
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    final token = await _session.getAccessToken();
+    final uri = Uri.parse('${ApiConstants.baseUrl}${ApiConstants.doctorDocumentUpload(doctorId)}');
+    final request = http.MultipartRequest('POST', uri);
+    if (token != null && token.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    request.fields['documentType'] = documentType;
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        bytes,
+        filename: fileName,
+      ),
+    );
+    final streamed = await request.send();
+    final respBody = await streamed.stream.bytesToString();
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      String errMsg = 'Upload failed (HTTP ${streamed.statusCode})';
+      try {
+        final decoded = jsonDecode(respBody);
+        if (decoded is Map<String, dynamic> && decoded['message'] != null) {
+          errMsg = decoded['message'].toString();
+        }
+      } catch (_) {}
+      throw Exception(errMsg);
+    }
+    final decoded = jsonDecode(respBody);
+    final data = (decoded is Map<String, dynamic> && decoded['data'] is Map<String, dynamic>)
+        ? decoded['data'] as Map<String, dynamic>
+        : (decoded is Map<String, dynamic> ? decoded : <String, dynamic>{});
+    return DoctorDocumentItem.fromJson(data);
+  }
+
   Future<List<Map<String, dynamic>>> getMyPatients({
     int page = 1,
     int limit = 20,
@@ -203,9 +263,125 @@ class DoctorService {
     return response.data ?? {};
   }
 
+  /// Get dependent clinical subject profile
+  /// GET /api/v1/doctors/clinical-subjects/family/:familyMemberId/profile
+  Future<Map<String, dynamic>> getFamilyClinicalSubjectProfile(
+    String familyMemberId,
+  ) async {
+    final response = await _client.get<Map<String, dynamic>>(
+      ApiConstants.doctorFamilyClinicalSubjectProfile(familyMemberId),
+      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+    );
+    return response.data ?? {};
+  }
+
+  /// Get dependent clinical subject medical records
+  /// GET /api/v1/doctors/clinical-subjects/family/:familyMemberId/medical-records
+  Future<List<Map<String, dynamic>>> getFamilyClinicalSubjectMedicalRecords(
+    String familyMemberId, {
+    int page = 1,
+    int limit = 20,
+  }) async {
+    final response = await _client.get<List<Map<String, dynamic>>>(
+      ApiConstants.doctorFamilyClinicalSubjectMedicalRecords(familyMemberId),
+      queryParameters: {'page': page, 'limit': limit},
+      fromJsonT: (json) {
+        if (json is List) {
+          return json.whereType<Map<String, dynamic>>().toList();
+        }
+        if (json is Map<String, dynamic> && json['data'] is List) {
+          return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+        if (json is Map<String, dynamic> && json['items'] is List) {
+          return (json['items'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
+
+  /// Get dependent clinical subject vitals
+  /// GET /api/v1/doctors/clinical-subjects/family/:familyMemberId/vitals
+  Future<List<Map<String, dynamic>>> getFamilyClinicalSubjectVitals(
+    String familyMemberId, {
+    int page = 1,
+    int limit = 20,
+  }) async {
+    final response = await _client.get<List<Map<String, dynamic>>>(
+      ApiConstants.doctorFamilyClinicalSubjectVitals(familyMemberId),
+      queryParameters: {'page': page, 'limit': limit},
+      fromJsonT: (json) {
+        if (json is List) {
+          return json.whereType<Map<String, dynamic>>().toList();
+        }
+        if (json is Map<String, dynamic> && json['data'] is List) {
+          return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+        if (json is Map<String, dynamic> && json['items'] is List) {
+          return (json['items'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
+
+  /// Get dependent clinical subject prescriptions
+  /// GET /api/v1/doctors/clinical-subjects/family/:familyMemberId/prescriptions
+  Future<List<Map<String, dynamic>>> getFamilyClinicalSubjectPrescriptions(
+    String familyMemberId, {
+    int page = 1,
+    int limit = 50,
+  }) async {
+    final response = await _client.get<List<Map<String, dynamic>>>(
+      ApiConstants.doctorFamilyClinicalSubjectPrescriptions(familyMemberId),
+      queryParameters: {'page': page, 'limit': limit},
+      fromJsonT: (json) {
+        if (json is List) {
+          return json.whereType<Map<String, dynamic>>().toList();
+        }
+        if (json is Map<String, dynamic> && json['data'] is List) {
+          return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+        if (json is Map<String, dynamic> && json['items'] is List) {
+          return (json['items'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
+
   /// Get patient vitals
   /// GET /api/v1/doctors/patients/:id/vitals
-  Future<List<Map<String, dynamic>>> getPatientVitals(String patientProfileId) async {
+  Future<List<Map<String, dynamic>>> getPatientVitals(
+    String patientProfileId, {
+    String? familyMemberId,
+    String? recipientType,
+  }) async {
+    if (familyMemberId != null && familyMemberId.isNotEmpty) {
+      if (patientProfileId.isEmpty) {
+        return getFamilyClinicalSubjectVitals(familyMemberId);
+      }
+      final response = await _client.get<List<Map<String, dynamic>>>(
+        ApiConstants.doctorPatientVitals(patientProfileId),
+        queryParameters: {
+          'familyMemberId': familyMemberId,
+          'recipientType': recipientType ?? 'FAMILY_MEMBER',
+        },
+        fromJsonT: (json) {
+          if (json is List) {
+            return json.whereType<Map<String, dynamic>>().toList();
+          }
+          if (json is Map<String, dynamic> && json['data'] is List) {
+            return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
+          }
+          return [];
+        },
+      );
+      return response.data ?? [];
+    }
     final response = await _client.get<List<Map<String, dynamic>>>(
       ApiConstants.doctorPatientVitals(patientProfileId),
       fromJsonT: (json) {
@@ -234,9 +410,33 @@ class DoctorService {
 
   /// Get patient prescriptions
   /// GET /api/v1/doctors/patients/:id/prescriptions
-  Future<List<Map<String, dynamic>>> getPatientPrescriptions(String patientProfileId) async {
+  Future<List<Map<String, dynamic>>> getPatientPrescriptions(
+    String patientProfileId, {
+    int page = 1,
+    int limit = 50,
+    String? familyMemberId,
+    String? recipientType,
+  }) async {
+    if (familyMemberId != null && familyMemberId.isNotEmpty && patientProfileId.isEmpty) {
+      return getFamilyClinicalSubjectPrescriptions(
+        familyMemberId,
+        page: page,
+        limit: limit,
+      );
+    }
+    final query = <String, dynamic>{
+      'page': page,
+      'limit': limit,
+      if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'familyMemberId': familyMemberId,
+      if (recipientType != null && recipientType.isNotEmpty)
+        'recipientType': recipientType
+      else if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'recipientType': 'FAMILY_MEMBER',
+    };
     final response = await _client.get<List<Map<String, dynamic>>>(
       ApiConstants.doctorPatientPrescriptions(patientProfileId),
+      queryParameters: query,
       fromJsonT: (json) {
         if (json is List) {
           return json.whereType<Map<String, dynamic>>().toList();
@@ -252,10 +452,26 @@ class DoctorService {
 
   /// Add patient prescription
   /// POST /api/v1/doctors/patients/:id/prescriptions
-  Future<Map<String, dynamic>> addPatientPrescription(String patientProfileId, Map<String, dynamic> prescriptionData) async {
+  Future<Map<String, dynamic>> addPatientPrescription(
+    String patientProfileId,
+    Map<String, dynamic> prescriptionData, {
+    String? familyMemberId,
+    String? recipientType,
+  }) async {
+    final payload = Map<String, dynamic>.from(prescriptionData);
+    if (familyMemberId != null &&
+        familyMemberId.isNotEmpty &&
+        !payload.containsKey('familyMemberId')) {
+      payload['familyMemberId'] = familyMemberId;
+    }
+    if (recipientType != null &&
+        recipientType.isNotEmpty &&
+        !payload.containsKey('recipientType')) {
+      payload['recipientType'] = recipientType;
+    }
     final response = await _client.post<Map<String, dynamic>>(
       ApiConstants.doctorPatientPrescriptions(patientProfileId),
-      body: prescriptionData,
+      body: payload,
       fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
     );
     return response.data ?? {};
@@ -263,10 +479,33 @@ class DoctorService {
 
   /// Get patient medical records
   /// GET /api/v1/doctors/patients/:id/medical-records
-  Future<List<Map<String, dynamic>>> getPatientMedicalRecords(String patientProfileId, {int page = 1, int limit = 20}) async {
+  Future<List<Map<String, dynamic>>> getPatientMedicalRecords(
+    String patientProfileId, {
+    int page = 1,
+    int limit = 20,
+    String? familyMemberId,
+    String? recipientType,
+  }) async {
+    if (familyMemberId != null && familyMemberId.isNotEmpty && patientProfileId.isEmpty) {
+      return getFamilyClinicalSubjectMedicalRecords(
+        familyMemberId,
+        page: page,
+        limit: limit,
+      );
+    }
+    final query = <String, dynamic>{
+      'page': page,
+      'limit': limit,
+      if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'familyMemberId': familyMemberId,
+      if (recipientType != null && recipientType.isNotEmpty)
+        'recipientType': recipientType
+      else if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'recipientType': 'FAMILY_MEMBER',
+    };
     final response = await _client.get<List<Map<String, dynamic>>>(
       ApiConstants.doctorPatientMedicalRecords(patientProfileId),
-      queryParameters: {'page': page, 'limit': limit},
+      queryParameters: query,
       fromJsonT: (json) {
         if (json is List) {
           return json.whereType<Map<String, dynamic>>().toList();
@@ -282,10 +521,26 @@ class DoctorService {
 
   /// Get patient medical records timeline
   /// GET /api/v1/doctors/patients/:id/medical-records/timeline
-  Future<List<Map<String, dynamic>>> getPatientTimeline(String patientProfileId, {int page = 1, int limit = 20}) async {
+  Future<List<Map<String, dynamic>>> getPatientTimeline(
+    String patientProfileId, {
+    int page = 1,
+    int limit = 20,
+    String? familyMemberId,
+    String? recipientType,
+  }) async {
+    final query = <String, dynamic>{
+      'page': page,
+      'limit': limit,
+      if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'familyMemberId': familyMemberId,
+      if (recipientType != null && recipientType.isNotEmpty)
+        'recipientType': recipientType
+      else if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'recipientType': 'FAMILY_MEMBER',
+    };
     final response = await _client.get<List<Map<String, dynamic>>>(
       ApiConstants.doctorPatientTimeline(patientProfileId),
-      queryParameters: {'page': page, 'limit': limit},
+      queryParameters: query,
       fromJsonT: (json) {
         if (json is List) {
           return json.whereType<Map<String, dynamic>>().toList();
@@ -303,7 +558,41 @@ class DoctorService {
   /// GET /api/v1/doctors/patients/:id/admissions
   Future<List<Map<String, dynamic>>> getPatientAdmissions(String patientProfileId) async {
     final response = await _client.get<List<Map<String, dynamic>>>(
-      '/doctors/patients/$patientProfileId/admissions',
+      ApiConstants.doctorPatientAdmissions(patientProfileId),
+      fromJsonT: (json) {
+        if (json is List) {
+          return json.whereType<Map<String, dynamic>>().toList();
+        }
+        if (json is Map<String, dynamic> && json['data'] is List) {
+          return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
+
+  /// Get patient laboratory reports/results
+  /// GET /api/v1/doctors/patients/:id/lab-results
+  Future<List<Map<String, dynamic>>> getPatientLabResults(String patientProfileId) async {
+    final response = await _client.get<List<Map<String, dynamic>>>(
+      ApiConstants.doctorPatientLabResults(patientProfileId),
+      fromJsonT: (json) {
+        if (json is List) {
+          return json.whereType<Map<String, dynamic>>().toList();
+        }
+        if (json is Map<String, dynamic> && json['data'] is List) {
+          return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
+
+  Future<List<Map<String, dynamic>>> getPatientInsuranceCards(String patientProfileId) async {
+    final response = await _client.get<List<Map<String, dynamic>>>(
+      ApiConstants.patientInsuranceCards(patientProfileId),
       fromJsonT: (json) {
         if (json is List) {
           return json.whereType<Map<String, dynamic>>().toList();
@@ -384,12 +673,14 @@ class QrService {
 
   Future<QrVerificationResult> verifyQrToken(
     String token, {
+    String? qrPayload,
     String deviceInfo = 'CAREiD Doctor Android',
     String location = '37.7749,-122.4194',
   }) async {
     final response = await _client.post<QrVerificationResult>(
       ApiConstants.qrVerify,
       body: {
+        'qrPayload': qrPayload ?? token,
         'token': token,
         'deviceInfo': deviceInfo,
         'location': location,
@@ -421,6 +712,22 @@ class QrService {
     );
     return response.data ?? [];
   }
+
+  Future<List<Map<String, dynamic>>> getDoctorScanHistory() async {
+    final response = await _client.get<List<Map<String, dynamic>>>(
+      '/qr/history/doctor',
+      fromJsonT: (json) {
+        if (json is List) {
+          return json.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+        if (json is Map && json['data'] is List) {
+          return (json['data'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        }
+        return <Map<String, dynamic>>[];
+      },
+    );
+    return response.data ?? [];
+  }
 }
 
 // ==========================================
@@ -430,11 +737,22 @@ class QrService {
 class AppointmentService {
   final ApiClient _client = ApiClient();
 
-  Future<List<AppointmentModel>> getMyAppointments({int page = 1, int limit = 20}) async {
+  Future<List<AppointmentModel>> getMyAppointments({
+    int page = 1,
+    int limit = 20,
+    String? fromDate,
+    String? toDate,
+    String? status,
+  }) async {
+    final query = <String, dynamic>{'page': page, 'limit': limit};
+    if (fromDate != null) query['fromDate'] = fromDate;
+    if (toDate != null) query['toDate'] = toDate;
+    if (status != null) query['status'] = status;
+
     try {
       final response = await _client.get<List<AppointmentModel>>(
         ApiConstants.doctorMyAppointments,
-        queryParameters: {'page': page, 'limit': limit},
+        queryParameters: query,
         fromJsonT: (json) {
           if (json is List) {
             return json.map((e) => AppointmentModel.fromJson(e as Map<String, dynamic>)).toList();
@@ -446,13 +764,24 @@ class AppointmentService {
         return response.data!;
       }
     } catch (_) {}
-    return getAppointments(page: page, limit: limit);
+    return getAppointments(page: page, limit: limit, fromDate: fromDate, toDate: toDate, status: status);
   }
 
-  Future<List<AppointmentModel>> getAppointments({int page = 1, int limit = 20}) async {
+  Future<List<AppointmentModel>> getAppointments({
+    int page = 1,
+    int limit = 20,
+    String? fromDate,
+    String? toDate,
+    String? status,
+  }) async {
+    final query = <String, dynamic>{'page': page, 'limit': limit};
+    if (fromDate != null) query['fromDate'] = fromDate;
+    if (toDate != null) query['toDate'] = toDate;
+    if (status != null) query['status'] = status;
+
     final response = await _client.get<List<AppointmentModel>>(
       ApiConstants.appointments,
-      queryParameters: {'page': page, 'limit': limit},
+      queryParameters: query,
       fromJsonT: (json) {
         if (json is List) {
           return json.map((e) => AppointmentModel.fromJson(e as Map<String, dynamic>)).toList();
@@ -469,6 +798,46 @@ class AppointmentService {
       fromJsonT: (json) => AppointmentModel.fromJson(json as Map<String, dynamic>),
     );
     return response.data!;
+  }
+
+  Future<AppointmentModel> verifyAppointmentQr(
+    String qrPayload, {
+    String? token,
+  }) async {
+    final response = await _client.post<AppointmentModel>(
+      ApiConstants.appointmentsQrVerify,
+      body: {
+        'qrPayload': qrPayload,
+        'token': token ?? qrPayload,
+      },
+      fromJsonT: (json) => AppointmentModel.fromJson(json as Map<String, dynamic>),
+    );
+    return response.data!;
+  }
+
+  Future<StartVisitResult> startVisit(String appointmentId) async {
+    final response = await _client.post<StartVisitResult>(
+      ApiConstants.appointmentStartVisit(appointmentId),
+      body: {},
+      fromJsonT: (json) => StartVisitResult.fromJson(json as Map<String, dynamic>),
+    );
+    return response.data!;
+  }
+
+  Future<Map<String, dynamic>> getMyScheduleSlots({
+    String? fromDate,
+    String? toDate,
+  }) async {
+    final query = <String, dynamic>{};
+    if (fromDate != null && fromDate.isNotEmpty) query['fromDate'] = fromDate;
+    if (toDate != null && toDate.isNotEmpty) query['toDate'] = toDate;
+
+    final response = await _client.get<Map<String, dynamic>>(
+      ApiConstants.schedulesMeSlots,
+      queryParameters: query.isEmpty ? null : query,
+      fromJsonT: (json) => json is Map<String, dynamic> ? json : <String, dynamic>{},
+    );
+    return response.data ?? <String, dynamic>{};
   }
 
   Future<AppointmentModel> rescheduleAppointment(
@@ -527,11 +896,11 @@ class ReferralService {
           return [];
         },
       );
-      if (response.data != null && response.data!.isNotEmpty) {
+      if (response.data != null) {
         return response.data!;
       }
     } catch (_) {}
-    return getReferrals(page: page, limit: limit);
+    return [];
   }
 
   Future<List<ReferralModel>> getReferrals({int page = 1, int limit = 20}) async {
@@ -579,6 +948,7 @@ class ReferralService {
     required String reasonForReferral,
     String? clinicalSummary,
     String? specialtyRequired,
+    List<String>? attachmentIds,
   }) async {
     final response = await _client.post<ReferralModel>(
       ApiConstants.referrals,
@@ -591,10 +961,15 @@ class ReferralService {
         'reasonForReferral': reasonForReferral,
         'clinicalSummary': ?clinicalSummary,
         'specialtyRequired': ?specialtyRequired,
+        if (attachmentIds != null && attachmentIds.isNotEmpty) 'attachmentIds': attachmentIds,
       },
       fromJsonT: (json) => ReferralModel.fromJson(json as Map<String, dynamic>),
     );
     return response.data!;
+  }
+
+  Future<Uint8List?> getReferralPdf(String id) async {
+    return _client.getBytes('${ApiConstants.referrals}/$id/pdf');
   }
 
   Future<bool> triageReferral(
@@ -672,6 +1047,18 @@ class NotificationService {
 
 class OcrService {
   final ApiClient _client = ApiClient();
+
+  Future<OcrDashboardStats?> getDashboard() async {
+    try {
+      final response = await _client.get<OcrDashboardStats>(
+        ApiConstants.ocrDashboard,
+        fromJsonT: (json) => OcrDashboardStats.fromJson(json as Map<String, dynamic>),
+      );
+      return response.data;
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<List<OcrJobItem>> getOcrJobs({int page = 1, int limit = 20, String? documentType}) async {
     final queryParams = <String, dynamic>{'page': page, 'limit': limit};
@@ -1402,32 +1789,20 @@ class AddendumService {
 class PrescriptionService {
   final ApiClient _client = ApiClient();
 
-  /// Submit digital prescription with medications, dosage, frequency
-  Future<bool> submitPrescription(PrescriptionSubmissionModel submission) async {
+  /// List prescriptions
+  Future<List<Map<String, dynamic>>> getPrescriptions({String? status, int page = 1, int limit = 20}) async {
     try {
-      final response = await _client.post(
+      final params = <String, dynamic>{'page': page, 'limit': limit};
+      if (status != null && status.isNotEmpty) params['status'] = status;
+      final response = await _client.get<List<Map<String, dynamic>>>(
         ApiConstants.prescriptions,
-        body: submission.toJson(),
-      );
-      return response.success;
-    } catch (_) {
-      return false;
-    }
-  }
-}
-
-class InteractionService {
-  final ApiClient _client = ApiClient();
-
-  /// Check clinical drug-drug interactions
-  Future<List<DrugInteractionResultModel>> checkInteractions(List<String> drugNames) async {
-    try {
-      final response = await _client.post<List<DrugInteractionResultModel>>(
-        ApiConstants.prescriptionCheckInteractions,
-        body: {'medications': drugNames},
+        queryParameters: params,
         fromJsonT: (json) {
           if (json is List) {
-            return json.map((e) => DrugInteractionResultModel.fromJson(e as Map<String, dynamic>)).toList();
+            return json.whereType<Map<String, dynamic>>().toList();
+          }
+          if (json is Map && json['data'] is List) {
+            return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
           }
           return [];
         },
@@ -1436,6 +1811,108 @@ class InteractionService {
     } catch (_) {
       return [];
     }
+  }
+
+  /// Submit digital prescription with medications, dosage, frequency
+  Future<bool> submitPrescription(PrescriptionSubmissionModel submission) async {
+    final created = await DoctorService().addPatientPrescription(
+      submission.bookingAccountId ?? submission.patientProfileId,
+      submission.toJson(),
+    );
+    return created.isNotEmpty;
+  }
+
+  /// Fetch full prescription details by UUID
+  Future<Map<String, dynamic>> getPrescriptionById(String prescriptionId) async {
+    final response = await _client.get<Map<String, dynamic>>(
+      ApiConstants.prescriptionById(prescriptionId),
+      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+    );
+    return response.data ?? {};
+  }
+
+  /// Download authorized binary PDF stream for a prescription
+  Future<Uint8List> downloadPrescriptionPdfBytes(String prescriptionId) async {
+    if (_client.hasTestHttpClient) {
+      final bytes = await _client.getBytes(ApiConstants.prescriptionExportPdf(prescriptionId));
+      if (bytes == null) {
+        throw Exception('Failed to export prescription PDF');
+      }
+      return bytes;
+    }
+    final token = await SessionService().getAccessToken();
+    final uri = Uri.parse('${ApiConstants.baseUrl}${ApiConstants.prescriptionExportPdf(prescriptionId)}');
+    final resp = await http
+        .get(
+          uri,
+          headers: {
+            'Accept': 'application/pdf',
+            if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+          },
+        )
+        .timeout(const Duration(seconds: 30));
+    if (resp.statusCode != 200) {
+      throw Exception('Failed to export prescription PDF (HTTP ${resp.statusCode})');
+    }
+    return resp.bodyBytes;
+  }
+
+  /// Send prescription notification to the authorized patient (idempotent)
+  Future<Map<String, dynamic>> sendPrescriptionToPatient(String prescriptionId) async {
+    final response = await _client.post<Map<String, dynamic>>(
+      ApiConstants.prescriptionSendToPatient(prescriptionId),
+      body: {},
+      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+    );
+    return response.data ?? {};
+  }
+
+  /// Save prescription into patient medical records (idempotent)
+  Future<Map<String, dynamic>> savePrescriptionToRecords(String prescriptionId) async {
+    final response = await _client.post<Map<String, dynamic>>(
+      ApiConstants.prescriptionSaveToRecords(prescriptionId),
+      body: {},
+      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+    );
+    return response.data ?? {};
+  }
+
+  /// Finalize & verify a prescription
+  Future<Map<String, dynamic>> finalizePrescription(String prescriptionId) async {
+    final response = await _client.post<Map<String, dynamic>>(
+      ApiConstants.prescriptionFinalize(prescriptionId),
+      body: {},
+      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+    );
+    return response.data ?? {};
+  }
+}
+
+class InteractionService {
+  final ApiClient _client = ApiClient();
+
+  /// Check clinical drug-drug interactions, allergies, and duplicate therapies
+  Future<DrugInteractionCheckResponse> checkInteractions({
+    String? patientProfileId,
+    String? familyMemberId,
+    required List<Map<String, dynamic>> medications,
+  }) async {
+    final body = <String, dynamic>{
+      'medications': medications,
+      if (patientProfileId != null && patientProfileId.isNotEmpty)
+        'patientProfileId': patientProfileId,
+      if (familyMemberId != null && familyMemberId.isNotEmpty)
+        'familyMemberId': familyMemberId,
+    };
+    final response = await _client.post<DrugInteractionCheckResponse>(
+      ApiConstants.prescriptionCheckInteractions,
+      body: body,
+      fromJsonT: (json) => DrugInteractionCheckResponse.fromJson(
+        json is Map<String, dynamic> ? json : <String, dynamic>{},
+      ),
+    );
+    return response.data ??
+        DrugInteractionCheckResponse(hasConflict: false, severity: 'NONE');
   }
 }
 

@@ -25,11 +25,19 @@ export interface IDoctorRepository {
   findDoctorByRegistrationNumber(registrationNumber: string): Promise<DoctorProfileEntity | null>;
   findDoctorByLicenseNumber(licenseNumber: string): Promise<DoctorProfileEntity | null>;
   findDoctorByProviderIdentifier(providerIdentifier: string): Promise<DoctorProfileEntity | null>;
-  findDoctors(includeDeleted?: boolean, page?: number, limit?: number): Promise<DoctorProfileEntity[]>;
+  findDoctors(includeDeleted?: boolean, page?: number, limit?: number, filterVerified?: boolean, practiceType?: string): Promise<DoctorProfileEntity[]>;
   findPendingDoctors(): Promise<DoctorProfileEntity[]>;
   updateDoctor(id: string, data: any): Promise<DoctorProfileEntity>;
   softDeleteDoctor(id: string): Promise<void>;
-  searchDoctors(query: string): Promise<DoctorProfileEntity[]>;
+  searchDoctors(query: string, filterVerified?: boolean, practiceType?: string): Promise<DoctorProfileEntity[]>;
+  getVerifiedCategoryCounts(): Promise<{
+    all: number;
+    medical: number;
+    veterinary: number;
+    dental: number;
+    vision: number;
+    byPracticeType: Record<string, number>;
+  }>;
 
   addQualification(doctorProfileId: string, data: any): Promise<DoctorQualificationEntity>;
   addCertification(doctorProfileId: string, data: any): Promise<DoctorCertificationEntity>;
@@ -76,10 +84,16 @@ export interface IDoctorRepository {
     doctorUserId: string,
     patientProfileId: string,
     activeFacilityIds: string[],
+    options?: {
+      includeAppointment?: boolean;
+      recordId?: string;
+      familyMemberId?: string | null;
+    },
   ): Promise<{
     isAuthorized: boolean;
     authSource?: string;
     scopeRecordId?: string;
+    scopedRecordIds?: string[];
     reason?: string;
   }>;
   findPatientMedicalRecords(
@@ -92,6 +106,10 @@ export interface IDoctorRepository {
       endDate?: Date;
       includeArchived?: boolean;
       scopedRecordId?: string;
+      scopedRecordIds?: string[];
+      skipPagination?: boolean;
+      excludePet?: boolean;
+      familyMemberId?: string | null;
     },
   ): Promise<{ items: any[]; total: number }>;
   getPatientTimeline(
@@ -100,6 +118,9 @@ export interface IDoctorRepository {
       page?: number;
       limit?: number;
       scopedRecordId?: string;
+      scopedRecordIds?: string[];
+      excludePet?: boolean;
+      familyMemberId?: string | null;
     },
   ): Promise<{ items: any[]; total: number }>;
   createMedicalRecordAuditLog(data: {
@@ -133,7 +154,7 @@ export interface IDoctorRepository {
 
   findPatientPrescriptions(
     patientProfileId: string,
-    options: { page?: number; limit?: number },
+    options: { page?: number; limit?: number; familyMemberId?: string | null },
   ): Promise<{ items: any[]; total: number }>;
 
   createPatientPrescription(
@@ -144,7 +165,7 @@ export interface IDoctorRepository {
 
   findPatientVitals(
     patientProfileId: string,
-    options: { page?: number; limit?: number },
+    options: { page?: number; limit?: number; familyMemberId?: string | null },
   ): Promise<{ items: any[]; total: number }>;
 
   createPatientVitals(
@@ -159,9 +180,30 @@ export interface IDoctorRepository {
 
   refillPrescriptionAtomic(prescriptionId: string, newNotes: string, auditData: any): Promise<any>;
 
+  sendPrescriptionNotification(params: {
+    prescriptionId: string;
+    recipientUserId: string;
+    title: string;
+    message: string;
+    metadata: string;
+  }): Promise<{ notificationId: string; alreadySent: boolean; status: string }>;
+
+  savePrescriptionToMedicalRecord(params: {
+    prescriptionId: string;
+    patientProfileId: string;
+    familyMemberId?: string | null;
+    sourceType?: string;
+    isVerified?: boolean;
+    title: string;
+    chiefComplaint?: string;
+    clinicalNotes: string;
+    treatmentPlan?: string;
+    createdById: string;
+  }): Promise<{ medicalRecordId: string; alreadySaved: boolean }>;
+
   findPatientAdmissions(
     patientProfileId: string,
-    options: { page?: number; limit?: number },
+    options: { page?: number; limit?: number; familyMemberId?: string | null },
   ): Promise<{ items: any[]; total: number }>;
 
   createPatientAdmission(
@@ -173,6 +215,12 @@ export interface IDoctorRepository {
   registerPatientByDoctor(
     doctor: any,
     dto: DoctorRegisterPatientDto,
+  ): Promise<any>;
+
+  updatePatientPhoto(
+    patientProfileId: string,
+    photoUrl: string | null,
+    photoKey: string | null,
   ): Promise<any>;
 
   updatePatientClinicalAlerts(

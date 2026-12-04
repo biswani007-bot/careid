@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString, IsOptional, IsNumber, IsBoolean, IsArray, IsDateString, Min, ValidateNested, IsEnum, IsInt } from 'class-validator';
+import { IsNotEmpty, IsString, IsOptional, IsNumber, IsBoolean, IsArray, IsDateString, Min, ValidateNested, IsEnum, IsInt, Matches, IsIn, IsUUID, MaxLength } from 'class-validator';
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 
@@ -139,6 +139,89 @@ export class GenerateSlotsDto {
   @IsNotEmpty()
   @IsDateString()
   toDate!: string;
+}
+
+export class CreateManualSlotDto {
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsUUID()
+  scheduleId?: string;
+
+  @ApiProperty({ example: '2026-12-01' })
+  @IsNotEmpty()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'slotDate must be YYYY-MM-DD' })
+  slotDate!: string;
+
+  @ApiProperty({ example: '10:00' })
+  @IsNotEmpty()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'startTime must be HH:mm' })
+  startTime!: string;
+
+  @ApiProperty({ example: '10:30', required: false })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'endTime must be HH:mm' })
+  endTime?: string;
+
+  @ApiProperty({ example: 30, required: false })
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  durationMinutes?: number;
+
+  @ApiProperty({ description: 'Active DoctorConsultationService UUID' })
+  @IsNotEmpty()
+  @IsUUID()
+  consultationServiceId!: string;
+
+  @ApiProperty({ enum: ['AVAILABLE', 'BLOCKED'], required: false })
+  @IsOptional()
+  @IsIn(['AVAILABLE', 'BLOCKED'])
+  status?: 'AVAILABLE' | 'BLOCKED';
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+}
+
+export class UpdateManualSlotDto {
+  @ApiProperty({ example: '2026-12-01', required: false })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'slotDate must be YYYY-MM-DD' })
+  slotDate?: string;
+
+  @ApiProperty({ example: '10:00', required: false })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'startTime must be HH:mm' })
+  startTime?: string;
+
+  @ApiProperty({ example: '10:30', required: false })
+  @IsOptional()
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'endTime must be HH:mm' })
+  endTime?: string;
+
+  @ApiProperty({ example: 30, required: false })
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  durationMinutes?: number;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsUUID()
+  consultationServiceId?: string;
+
+  @ApiProperty({ enum: ['AVAILABLE', 'BLOCKED'], required: false })
+  @IsOptional()
+  @IsIn(['AVAILABLE', 'BLOCKED'])
+  status?: 'AVAILABLE' | 'BLOCKED';
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
 }
 
 export class BlockScheduleDto {

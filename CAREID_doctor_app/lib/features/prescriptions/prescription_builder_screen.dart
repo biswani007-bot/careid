@@ -1,5 +1,8 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
+import '../../data/models/api_models.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
 
@@ -8,6 +11,7 @@ class PrescriptionItem {
   final String id;
   final String medicineName;
   final String dosage;
+  final String form;
   final String frequency;
   final String duration;
   final String route;
@@ -17,16 +21,50 @@ class PrescriptionItem {
     required this.id,
     required this.medicineName,
     required this.dosage,
+    this.form = 'Tablet',
     required this.frequency,
     required this.duration,
     required this.route,
     required this.instructions,
   });
 
+  int get durationDays {
+    final match = RegExp(r'\d+').firstMatch(duration);
+    if (match != null) {
+      final parsed = int.tryParse(match.group(0)!);
+      if (parsed != null && parsed > 0) return parsed;
+    }
+    return 7;
+  }
+
+  String get normalizedRoute {
+    final upper = route.toUpperCase();
+    if (upper.contains('IV') || upper.contains('INTRAVENOUS')) return 'IV';
+    if (upper.contains('IM') || upper.contains('INTRAMUSCULAR')) return 'IM';
+    if (upper.contains('SC') || upper.contains('SUBCUTANEOUS')) return 'SC';
+    if (upper.contains('SL') || upper.contains('SUBLINGUAL')) return 'SL';
+    if (upper.contains('TOPICAL')) return 'TOPICAL';
+    if (upper.contains('INHAL')) return 'INHALATION';
+    return 'ORAL';
+  }
+
+  Map<String, dynamic> toApiItem() {
+    return {
+      'drugName': medicineName,
+      'dosage': dosage,
+      'form': form,
+      'route': normalizedRoute,
+      'frequency': frequency,
+      'durationDays': durationDays,
+      'instructions': instructions,
+    };
+  }
+
   PrescriptionItem copyWith({
     String? id,
     String? medicineName,
     String? dosage,
+    String? form,
     String? frequency,
     String? duration,
     String? route,
@@ -36,6 +74,7 @@ class PrescriptionItem {
       id: id ?? this.id,
       medicineName: medicineName ?? this.medicineName,
       dosage: dosage ?? this.dosage,
+      form: form ?? this.form,
       frequency: frequency ?? this.frequency,
       duration: duration ?? this.duration,
       route: route ?? this.route,
@@ -44,9 +83,11 @@ class PrescriptionItem {
   }
 }
 
-/// Pixel-accurate implementation of Prescription Builder matching Figma Node 10:4440.
+/// Prescription Builder — Real Visit & Clinical Subject Integration (F12, F14).
 class PrescriptionBuilderScreen extends StatefulWidget {
-  const PrescriptionBuilderScreen({super.key});
+  final dynamic routeArgsOverride;
+
+  const PrescriptionBuilderScreen({super.key, this.routeArgsOverride});
 
   @override
   State<PrescriptionBuilderScreen> createState() =>
@@ -54,41 +95,43 @@ class PrescriptionBuilderScreen extends StatefulWidget {
 }
 
 class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
-  // Form input controllers
+  // Form input controllers (always start empty; never pre-filled with demo meds)
   final TextEditingController _searchController = TextEditingController();
-  final TextEditingController _medicineNameController = TextEditingController(
-    text: 'Lisinopril 10mg',
-  );
-  final TextEditingController _dosageController = TextEditingController(
-    text: '25 mg',
-  );
+  final TextEditingController _medicineNameController = TextEditingController();
+  final TextEditingController _dosageController = TextEditingController();
   final TextEditingController _frequencyController = TextEditingController(
     text: 'Once Daily (OD)',
   );
-  final TextEditingController _durationController = TextEditingController(
-    text: '30 Days',
-  );
+  final TextEditingController _durationController = TextEditingController();
   final TextEditingController _routeController = TextEditingController(
     text: 'Oral (PO)',
   );
-  final TextEditingController _instructionsController = TextEditingController(
-    text: 'Take in the morning with water.',
-  );
+  final TextEditingController _instructionsController = TextEditingController();
+  final TextEditingController _diagnosisController = TextEditingController();
+  final TextEditingController _notesController = TextEditingController();
 
-  // Active prescription items list
-  final List<PrescriptionItem> _prescriptionItems = [
-    const PrescriptionItem(
-      id: 'rx_1',
-      medicineName: 'Lisinopril 10mg',
-      dosage: '25 mg',
-      frequency: 'Once Daily (OD)',
-      duration: '30 Days',
-      route: 'Oral (PO)',
-      instructions: 'Take in the morning with water.',
-    ),
-  ];
+  final List<PrescriptionItem> _prescriptionItems = [];
 
-  // Frequency and Route dropdown options
+  bool _initialized = false;
+  bool _isHydrating = false;
+  bool _isSavingDraft = false;
+  bool _isCheckingInteractions = false;
+  String? _loadedSubjectKey;
+
+  Patient? _patient;
+  String? _appointmentId;
+  String? _encounterId;
+  String? _doctorId;
+  String _bookingAccountId = '';
+  String _clinicalSubjectType = 'SELF';
+  String _clinicalSubjectId = '';
+  String? _familyMemberId;
+  String? _facilityName;
+  late String _idempotencyKey;
+
+  Map<String, dynamic> _latestVitals = {};
+  DrugInteractionCheckResponse? _interactionResponse;
+
   static const List<String> _frequencyOptions = [
     'Once Daily (OD)',
     'Twice Daily (BID)',
@@ -108,6 +151,255 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
     'Inhalation',
   ];
 
+  static String _newIdempotencyKey() {
+    final rand = math.Random.secure().nextInt(1 << 30).toRadixString(16);
+    return 'rx_${DateTime.now().microsecondsSinceEpoch}_$rand';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _idempotencyKey = _newIdempotencyKey();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final rawArgs =
+        widget.routeArgsOverride ?? ModalRoute.of(context)?.settings.arguments;
+    if (!_initialized) {
+      _initialized = true;
+      _applyRouteArgs(rawArgs);
+    }
+  }
+
+  void _applyRouteArgs(dynamic rawArgs) {
+    Patient? pat;
+    String? apptId;
+    String? encId;
+    String? docId;
+    String bookingId = '';
+    String subjType = 'SELF';
+    String subjId = '';
+    String? fmId;
+    String diag = '';
+    String? facName;
+
+    if (rawArgs is Patient) {
+      pat = rawArgs;
+      bookingId = rawArgs.resolvedBookingAccountId;
+      fmId = rawArgs.familyMemberId;
+      subjType = rawArgs.isFamilyMember ? 'FAMILY_MEMBER' : 'SELF';
+      subjId = rawArgs.resolvedSubjectId;
+      if (rawArgs.chronicConditions.isNotEmpty) {
+        diag = rawArgs.chronicConditions.first;
+      } else if (rawArgs.primaryComplaint.isNotEmpty) {
+        diag = rawArgs.primaryComplaint;
+      }
+    } else if (rawArgs is Map) {
+      if (rawArgs['patient'] is Patient) {
+        pat = rawArgs['patient'] as Patient;
+      }
+      apptId = rawArgs['appointmentId']?.toString();
+      encId = rawArgs['encounterId']?.toString();
+      docId = rawArgs['doctorId']?.toString();
+      fmId = rawArgs['familyMemberId']?.toString() ?? pat?.familyMemberId;
+      final rawSubjType = rawArgs['clinicalSubjectType']?.toString() ??
+          rawArgs['recipientType']?.toString() ??
+          pat?.clinicalSubjectType;
+      subjType = (rawSubjType?.toUpperCase() == 'FAMILY_MEMBER' ||
+              (fmId != null && fmId.isNotEmpty))
+          ? 'FAMILY_MEMBER'
+          : 'SELF';
+      bookingId = (rawArgs['bookingAccountId'] ??
+              rawArgs['patientProfileId'] ??
+              pat?.resolvedBookingAccountId ??
+              '')
+          .toString();
+      subjId = (rawArgs['clinicalSubjectId'] ??
+              (subjType == 'FAMILY_MEMBER' ? fmId : bookingId) ??
+              pat?.resolvedSubjectId ??
+              '')
+          .toString();
+      diag = (rawArgs['diagnosis'] ?? '').toString();
+      facName = rawArgs['facilityName']?.toString();
+      if (rawArgs['idempotencyKey'] is String &&
+          (rawArgs['idempotencyKey'] as String).isNotEmpty) {
+        _idempotencyKey = rawArgs['idempotencyKey'] as String;
+      }
+
+      if (pat == null && (bookingId.isNotEmpty || (fmId != null && fmId.isNotEmpty))) {
+        final name = (rawArgs['clinicalSubjectName'] ??
+                rawArgs['patientName'] ??
+                'CareID Patient')
+            .toString();
+        pat = Patient(
+          id: subjId.isNotEmpty ? subjId : bookingId,
+          name: name,
+          age: 0,
+          gender: 'Not Specified',
+          bloodGroup: '',
+          careId: '',
+          clinicalSubjectType: subjType,
+          clinicalSubjectId: subjId.isNotEmpty ? subjId : bookingId,
+          familyMemberId: (fmId != null && fmId.isNotEmpty) ? fmId : null,
+          bookingAccountId: bookingId.isNotEmpty ? bookingId : null,
+        );
+      }
+
+      final repeatItems = rawArgs['repeatItems'] ?? rawArgs['items'];
+      if (repeatItems is List) {
+        for (final it in repeatItems) {
+          if (it is PrescriptionItem) {
+            _prescriptionItems.add(it);
+          } else if (it is Map) {
+            final dDays = it['durationDays'];
+            final durStr = it['duration']?.toString() ??
+                (dDays != null ? '$dDays Days' : '7 Days');
+            _prescriptionItems.add(
+              PrescriptionItem(
+                id: 'rx_repeat_${_prescriptionItems.length + 1}',
+                medicineName:
+                    (it['drugName'] ?? it['name'] ?? it['medicineName'] ?? '')
+                        .toString(),
+                dosage: (it['dosage'] ?? '').toString(),
+                form: (it['form'] ?? 'Tablet').toString(),
+                frequency: (it['frequency'] ?? 'Once Daily (OD)').toString(),
+                duration: durStr,
+                route: (it['route'] ?? 'Oral (PO)').toString(),
+                instructions: (it['instructions'] ?? '').toString(),
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    _patient = pat;
+    _appointmentId = (apptId != null && apptId.isNotEmpty) ? apptId : null;
+    _encounterId = (encId != null && encId.isNotEmpty) ? encId : null;
+    _doctorId = (docId != null && docId.isNotEmpty) ? docId : null;
+    _bookingAccountId = bookingId;
+    _clinicalSubjectType = subjType;
+    _clinicalSubjectId = subjId;
+    _familyMemberId = (fmId != null && fmId.isNotEmpty) ? fmId : null;
+    _facilityName = facName;
+    if (diag.isNotEmpty) {
+      _diagnosisController.text = diag;
+    }
+
+    final nextKey = '$_clinicalSubjectType:$_bookingAccountId:${_familyMemberId ?? 'SELF'}';
+    if ((_bookingAccountId.isNotEmpty || _familyMemberId != null) &&
+        _loadedSubjectKey != nextKey) {
+      _loadedSubjectKey = nextKey;
+      _hydrateSubjectDetails();
+    }
+  }
+
+  Future<void> _hydrateSubjectDetails() async {
+    setState(() {
+      _isHydrating = true;
+      _latestVitals = {};
+    });
+
+    try {
+      final docService = DoctorService();
+      Map<String, dynamic> profileMap = {};
+      List<Map<String, dynamic>> vitalsList = [];
+
+      if (_clinicalSubjectType == 'FAMILY_MEMBER' &&
+          _familyMemberId != null &&
+          _familyMemberId!.isNotEmpty) {
+        final results = await Future.wait([
+          docService
+              .getFamilyClinicalSubjectProfile(_familyMemberId!)
+              .catchError((_) => <String, dynamic>{}),
+          docService
+              .getFamilyClinicalSubjectVitals(_familyMemberId!)
+              .catchError((_) => <Map<String, dynamic>>[]),
+        ]);
+        profileMap = results[0] as Map<String, dynamic>;
+        vitalsList = results[1] as List<Map<String, dynamic>>;
+      } else if (_bookingAccountId.isNotEmpty) {
+        final results = await Future.wait([
+          docService
+              .getPatientById(_bookingAccountId)
+              .catchError((_) => <String, dynamic>{}),
+          docService
+              .getPatientVitals(_bookingAccountId)
+              .catchError((_) => <Map<String, dynamic>>[]),
+        ]);
+        profileMap = results[0] as Map<String, dynamic>;
+        vitalsList = results[1] as List<Map<String, dynamic>>;
+      }
+
+      if (!mounted) return;
+
+      if (profileMap.isNotEmpty && _patient != null) {
+        final rawAllergies =
+            profileMap['allergies'] ?? profileMap['knownAllergies'];
+        final rawConds = profileMap['chronicConditions'];
+        final parsedAllergies = rawAllergies is List
+            ? rawAllergies
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
+            : _patient!.allergies;
+        final parsedConds = rawConds is List
+            ? rawConds
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
+            : _patient!.chronicConditions;
+        final fullName = (profileMap['fullName'] ??
+                '${profileMap['firstName'] ?? ''} ${profileMap['lastName'] ?? ''}')
+            .toString()
+            .trim();
+        final careId = (profileMap['careIdNumber'] ??
+                profileMap['patientNumber'] ??
+                profileMap['mrn'] ??
+                '')
+            .toString()
+            .trim();
+        final guardianName = (profileMap['guardianName'] ??
+                (profileMap['guardian'] is Map
+                    ? profileMap['guardian']['fullName']
+                    : null))
+            ?.toString()
+            .trim();
+        final relationship = profileMap['relationship']?.toString().trim();
+
+        _patient = _patient!.copyWith(
+          name: fullName.isNotEmpty ? fullName : _patient!.name,
+          careId: careId.isNotEmpty ? careId : _patient!.careId,
+          allergies: parsedAllergies,
+          chronicConditions: parsedConds,
+          avatarUrl:
+              profileMap['photoUrl']?.toString() ?? _patient!.avatarUrl,
+          guardianName: (guardianName != null && guardianName.isNotEmpty)
+              ? guardianName
+              : _patient!.guardianName,
+          relationship: (relationship != null && relationship.isNotEmpty)
+              ? relationship
+              : _patient!.relationship,
+        );
+        if (_diagnosisController.text.trim().isEmpty && parsedConds.isNotEmpty) {
+          _diagnosisController.text = parsedConds.first;
+        }
+      }
+
+      setState(() {
+        _latestVitals = vitalsList.isNotEmpty ? vitalsList.first : {};
+        _isHydrating = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isHydrating = false;
+      });
+    }
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -117,6 +409,8 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
     _durationController.dispose();
     _routeController.dispose();
     _instructionsController.dispose();
+    _diagnosisController.dispose();
+    _notesController.dispose();
     super.dispose();
   }
 
@@ -136,14 +430,14 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
     setState(() {
       _prescriptionItems.add(
         PrescriptionItem(
-          id: 'rx_${DateTime.now().millisecondsSinceEpoch}',
+          id: 'rx_${DateTime.now().millisecondsSinceEpoch}_${_prescriptionItems.length}',
           medicineName: name,
           dosage: _dosageController.text.trim().isEmpty
               ? 'Standard'
               : _dosageController.text.trim(),
           frequency: _frequencyController.text,
           duration: _durationController.text.trim().isEmpty
-              ? '30 Days'
+              ? '7 Days'
               : _durationController.text.trim(),
           route: _routeController.text,
           instructions: _instructionsController.text.trim().isEmpty
@@ -151,6 +445,11 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
               : _instructionsController.text.trim(),
         ),
       );
+      _interactionResponse = null;
+      _medicineNameController.clear();
+      _dosageController.clear();
+      _durationController.clear();
+      _instructionsController.clear();
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -166,6 +465,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
     final removed = _prescriptionItems[index];
     setState(() {
       _prescriptionItems.removeAt(index);
+      _interactionResponse = null;
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
@@ -206,32 +506,152 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
     );
   }
 
+  Map<String, dynamic> _buildDraftPayload({required String status}) {
+    final itemsPayload = _prescriptionItems.map((e) => e.toApiItem()).toList();
+    final diagnosis = _diagnosisController.text.trim();
+    final notes = _notesController.text.trim();
+    return {
+      if (_appointmentId != null) 'appointmentId': _appointmentId,
+      if (_encounterId != null) 'encounterId': _encounterId,
+      'recipientType': _clinicalSubjectType,
+      if (_familyMemberId != null) 'familyMemberId': _familyMemberId,
+      'clinicalSubjectType': _clinicalSubjectType,
+      'clinicalSubjectId': _clinicalSubjectId.isNotEmpty
+          ? _clinicalSubjectId
+          : (_familyMemberId ?? _bookingAccountId),
+      'bookingAccountId': _bookingAccountId,
+      'idempotencyKey': _idempotencyKey,
+      'title': diagnosis.isNotEmpty ? 'Rx: $diagnosis' : 'Clinical Prescription',
+      if (diagnosis.isNotEmpty) 'diagnosis': diagnosis,
+      if (notes.isNotEmpty) 'notes': notes,
+      if (_facilityName != null && _facilityName!.isNotEmpty)
+        'facilityName': _facilityName,
+      'status': status,
+      'items': itemsPayload,
+    };
+  }
+
+  Future<void> _handleSaveDraft() async {
+    if (_isSavingDraft || _patient == null) return;
+    if (_prescriptionItems.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Add at least one medication before saving draft.'),
+          backgroundColor: Color(0xFFBA1A1A),
+        ),
+      );
+      return;
+    }
+    if (_bookingAccountId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Missing patient booking account identifier.'),
+          backgroundColor: Color(0xFFBA1A1A),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSavingDraft = true);
+    try {
+      await DoctorService().addPatientPrescription(
+        _bookingAccountId,
+        _buildDraftPayload(status: 'DRAFT'),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Prescription draft saved to CareID backend.'),
+          duration: Duration(seconds: 2),
+          backgroundColor: Color(0xFF28006D),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Failed to save draft: ${e.toString().replaceFirst('Exception: ', '')}',
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSavingDraft = false);
+    }
+  }
+
+  Future<void> _handleReviewInteractions() async {
+    if (_isCheckingInteractions || _patient == null) return;
+    if (_prescriptionItems.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Add at least one medication before reviewing.'),
+          backgroundColor: Color(0xFFBA1A1A),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isCheckingInteractions = true);
+    DrugInteractionCheckResponse? checkResult;
+    try {
+      checkResult = await InteractionService().checkInteractions(
+        patientProfileId:
+            _bookingAccountId.isNotEmpty ? _bookingAccountId : null,
+        familyMemberId: _familyMemberId,
+        medications: _prescriptionItems.map((e) => e.toApiItem()).toList(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _interactionResponse = checkResult;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Interaction check failed: ${e.toString().replaceFirst('Exception: ', '')}',
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+      setState(() => _isCheckingInteractions = false);
+      return;
+    }
+
+    setState(() => _isCheckingInteractions = false);
+
+    await Navigator.pushNamed(
+      context,
+      AppRoutes.drugInteractionReview,
+      arguments: {
+        'items': List<PrescriptionItem>.from(_prescriptionItems),
+        'interactionResult': checkResult,
+        'appointmentId': _appointmentId,
+        'encounterId': _encounterId,
+        'doctorId': _doctorId,
+        'bookingAccountId': _bookingAccountId,
+        'clinicalSubjectType': _clinicalSubjectType,
+        'clinicalSubjectId': _clinicalSubjectId,
+        'familyMemberId': _familyMemberId,
+        'patient': _patient,
+        'diagnosis': _diagnosisController.text.trim(),
+        'notes': _notesController.text.trim(),
+        'facilityName': _facilityName,
+        'idempotencyKey': _idempotencyKey,
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    // Resolve patient context from route arguments or fallback to Figma reference patient (John Doe, HV-99214)
-    final routeArgs = ModalRoute.of(context)?.settings.arguments;
-    final Patient patient = (routeArgs is Patient)
-        ? routeArgs
-        : const Patient(
-            id: 'p_john_doe',
-            name: 'John Doe',
-            age: 52,
-            gender: 'Male',
-            bloodGroup: 'O+',
-            careId: 'HV-99214',
-            allergies: ['Penicillin', 'Latex (Mild)'],
-            chronicConditions: ['Essential (primary) hypertension'],
-            queueStatus: 'waiting',
-            scheduledTime: '09:00 AM',
-            primaryComplaint: 'Hypertension follow-up',
-            isCritical: false,
-          );
+    final patient = _patient;
 
     return Scaffold(
       backgroundColor: const Color(0xFFFFF7ED),
       body: Stack(
         children: [
-          // 1. Ambient Background Gradient (102.68deg #FFF7ED 0% to #F5F3FF 50%)
           Positioned.fill(
             child: Container(
               decoration: const BoxDecoration(
@@ -240,72 +660,96 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                   end: Alignment(0.85, 0.22),
                   stops: [0.0, 0.50],
                   colors: [
-                    Color(0xFFFFF7ED), // rgb(255, 247, 237)
-                    Color(0xFFF5F3FF), // rgb(245, 243, 255)
+                    Color(0xFFFFF7ED),
+                    Color(0xFFF5F3FF),
                   ],
                 ),
               ),
             ),
           ),
 
-          // 2. Main Scrollable Content Canvas (Node 10:4441)
           SafeArea(
             bottom: false,
             child: Column(
               children: [
-                // TopAppBar (Node 10:4593) - Height 64px
                 _buildTopAppBar(context),
-
-                // Main Content
                 Expanded(
-                  child: SingleChildScrollView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.only(
-                      left: 24,
-                      right: 24,
-                      top: 16,
-                      bottom: 88, // Clearance for pinned bottom action bar
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Page Header (Node 10:4442)
-                        _buildPageHeader(),
-                        const SizedBox(height: 24),
-
-                        // Bento Grid Layout (Node 10:4448)
-                        // Left Column: Patient Summary & Clinical Insights
-                        _buildPatientSummaryCard(patient),
-                        const SizedBox(height: 16),
-                        _buildClinicalDecisionSupportWidget(),
-                        const SizedBox(height: 16),
-
-                        // Right Column: Search & Add Section
-                        _buildSearchAndAddSection(),
-                        const SizedBox(height: 16),
-
-                        // Added Medicines List: Current Prescription
-                        _buildCurrentPrescriptionList(),
-                        const SizedBox(height: 16),
-
-                        // Bottom Action Area: Interaction Alert Indicator
-                        _buildInteractionAlertIndicator(),
-                        const SizedBox(height: 16),
-                      ],
-                    ),
-                  ),
+                  child: patient == null
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.person_off_outlined,
+                                  size: 48,
+                                  color: Color(0xFF7A7583),
+                                ),
+                                const SizedBox(height: 12),
+                                const Text(
+                                  'No patient selected for prescription.',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF191C1D),
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                ElevatedButton(
+                                  onPressed: () =>
+                                      Navigator.of(context).maybePop(),
+                                  child: const Text('Go Back'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      : SingleChildScrollView(
+                          physics: const BouncingScrollPhysics(),
+                          padding: const EdgeInsets.only(
+                            left: 24,
+                            right: 24,
+                            top: 16,
+                            bottom: 96,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildPageHeader(),
+                              const SizedBox(height: 20),
+                              if (_isHydrating)
+                                const Padding(
+                                  padding: EdgeInsets.only(bottom: 12),
+                                  child: LinearProgressIndicator(minHeight: 2),
+                                ),
+                              _buildPatientSummaryCard(patient),
+                              const SizedBox(height: 16),
+                              _buildClinicalDecisionSupportWidget(),
+                              const SizedBox(height: 16),
+                              _buildSearchAndAddSection(),
+                              const SizedBox(height: 16),
+                              _buildCurrentPrescriptionList(),
+                              const SizedBox(height: 16),
+                              _buildInteractionAlertIndicator(),
+                              const SizedBox(height: 16),
+                            ],
+                          ),
+                        ),
                 ),
               ],
             ),
           ),
 
-          // 3. Bottom Pinned Actions Bar (Node 10:4586) - Height 64px
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: _buildBottomActionsBar(context),
-          ),
+          if (patient != null)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _buildBottomActionsBar(context),
+            ),
         ],
       ),
     );
@@ -507,32 +951,10 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                 // Patient Header: Avatar, Name & ID (Node 10:4452)
                 Row(
                   children: [
-                    // Avatar (56x56)
-                    Container(
-                      width: 56,
-                      height: 56,
-                      padding: const EdgeInsets.all(2),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: const Color(0xFFE1E3E4),
-                          width: 2,
-                        ),
-                      ),
-                      child: ClipOval(
-                        child: Image.asset(
-                          'assets/images/prescription_patient_avatar.png',
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Container(
-                            color: const Color(0xFFEDEEEF),
-                            child: const Icon(
-                              Icons.person,
-                              size: 28,
-                              color: Color(0xFF5B14B8),
-                            ),
-                          ),
-                        ),
-                      ),
+                    PatientAvatarHelper.buildAvatar(
+                      name: patient.name,
+                      photoUrl: patient.avatarUrl,
+                      radius: 28,
                     ),
                     const SizedBox(width: 16),
 
@@ -541,16 +963,49 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            patient.name.isNotEmpty ? patient.name : 'John Doe',
-                            style: const TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF191C1D),
-                              height: 28 / 20,
-                            ),
-                            overflow: TextOverflow.ellipsis,
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                patient.name.isNotEmpty
+                                    ? patient.name
+                                    : 'CareID Patient',
+                                style: const TextStyle(
+                                  fontFamily: 'Plus Jakarta Sans',
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF191C1D),
+                                  height: 28 / 20,
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: patient.isFamilyMember
+                                      ? const Color(0xFFE8DDFF)
+                                      : const Color(0xFFE0F7FA),
+                                  borderRadius: BorderRadius.circular(9999),
+                                ),
+                                child: Text(
+                                  patient.isFamilyMember
+                                      ? 'FAMILY_MEMBER'
+                                      : 'SELF',
+                                  style: TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: patient.isFamilyMember
+                                        ? const Color(0xFF4B2AAD)
+                                        : const Color(0xFF006971),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 4),
                           Row(
@@ -565,7 +1020,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                                 child: Text(
                                   patient.careId.isNotEmpty
                                       ? patient.careId
-                                      : 'HV-99214',
+                                      : patient.resolvedSubjectId,
                                   style: const TextStyle(
                                     fontFamily: 'Plus Jakarta Sans',
                                     fontSize: 14,
@@ -578,6 +1033,19 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                               ),
                             ],
                           ),
+                          if (patient.isFamilyMember &&
+                              patient.guardianName != null &&
+                              patient.guardianName!.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              'Booked / Managed by ${patient.guardianName}',
+                              style: const TextStyle(
+                                fontFamily: 'Plus Jakarta Sans',
+                                fontSize: 12,
+                                color: Color(0xFF494552),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -585,7 +1053,6 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                 ),
                 const SizedBox(height: 17),
 
-                // Horizontal Border / Divider (Node 10:4463)
                 const Divider(
                   height: 1,
                   thickness: 1,
@@ -593,7 +1060,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                 ),
                 const SizedBox(height: 17),
 
-                // PRIMARY DIAGNOSIS (Node 10:4465 - 10:4471)
+                // PRIMARY DIAGNOSIS (editable)
                 const Text(
                   'PRIMARY DIAGNOSIS',
                   style: TextStyle(
@@ -605,34 +1072,21 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                     height: 16 / 12,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.favorite_rounded,
-                      size: 18,
-                      color: Color(0xFFBA1A1A),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        patient.chronicConditions.isNotEmpty
-                            ? patient.chronicConditions.first
-                            : 'Essential (primary) hypertension',
-                        style: const TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w400,
-                          color: Color(0xFF191C1D),
-                          height: 24 / 16,
-                        ),
-                      ),
-                    ),
-                  ],
+                const SizedBox(height: 6),
+                TextField(
+                  key: const Key('prescription_builder_diagnosis_field'),
+                  controller: _diagnosisController,
+                  decoration: const InputDecoration(
+                    hintText: 'Enter primary diagnosis or clinical indication',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                    filled: true,
+                    fillColor: Color(0xFFF8F9FA),
+                  ),
                 ),
                 const SizedBox(height: 16),
 
-                // KNOWN ALLERGIES (Node 10:4472 - 10:4483)
+                // KNOWN ALLERGIES (subject-scoped)
                 const Text(
                   'KNOWN ALLERGIES',
                   style: TextStyle(
@@ -645,83 +1099,60 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    // Danger red chip (Penicillin)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 13,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFDAD6),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: const Color(0x33BA1A1A),
-                          width: 1,
-                        ),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x0D000000),
-                            offset: Offset(0, 1),
-                            blurRadius: 1,
-                          ),
-                        ],
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.warning_amber_rounded,
-                            size: 14,
-                            color: Color(0xFF93000A),
-                          ),
-                          SizedBox(width: 6),
-                          Text(
-                            'Penicillin',
-                            style: TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 14,
-                              fontWeight: FontWeight.w400,
-                              color: Color(0xFF93000A),
-                              letterSpacing: 0.1,
-                              height: 20 / 14,
+                if (patient.allergies.isEmpty)
+                  const Text(
+                    'No known allergies recorded',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 14,
+                      color: Color(0xFF494552),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: patient.allergies
+                        .map(
+                          (allergy) => Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 13,
+                              vertical: 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFDAD6),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: const Color(0x33BA1A1A),
+                                width: 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.warning_amber_rounded,
+                                  size: 14,
+                                  color: Color(0xFF93000A),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  allergy,
+                                  style: const TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w400,
+                                    color: Color(0xFF93000A),
+                                    letterSpacing: 0.1,
+                                    height: 20 / 14,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-
-                    // Neutral gray chip (Latex (Mild))
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 13,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEDEEEF),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: const Color(0xFFCBC4D4),
-                          width: 1,
-                        ),
-                      ),
-                      child: const Text(
-                        'Latex (Mild)',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 14,
-                          fontWeight: FontWeight.w400,
-                          color: Color(0xFF494552),
-                          letterSpacing: 0.1,
-                          height: 20 / 14,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                        )
+                        .toList(),
+                  ),
               ],
             ),
           ),
@@ -735,6 +1166,21 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
   // Background #F3F4F5, 20px radius, 1px border #E1E3E4, padding 21px
   // ---------------------------------------------------------------------------
   Widget _buildClinicalDecisionSupportWidget() {
+    String vitalsSummary = 'No recent vitals recorded for this patient.';
+    if (_latestVitals.isNotEmpty) {
+      final sys = _latestVitals['systolicBp'] ?? _latestVitals['systolic'];
+      final dia = _latestVitals['diastolicBp'] ?? _latestVitals['diastolic'];
+      final hr = _latestVitals['heartRate'];
+      final temp = _latestVitals['temperature'];
+      final parts = <String>[];
+      if (sys != null && dia != null) parts.add('BP: $sys/$dia mmHg');
+      if (hr != null) parts.add('HR: $hr bpm');
+      if (temp != null) parts.add('Temp: $temp');
+      if (parts.isNotEmpty) {
+        vitalsSummary = 'Latest recorded vitals: ${parts.join(' • ')}';
+      }
+    }
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(21),
@@ -750,10 +1196,10 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
           ),
         ],
       ),
-      child: const Column(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          const Row(
             children: [
               Icon(
                 Icons.lightbulb_outline_rounded,
@@ -773,10 +1219,10 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
               ),
             ],
           ),
-          SizedBox(height: 12),
+          const SizedBox(height: 12),
           Text(
-            "Patient's latest BP reading (145/90 mmHg) suggests current regimen may require titration. Liver function tests are within normal limits.",
-            style: TextStyle(
+            vitalsSummary,
+            style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 14,
               fontWeight: FontWeight.w400,
@@ -923,6 +1369,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
           // Form Grid (Node 10:4506 - 10:4548)
           // 1. Medicine Name
           _buildFloatingInputField(
+            key: const Key('prescription_builder_medicine_name'),
             label: 'Medicine Name',
             controller: _medicineNameController,
           ),
@@ -930,6 +1377,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
 
           // 2. Dosage
           _buildFloatingInputField(
+            key: const Key('prescription_builder_dosage'),
             label: 'Dosage',
             controller: _dosageController,
           ),
@@ -945,6 +1393,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
 
           // 4. Duration
           _buildFloatingInputField(
+            key: const Key('prescription_builder_duration'),
             label: 'Duration',
             controller: _durationController,
           ),
@@ -960,6 +1409,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
 
           // 6. Patient Instructions (Textarea)
           _buildFloatingInputField(
+            key: const Key('prescription_builder_instructions'),
             label: 'Patient Instructions',
             controller: _instructionsController,
             isTextarea: true,
@@ -1010,6 +1460,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
 
   // Floating label style input widget matching Figma
   Widget _buildFloatingInputField({
+    Key? key,
     required String label,
     required TextEditingController controller,
     bool isTextarea = false,
@@ -1049,6 +1500,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
             top: 22,
             bottom: isTextarea ? 6 : 0,
             child: TextField(
+              key: key,
               controller: controller,
               maxLines: isTextarea ? 2 : 1,
               style: const TextStyle(
@@ -1263,7 +1715,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '1 tablet • ${item.route} • ${item.frequency} • ${item.duration}',
+                              '${item.dosage} • ${item.route} • ${item.frequency} • ${item.duration}',
                               style: const TextStyle(
                                 fontFamily: 'Plus Jakarta Sans',
                                 fontSize: 14,
@@ -1349,31 +1801,46 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
   // Background #F3F4F5, 20px radius, 1px border #E1E3E4, padding 17px
   // ---------------------------------------------------------------------------
   Widget _buildInteractionAlertIndicator() {
+    final resp = _interactionResponse;
+    final hasConflict = resp != null && resp.hasConflict;
+    final statusText = _prescriptionItems.isEmpty
+        ? 'Add medications to check clinical interactions'
+        : (resp == null
+            ? 'Ready to run drug interaction & allergy check'
+            : (hasConflict
+                ? '${resp.totalAlertsCount} interaction/allergy alert(s) detected (${resp.severity})'
+                : 'No interaction alerts detected'));
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 17),
       decoration: BoxDecoration(
-        color: const Color(0xFFF3F4F5),
+        color: hasConflict ? const Color(0xFFFEF3C7) : const Color(0xFFF3F4F5),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
+        border: Border.all(
+          color: hasConflict ? const Color(0xFFF59E0B) : const Color(0xFFE1E3E4),
+          width: 1,
+        ),
       ),
-      child: const Row(
+      child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
-            Icons.verified_user_outlined,
+            hasConflict
+                ? Icons.warning_amber_rounded
+                : Icons.verified_user_outlined,
             size: 20,
-            color: Color(0xFF006971),
+            color: hasConflict ? const Color(0xFF92400E) : const Color(0xFF006971),
           ),
-          SizedBox(width: 8),
+          const SizedBox(width: 8),
           Flexible(
             child: Text(
-              'No interaction alerts detected',
+              statusText,
               style: TextStyle(
                 fontFamily: 'Plus Jakarta Sans',
                 fontSize: 14,
                 fontWeight: FontWeight.w400,
-                color: Color(0xFF494552),
+                color: hasConflict ? const Color(0xFF92400E) : const Color(0xFF494552),
                 letterSpacing: 0.1,
                 height: 20 / 14,
               ),
@@ -1385,10 +1852,6 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Bottom Pinned Actions Bar (Figma Node 10:4586 - 10:4592)
-  // Height 64px, Save Draft button (149px) + Review Interactions button (147px)
-  // ---------------------------------------------------------------------------
   Widget _buildBottomActionsBar(BuildContext context) {
     return Container(
       height: 64,
@@ -1403,18 +1866,9 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          // Button: Save Draft (Node 10:4587) - 149px wide, 48px high, border #7A7583
           InkWell(
             key: const Key('prescription_builder_save_draft_button'),
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Prescription draft saved successfully.'),
-                  duration: Duration(seconds: 2),
-                  backgroundColor: Color(0xFF28006D),
-                ),
-              );
-            },
+            onTap: _isSavingDraft ? null : _handleSaveDraft,
             borderRadius: BorderRadius.circular(9999),
             child: Container(
               width: 149,
@@ -1424,31 +1878,30 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                 border: Border.all(color: const Color(0xFF7A7583), width: 1),
               ),
               alignment: Alignment.center,
-              child: const Text(
-                'Save Draft',
-                style: TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 14,
-                  fontWeight: FontWeight.w400,
-                  color: Color(0xFF28006D),
-                  letterSpacing: 0.1,
-                  height: 20 / 14,
-                ),
-              ),
+              child: _isSavingDraft
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text(
+                      'Save Draft',
+                      style: TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w400,
+                        color: Color(0xFF28006D),
+                        letterSpacing: 0.1,
+                        height: 20 / 14,
+                      ),
+                    ),
             ),
           ),
           const SizedBox(width: 12),
 
-          // Button: Review Interactions (Node 10:4589) - 147px wide, 48px high, gradient
           InkWell(
             key: const Key('prescription_builder_review_interactions_button'),
-            onTap: () {
-              Navigator.pushNamed(
-                context,
-                AppRoutes.drugInteractionReview,
-                arguments: _prescriptionItems,
-              );
-            },
+            onTap: _isCheckingInteractions ? null : _handleReviewInteractions,
             borderRadius: BorderRadius.circular(9999),
             child: Container(
               width: 147,
@@ -1468,29 +1921,40 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                   ),
                 ],
               ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.shield_outlined, size: 16, color: Colors.white),
-                  SizedBox(width: 6),
-                  Flexible(
-                    child: Text(
-                      'Review\nInteractions',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Colors.white,
-                        letterSpacing: 0.1,
-                        height: 14 / 12,
+              child: _isCheckingInteractions
+                  ? const Center(
+                      child: SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
                       ),
-                      overflow: TextOverflow.ellipsis,
+                    )
+                  : const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.shield_outlined, size: 16, color: Colors.white),
+                        SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Review\nInteractions',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: Colors.white,
+                              letterSpacing: 0.1,
+                              height: 14 / 12,
+                            ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
           ),
         ],

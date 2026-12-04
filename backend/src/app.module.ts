@@ -3,6 +3,7 @@ import { ConfigModule } from '@nestjs/config';
 import { LoggerModule as PinoLoggerModule } from 'nestjs-pino';
 import { configuration } from '@config/env.config';
 import { validateEnvironment } from '@config/env.validation';
+import { redactSensitiveUrl } from '@common/utils/log-redaction.util';
 import { DatabaseModule } from '@database/database.module';
 import { HealthModule } from '@core/health/health.module';
 
@@ -11,6 +12,7 @@ import { PatientModule } from '@modules/patient/patient.module';
 import { DoctorModule } from '@modules/doctor/doctor.module';
 import { FacilityModule } from '@modules/facility/facility.module';
 import { HealthCardModule } from '@modules/health-card/health-card.module';
+import { GoogleWalletModule } from '@modules/wallet/google-wallet.module';
 import { AppointmentModule } from '@modules/appointment/appointment.module';
 import { ReportModule } from '@modules/report/report.module';
 import { InsuranceModule } from '@modules/insurance/insurance.module';
@@ -55,12 +57,23 @@ import { MessagingModule } from '@modules/messaging/messaging.module';
       pinoHttp: {
         transport: process.env.NODE_ENV !== 'production' ? { target: 'pino-pretty' } : undefined,
         level: process.env.LOG_LEVEL || 'info',
+        serializers: {
+          req: (req: any) => ({
+            id: req?.id,
+            method: req?.method,
+            url: redactSensitiveUrl(req?.url),
+            headers: req?.headers,
+            remoteAddress: req?.remoteAddress,
+            remotePort: req?.remotePort,
+          }),
+        },
         redact: {
           paths: [
             'req.headers.authorization',
             'req.headers.cookie',
             'req.headers["x-api-key"]',
             'req.headers["set-cookie"]',
+            'req.params.token',
           ],
           censor: '[REDACTED]',
         },
@@ -84,6 +97,7 @@ import { MessagingModule } from '@modules/messaging/messaging.module';
     DoctorModule,
     FacilityModule,
     HealthCardModule,
+    GoogleWalletModule,
     AppointmentModule,
     ReportsModule, // Placed before ReportModule so specific routes (/reports/definitions, /reports/generated) precede wildcard /reports/:id
     ReportModule,

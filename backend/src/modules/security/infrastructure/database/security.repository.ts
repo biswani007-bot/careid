@@ -130,14 +130,60 @@ export class PrismaSecurityRepository implements ISecurityRepository {
 
   async findActiveConsents(patientId?: string): Promise<SecurityConsentRecordEntity[]> {
     const isUuid = patientId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(patientId);
+    const now = new Date();
     return (await this.db.securityConsentRecord.findMany({
       where: {
         isDeleted: false,
         status: 'GRANTED',
+        withdrawnAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
         ...(isUuid ? { patientId } : {}),
       },
       orderBy: { createdAt: 'desc' },
     })) as unknown as SecurityConsentRecordEntity[];
+  }
+
+  async findActiveConsentForDoctor(
+    patientId: string,
+    authorizedDoctorId: string,
+  ): Promise<SecurityConsentRecordEntity | null> {
+    const now = new Date();
+    return (await this.db.securityConsentRecord.findFirst({
+      where: {
+        patientId,
+        authorizedDoctorId,
+        isDeleted: false,
+        status: 'GRANTED',
+        withdrawnAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gte: now } }],
+      },
+      orderBy: { createdAt: 'desc' },
+    })) as unknown as SecurityConsentRecordEntity | null;
+  }
+
+  async findDoctorSummariesByIds(doctorIds: string[]): Promise<Record<string, any>> {
+    const unique = Array.from(new Set(doctorIds.filter(Boolean)));
+    if (unique.length === 0) return {};
+    const doctors = await this.db.doctorProfile.findMany({
+      where: {
+        OR: [{ id: { in: unique } }, { userId: { in: unique } }],
+        isDeleted: false,
+      },
+      select: {
+        id: true,
+        userId: true,
+        fullName: true,
+        primarySpecialization: true,
+        profilePhotoUrl: true,
+        verificationStatus: true,
+      },
+    });
+    const map: Record<string, any> = {};
+    for (const d of doctors) {
+      map[d.id] = d;
+      if (d.userId) map[d.userId] = d;
+    }
+    return map;
   }
 
   async withdrawConsent(id: string): Promise<SecurityConsentRecordEntity> {
@@ -183,6 +229,21 @@ export class PrismaSecurityRepository implements ISecurityRepository {
     if (!isUuid) return false;
     const d = await this.db.doctorProfile.findFirst({
       where: { OR: [{ id: doctorId }, { userId: doctorId }], isDeleted: false },
+      select: { id: true },
+    });
+    return !!d;
+  }
+
+  async isDoctorVerified(doctorId: string): Promise<boolean> {
+    if (!doctorId || typeof doctorId !== 'string') return false;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(doctorId);
+    if (!isUuid) return false;
+    const d = await this.db.doctorProfile.findFirst({
+      where: {
+        OR: [{ id: doctorId }, { userId: doctorId }],
+        isDeleted: false,
+        verificationStatus: 'VERIFIED',
+      },
       select: { id: true },
     });
     return !!d;

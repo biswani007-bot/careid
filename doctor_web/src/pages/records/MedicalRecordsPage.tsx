@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
@@ -16,31 +16,106 @@ import {
   Upload,
   RotateCw,
   X,
+  User,
+  Eye,
+  FileText,
+  Loader2,
+  Building2,
+  Stethoscope,
+  Smile,
+  Glasses,
+  ExternalLink,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { usePatientList, usePatientProfile, usePatientRecords, usePatientVitals, usePatientAvatar } from '@/hooks/usePatients';
-import { patientService, MedicalRecord, extractLatestVitalsFromRecords, calculateAge } from '@/services/patientService';
+import {
+  usePatientList,
+  usePatientProfile,
+  usePatientRecords,
+  usePatientVitals,
+  usePatientAvatar,
+} from '@/hooks/usePatients';
+import {
+  patientService,
+  MedicalRecord,
+  MedicalAttachment,
+  extractLatestVitalsFromRecords,
+  calculateAge,
+} from '@/services/patientService';
 import { parseTreatmentPlan } from '@/services/prescriptionService';
+import { DocumentPreviewModal } from '@/components/shared/DocumentPreviewModal';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
+import {
+  appendSubjectQueryParams,
+  buildSubjectSearchParams,
+  filterRecordsByClinicalSubject,
+  getSubjectCompositeKey,
+  resolveProfileRoute,
+  resolveSubjectFromSearchParams,
+} from '@/utils/clinicalSubject';
 import patientAvatarHero from '@/assets/avatars/patient-avatar-hero.png';
 import patientAvatarMale from '@/assets/avatars/patient-avatar-male.png';
 
 const RECORDS_PER_PAGE = 5;
 const MEDICATIONS_PER_PAGE = 5;
 
-type RecordCategory = 'all' | 'lab' | 'radiology' | 'consultations';
+type RecordCategory = 'all' | 'medical' | 'dental' | 'vision' | 'lab' | 'radiology';
 
 interface RecordClassification {
+  isDental: boolean;
+  isVision: boolean;
+  isMedical: boolean;
   isLab: boolean;
   isRadiology: boolean;
   isClinical: boolean;
   isPrescription: boolean;
-  primaryCategory: 'Lab Report' | 'Radiology' | 'Prescription' | 'Clinical Note';
-  primaryType: 'lab' | 'radiology' | 'consultations';
+  primaryCategory: 'Dental Record' | 'Vision Record' | 'Medical Record' | 'Lab Report' | 'Radiology' | 'Prescription' | 'Clinical Note';
+  primaryType: 'medical' | 'dental' | 'vision' | 'lab' | 'radiology' | 'consultations';
 }
 
 function classifyRecord(r: MedicalRecord): RecordClassification {
+  const catUpper = (r.category || '').toUpperCase();
   const titleLower = (r.title || '').toLowerCase();
+  const complaintLower = (r.chiefComplaint || '').toLowerCase();
+  const notesLower = (r.clinicalNotes || '').toLowerCase();
+  const allText = `${titleLower} ${complaintLower} ${notesLower}`;
 
+  const encounterTypes = (r.encounters || []).map((e) => (e.encounterType || '').toUpperCase()).join(' ');
+
+  // 1. Dental detection: explicit category DENTAL, encounter type, or dental keywords
+  const isDental =
+    catUpper === 'DENTAL' ||
+    encounterTypes.includes('DENTAL') ||
+    allText.includes('dental') ||
+    allText.includes('tooth') ||
+    allText.includes('teeth') ||
+    allText.includes('endodontic') ||
+    allText.includes('orthodontic') ||
+    allText.includes('extraction') ||
+    allText.includes('scaling') ||
+    allText.includes('cavity') ||
+    allText.includes('caries') ||
+    allText.includes('root canal') ||
+    allText.includes('gingiv');
+
+  // 2. Vision detection: explicit category VISION, encounter type, or vision keywords
+  const isVision =
+    catUpper === 'VISION' ||
+    encounterTypes.includes('VISION') ||
+    encounterTypes.includes('OPHTHAL') ||
+    allText.includes('vision') ||
+    allText.includes('eye') ||
+    allText.includes('refraction') ||
+    allText.includes('optometry') ||
+    allText.includes('ophthalm') ||
+    allText.includes('glaucoma') ||
+    allText.includes('cataract') ||
+    allText.includes('spectacles') ||
+    allText.includes('glasses') ||
+    allText.includes('cornea') ||
+    allText.includes('retina');
+
+  // 3. Lab detection
   const hasLabAttachment = Boolean(
     r.attachments?.some(
       (a) =>
@@ -50,14 +125,17 @@ function classifyRecord(r: MedicalRecord): RecordClassification {
   );
 
   const isLab =
-    hasLabAttachment ||
-    titleLower.includes('lab') ||
-    titleLower.includes('panel') ||
-    titleLower.includes('blood') ||
-    titleLower.includes('metabolic') ||
-    titleLower.includes('lipid') ||
-    titleLower.includes('ecg');
+    !isDental &&
+    !isVision &&
+    (hasLabAttachment ||
+      titleLower.includes('lab') ||
+      titleLower.includes('panel') ||
+      titleLower.includes('blood') ||
+      titleLower.includes('metabolic') ||
+      titleLower.includes('lipid') ||
+      titleLower.includes('ecg'));
 
+  // 4. Radiology detection
   const hasRadioAttachment = Boolean(
     r.attachments?.some(
       (a) =>
@@ -68,15 +146,18 @@ function classifyRecord(r: MedicalRecord): RecordClassification {
   );
 
   const isRadiology =
-    hasRadioAttachment ||
-    titleLower.includes('x-ray') ||
-    titleLower.includes('mri') ||
-    titleLower.includes('ct') ||
-    titleLower.includes('scan') ||
-    titleLower.includes('ultrasound') ||
-    titleLower.includes('radiology') ||
-    titleLower.includes('fluoroscopy');
+    !isDental &&
+    !isVision &&
+    (hasRadioAttachment ||
+      titleLower.includes('x-ray') ||
+      titleLower.includes('mri') ||
+      titleLower.includes('ct') ||
+      titleLower.includes('scan') ||
+      titleLower.includes('ultrasound') ||
+      titleLower.includes('radiology') ||
+      titleLower.includes('fluoroscopy'));
 
+  // 5. Prescription detection
   const isPrescription = Boolean(
     (r.treatmentPlan &&
       (r.treatmentPlan.toLowerCase().includes('mg') ||
@@ -109,13 +190,21 @@ function classifyRecord(r: MedicalRecord): RecordClassification {
       titleLower.includes('routine') ||
       titleLower.includes('admission') ||
       titleLower.includes('record') ||
-      (!isLab && !isRadiology)
+      (!isLab && !isRadiology && !isDental && !isVision)
   );
 
-  let primaryCategory: 'Lab Report' | 'Radiology' | 'Prescription' | 'Clinical Note' = 'Clinical Note';
-  let primaryType: 'lab' | 'radiology' | 'consultations' = 'consultations';
+  const isMedical = !isDental && !isVision;
 
-  if (isLab) {
+  let primaryCategory: 'Dental Record' | 'Vision Record' | 'Medical Record' | 'Lab Report' | 'Radiology' | 'Prescription' | 'Clinical Note' = 'Medical Record';
+  let primaryType: 'medical' | 'dental' | 'vision' | 'lab' | 'radiology' | 'consultations' = 'medical';
+
+  if (isDental) {
+    primaryCategory = 'Dental Record';
+    primaryType = 'dental';
+  } else if (isVision) {
+    primaryCategory = 'Vision Record';
+    primaryType = 'vision';
+  } else if (isLab) {
     primaryCategory = 'Lab Report';
     primaryType = 'lab';
   } else if (isRadiology) {
@@ -125,11 +214,14 @@ function classifyRecord(r: MedicalRecord): RecordClassification {
     primaryCategory = 'Prescription';
     primaryType = 'consultations';
   } else {
-    primaryCategory = 'Clinical Note';
-    primaryType = 'consultations';
+    primaryCategory = 'Medical Record';
+    primaryType = 'medical';
   }
 
   return {
+    isDental,
+    isVision,
+    isMedical,
     isLab,
     isRadiology,
     isClinical,
@@ -149,31 +241,85 @@ export const MedicalRecordsPage: React.FC = () => {
   const [selectedFacility, setSelectedFacility] = useState('All Facilities');
   const [dateRange, setDateRange] = useState('All Time');
   const [recordTypeCheckboxes, setRecordTypeCheckboxes] = useState({
+    medical: false,
+    dental: false,
+    vision: false,
     labs: false,
     radiology: false,
-    clinical: false,
     prescriptions: false,
   });
 
   // Dynamic facilities list from API
   const [facilities, setFacilities] = useState<string[]>(['All Facilities']);
 
-  // Independent pagination states (10 items per page max)
+  // Independent pagination states (5 items per page max)
   const [recordsPage, setRecordsPage] = useState(1);
   const [medicationsPage, setMedicationsPage] = useState(1);
 
-  // 1. Resolve patient ID: from query params or first available patient from API
-  const queryPatientId = searchParams.get('patientId') || searchParams.get('id');
-  const { patients: patientList, isLoading: isListLoading } = usePatientList({ limit: 1 });
+  // 1. Resolve clinical subject from URL query params + ClinicalSubjectContext
+  const { selectedSubject, setSelectedSubject, setAvailableSubjects } = useClinicalSubject();
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    searchParams,
+    undefined,
+    selectedSubject
+  );
+  const activePatientId = resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || undefined;
+  const activeFamilyMemberId = resolvedSubject.familyMemberId;
+  const activeProfileLookupId = resolvedSubject.profileLookupId;
+  const clinicalSubjectType = resolvedSubject.clinicalSubjectType;
+  const hasActiveSubject = Boolean(activePatientId || activeFamilyMemberId);
 
-  const activePatientId = queryPatientId || (patientList.length > 0 ? patientList[0].id : undefined);
+  const subjectQueryPayload = useMemo(
+    () => ({
+      patientId: activePatientId,
+      bookingAccountId: activePatientId,
+      familyMemberId: activeFamilyMemberId,
+      recipientType: clinicalSubjectType,
+      clinicalSubjectType,
+      clinicalSubjectId: resolvedSubject.clinicalSubjectId || activeFamilyMemberId || activePatientId,
+      appointmentId: resolvedSubject.appointmentId,
+      encounterId: resolvedSubject.encounterId,
+    }),
+    [
+      activePatientId,
+      activeFamilyMemberId,
+      clinicalSubjectType,
+      resolvedSubject.clinicalSubjectId,
+      resolvedSubject.appointmentId,
+      resolvedSubject.encounterId,
+    ]
+  );
 
-  // Sync active patient ID into search params if not present
+  // Search state for patient directory selection when no patient is specified
+  const [patientSearchTerm, setPatientSearchTerm] = useState('');
+  const {
+    patients: searchablePatients,
+    isLoading: isSearchPatientsLoading,
+    error: searchPatientsError,
+  } = usePatientList({
+    q: patientSearchTerm.trim() || undefined,
+    limit: 25,
+  });
+
   useEffect(() => {
-    if (!queryPatientId && patientList.length > 0) {
-      setSearchParams({ patientId: patientList[0].id }, { replace: true });
+    if (searchablePatients.length > 0) {
+      setAvailableSubjects(
+        searchablePatients.map((p) => ({
+          subjectType: p.subjectType || (p.familyMemberId ? 'FAMILY_MEMBER' : 'PATIENT'),
+          clinicalSubjectType:
+            p.clinicalSubjectType || (p.familyMemberId ? 'FAMILY_MEMBER' : 'SELF'),
+          clinicalSubjectId: p.clinicalSubjectId || p.familyMemberId || p.patientProfileId || p.id,
+          patientProfileId: p.patientProfileId || p.id,
+          bookingAccountId: p.bookingAccountId || p.patientProfileId || p.id,
+          familyMemberId: p.familyMemberId || null,
+          displayName: p.displayName || p.fullName,
+          bookingUserName: p.bookingUserName,
+          relationship: p.relationship || null,
+          consentStatus: p.consentStatus || null,
+        }))
+      );
     }
-  }, [queryPatientId, patientList, setSearchParams]);
+  }, [searchablePatients, setAvailableSubjects]);
 
   // Load facilities from backend API
   useEffect(() => {
@@ -188,48 +334,92 @@ export const MedicalRecordsPage: React.FC = () => {
     loadFacilities();
   }, []);
 
-  // 2. Fetch active patient profile & records from live backend
+  // 2. Fetch active patient/dependent profile & records from live backend
   const {
     patient,
     isLoading: isProfileLoading,
     error: profileError,
     refetch: refetchProfile,
-  } = usePatientProfile(activePatientId);
+  } = usePatientProfile(activeProfileLookupId);
 
   const {
     records,
     isLoading: isRecordsLoading,
     error: recordsError,
     refetch: refetchRecords,
-  } = usePatientRecords(activePatientId);
+  } = usePatientRecords(activePatientId || activeProfileLookupId, activeFamilyMemberId);
 
   const {
     latestVitals: vitalsFromEndpoint,
     isLoading: isVitalsLoading,
-  } = usePatientVitals(activePatientId);
+  } = usePatientVitals(activePatientId || activeProfileLookupId, activeFamilyMemberId);
 
-  const isLoading = isListLoading || isProfileLoading || isRecordsLoading || isVitalsLoading;
-
-  // Strict patient isolation: Ensure records strictly match activePatientId or associated patient userId
-  const patientRecords = useMemo(() => {
-    if (!activePatientId) return records;
-    const targetId = activePatientId.toLowerCase();
-    const patientUserId = patient?.userId?.toLowerCase();
-    const patientId = patient?.id?.toLowerCase();
-    return records.filter((r) => {
-      const recId =
-        r.patientProfileId ||
-        (r as unknown as { patientId?: string }).patientId ||
-        (r as unknown as { patient?: { id?: string } }).patient?.id;
-      if (!recId) return true;
-      const cleanRecId = recId.toLowerCase();
-      return (
-        cleanRecId === targetId ||
-        (patientUserId && cleanRecId === patientUserId) ||
-        (patientId && cleanRecId === patientId)
-      );
+  useEffect(() => {
+    if (!patient) return;
+    const guardianId =
+      patient.bookingAccountId || patient.patientProfileId || activePatientId || patient.id;
+    const fmId = activeFamilyMemberId || patient.familyMemberId || null;
+    setSelectedSubject({
+      subjectType: fmId ? 'FAMILY_MEMBER' : 'PATIENT',
+      clinicalSubjectType: fmId ? 'FAMILY_MEMBER' : 'SELF',
+      clinicalSubjectId: fmId || guardianId,
+      patientProfileId: guardianId,
+      bookingAccountId: guardianId,
+      familyMemberId: fmId,
+      displayName: patient.displayName || patient.fullName,
+      bookingUserName: patient.bookingUserName,
+      relationship: patient.relationship || null,
+      consentStatus: patient.consentStatus || null,
+      appointmentId: resolvedSubject.appointmentId,
+      encounterId: resolvedSubject.encounterId,
     });
-  }, [records, activePatientId, patient]);
+  }, [
+    patient,
+    activePatientId,
+    activeFamilyMemberId,
+    resolvedSubject.appointmentId,
+    resolvedSubject.encounterId,
+    setSelectedSubject,
+  ]);
+
+  const isLoading = isProfileLoading || isRecordsLoading || isVitalsLoading;
+
+  // Attachment preview modal state
+  const [previewRecord, setPreviewRecord] = useState<MedicalRecord | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<MedicalAttachment | null>(null);
+  const [isPreviewModalOpen, setIsPreviewModalOpen] = useState(false);
+
+  const handleOpenPreview = (rec: MedicalRecord, att: MedicalAttachment) => {
+    setPreviewRecord(rec);
+    setPreviewAttachment(att);
+    setIsPreviewModalOpen(true);
+  };
+
+  const handleClosePreview = () => {
+    setIsPreviewModalOpen(false);
+    setPreviewRecord(null);
+    setPreviewAttachment(null);
+  };
+
+  // Strict clinical-subject isolation (SELF vs FAMILY_MEMBER)
+  const patientRecords = useMemo(() => {
+    if (!hasActiveSubject) return [];
+    return filterRecordsByClinicalSubject(records, {
+      activePatientId: activePatientId || activeProfileLookupId,
+      activeFamilyMemberId,
+      patientId: patient?.id,
+      patientUserId: patient?.userId,
+      scopedToDedicatedFamilyEndpoint: Boolean(activeFamilyMemberId),
+    });
+  }, [
+    records,
+    hasActiveSubject,
+    activePatientId,
+    activeProfileLookupId,
+    activeFamilyMemberId,
+    patient?.id,
+    patient?.userId,
+  ]);
 
   // Determine primary associated facility name without hardcoding placeholders
   const defaultFacilityName = patient?.currentCity || 'Authorized Facility';
@@ -241,9 +431,11 @@ export const MedicalRecordsPage: React.FC = () => {
       selectedType !== 'all' ||
       selectedFacility !== 'All Facilities' ||
       dateRange !== 'All Time' ||
+      recordTypeCheckboxes.medical ||
+      recordTypeCheckboxes.dental ||
+      recordTypeCheckboxes.vision ||
       recordTypeCheckboxes.labs ||
       recordTypeCheckboxes.radiology ||
-      recordTypeCheckboxes.clinical ||
       recordTypeCheckboxes.prescriptions
     );
   }, [searchQuery, selectedType, selectedFacility, dateRange, recordTypeCheckboxes]);
@@ -254,9 +446,11 @@ export const MedicalRecordsPage: React.FC = () => {
     setSelectedFacility('All Facilities');
     setDateRange('All Time');
     setRecordTypeCheckboxes({
+      medical: false,
+      dental: false,
+      vision: false,
       labs: false,
       radiology: false,
-      clinical: false,
       prescriptions: false,
     });
     setRecordsPage(1);
@@ -267,40 +461,46 @@ export const MedicalRecordsPage: React.FC = () => {
     setRecordsPage(1);
   }, [searchQuery, selectedType, selectedFacility, dateRange, recordTypeCheckboxes]);
 
-  // Reset pagination when active patient changes
+  // Reset pagination when active patient/subject changes
   useEffect(() => {
     setRecordsPage(1);
     setMedicationsPage(1);
-  }, [activePatientId]);
+  }, [activePatientId, activeFamilyMemberId]);
 
   // Comprehensive multi-criteria filtering on authentic patient records
   const filteredRecords = useMemo(() => {
     return patientRecords.filter((r) => {
       const cats = classifyRecord(r);
 
-      // A. Category Tab Filter (All, Lab, Radiology, Consultations)
+      // A. Category Tab Filter (All, Medical, Dental, Vision, Lab, Radiology)
+      if (selectedType === 'medical' && !cats.isMedical) return false;
+      if (selectedType === 'dental' && !cats.isDental) return false;
+      if (selectedType === 'vision' && !cats.isVision) return false;
       if (selectedType === 'lab' && !cats.isLab) return false;
       if (selectedType === 'radiology' && !cats.isRadiology) return false;
-      if (selectedType === 'consultations' && !cats.isClinical && !cats.isPrescription) return false;
 
-      // B. Record Type Checkboxes (Lab Reports, Radiology, Clinical Notes, Prescriptions)
+      // B. Record Type Checkboxes
       const anyCheckboxActive =
+        recordTypeCheckboxes.medical ||
+        recordTypeCheckboxes.dental ||
+        recordTypeCheckboxes.vision ||
         recordTypeCheckboxes.labs ||
         recordTypeCheckboxes.radiology ||
-        recordTypeCheckboxes.clinical ||
         recordTypeCheckboxes.prescriptions;
 
       if (anyCheckboxActive) {
         const matchesSelectedCheckboxes =
+          (recordTypeCheckboxes.medical && cats.isMedical) ||
+          (recordTypeCheckboxes.dental && cats.isDental) ||
+          (recordTypeCheckboxes.vision && cats.isVision) ||
           (recordTypeCheckboxes.labs && cats.isLab) ||
           (recordTypeCheckboxes.radiology && cats.isRadiology) ||
-          (recordTypeCheckboxes.clinical && cats.isClinical) ||
           (recordTypeCheckboxes.prescriptions && cats.isPrescription);
 
         if (!matchesSelectedCheckboxes) return false;
       }
 
-      // C. Search Record Text (Title, Diagnoses, Clinical Notes, Complaints, Treatment Plans, Attachments)
+      // C. Search Record Text
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase();
         const titleMatch = (r.title || '').toLowerCase().includes(q);
@@ -320,6 +520,7 @@ export const MedicalRecordsPage: React.FC = () => {
           r.attachments?.some(
             (a) =>
               (a.fileName || '').toLowerCase().includes(q) ||
+              (a.originalName || '').toLowerCase().includes(q) ||
               (a.category || '').toLowerCase().includes(q)
           )
         );
@@ -337,11 +538,11 @@ export const MedicalRecordsPage: React.FC = () => {
         if (!anySearchMatch) return false;
       }
 
-      // D. Date Range Filter (Past 1 Month, Past 3 Months, Past 6 Months, Past Year, All Time)
+      // D. Date Range Filter
       if (dateRange && dateRange !== 'All Time' && dateRange !== 'All History') {
         const recDate = new Date(r.createdAt || Date.now());
         const now = new Date();
-        let days = 180; // Default 6 months
+        let days = 180;
         if (dateRange === 'Past 1 Month' || dateRange === 'Past 30 Days') days = 30;
         else if (dateRange === 'Past 3 Months') days = 90;
         else if (dateRange === 'Past 6 Months') days = 180;
@@ -401,10 +602,29 @@ export const MedicalRecordsPage: React.FC = () => {
       const physicianDisplay = r.doctorName || r.providerName || encounterPhysician;
       const locationString = physicianDisplay ? `${facilityDisplay} • ${physicianDisplay}` : facilityDisplay;
 
+      let accentColor = 'border-l-[#5b14b8]';
+      let categoryBadgeStyle = 'bg-purple-50 text-[#5b14b8] border-purple-200';
+
+      if (cats.isDental) {
+        accentColor = 'border-l-[#0284c7]';
+        categoryBadgeStyle = 'bg-sky-50 text-sky-800 border-sky-200';
+      } else if (cats.isVision) {
+        accentColor = 'border-l-[#0d9488]';
+        categoryBadgeStyle = 'bg-teal-50 text-teal-800 border-teal-200';
+      } else if (cats.isLab) {
+        accentColor = 'border-l-[#d97706]';
+        categoryBadgeStyle = 'bg-amber-50 text-amber-800 border-amber-200';
+      } else if (cats.isRadiology) {
+        accentColor = 'border-l-[#4f46e5]';
+        categoryBadgeStyle = 'bg-indigo-50 text-indigo-800 border-indigo-200';
+      }
+
       return {
         id: r.id,
+        rawRecord: r,
         title: r.title || 'Clinical Encounter Note',
         category: cats.primaryCategory,
+        categoryBadgeStyle,
         type: cats.primaryType,
         date: r.createdAt
           ? new Date(r.createdAt).toLocaleDateString('en-US', {
@@ -418,14 +638,16 @@ export const MedicalRecordsPage: React.FC = () => {
         statusType: isNormal ? 'normal' : 'review',
         badge: isVerified ? 'Verified' : 'Unverified',
         badgeType: isVerified ? 'verified' : 'unverified',
-        accentColor: isNormal ? 'border-l-[#00c5df]' : 'border-l-[#ba1a1a]',
-        actionUrl: `/records/${r.id}?patientId=${activePatientId}`,
+        accentColor,
+        actionUrl: appendSubjectQueryParams(`/records/${encodeURIComponent(r.id)}`, subjectQueryPayload),
+        attachments: r.attachments || [],
       };
     });
-  }, [filteredRecords, defaultFacilityName, activePatientId]);
+  }, [filteredRecords, defaultFacilityName, subjectQueryPayload]);
 
   // Latest Vitals genuinely extracted from dedicated vitals endpoint, authentic patient records, or profile
   const latestVitals = useMemo(() => {
+    if (!hasActiveSubject) return null;
     if (vitalsFromEndpoint && (vitalsFromEndpoint.bp || vitalsFromEndpoint.hr || vitalsFromEndpoint.spo2 || vitalsFromEndpoint.temp)) {
       return vitalsFromEndpoint;
     }
@@ -437,10 +659,11 @@ export const MedicalRecordsPage: React.FC = () => {
       return patient.vitals;
     }
     return fromRecords || vitalsFromEndpoint;
-  }, [vitalsFromEndpoint, patientRecords, patient?.vitals]);
+  }, [vitalsFromEndpoint, patientRecords, patient?.vitals, hasActiveSubject]);
 
   // Current Medications genuinely derived from authentic patient records and treatment plans
   const currentMedications = useMemo(() => {
+    if (!hasActiveSubject) return [];
     const meds: Array<{
       id: string;
       medicine: string;
@@ -467,9 +690,9 @@ export const MedicalRecordsPage: React.FC = () => {
       }
     }
     return meds;
-  }, [patientRecords]);
+  }, [patientRecords, activePatientId]);
 
-  // Derived pagination for Medical Records (10 items max per page)
+  // Derived pagination for Medical Records (5 items max per page)
   const totalRecordPages = Math.max(1, Math.ceil(mappedRecords.length / RECORDS_PER_PAGE));
   const safeRecordsPage = Math.min(Math.max(1, recordsPage), totalRecordPages);
   const paginatedRecords = useMemo(() => {
@@ -477,7 +700,7 @@ export const MedicalRecordsPage: React.FC = () => {
     return mappedRecords.slice(startIdx, startIdx + RECORDS_PER_PAGE);
   }, [mappedRecords, safeRecordsPage]);
 
-  // Derived pagination for Current Medications (10 items max per page)
+  // Derived pagination for Current Medications (5 items max per page)
   const totalMedicationPages = Math.max(1, Math.ceil(currentMedications.length / MEDICATIONS_PER_PAGE));
   const safeMedicationsPage = Math.min(Math.max(1, medicationsPage), totalMedicationPages);
   const paginatedMedications = useMemo(() => {
@@ -498,707 +721,854 @@ export const MedicalRecordsPage: React.FC = () => {
   // Determine avatar with authenticated streaming resolver & gender fallback
   const avatarSrc = usePatientAvatar(patient?.photoUrl, patient?.gender);
 
-  if (isLoading && !patient) {
-    return (
-      <div className="w-full space-y-6 animate-pulse" aria-busy="true">
-        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-5 h-24" />
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-3 bg-white border border-[#cbc4d4] rounded-2xl h-80" />
-          <div className="lg:col-span-6 space-y-4">
-            <div className="bg-white border border-[#cbc4d4] rounded-2xl h-32" />
-            <div className="bg-white border border-[#cbc4d4] rounded-2xl h-32" />
-          </div>
-          <div className="lg:col-span-3 space-y-5">
-            <div className="bg-white border border-[#cbc4d4] rounded-2xl h-44" />
-            <div className="bg-white border border-[#cbc4d4] rounded-2xl h-44" />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (profileError && !patient) {
-    return (
-      <div className="w-full max-w-xl mx-auto py-16 text-center space-y-4">
-        <div className="size-16 rounded-full bg-rose-50 text-[#ba1a1a] mx-auto flex items-center justify-center">
-          <AlertCircle className="size-8" />
-        </div>
-        <h2 className="text-xl font-bold text-slate-900">Failed to Load Patient Records</h2>
-        <p className="text-xs text-slate-600 max-w-md mx-auto">{profileError}</p>
-        <button
-          type="button"
-          onClick={() => {
-            refetchProfile();
-            refetchRecords();
-          }}
-          className="px-4 py-2 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5"
-        >
-          <RotateCw className="size-3.5" />
-          <span>Retry</span>
-        </button>
-      </div>
-    );
-  }
-
   return (
     <div className="w-full space-y-6" data-node-id="1:6023">
-      {/* 1. Patient Summary Bar (Figma node 1:6288) */}
-      <section
-        aria-label="Patient Summary"
-        className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4"
-      >
-        <div className="flex items-center gap-4">
-          <div className="size-14 rounded-full overflow-hidden shrink-0 border border-slate-200 shadow-sm bg-slate-100">
-            <img
-              src={avatarSrc}
-              alt={patient?.fullName || 'Patient'}
-              className="size-full object-cover"
-              onError={(e) => {
-                const target = e.currentTarget;
-                const fallback =
-                  patient?.gender?.toLowerCase() === 'female'
-                    ? patientAvatarHero
-                    : patientAvatarMale;
-                if (target.src !== fallback) {
-                  target.src = fallback;
-                }
-              }}
+      {/* Document Preview Modal */}
+      <DocumentPreviewModal
+        isOpen={isPreviewModalOpen}
+        onClose={handleClosePreview}
+        record={previewRecord}
+        attachment={previewAttachment}
+        patientName={patient?.fullName}
+        patientNumber={patient?.patientNumber}
+      />
+
+      <ClinicalPatientSelector
+        onSelect={(subj) => {
+          setSearchParams(
+            buildSubjectSearchParams({
+              patientId: subj.bookingAccountId || subj.patientProfileId,
+              bookingAccountId: subj.bookingAccountId || subj.patientProfileId,
+              familyMemberId: subj.familyMemberId,
+              recipientType: subj.clinicalSubjectType,
+              clinicalSubjectType: subj.clinicalSubjectType,
+              clinicalSubjectId: subj.clinicalSubjectId,
+              appointmentId: subj.appointmentId,
+              encounterId: subj.encounterId,
+            })
+          );
+        }}
+      />
+
+      {/* Profile Error Banner (if any) */}
+      {profileError && hasActiveSubject && (
+        <div className="p-4 rounded-xl border border-rose-200 bg-rose-50 text-rose-800 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="size-4 text-rose-600 shrink-0" />
+            <span>Patient identification error: {profileError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSearchParams({})}
+            className="px-3 py-1 bg-white border border-rose-300 text-rose-700 font-semibold rounded-lg hover:bg-rose-100 transition-colors cursor-pointer"
+          >
+            Select from Directory
+          </button>
+        </div>
+      )}
+
+      {/* CONDITIONAL RENDERING: Patient Selection vs 3-Column Workspace */}
+      {!hasActiveSubject ? (
+        /* 1. Patient Selection Required View (Matches Prescriptions Page) */
+        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-6 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#e1e3e4]">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-[#191c1d] flex items-center gap-2">
+                <User className="size-5 text-[#28006d]" />
+                <span>Select Patient to View Health Records</span>
+              </h2>
+              <p className="text-xs text-[#494552]">
+                CareID requires an explicit clinical patient context. Select a patient from your clinical registry to view medical, dental, and vision records.
+              </p>
+            </div>
+          </div>
+
+          {/* Search Bar */}
+          <div className="relative">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#7a7583]" />
+            <input
+              type="text"
+              value={patientSearchTerm}
+              onChange={(e) => setPatientSearchTerm(e.target.value)}
+              placeholder="Search patients by name, CareID (e.g. PT-...), or phone number..."
+              className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-[#cbc4d4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#28006d] transition-all"
             />
           </div>
-          <div className="space-y-1">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-2xl font-bold text-[#191c1d] leading-7">
-                {patient?.fullName || 'Patient Medical Records'}
-              </h1>
-              {isPatientVerified ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#e0f7fa] text-[#00838f]">
-                  <Check className="size-3 stroke-[3]" aria-hidden="true" />
-                  <span>Verified</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-[#494552] border border-slate-200">
-                  <span>Unverified Profile</span>
-                </span>
-              )}
+
+          {/* Patient Selection Table / Cards */}
+          {isSearchPatientsLoading ? (
+            <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
+              <Loader2 className="size-6 animate-spin text-[#28006d]" />
+              <span className="text-xs font-medium">Searching patient directory...</span>
             </div>
-            <div className="flex items-center gap-2 text-xs font-medium text-[#494552] flex-wrap">
-              {activePatientId && (
-                <>
-                  <span className="text-[#191c1d] font-semibold">
-                    ID: {activePatientId.slice(0, 8)}
-                  </span>
-                  <span>•</span>
-                </>
-              )}
-              {healthVaultId && (
-                <>
-                  <span className="text-[#00838f] font-semibold">
-                    HV-ID: {healthVaultId}
-                  </span>
-                  <span>•</span>
-                </>
-              )}
-              <span>{patient?.gender || 'Gender unrecorded'}</span>
-              <span>•</span>
-              <span className="inline-flex items-center text-emerald-700 font-semibold">
-                <span className="size-1.5 rounded-full bg-emerald-500 mr-1.5" aria-hidden="true" />
-                {patient?.profileStatus || patient?.userStatus || 'Active'}
-              </span>
+          ) : searchPatientsError ? (
+            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0" />
+              <span>{searchPatientsError}</span>
             </div>
-          </div>
-        </div>
-
-        {/* Action Controls on Summary Bar (Figma node 1:6304) */}
-        <div className="flex items-center gap-3 shrink-0 flex-wrap">
-          <button
-            type="button"
-            onClick={() => {
-              refetchProfile();
-              refetchRecords();
-            }}
-            disabled={isLoading}
-            className="h-10 px-4 rounded-lg bg-white border border-[#cbc4d4] text-sm font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title="Reload records and patient telemetry"
-          >
-            <RotateCw className={cn("size-4 text-[#5b14b8]", isLoading && "animate-spin")} />
-            <span>Refresh</span>
-          </button>
-
-          {activePatientId && (
-            <button
-              type="button"
-              onClick={() => navigate(`/patients/${activePatientId}`)}
-              className="h-10 px-5 rounded-lg bg-white border border-[#cbc4d4] text-sm font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
-            >
-              <span>Back to Profile</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => navigate('/records/upload')}
-            className="h-10 px-5 rounded-lg bg-white border border-[#cbc4d4] text-sm font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] flex items-center gap-1.5 cursor-pointer"
-          >
-            <Upload className="size-4 text-[#5b14b8]" />
-            <span>Upload Record</span>
-          </button>
-
-          {/* Canonical Primary Action Button (Figma node 1:40) */}
-          <button
-            type="button"
-            onClick={() => {
-              if (activePatientId) {
-                const recAge = patient?.dateOfBirth ? calculateAge(patient.dateOfBirth) : null;
-                navigate(`/treatment-offers/new/step-1?patientId=${encodeURIComponent(activePatientId)}`, {
-                  state: {
-                    patientId: activePatientId,
-                    patientName: patient?.fullName,
-                    patientCid: patient?.patientNumber,
-                    patientGender: patient?.gender,
-                    patientAge: recAge !== null ? `${recAge}` : undefined,
-                    patientBlood: patient?.bloodGroup || undefined,
-                    patientDob: patient?.dateOfBirth || undefined,
-                    patientAllergy: patient?.knownAllergies?.join(', '),
-                    insuranceStatus: patient?.insurancePolicy?.providerName
-                      ? `Insured (${patient.insurancePolicy.providerName})`
-                      : undefined,
-                  },
-                });
-              } else {
-                navigate('/treatment-offers/new/step-1');
-              }
-            }}
-            className="h-10 px-6 rounded-lg bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-sm font-semibold hover:opacity-95 transition-all shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
-          >
-            <span>Start Consultation</span>
-          </button>
-        </div>
-      </section>
-
-      {/* 2. Main Content Grid: 3-Column Layout (Figma node 1:6068) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Filter Records (Span 3) (Figma node 1:6069) */}
-        <aside className="lg:col-span-3 space-y-4" aria-label="Record Filters">
-          <div className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm space-y-5">
-            <div className="flex items-center justify-between pb-1 border-b border-slate-100">
-              <div className="flex items-center gap-2 text-base font-bold text-[#191c1d]">
-                <Filter className="size-4 text-[#191c1d]" aria-hidden="true" />
-                <h2>Filter Records</h2>
-              </div>
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={handleClearFilters}
-                  className="text-xs font-semibold text-[#5b14b8] hover:underline flex items-center gap-1 cursor-pointer"
-                  title="Reset all filters to defaults"
-                >
-                  <X className="size-3" />
-                  <span>Clear All</span>
-                </button>
-              )}
+          ) : searchablePatients.length === 0 ? (
+            <div className="py-10 text-center text-slate-500 space-y-2 border border-dashed border-[#cbc4d4] rounded-xl">
+              <User className="size-8 mx-auto text-slate-300" />
+              <p className="text-sm font-semibold text-[#191c1d]">No patients found matching your search</p>
+              <p className="text-xs text-[#7a7583]">Try a different search term or clear the search input.</p>
             </div>
-
-            {/* Keyword Search Input */}
-            <div className="relative">
-              <Search className="size-4 absolute left-3 top-3 text-[#7a7583]" aria-hidden="true" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search title, notes, diagnosis..."
-                className="w-full h-10 pl-9 pr-8 rounded-lg bg-[#f3f4f5] border border-[#cbc4d4] text-sm text-[#191c1d] placeholder:text-[#7a7583] focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-2.5 top-2.5 text-[#7a7583] hover:text-[#191c1d] p-0.5"
-                  title="Clear search query"
-                >
-                  <X className="size-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* Filter: Record Type */}
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-bold text-[#191c1d]">
-                  Record Type
-                </label>
-                {(recordTypeCheckboxes.labs ||
-                  recordTypeCheckboxes.radiology ||
-                  recordTypeCheckboxes.clinical ||
-                  recordTypeCheckboxes.prescriptions) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRecordTypeCheckboxes({
-                        labs: false,
-                        radiology: false,
-                        clinical: false,
-                        prescriptions: false,
-                      })
-                    }
-                    className="text-[11px] text-[#5b14b8] hover:underline"
+          ) : (
+            <div className="divide-y divide-[#e1e3e4] border border-[#e1e3e4] rounded-xl overflow-hidden">
+              {searchablePatients.map((p) => {
+                const isFamily =
+                  p.subjectType === 'FAMILY_MEMBER' ||
+                  p.clinicalSubjectType === 'FAMILY_MEMBER' ||
+                  Boolean(p.familyMemberId);
+                const guardianId = p.bookingAccountId || p.patientProfileId || p.id;
+                const fmId = isFamily ? p.familyMemberId || null : null;
+                return (
+                  <div
+                    key={getSubjectCompositeKey(p)}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors"
                   >
-                    Reset Types
-                  </button>
-                )}
-              </div>
-              <div className="space-y-2">
-                {[
-                  { id: 'labs', label: 'Lab Reports' },
-                  { id: 'radiology', label: 'Radiology' },
-                  { id: 'clinical', label: 'Clinical Notes' },
-                  { id: 'prescriptions', label: 'Prescriptions' },
-                ].map((item) => (
-                  <label
-                    key={item.id}
-                    className="flex items-center gap-2.5 text-sm text-[#191c1d] hover:text-[#5b14b8] cursor-pointer"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={recordTypeCheckboxes[item.id as keyof typeof recordTypeCheckboxes]}
-                      onChange={(e) => {
-                        setRecordTypeCheckboxes((prev) => ({
-                          ...prev,
-                          [item.id]: e.target.checked,
-                        }));
-                      }}
-                      className="size-4 rounded border-slate-300 text-[#5b14b8] focus:ring-[#5b14b8] cursor-pointer"
-                    />
-                    <span>{item.label}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
-
-            {/* Filter: Date Range */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-[#191c1d]">
-                Date Range
-              </label>
-              <div className="relative">
-                <select
-                  value={dateRange}
-                  onChange={(e) => setDateRange(e.target.value)}
-                  className="w-full h-10 px-3 bg-[#f8f9fa] border border-[#cbc4d4] rounded-lg text-sm text-[#191c1d] appearance-none focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
-                >
-                  <option value="Past 6 Months">Past 6 Months</option>
-                  <option value="Past 3 Months">Past 3 Months</option>
-                  <option value="Past 1 Month">Past 1 Month</option>
-                  <option value="Past Year">Past Year</option>
-                  <option value="All Time">All Time</option>
-                </select>
-                <ChevronDown className="size-4 absolute right-3 top-3 text-[#494552] pointer-events-none" aria-hidden="true" />
-              </div>
-            </div>
-
-            {/* Filter: Hospital / Clinic */}
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-[#191c1d]">
-                Hospital / Clinic
-              </label>
-              <div className="relative">
-                <select
-                  value={selectedFacility}
-                  onChange={(e) => setSelectedFacility(e.target.value)}
-                  className="w-full h-10 px-3 bg-[#f8f9fa] border border-[#cbc4d4] rounded-lg text-sm text-[#191c1d] appearance-none focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
-                >
-                  {facilities.map((fac) => (
-                    <option key={fac} value={fac}>
-                      {fac}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="size-4 absolute right-3 top-3 text-[#494552] pointer-events-none" aria-hidden="true" />
-              </div>
-            </div>
-          </div>
-        </aside>
-
-        {/* Middle Column: Records Timeline (Span 6) (Figma node 1:6134) */}
-        <main className="lg:col-span-6 space-y-4" aria-label="Chronological Records Timeline">
-          {/* Filter Chips Row (Figma node 1:6125) */}
-          <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1">
-            <div className="flex items-center gap-2">
-              {[
-                { id: 'all', label: 'All' },
-                { id: 'lab', label: 'Lab' },
-                { id: 'radiology', label: 'Radiology' },
-                { id: 'consultations', label: 'Consultations' },
-              ].map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setSelectedType(chip.id as RecordCategory)}
-                  className={cn(
-                    'h-8 px-4 rounded-full text-xs font-semibold whitespace-nowrap transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer',
-                    selectedType === chip.id
-                      ? 'bg-[#00c5df] text-[#002f34] shadow-sm'
-                      : 'bg-white border border-[#cbc4d4] text-[#494552] hover:bg-slate-50'
-                  )}
-                >
-                  {chip.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="text-xs font-medium text-[#7a7583] whitespace-nowrap">
-              {mappedRecords.length > 0 ? (
-                <>
-                  Showing{' '}
-                  <span className="font-bold text-[#191c1d]">
-                    {(safeRecordsPage - 1) * RECORDS_PER_PAGE + 1}–
-                    {Math.min(safeRecordsPage * RECORDS_PER_PAGE, mappedRecords.length)}
-                  </span>{' '}
-                  of <span className="font-bold text-[#191c1d]">{mappedRecords.length}</span> records
-                </>
-              ) : (
-                <>Showing <span className="font-bold text-[#191c1d]">0</span> records</>
-              )}
-            </div>
-          </div>
-
-          {/* Chronological List of Cards */}
-          <div className="space-y-3.5">
-            {paginatedRecords.length > 0 ? (
-              paginatedRecords.map((record) => (
-                <article
-                  key={record.id}
-                  className={cn(
-                    "bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm hover:shadow-md transition-all space-y-3.5 border-l-4",
-                    record.accentColor
-                  )}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-base font-bold text-[#191c1d]">
-                          {record.title}
-                        </h3>
-                        <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-[#f3f4f5] text-[#494552] border border-[#e1e3e4]">
-                          {record.category}
-                        </span>
+                    <div className="flex items-center gap-3.5">
+                      <div className="size-10 rounded-full bg-[#3f1d8b]/10 text-[#28006d] font-bold text-sm flex items-center justify-center shrink-0">
+                        {p.fullName ? p.fullName.slice(0, 2).toUpperCase() : 'PT'}
                       </div>
-                      <p className="text-xs text-[#7a7583] flex items-center gap-1.5">
-                        <span className="text-xs font-bold text-[#191c1d]">⊞</span>
-                        <span>{record.facility}</span>
-                      </p>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-sm text-[#191c1d]">
+                            {p.displayName || p.fullName}
+                          </span>
+                          <span className="bg-[#3f1d8b]/15 text-[#28006d] text-xs font-semibold px-2 py-0.5 rounded">
+                            #{p.patientNumber}
+                          </span>
+                          {isFamily && (
+                            <span className="bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold px-2 py-0.5 rounded-full">
+                              Family Member{p.relationship ? ` (${p.relationship})` : ''}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#494552] flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
+                          {isFamily && p.bookingUserName && (
+                            <>
+                              <span>Booked by: {p.bookingUserName}</span>
+                              <span>•</span>
+                            </>
+                          )}
+                          <span>Phone: {p.phone || 'N/A'}</span>
+                          <span>•</span>
+                          <span>Gender: {p.gender || 'N/A'}</span>
+                          {p.dateOfBirth && (
+                            <>
+                              <span>•</span>
+                              <span>DOB: {String(p.dateOfBirth).substring(0, 10)}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="text-right space-y-1">
-                      <div className="text-xs font-medium text-[#7a7583]">
-                        {record.date}
-                      </div>
-                      {record.statusType === 'normal' ? (
-                        <div className="text-xs font-semibold text-emerald-700 flex items-center gap-1 justify-end">
-                          <CheckCircle2 className="size-3.5" />
-                          <span>{record.status}</span>
-                        </div>
-                      ) : (
-                        <div className="text-xs font-semibold text-[#ba1a1a] flex items-center gap-1 justify-end">
-                          <AlertCircle className="size-3.5" />
-                          <span>{record.status}</span>
-                        </div>
-                      )}
+                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                      <Link
+                        to={resolveProfileRoute(guardianId, fmId)}
+                        className="px-3 py-1.5 rounded-lg border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors"
+                      >
+                        View Profile
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSubject({
+                            subjectType: isFamily ? 'FAMILY_MEMBER' : 'PATIENT',
+                            clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                            clinicalSubjectId: fmId || guardianId,
+                            patientProfileId: guardianId,
+                            bookingAccountId: guardianId,
+                            familyMemberId: fmId,
+                            displayName: p.displayName || p.fullName,
+                            bookingUserName: p.bookingUserName,
+                            relationship: p.relationship || null,
+                            consentStatus: p.consentStatus || null,
+                          });
+                          setSearchParams(
+                            buildSubjectSearchParams({
+                              patientId: guardianId,
+                              bookingAccountId: guardianId,
+                              familyMemberId: fmId,
+                              recipientType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                              clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                              clinicalSubjectId: fmId || guardianId,
+                            })
+                          );
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#28006d] hover:bg-[#3f1d8b] text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <span>Select Subject</span>
+                        <ArrowRight className="size-3.5" />
+                      </button>
                     </div>
                   </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* 2. Active Patient Medical Records Workspace */
+        <>
+          {/* Patient Summary Header Bar */}
+          <section
+            aria-label="Patient Summary"
+            className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4"
+          >
+            <div className="flex items-center gap-4">
+              <div className="size-14 rounded-full overflow-hidden shrink-0 border border-slate-200 shadow-sm bg-slate-100">
+                <img
+                  src={avatarSrc}
+                  alt={patient?.fullName || 'Patient'}
+                  className="size-full object-cover"
+                  onError={(e) => {
+                    const target = e.currentTarget;
+                    const fallback =
+                      patient?.gender?.toLowerCase() === 'female'
+                        ? patientAvatarHero
+                        : patientAvatarMale;
+                    if (target.src !== fallback) {
+                      target.src = fallback;
+                    }
+                  }}
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h1 className="text-2xl font-bold text-[#191c1d] leading-7">
+                    {patient?.fullName || 'Patient Medical Records'}
+                  </h1>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                      activeFamilyMemberId
+                        ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {activeFamilyMemberId
+                      ? `Family Member${patient?.relationship ? ` (${patient.relationship})` : ''}`
+                      : 'Self'}
+                  </span>
+                  {activeFamilyMemberId && patient?.bookingUserName && (
+                    <span className="text-xs text-[#494552] bg-slate-100 px-2.5 py-0.5 rounded-full">
+                      Booked by: {patient.bookingUserName}
+                    </span>
+                  )}
+                  {isPatientVerified ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#e0f7fa] text-[#00838f]">
+                      <Check className="size-3 stroke-[3]" aria-hidden="true" />
+                      <span>Verified</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-[#494552] border border-slate-200">
+                      <span>Unverified Profile</span>
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 text-xs font-medium text-[#494552] flex-wrap">
+                  {patient?.patientNumber && (
+                    <>
+                      <span className="text-[#28006d] font-bold">
+                        #{patient.patientNumber}
+                      </span>
+                      <span>•</span>
+                    </>
+                  )}
+                  {healthVaultId && (
+                    <>
+                      <span className="text-[#00838f] font-semibold">
+                        HV-ID: {healthVaultId}
+                      </span>
+                      <span>•</span>
+                    </>
+                  )}
+                  <span>{patient?.gender || 'Gender unrecorded'}</span>
+                  <span>•</span>
+                  <span className="inline-flex items-center text-emerald-700 font-semibold">
+                    <span className="size-1.5 rounded-full bg-emerald-500 mr-1.5" aria-hidden="true" />
+                    {patient?.profileStatus || patient?.userStatus || 'Active'}
+                  </span>
+                </div>
+              </div>
+            </div>
 
-                  {/* Bottom Card Footer: Badge on Left, Open Button on Right */}
-                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-                    {record.badgeType === 'verified' ? (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-[#5b14b8] border border-purple-200">
-                        <Check className="size-3" />
-                        <span>Verified</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-[#494552] border border-slate-200">
-                        <span>Unverified</span>
-                      </span>
+            {/* Action Controls on Summary Bar */}
+            <div className="flex items-center gap-3 shrink-0 flex-wrap">
+              {/* Change Patient Button */}
+              <button
+                type="button"
+                onClick={() => setSearchParams({})}
+                className="h-10 px-3.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-semibold text-slate-700 transition-colors flex items-center gap-1.5 focus:outline-none cursor-pointer"
+                title="Switch to another patient"
+              >
+                <User className="size-3.5" />
+                <span>Change Patient</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  refetchProfile();
+                  refetchRecords();
+                }}
+                disabled={isLoading}
+                className="h-10 px-4 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                title="Reload records and patient telemetry"
+              >
+                <RotateCw className={cn("size-3.5 text-[#5b14b8]", isLoading && "animate-spin")} />
+                <span>Refresh</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(resolveProfileRoute(activePatientId, activeFamilyMemberId))
+                }
+                className="h-10 px-4 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] flex items-center gap-1.5 cursor-pointer"
+              >
+                <span>Profile</span>
+                <ExternalLink className="size-3 text-[#5b14b8]" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  navigate(appendSubjectQueryParams('/records/upload', subjectQueryPayload))
+                }
+                className="h-10 px-4 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] flex items-center gap-1.5 cursor-pointer"
+              >
+                <Upload className="size-3.5 text-[#5b14b8]" />
+                <span>Upload Record</span>
+              </button>
+
+              {/* Canonical Primary Action Button */}
+              <button
+                type="button"
+                onClick={() => {
+                  const recAge = patient?.dateOfBirth ? calculateAge(patient.dateOfBirth) : null;
+                  navigate(
+                    appendSubjectQueryParams(
+                      '/treatment-offers/new/step-1',
+                      subjectQueryPayload
+                    ),
+                    {
+                      state: {
+                        patientId: activePatientId,
+                        bookingAccountId: activePatientId,
+                        familyMemberId: activeFamilyMemberId,
+                        recipientType: clinicalSubjectType,
+                        clinicalSubjectType,
+                        clinicalSubjectId:
+                          resolvedSubject.clinicalSubjectId ||
+                          activeFamilyMemberId ||
+                          activePatientId,
+                        relationship: patient?.relationship || undefined,
+                        bookingUserName: patient?.bookingUserName || undefined,
+                        patientName: patient?.fullName,
+                        patientCid: patient?.patientNumber,
+                        patientGender: patient?.gender,
+                        patientAge: recAge !== null ? `${recAge}` : undefined,
+                        patientBlood: patient?.bloodGroup || undefined,
+                        patientDob: patient?.dateOfBirth || undefined,
+                        patientAllergy: patient?.knownAllergies?.join(', '),
+                        insuranceStatus: patient?.insurancePolicy?.providerName
+                          ? `Insured (${patient.insurancePolicy.providerName})`
+                          : undefined,
+                      },
+                    }
+                  );
+                }}
+                className="h-10 px-5 rounded-lg bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-semibold hover:opacity-95 transition-all shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
+              >
+                <span>Start Consultation</span>
+              </button>
+            </div>
+          </section>
+
+          {/* 3-Column Workspace Grid */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Column: Filter Records (Span 3) */}
+            <aside className="lg:col-span-3 space-y-4" aria-label="Record Filters">
+              <div className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm space-y-5">
+                <div className="flex items-center justify-between pb-1 border-b border-slate-100">
+                  <div className="flex items-center gap-2 text-base font-bold text-[#191c1d]">
+                    <Filter className="size-4 text-[#191c1d]" aria-hidden="true" />
+                    <h2>Filter Records</h2>
+                  </div>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={handleClearFilters}
+                      className="text-xs font-semibold text-[#5b14b8] hover:underline flex items-center gap-1 cursor-pointer"
+                      title="Reset all filters to defaults"
+                    >
+                      <X className="size-3" />
+                      <span>Clear All</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Search in Patient Records */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-[#191c1d]">Search Records</label>
+                  <div className="relative">
+                    <Search className="size-4 absolute left-3 top-3 text-[#7a7583]" aria-hidden="true" />
+                    <input
+                      type="text"
+                      placeholder="Title, doctor, note, file..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="w-full h-10 pl-9 pr-3 bg-[#f8f9fa] border border-[#cbc4d4] rounded-lg text-sm text-[#191c1d] placeholder:text-[#7a7583] focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
+                    />
+                  </div>
+                </div>
+
+                {/* Filter: Clinical Categories */}
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-[#191c1d]">Record Category</label>
+                  <div className="space-y-2">
+                    {[
+                      { id: 'medical', label: 'Medical Records', icon: Stethoscope },
+                      { id: 'dental', label: 'Dental Records', icon: Smile },
+                      { id: 'vision', label: 'Vision Records', icon: Glasses },
+                      { id: 'labs', label: 'Lab Reports', icon: FileText },
+                      { id: 'radiology', label: 'Radiology / Imaging', icon: Activity },
+                      { id: 'prescriptions', label: 'Prescriptions', icon: Pill },
+                    ].map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <label
+                          key={item.id}
+                          className="flex items-center gap-2.5 text-xs text-[#191c1d] hover:text-[#5b14b8] cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={recordTypeCheckboxes[item.id as keyof typeof recordTypeCheckboxes]}
+                            onChange={(e) => {
+                              setRecordTypeCheckboxes((prev) => ({
+                                ...prev,
+                                [item.id]: e.target.checked,
+                              }));
+                            }}
+                            className="size-4 rounded border-slate-300 text-[#5b14b8] focus:ring-[#5b14b8] cursor-pointer"
+                          />
+                          <Icon className="size-3.5 text-slate-500" />
+                          <span>{item.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Filter: Date Range */}
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-[#191c1d]">Date Range</label>
+                  <div className="relative">
+                    <select
+                      value={dateRange}
+                      onChange={(e) => setDateRange(e.target.value)}
+                      className="w-full h-10 px-3 bg-[#f8f9fa] border border-[#cbc4d4] rounded-lg text-xs text-[#191c1d] appearance-none focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
+                    >
+                      <option value="Past 6 Months">Past 6 Months</option>
+                      <option value="Past 3 Months">Past 3 Months</option>
+                      <option value="Past 1 Month">Past 1 Month</option>
+                      <option value="Past Year">Past Year</option>
+                      <option value="All Time">All Time</option>
+                    </select>
+                    <ChevronDown className="size-4 absolute right-3 top-3 text-[#494552] pointer-events-none" aria-hidden="true" />
+                  </div>
+                </div>
+
+                {/* Filter: Hospital / Clinic */}
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-[#191c1d]">Hospital / Clinic</label>
+                  <div className="relative">
+                    <select
+                      value={selectedFacility}
+                      onChange={(e) => setSelectedFacility(e.target.value)}
+                      className="w-full h-10 px-3 bg-[#f8f9fa] border border-[#cbc4d4] rounded-lg text-xs text-[#191c1d] appearance-none focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
+                    >
+                      {facilities.map((fac) => (
+                        <option key={fac} value={fac}>
+                          {fac}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="size-4 absolute right-3 top-3 text-[#494552] pointer-events-none" aria-hidden="true" />
+                  </div>
+                </div>
+              </div>
+            </aside>
+
+            {/* Middle Column: Records Timeline (Span 6) */}
+            <main className="lg:col-span-6 space-y-4" aria-label="Chronological Records Timeline">
+              {/* Category Pills Row */}
+              <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {[
+                    { id: 'all', label: 'All Records' },
+                    { id: 'medical', label: 'Medical' },
+                    { id: 'dental', label: 'Dental' },
+                    { id: 'vision', label: 'Vision' },
+                    { id: 'lab', label: 'Labs' },
+                    { id: 'radiology', label: 'Radiology' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setSelectedType(chip.id as RecordCategory)}
+                      className={cn(
+                        'h-8 px-3.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors focus:outline-none cursor-pointer',
+                        selectedType === chip.id
+                          ? 'bg-[#28006d] text-white shadow-xs'
+                          : 'bg-white border border-[#cbc4d4] text-[#494552] hover:bg-slate-50'
+                      )}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="text-xs font-medium text-[#7a7583] whitespace-nowrap">
+                  {mappedRecords.length > 0 ? (
+                    <>
+                      Showing{' '}
+                      <span className="font-bold text-[#191c1d]">
+                        {(safeRecordsPage - 1) * RECORDS_PER_PAGE + 1}–
+                        {Math.min(safeRecordsPage * RECORDS_PER_PAGE, mappedRecords.length)}
+                      </span>{' '}
+                      of <span className="font-bold text-[#191c1d]">{mappedRecords.length}</span>
+                    </>
+                  ) : (
+                    <>Showing <span className="font-bold text-[#191c1d]">0</span> records</>
+                  )}
+                </div>
+              </div>
+
+              {/* Chronological List of Cards */}
+              <div className="space-y-3.5">
+                {paginatedRecords.length > 0 ? (
+                  paginatedRecords.map((record) => (
+                    <article
+                      key={record.id}
+                      className={cn(
+                        "bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm hover:shadow-md transition-all space-y-3.5 border-l-4",
+                        record.accentColor
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-base font-bold text-[#191c1d]">
+                              {record.title}
+                            </h3>
+                            <span className={cn("px-2 py-0.5 rounded text-[11px] font-semibold border", record.categoryBadgeStyle)}>
+                              {record.category}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#7a7583] flex items-center gap-1.5">
+                            <Building2 className="size-3 text-slate-400" />
+                            <span>{record.facility}</span>
+                          </p>
+                        </div>
+
+                        <div className="text-right space-y-1 shrink-0">
+                          <div className="text-xs font-medium text-[#7a7583]">
+                            {record.date}
+                          </div>
+                          {record.statusType === 'normal' ? (
+                            <div className="text-xs font-semibold text-emerald-700 flex items-center gap-1 justify-end">
+                              <CheckCircle2 className="size-3.5" />
+                              <span>{record.status}</span>
+                            </div>
+                          ) : (
+                            <div className="text-xs font-semibold text-[#ba1a1a] flex items-center gap-1 justify-end">
+                              <AlertCircle className="size-3.5" />
+                              <span>{record.status}</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Attachment Badges / Previews if present */}
+                      {record.attachments.length > 0 && (
+                        <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
+                          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+                            <FileText className="size-3" />
+                            <span>Attached Supporting Documents ({record.attachments.length})</span>
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {record.attachments.map((att) => {
+                              const attName = att.originalName || att.fileName;
+                              const attSize = att.fileSize ? `${Math.round(att.fileSize / 1024)} KB` : '';
+                              return (
+                                <div
+                                  key={att.id}
+                                  className="inline-flex items-center gap-2 bg-white px-2.5 py-1 rounded-lg border border-slate-200 text-xs shadow-2xs"
+                                >
+                                  <FileText className="size-3.5 text-[#5b14b8] shrink-0" />
+                                  <span className="font-medium text-[#191c1d] max-w-[180px] truncate" title={attName}>
+                                    {attName}
+                                  </span>
+                                  {attSize && <span className="text-[10px] text-slate-400 font-mono">({attSize})</span>}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenPreview(record.rawRecord, att)}
+                                    className="ml-1 px-2 py-0.5 rounded bg-purple-50 hover:bg-purple-100 text-[#5b14b8] font-semibold text-[11px] flex items-center gap-1 cursor-pointer transition-colors"
+                                    title="View authentic document preview"
+                                  >
+                                    <Eye className="size-3" />
+                                    <span>Preview</span>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Bottom Card Footer: Badge on Left, Open Button on Right */}
+                      <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
+                        {record.badgeType === 'verified' ? (
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-50 text-[#5b14b8] border border-purple-200">
+                            <Check className="size-3" />
+                            <span>Verified</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-[#494552] border border-slate-200">
+                            <span>Unverified</span>
+                          </span>
+                        )}
+
+                        <div className="flex items-center gap-2">
+                          {record.attachments.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenPreview(record.rawRecord, record.attachments[0])}
+                              className="h-8 px-3 rounded-full bg-purple-50 hover:bg-purple-100 text-xs font-semibold text-[#5b14b8] flex items-center gap-1.5 transition-colors focus:outline-none cursor-pointer"
+                            >
+                              <Eye className="size-3.5" />
+                              <span>View Doc</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => navigate(record.actionUrl)}
+                            className="h-8 px-4 rounded-full bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#191c1d] flex items-center gap-1.5 transition-colors focus:outline-none cursor-pointer"
+                          >
+                            <span>Open</span>
+                            <ArrowRight className="size-3.5 text-[#5b14b8]" />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  ))
+                ) : recordsError ? (
+                  <div className="bg-white border border-rose-200 rounded-2xl p-10 text-center space-y-3">
+                    <div className="size-12 rounded-full bg-rose-50 text-rose-600 mx-auto flex items-center justify-center">
+                      <AlertCircle className="size-6" />
+                    </div>
+                    <h3 className="text-sm font-bold text-slate-900">Failed to Load Medical Records</h3>
+                    <p className="text-xs text-rose-700 max-w-md mx-auto leading-relaxed">
+                      {recordsError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={refetchRecords}
+                      className="px-4 py-2 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCw className="size-3.5" />
+                      <span>Retry Query</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="bg-white border border-[#cbc4d4] rounded-2xl p-10 text-center space-y-3">
+                    <div className="size-12 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
+                      <Activity className="size-6" />
+                    </div>
+                    <h3 className="text-sm font-bold text-[#191c1d]">No Records Match Selected Category</h3>
+                    <p className="text-xs text-[#7a7583] max-w-sm mx-auto">
+                      No records found for this patient under the selected category filters, search terms, or date range.
+                    </p>
+                    {hasActiveFilters && (
+                      <button
+                        type="button"
+                        onClick={handleClearFilters}
+                        className="px-4 py-2 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <RotateCw className="size-3.5" />
+                        <span>Reset All Filters</span>
+                      </button>
                     )}
+                  </div>
+                )}
+              </div>
+
+              {/* Medical Records Pagination Controls */}
+              {mappedRecords.length > RECORDS_PER_PAGE && (
+                <nav
+                  aria-label="Medical Records Pagination"
+                  className="bg-white border border-[#cbc4d4] rounded-2xl px-5 py-3.5 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 text-xs"
+                >
+                  <p className="text-[#494552] font-medium">
+                    Showing{' '}
+                    <span className="font-bold text-[#191c1d]">
+                      {(safeRecordsPage - 1) * RECORDS_PER_PAGE + 1}
+                    </span>{' '}
+                    to{' '}
+                    <span className="font-bold text-[#191c1d]">
+                      {Math.min(safeRecordsPage * RECORDS_PER_PAGE, mappedRecords.length)}
+                    </span>{' '}
+                    of <span className="font-bold text-[#191c1d]">{mappedRecords.length}</span> records
+                  </p>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setRecordsPage((p) => Math.max(1, p - 1))}
+                      disabled={safeRecordsPage <= 1}
+                      className={cn(
+                        'h-8 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-colors',
+                        safeRecordsPage <= 1
+                          ? 'border-slate-200 text-slate-300 bg-slate-50 cursor-not-allowed'
+                          : 'border-[#cbc4d4] text-[#191c1d] bg-white hover:bg-slate-50 cursor-pointer shadow-sm'
+                      )}
+                      aria-label="Previous records page"
+                    >
+                      <ChevronLeft className="size-3.5" aria-hidden="true" />
+                      <span>Previous</span>
+                    </button>
+
+                    <div className="px-2.5 py-1 text-xs font-semibold text-[#191c1d] whitespace-nowrap">
+                      Page <span className="text-[#5b14b8] font-bold">{safeRecordsPage}</span> of {totalRecordPages}
+                    </div>
 
                     <button
                       type="button"
-                      onClick={() => navigate(record.actionUrl)}
-                      className="h-8 px-4 rounded-full bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#191c1d] flex items-center gap-1.5 transition-colors focus:outline-none cursor-pointer"
+                      onClick={() => setRecordsPage((p) => Math.min(totalRecordPages, p + 1))}
+                      disabled={safeRecordsPage >= totalRecordPages}
+                      className={cn(
+                        'h-8 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-colors',
+                        safeRecordsPage >= totalRecordPages
+                          ? 'border-slate-200 text-slate-300 bg-slate-50 cursor-not-allowed'
+                          : 'border-[#cbc4d4] text-[#191c1d] bg-white hover:bg-slate-50 cursor-pointer shadow-sm'
+                      )}
+                      aria-label="Next records page"
                     >
-                      <span>Open</span>
-                      <ArrowRight className="size-3.5 text-[#5b14b8]" />
+                      <span>Next</span>
+                      <ChevronRight className="size-3.5" aria-hidden="true" />
                     </button>
                   </div>
-                </article>
-              ))
-            ) : recordsError ? (
-              <div className="bg-white border border-rose-200 rounded-2xl p-10 text-center space-y-3">
-                <div className="size-12 rounded-full bg-rose-50 text-rose-600 mx-auto flex items-center justify-center">
-                  <AlertCircle className="size-6" />
+                </nav>
+              )}
+            </main>
+
+            {/* Right Column: Vitals & Medications (Span 3) */}
+            <aside className="lg:col-span-3 space-y-5" aria-label="Clinical Metrics and Medications">
+              {/* Latest Vitals Card */}
+              <div className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Activity className="size-4 text-[#ba1a1a]" aria-hidden="true" />
+                    <h2 className="text-sm font-bold text-[#191c1d]">Latest Vitals</h2>
+                  </div>
+                  <span className="text-[11px] text-[#7a7583]">
+                    {latestVitals?.lastUpdated || 'No recent readings'}
+                  </span>
                 </div>
-                <h3 className="text-sm font-bold text-slate-900">Failed to Load Medical Records</h3>
-                <p className="text-xs text-rose-700 max-w-md mx-auto leading-relaxed">
-                  {recordsError}
-                </p>
-                <button
-                  type="button"
-                  onClick={refetchRecords}
-                  className="px-4 py-2 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <RotateCw className="size-3.5" />
-                  <span>Retry Query</span>
-                </button>
-              </div>
-            ) : (
-              <div className="bg-white border border-[#cbc4d4] rounded-2xl p-10 text-center space-y-3">
-                <div className="size-12 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
-                  <Activity className="size-6" />
+
+                <div className="space-y-2.5 pt-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="p-3 rounded-xl bg-[#f8f9fa] border border-[#e1e3e4] space-y-1">
+                      <div className="text-[11px] text-[#7a7583] font-medium leading-none">Blood Pressure</div>
+                      <div className="text-base font-bold text-[#191c1d] pt-1">
+                        {latestVitals?.bp || '—'}
+                      </div>
+                      <div className="text-[10px] text-[#7a7583]">
+                        {latestVitals?.bpUnit || 'mmHg'}
+                      </div>
+                    </div>
+
+                    <div className="p-3 rounded-xl bg-[#f8f9fa] border border-[#e1e3e4] space-y-1">
+                      <div className="text-[11px] text-[#7a7583] font-medium leading-none">Heart Rate</div>
+                      <div className="text-base font-bold text-[#191c1d] pt-1">
+                        {latestVitals?.hr || '—'}{' '}
+                        <span className="text-xs font-normal text-[#7a7583]">
+                          {latestVitals?.hrUnit || 'bpm'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-[#f8f9fa] border border-[#e1e3e4] flex items-center justify-between">
+                    <div>
+                      <div className="text-[11px] text-[#7a7583] font-medium">SpO2</div>
+                      <div className="text-base font-bold text-[#00838f]">
+                        {latestVitals?.spo2 ? `${latestVitals.spo2}%` : '—'}
+                      </div>
+                    </div>
+                    <TrendingUp className="size-4 text-emerald-600" />
+                  </div>
                 </div>
-                <h3 className="text-sm font-bold text-[#191c1d]">No Medical Records Match Your Filters</h3>
-                <p className="text-xs text-[#7a7583] max-w-sm mx-auto">
-                  No records match your active search criteria, category filters, facility, or selected date range.
-                </p>
-                {hasActiveFilters && (
+
+                {hasActiveSubject && (
                   <button
                     type="button"
-                    onClick={handleClearFilters}
-                    className="px-4 py-2 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                    onClick={() =>
+                      navigate(resolveProfileRoute(activePatientId, activeFamilyMemberId, 'history'))
+                    }
+                    className="w-full py-2 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors shadow-sm focus:outline-none cursor-pointer"
                   >
-                    <RotateCw className="size-3.5" />
-                    <span>Reset All Filters</span>
+                    View History
                   </button>
                 )}
               </div>
-            )}
-          </div>
 
-          {/* Medical Records Pagination Controls (10 items max per page) */}
-          {mappedRecords.length > RECORDS_PER_PAGE && (
-            <nav
-              aria-label="Medical Records Pagination"
-              className="bg-white border border-[#cbc4d4] rounded-2xl px-5 py-3.5 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3 text-xs"
-            >
-              <p className="text-[#494552] font-medium">
-                Showing{' '}
-                <span className="font-bold text-[#191c1d]">
-                  {(safeRecordsPage - 1) * RECORDS_PER_PAGE + 1}
-                </span>{' '}
-                to{' '}
-                <span className="font-bold text-[#191c1d]">
-                  {Math.min(safeRecordsPage * RECORDS_PER_PAGE, mappedRecords.length)}
-                </span>{' '}
-                of <span className="font-bold text-[#191c1d]">{mappedRecords.length}</span> records
-              </p>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setRecordsPage((p) => Math.max(1, p - 1))}
-                  disabled={safeRecordsPage <= 1}
-                  className={cn(
-                    'h-8 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-colors',
-                    safeRecordsPage <= 1
-                      ? 'border-slate-200 text-slate-300 bg-slate-50 cursor-not-allowed'
-                      : 'border-[#cbc4d4] text-[#191c1d] bg-white hover:bg-slate-50 cursor-pointer shadow-sm'
-                  )}
-                  aria-label="Previous records page"
-                >
-                  <ChevronLeft className="size-3.5" aria-hidden="true" />
-                  <span>Previous</span>
-                </button>
-
-                <div className="px-2.5 py-1 text-xs font-semibold text-[#191c1d] whitespace-nowrap">
-                  Page <span className="text-[#5b14b8] font-bold">{safeRecordsPage}</span> of {totalRecordPages}
+              {/* Current Medications Card */}
+              <div className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm space-y-4">
+                <div className="flex items-center gap-2">
+                  <Pill className="size-4 text-[#5b14b8]" aria-hidden="true" />
+                  <h2 className="text-sm font-bold text-[#191c1d]">Current Medications</h2>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setRecordsPage((p) => Math.min(totalRecordPages, p + 1))}
-                  disabled={safeRecordsPage >= totalRecordPages}
-                  className={cn(
-                    'h-8 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1 transition-colors',
-                    safeRecordsPage >= totalRecordPages
-                      ? 'border-slate-200 text-slate-300 bg-slate-50 cursor-not-allowed'
-                      : 'border-[#cbc4d4] text-[#191c1d] bg-white hover:bg-slate-50 cursor-pointer shadow-sm'
-                  )}
-                  aria-label="Next records page"
-                >
-                  <span>Next</span>
-                  <ChevronRight className="size-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            </nav>
-          )}
-        </main>
-
-        {/* Right Column: Vitals & Medications (Span 3) (Figma node 1:6228 / 1:6259) */}
-        <aside className="lg:col-span-3 space-y-5" aria-label="Clinical Metrics and Medications">
-          {/* Latest Vitals Card (Figma node 1:6228) */}
-          <div className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Activity className="size-4 text-[#ba1a1a]" aria-hidden="true" />
-                <h2 className="text-sm font-bold text-[#191c1d]">Latest Vitals</h2>
-              </div>
-              <span className="text-[11px] text-[#7a7583]">
-                {latestVitals?.lastUpdated || 'No recent readings'}
-              </span>
-            </div>
-
-            <div className="space-y-2.5 pt-1">
-              {/* 2-column top: Blood Pressure and Heart Rate */}
-              <div className="grid grid-cols-2 gap-2">
-                <div className="p-3 rounded-xl bg-[#f8f9fa] border border-[#e1e3e4] space-y-1">
-                  <div className="text-[11px] text-[#7a7583] font-medium leading-none">Blood Pressure</div>
-                  <div className="text-base font-bold text-[#191c1d] pt-1">
-                    {latestVitals?.bp || '—'}
-                  </div>
-                  <div className="text-[10px] text-[#7a7583]">
-                    {latestVitals?.bpUnit || 'mmHg'}
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-[#f8f9fa] border border-[#e1e3e4] space-y-1">
-                  <div className="text-[11px] text-[#7a7583] font-medium leading-none">Heart Rate</div>
-                  <div className="text-base font-bold text-[#191c1d] pt-1">
-                    {latestVitals?.hr || '—'}{' '}
-                    <span className="text-xs font-normal text-[#7a7583]">
-                      {latestVitals?.hrUnit || 'bpm'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* 1-column bottom: SpO2 */}
-              <div className="p-3 rounded-xl bg-[#f8f9fa] border border-[#e1e3e4] flex items-center justify-between">
-                <div>
-                  <div className="text-[11px] text-[#7a7583] font-medium">SpO2</div>
-                  <div className="text-base font-bold text-[#00838f]">
-                    {latestVitals?.spo2 ? `${latestVitals.spo2}%` : '—'}
-                  </div>
-                </div>
-                <TrendingUp className="size-4 text-emerald-600" />
-              </div>
-            </div>
-
-            {activePatientId && (
-              <button
-                type="button"
-                onClick={() => navigate(`/patients/${activePatientId}`)}
-                className="w-full py-2 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors shadow-sm focus:outline-none cursor-pointer"
-              >
-                View History
-              </button>
-            )}
-          </div>
-
-          {/* Current Medications Card (Figma node 1:6259) */}
-          <div className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm space-y-4">
-            <div className="flex items-center gap-2">
-              <Pill className="size-4 text-[#5b14b8]" aria-hidden="true" />
-              <h2 className="text-sm font-bold text-[#191c1d]">Current Medications</h2>
-            </div>
-
-            <div className="space-y-3 pt-1">
-              {paginatedMedications.length > 0 ? (
-                paginatedMedications.map((med, idx) => (
-                  <div key={med.id || idx} className="flex items-start gap-3">
-                    <div className="size-8 rounded-lg bg-purple-50 text-[#5b14b8] flex items-center justify-center shrink-0 border border-purple-100">
-                      <Pill className="size-4" />
-                    </div>
-                    <div className="space-y-0.5 min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-1">
-                        <div className="text-xs font-bold text-[#191c1d] truncate">
-                          {med.medicine}
+                {paginatedMedications.length > 0 ? (
+                  <div className="space-y-3">
+                    {paginatedMedications.map((med) => (
+                      <div
+                        key={med.id}
+                        className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1 text-xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[#191c1d]">{med.medicine}</span>
+                          <span
+                            className={cn(
+                              "text-[10px] font-semibold px-2 py-0.5 rounded-full",
+                              med.statusType === 'active'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-200 text-slate-700'
+                            )}
+                          >
+                            {med.status}
+                          </span>
                         </div>
-                        <span
-                          className={cn(
-                            'text-[10px] font-semibold px-1.5 py-0.2 rounded-full shrink-0',
-                            med.statusType === 'active'
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-slate-100 text-slate-600'
-                          )}
-                        >
-                          {med.status}
-                        </span>
+                        <div className="text-[#494552] text-[11px]">
+                          <span>Dose: {med.dose}</span> • <span>Freq: {med.frequency}</span>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-[#494552] truncate">
-                        {[
-                          med.dose !== '—' ? med.dose : '',
-                          med.frequency && med.frequency !== 'As directed' ? med.frequency : '',
-                          med.duration !== '—' ? med.duration : '',
-                        ]
-                          .filter(Boolean)
-                          .join(' • ') || 'Dosage as clinically prescribed'}
-                      </div>
-                    </div>
+                    ))}
                   </div>
-                ))
-              ) : (
-                <div className="text-center py-4 text-xs text-[#7a7583]">
-                  No active prescription therapy documented.
-                </div>
-              )}
-            </div>
-
-            {/* Current Medications Pagination Controls (10 items max per page) */}
-            {currentMedications.length > MEDICATIONS_PER_PAGE && (
-              <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-[11px] text-[#7a7583]">
-                  Page <strong className="text-[#191c1d]">{safeMedicationsPage}</strong> of {totalMedicationPages}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setMedicationsPage((p) => Math.max(1, p - 1))}
-                    disabled={safeMedicationsPage <= 1}
-                    className={cn(
-                      'p-1.5 rounded-md border text-xs flex items-center justify-center transition-colors',
-                      safeMedicationsPage <= 1
-                        ? 'border-slate-200 text-slate-300 bg-slate-50 cursor-not-allowed'
-                        : 'border-[#cbc4d4] text-[#191c1d] hover:bg-slate-50 cursor-pointer shadow-sm'
-                    )}
-                    aria-label="Previous medications page"
-                    title="Previous medications"
-                  >
-                    <ChevronLeft className="size-3.5" aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMedicationsPage((p) => Math.min(totalMedicationPages, p + 1))}
-                    disabled={safeMedicationsPage >= totalMedicationPages}
-                    className={cn(
-                      'p-1.5 rounded-md border text-xs flex items-center justify-center transition-colors',
-                      safeMedicationsPage >= totalMedicationPages
-                        ? 'border-slate-200 text-slate-300 bg-slate-50 cursor-not-allowed'
-                        : 'border-[#cbc4d4] text-[#191c1d] hover:bg-slate-50 cursor-pointer shadow-sm'
-                    )}
-                    aria-label="Next medications page"
-                    title="Next medications"
-                  >
-                    <ChevronRight className="size-3.5" aria-hidden="true" />
-                  </button>
-                </div>
+                ) : (
+                  <div className="py-6 text-center text-slate-400 text-xs italic">
+                    No active medications recorded for this patient.
+                  </div>
+                )}
               </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() =>
-                navigate(
-                  activePatientId
-                    ? `/records/prescriptions?patientId=${activePatientId}`
-                    : '/records/prescriptions'
-                )
-              }
-              className="w-full py-2 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors shadow-sm focus:outline-none cursor-pointer"
-            >
-              Manage Prescriptions
-            </button>
+            </aside>
           </div>
-        </aside>
-      </div>
+        </>
+      )}
     </div>
   );
 };
-
-export default MedicalRecordsPage;

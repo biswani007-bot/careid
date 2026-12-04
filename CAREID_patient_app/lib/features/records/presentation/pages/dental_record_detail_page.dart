@@ -1,9 +1,20 @@
 import 'dart:ui';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../../../../core/network/api_client.dart';
+import '../../../../core/network/api_constants.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/session/session_manager.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 import '../models/record_detail_data.dart';
@@ -34,19 +45,224 @@ class DentalRecordDetailPage extends StatefulWidget {
 
 class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
   bool _isFavorite = false;
+  RecordDetailData? _fetchedRecord;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLiveRecordIfNeeded();
+  }
+
+  void _loadLiveRecordIfNeeded() async {
+    if (widget.recordData == null) {
+      try {
+        final res = await HealthRecordsService.instance.getDentalRecords();
+        if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+          if (mounted) {
+            setState(() {
+              _fetchedRecord = res.data!.first;
+            });
+          }
+        }
+      } catch (_) {}
+    }
+  }
 
   RecordDetailData get _data {
     if (widget.recordData != null) return widget.recordData!;
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is RecordDetailData) return args;
+    if (_fetchedRecord != null) return _fetchedRecord!;
     return RecordDetailData.dentalXRay();
   }
 
-  void _openDocument(String title) {
-    Navigator.of(context).pushNamed(
-      AppRoutes.documentViewer,
-      arguments: title,
-    );
+  void _openDocument(dynamic attOrTitle) {
+    if (attOrTitle is RecordAttachment) {
+      Navigator.of(context).pushNamed(
+        AppRoutes.documentViewer,
+        arguments: {
+          'title': attOrTitle.name,
+          'filename': attOrTitle.filename ?? attOrTitle.name,
+          'attachmentId': attOrTitle.id,
+          'fileUrl': attOrTitle.fileUrl,
+          'mimeType': attOrTitle.mimeType,
+        },
+      );
+    } else {
+      final nameStr = attOrTitle?.toString() ?? 'Document.pdf';
+      RecordAttachment? matched;
+      for (final att in _data.attachments) {
+        if (att.name == nameStr || att.filename == nameStr) {
+          matched = att;
+          break;
+        }
+      }
+      if (matched != null) {
+        _openDocument(matched);
+      } else {
+        Navigator.of(context).pushNamed(
+          AppRoutes.documentViewer,
+          arguments: {
+            'title': nameStr,
+            'filename': nameStr,
+            'fileUrl': _data.attachments.isNotEmpty ? _data.attachments.first.fileUrl : null,
+            'mimeType': _data.attachments.isNotEmpty ? _data.attachments.first.mimeType : null,
+          },
+        );
+      }
+    }
+  }
+
+  Future<List<int>?> _resolveDocumentBytes() async {
+    if (_data.attachments.isNotEmpty) {
+      final att = _data.attachments.first;
+      final pathOrName = att.fileUrl ?? att.filename ?? att.name;
+      final res = await HealthRecordsService.instance.downloadAttachmentBytes(pathOrName);
+      if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+        return res.data;
+      }
+    }
+    if (_data.id.isNotEmpty && _data.id.length > 5) {
+      final expRes = await HealthRecordsService.instance.exportRecordsPdf(recordId: _data.id);
+      if (expRes.isSuccess && expRes.data != null && expRes.data!.isNotEmpty) {
+        return expRes.data;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _shareRecordFile() async {
+    try {
+      _showActionFeedback('Preparing document for sharing...');
+      final bytes = await _resolveDocumentBytes();
+      if (bytes == null || bytes.isEmpty) {
+        _showActionFeedback('Document content could not be retrieved.');
+        return;
+      }
+      final tempDir = await getTemporaryDirectory();
+      final filename = _data.attachments.isNotEmpty
+          ? _data.attachments.first.name
+          : '${_data.title.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_')}.pdf';
+      final tempFile = File('${tempDir.path}/$filename');
+      await tempFile.writeAsBytes(bytes);
+
+      final mime = _data.attachments.isNotEmpty
+          ? (_data.attachments.first.mimeType ?? (filename.endsWith('.pdf') ? 'application/pdf' : 'image/png'))
+          : 'application/pdf';
+
+      await Share.shareXFiles(
+        [XFile(tempFile.path, mimeType: mime, name: filename)],
+        subject: 'CareID Health Record - ${_data.title}',
+        text: 'CareID Health Record: ${_data.title}',
+      );
+    } catch (e) {
+      _showActionFeedback('Share failed: $e');
+    }
+  }
+
+  Future<void> _downloadPdf() async {
+    try {
+      _showActionFeedback('Generating PDF document...');
+      Uint8List? pdfBytes;
+      final firstAtt = _data.attachments.isNotEmpty ? _data.attachments.first : null;
+      if (firstAtt != null && firstAtt.isPdf) {
+        final raw = await _resolveDocumentBytes();
+        if (raw != null && raw.isNotEmpty) pdfBytes = Uint8List.fromList(raw);
+      } else {
+        final raw = await _resolveDocumentBytes();
+        if (raw != null && raw.isNotEmpty) {
+          final pdf = pw.Document();
+          final image = pw.MemoryImage(Uint8List.fromList(raw));
+          pdf.addPage(
+            pw.Page(
+              pageFormat: PdfPageFormat.a4,
+              build: (pw.Context context) {
+                return pw.Center(
+                  child: pw.Image(image, fit: pw.BoxFit.contain),
+                );
+              },
+            ),
+          );
+          pdfBytes = await pdf.save();
+        }
+      }
+
+      if (pdfBytes == null || pdfBytes.isEmpty) {
+        _showActionFeedback('Failed to generate PDF document.');
+        return;
+      }
+
+      final dir = await getApplicationDocumentsDirectory();
+      final safeTitle = _data.title.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final savePath = '${dir.path}/${safeTitle}_document.pdf';
+      final file = File(savePath);
+      await file.writeAsBytes(pdfBytes);
+
+      _showActionFeedback('PDF saved (${(pdfBytes.length / 1024).toStringAsFixed(1)} KB)');
+      await OpenFilex.open(file.path);
+    } catch (e) {
+      _showActionFeedback('Download failed: $e');
+    }
+  }
+
+  Future<void> _printDocument() async {
+    try {
+      _showActionFeedback('Opening print interface...');
+      Uint8List? printableBytes;
+      final firstAtt = _data.attachments.isNotEmpty ? _data.attachments.first : null;
+      if (firstAtt != null && firstAtt.isPdf) {
+        final raw = await _resolveDocumentBytes();
+        if (raw != null && raw.isNotEmpty) printableBytes = Uint8List.fromList(raw);
+      } else {
+        final raw = await _resolveDocumentBytes();
+        if (raw != null && raw.isNotEmpty) {
+          final pdf = pw.Document();
+          final image = pw.MemoryImage(Uint8List.fromList(raw));
+          pdf.addPage(
+            pw.Page(
+              pageFormat: PdfPageFormat.a4,
+              build: (pw.Context context) {
+                return pw.Center(
+                  child: pw.Image(image, fit: pw.BoxFit.contain),
+                );
+              },
+            ),
+          );
+          printableBytes = await pdf.save();
+        }
+      }
+
+      if (printableBytes == null || printableBytes.isEmpty) {
+        _showActionFeedback('No printable content found.');
+        return;
+      }
+
+      await Printing.layoutPdf(
+        onLayout: (PdfPageFormat format) async => printableBytes!,
+        name: 'CareID_${_data.title.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_')}.pdf',
+      );
+    } catch (e) {
+      _showActionFeedback('Print failed: $e');
+    }
+  }
+
+  Future<void> _downloadAttachment(RecordAttachment att) async {
+    try {
+      _showActionFeedback('Downloading ${att.name}...');
+      final pathOrName = att.fileUrl ?? att.filename ?? att.name;
+      final res = await HealthRecordsService.instance.downloadAttachmentBytes(pathOrName);
+      if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+        final dir = await getApplicationDocumentsDirectory();
+        final targetFile = File('${dir.path}/${att.name}');
+        await targetFile.writeAsBytes(res.data!);
+        _showActionFeedback('Saved ${att.name} (${(res.data!.length / 1024).toStringAsFixed(1)} KB)');
+        await OpenFilex.open(targetFile.path);
+      } else {
+        _showActionFeedback('Unable to download attachment.');
+      }
+    } catch (e) {
+      _showActionFeedback('Download failed: $e');
+    }
   }
 
   void _showActionFeedback(String action) {
@@ -262,30 +478,128 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.lock_rounded,
-                size: 15,
-                color: Color(0xFF00696B),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'End-to-End Encrypted Health Record',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF00696B),
+          Expanded(
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.lock_rounded,
+                  size: 15,
+                  color: Color(0xFF00696B),
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'End-to-End Encrypted Health Record',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF00696B),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           Text(
             _data.verificationId,
             style: GoogleFonts.plusJakartaSans(
               fontSize: 13,
               fontWeight: FontWeight.w600,
               color: const Color(0xFF494552),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeroImagePreview() {
+    if (_data.previewImage.isNotEmpty) {
+      if (_data.previewImage.startsWith('http') || _data.previewImage.startsWith('/')) {
+        final token = SessionManager.instance.accessToken ?? '';
+        String rawPath = _data.previewImage;
+        String base = ApiConstants.baseUrl;
+        if (base.endsWith('/api/v1') && rawPath.startsWith('/api/v1/')) {
+          base = base.substring(0, base.length - '/api/v1'.length);
+        }
+        final fullUrl = rawPath.startsWith('http')
+            ? rawPath
+            : '$base${rawPath.startsWith('/') ? rawPath : '/$rawPath'}';
+        final authUrl = token.isNotEmpty ? '$fullUrl${fullUrl.contains('?') ? '&' : '?'}token=$token' : fullUrl;
+        return Image.network(
+          authUrl,
+          fit: BoxFit.cover,
+          headers: token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null,
+          errorBuilder: (context, error, stackTrace) => const Center(
+            child: Icon(Icons.broken_image, color: Colors.white54, size: 48),
+          ),
+        );
+      } else {
+        return Image.asset(
+          _data.previewImage,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) => const Center(
+            child: Icon(Icons.broken_image, color: Colors.white54, size: 48),
+          ),
+        );
+      }
+    }
+
+    final isPdf = _data.attachments.isNotEmpty && _data.attachments.first.isPdf;
+    return Container(
+      color: const Color(0xFF1E293B),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: (isPdf ? const Color(0xFFEF4444) : const Color(0xFF006971)).withValues(alpha: 0.2),
+              shape: BoxShape.circle,
+            ),
+            child: Center(
+              child: Icon(
+                isPdf ? Icons.picture_as_pdf_rounded : Icons.description_rounded,
+                color: isPdf ? const Color(0xFFEF4444) : const Color(0xFF56F5F8),
+                size: 28,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            _data.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _data.attachments.isNotEmpty ? _data.attachments.first.name : _data.recordType,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 12,
+              color: Colors.white70,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${_data.serviceDate} • ${_data.providerSpecialty}',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 11,
+              fontWeight: FontWeight.w400,
+              color: const Color(0xFFAB8EFD),
             ),
           ),
         ],
@@ -321,7 +635,7 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => _openDocument(_data.attachments.isNotEmpty
-                  ? _data.attachments.first.name
+                  ? _data.attachments.first
                   : '${_data.title}.pdf'),
               child: Container(
                 height: 224,
@@ -330,13 +644,7 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                  Image.asset(
-                    _data.previewImage,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => const Center(
-                      child: Icon(Icons.broken_image, color: Colors.white54, size: 48),
-                    ),
-                  ),
+                    _buildHeroImagePreview(),
 
                   // Dark gradient scrim
                   Container(
@@ -520,6 +828,8 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
 
   /// 4 Quick Action Buttons Grid (Figma node 20:25697)
   Widget _buildQuickActionsGrid() {
+    final isFamilyDoc = _data.effectiveIsFamilySupportingDocument;
+
     return Column(
       children: [
         Row(
@@ -528,11 +838,13 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
               child: _buildActionButton(
                 icon: Icons.share_outlined,
                 label: 'Share Record',
+                isDisabled: isFamilyDoc,
                 onTap: () async {
-                  if (_data.id.isNotEmpty && _data.id.length > 5) {
-                    await HealthRecordsService.instance.shareRecord(_data.id);
+                  if (isFamilyDoc) {
+                    _showActionFeedback('Sharing is disabled for family supporting documents to protect member privacy.');
+                    return;
                   }
-                  _showActionFeedback('Encrypted share link copied to clipboard');
+                  await _shareRecordFile();
                 },
               ),
             ),
@@ -541,9 +853,9 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
               child: _buildActionButton(
                 icon: Icons.file_download_outlined,
                 label: 'Download PDF',
-                onTap: () => _openDocument(_data.attachments.isNotEmpty
-                    ? _data.attachments.first.name
-                    : '${_data.title}.pdf'),
+                onTap: () async {
+                  await _downloadPdf();
+                },
               ),
             ),
           ],
@@ -555,7 +867,9 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
               child: _buildActionButton(
                 icon: Icons.print_outlined,
                 label: 'Print',
-                onTap: () => _showActionFeedback('Sending file to default printer...'),
+                onTap: () async {
+                  await _printDocument();
+                },
               ),
             ),
             const SizedBox(width: 14),
@@ -585,6 +899,7 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
     required String label,
     required VoidCallback onTap,
     Color iconColor = const Color(0xFF28006D),
+    bool isDisabled = false,
   }) {
     return InkWell(
       onTap: onTap,
@@ -593,10 +908,12 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
         height: 86,
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
-          color: const Color(0xFFD3E4FE),
+          color: isDisabled ? const Color(0xFFE9ECF2) : const Color(0xFFD3E4FE),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: const Color(0xFFCBC4D4).withValues(alpha: 0.30),
+            color: isDisabled
+                ? const Color(0xFFD0D5DD)
+                : const Color(0xFFCBC4D4).withValues(alpha: 0.30),
           ),
           boxShadow: const [
             BoxShadow(
@@ -609,14 +926,18 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 24, color: iconColor),
+            Icon(
+              icon,
+              size: 24,
+              color: isDisabled ? const Color(0xFF98A2B3) : iconColor,
+            ),
             const SizedBox(height: 8),
             Text(
               label,
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
-                color: const Color(0xFF0B1C30),
+                color: isDisabled ? const Color(0xFF98A2B3) : const Color(0xFF0B1C30),
                 letterSpacing: 0.28,
               ),
             ),
@@ -762,20 +1083,27 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    const Icon(Icons.location_on_outlined, size: 16, color: Color(0xFF28006D)),
-                    const SizedBox(width: 6),
-                    Text(
-                      _data.providerSuite,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFF0B1C30),
+                Expanded(
+                  child: Row(
+                    children: [
+                      const Icon(Icons.location_on_outlined, size: 16, color: Color(0xFF28006D)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          _data.providerSuite,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF0B1C30),
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 GestureDetector(
                   onTap: () => _showActionFeedback('Clinic Info: Open Mon-Fri 8am-6pm • Tel: (555) 234-8901'),
                   child: Text(
@@ -843,11 +1171,9 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
           const Divider(height: 18, color: Color(0xFFF2F5FF)),
           _buildDetailRow('Service Date', _data.serviceDate),
           const Divider(height: 18, color: Color(0xFFF2F5FF)),
-          _buildDetailRow(
-            'Patient Name',
-            '$patientDisplayName\n${_data.patientId}',
-            isMultiLine: true,
-          ),
+          _buildDetailRow('Patient Name', patientDisplayName),
+          const Divider(height: 18, color: Color(0xFFF2F5FF)),
+          _buildDetailRow('Patient Care ID', _data.patientId),
 
           const SizedBox(height: 12),
 
@@ -1015,7 +1341,8 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                 iconColor: isPdf ? const Color(0xFFBA1A1A) : Colors.white,
                 fileName: att.name,
                 fileMeta: att.meta,
-                onTap: () => _openDocument(att.name),
+                onTap: () => _openDocument(att),
+                onDownloadTap: () => _downloadAttachment(att),
               ),
             );
           }),
@@ -1031,6 +1358,7 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
     required String fileName,
     required String fileMeta,
     required VoidCallback onTap,
+    required VoidCallback onDownloadTap,
   }) {
     return InkWell(
       onTap: onTap,
@@ -1061,6 +1389,7 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                 children: [
                   Text(
                     fileName,
+                    maxLines: 1,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
@@ -1071,26 +1400,34 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                   const SizedBox(height: 2),
                   Text(
                     fileMeta,
+                    maxLines: 1,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
                       color: const Color(0xFF7A7583),
                     ),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),
             ),
-            Container(
-              width: 32,
-              height: 32,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-              ),
-              child: const Center(
-                child: Icon(
-                  Icons.arrow_downward_rounded,
-                  size: 16,
-                  color: Color(0xFF28006D),
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: onDownloadTap,
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF28006D).withValues(alpha: 0.08),
+                  shape: BoxShape.circle,
+                ),
+                child: const Center(
+                  child: Icon(
+                    Icons.arrow_downward_rounded,
+                    size: 18,
+                    color: Color(0xFF28006D),
+                  ),
                 ),
               ),
             ),

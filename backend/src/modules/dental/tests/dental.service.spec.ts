@@ -2,10 +2,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { DentalService } from '../dental.service';
 import { DentalRepository } from '../dental.repository';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
+import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
 describe('DentalService (Phase 22)', () => {
   let service: DentalService;
   let repo: jest.Mocked<DentalRepository>;
+  let accessService: { verifyAccess: jest.Mock };
 
   const mockPatient = {
     id: 'pat-123',
@@ -41,10 +44,15 @@ describe('DentalService (Phase 22)', () => {
       setArchived: jest.fn(),
     };
 
+    accessService = {
+      verifyAccess: jest.fn().mockResolvedValue({ isAuthorized: true, authSource: 'APPOINTMENT' }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DentalService,
         { provide: DentalRepository, useValue: mockRepo },
+        { provide: DoctorPatientAccessService, useValue: accessService },
       ],
     }).compile();
 
@@ -105,6 +113,25 @@ describe('DentalService (Phase 22)', () => {
         service.getPatientDentalRecords('other-user', 'pat-123', []),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('should reject unauthorized doctor via DoctorPatientAccessService', async () => {
+      repo.findPatientProfile.mockResolvedValue(mockPatient as any);
+      accessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Access denied'));
+
+      await expect(
+        service.getPatientDentalRecords('unauth-doc', 'pat-123', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+      expect(accessService.verifyAccess).toHaveBeenCalledWith('unauth-doc', 'pat-123', ['DOCTOR'], {
+        requireFullAccess: true,
+      });
+    });
+
+    it('should reject veterinarian role from accessing human patient dental records', async () => {
+      repo.findPatientProfile.mockResolvedValue(mockPatient as any);
+      await expect(
+        service.getPatientDentalRecords('vet-user', 'pat-123', ['VETERINARIAN']),
+      ).rejects.toThrow(ForbiddenException);
+    });
   });
 
   describe('update & archive', () => {
@@ -129,6 +156,26 @@ describe('DentalService (Phase 22)', () => {
 
       const res = await service.setArchiveStatus('dent-001', true, 'user-doc', ['DOCTOR']);
       expect(res.isArchived).toBe(true);
+    });
+
+    it('should forward familyMemberId in setArchiveStatus and reject cross-subject clinician access', async () => {
+      const fmRecord = { ...mockDentalRecord, familyMemberId: 'fm-123' };
+      repo.findById.mockResolvedValue(fmRecord as any);
+      const scopedService = new DentalService(
+        repo,
+        accessService as any,
+        new ClinicalSubjectScopeService({} as any),
+      );
+
+      accessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Cross-subject access denied'));
+
+      await expect(
+        scopedService.setArchiveStatus('dent-001', true, 'user-doc', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+      expect(accessService.verifyAccess).toHaveBeenCalledWith('user-doc', 'pat-123', ['DOCTOR'], {
+        requireFullAccess: true,
+        familyMemberId: 'fm-123',
+      });
     });
   });
 });

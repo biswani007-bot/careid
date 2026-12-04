@@ -34,6 +34,16 @@ export class InsurancePolicyEntity {
   providerName!: string;
   policyNumber!: string;
   groupNumber?: string | null;
+  insuranceType?: string | null;
+  isPrimary?: boolean | null;
+  attachmentId?: string | null;
+  documentUrl?: string | null;
+  documentName?: string | null;
+  documentMimeType?: string | null;
+  backAttachmentId?: string | null;
+  backDocumentUrl?: string | null;
+  backDocumentName?: string | null;
+  backDocumentMimeType?: string | null;
   status!: string;
   coverageDetails?: string | null;
   startDate?: Date | null;

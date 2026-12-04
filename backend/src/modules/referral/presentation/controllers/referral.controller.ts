@@ -66,12 +66,13 @@ export class ReferralController {
   }
 
   @Get('dashboard/stats')
+  @Roles('DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get referral dashboard metrics and SLA performance analytics' })
   @ApiQuery({ name: 'facilityId', required: false })
   @SwaggerResponse({ status: 200, type: ReferralDashboardStatsResponseDto })
-  async getDashboardStats(@Query('facilityId') facilityId?: string): Promise<ReferralDashboardStatsResponseDto> {
-    return this.referralService.getDashboardStats(facilityId);
+  async getDashboardStats(@Req() req: any, @Query('facilityId') facilityId?: string): Promise<ReferralDashboardStatsResponseDto> {
+    return this.referralService.getDashboardStats(facilityId, req.user);
   }
 
   @Get('export')
@@ -166,8 +167,7 @@ export class ReferralController {
   @ApiParam({ name: 'id', description: 'Referral ID' })
   @SwaggerResponse({ status: 200, type: ReferralResponseDto })
   async updateStatus(@Req() req: any, @Param('id') id: string, @Body() dto: UpdateReferralStatusDto): Promise<ReferralResponseDto> {
-    const userId = req.user?.userId || req.user?.id || req.user?.sub;
-    return this.referralService.updateStatus(id, userId, dto);
+    return this.referralService.updateStatus(id, req.user, dto);
   }
 
   @Patch(':id/status')
@@ -177,56 +177,57 @@ export class ReferralController {
   @ApiParam({ name: 'id', description: 'Referral ID' })
   @SwaggerResponse({ status: 200, type: ReferralResponseDto })
   async patchStatus(@Req() req: any, @Param('id') id: string, @Body() dto: UpdateReferralStatusDto): Promise<ReferralResponseDto> {
-    const userId = req.user?.userId || req.user?.id || req.user?.sub;
-    return this.referralService.updateStatus(id, userId, dto);
+    return this.referralService.updateStatus(id, req.user, dto);
   }
 
   @Post(':id/notes')
+  @Roles('PATIENT', 'USER', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Add clinical coordination note to referral' })
   @ApiParam({ name: 'id', description: 'Referral ID' })
   @SwaggerResponse({ status: 201, type: ReferralNoteResponseDto })
   async addNote(@Req() req: any, @Param('id') id: string, @Body() dto: AddReferralNoteDto): Promise<ReferralNoteResponseDto> {
-    const userId = req.user?.userId || req.user?.id || req.user?.sub;
-    const userRole = req.user?.role || (Array.isArray(req.user?.roles) ? req.user.roles[0] : 'DOCTOR');
-    return this.referralService.addNote(id, userId, userRole, dto);
+    return this.referralService.addNote(id, req.user, dto);
   }
 
   @Get(':id/notes')
+  @Roles('PATIENT', 'USER', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List clinical notes for referral' })
   @ApiParam({ name: 'id', description: 'Referral ID' })
   @SwaggerResponse({ status: 200, type: [ReferralNoteResponseDto] })
-  async getNotes(@Param('id') id: string): Promise<ReferralNoteResponseDto[]> {
-    return this.referralService.getNotes(id);
+  async getNotes(@Req() req: any, @Param('id') id: string): Promise<ReferralNoteResponseDto[]> {
+    return this.referralService.getNotes(id, req.user);
   }
 
   @Post(':id/attachments')
+  @Roles('PATIENT', 'USER', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Link medical attachment to referral' })
   @ApiParam({ name: 'id', description: 'Referral ID' })
   @SwaggerResponse({ status: 201, type: ReferralAttachmentResponseDto })
   async addAttachment(@Req() req: any, @Param('id') id: string, @Body() dto: AddReferralAttachmentDto): Promise<ReferralAttachmentResponseDto> {
-    const userId = req.user?.userId || req.user?.id || req.user?.sub;
-    return this.referralService.addAttachment(id, userId, dto);
+    return this.referralService.addAttachment(id, req.user, dto);
   }
 
   @Get(':id/attachments')
+  @Roles('PATIENT', 'USER', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List linked medical attachments for referral' })
   @ApiParam({ name: 'id', description: 'Referral ID' })
   @SwaggerResponse({ status: 200, type: [ReferralAttachmentResponseDto] })
-  async getAttachments(@Param('id') id: string): Promise<ReferralAttachmentResponseDto[]> {
-    return this.referralService.getAttachments(id);
+  async getAttachments(@Req() req: any, @Param('id') id: string): Promise<ReferralAttachmentResponseDto[]> {
+    return this.referralService.getAttachments(id, req.user);
   }
 
   @Get(':id/history')
+  @Roles('PATIENT', 'USER', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get immutable status transition history for referral' })
   @ApiParam({ name: 'id', description: 'Referral ID' })
   @SwaggerResponse({ status: 200, type: [ReferralStatusHistoryResponseDto] })
-  async getHistory(@Param('id') id: string): Promise<ReferralStatusHistoryResponseDto[]> {
-    return this.referralService.getHistory(id);
+  async getHistory(@Req() req: any, @Param('id') id: string): Promise<ReferralStatusHistoryResponseDto[]> {
+    return this.referralService.getHistory(id, req.user);
   }
 
   @Delete(':id')

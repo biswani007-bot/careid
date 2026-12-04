@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString, IsOptional, IsInt, IsBoolean, IsEnum } from 'class-validator';
+import { IsNotEmpty, IsString, IsOptional, IsInt, IsBoolean, IsEnum, IsArray } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class CreateReferralDto {
@@ -6,6 +6,21 @@ export class CreateReferralDto {
   @IsNotEmpty()
   @IsString()
   patientId!: string;
+
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'], required: false, description: 'Clinical subject scope' })
+  @IsOptional()
+  @IsString()
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiProperty({ example: 'family-member-uuid', required: false, description: 'Target family member UUID when recipientType=FAMILY_MEMBER' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
+  @ApiProperty({ example: 'appointment-uuid', required: false, description: 'Optional associated appointment UUID' })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
 
   @ApiProperty({ example: 'facility-uuid-2' })
   @IsNotEmpty()
@@ -66,6 +81,12 @@ export class CreateReferralDto {
   @IsOptional()
   @IsString()
   expiresAt?: string;
+
+  @ApiProperty({ example: ['attachment-uuid-1'], required: false, type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  attachmentIds?: string[];
 }
 
 export class TriageReferralDto {
@@ -150,6 +171,8 @@ export class UpdateReferralDto {
 
 export class ReferralQueryDto {
   @IsOptional() @IsString() patientId?: string;
+  @IsOptional() @IsString() recipientType?: string;
+  @IsOptional() @IsString() familyMemberId?: string;
   @IsOptional() @IsString() referringDoctorId?: string;
   @IsOptional() @IsString() receivingDoctorId?: string;
   @IsOptional() @IsString() receivingFacilityId?: string;

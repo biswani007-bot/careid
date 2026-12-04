@@ -20,7 +20,11 @@ export interface IImmunisationRepository {
 
   createRecord(data: any): Promise<VaccinationRecordEntity>;
   findRecordById(id: string, includeDeleted?: boolean): Promise<VaccinationRecordEntity | null>;
-  findRecordsByProfile(patientProfileId: string, includeDeleted?: boolean): Promise<VaccinationRecordEntity[]>;
+  findRecordsByProfile(
+    patientProfileId: string,
+    includeDeleted?: boolean,
+    familyMemberId?: string | null,
+  ): Promise<VaccinationRecordEntity[]>;
   updateRecord(id: string, data: any): Promise<VaccinationRecordEntity>;
   softDeleteRecord(id: string): Promise<void>;
   searchRecords(query: string): Promise<VaccinationRecordEntity[]>;

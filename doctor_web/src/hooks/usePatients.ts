@@ -23,6 +23,7 @@ import {
   loadAuthenticatedPhotoUrl,
   getDefaultPatientAvatar,
 } from '@/services/patientService';
+import { matchesProfileId } from '@/utils/clinicalSubject';
 
 /**
  * Hook to resolve patient avatar image.
@@ -34,8 +35,6 @@ export function usePatientAvatar(photoUrl?: string | null, gender?: string | nul
   const [avatar, setAvatar] = useState<string>(() => {
     if (!photoUrl) return defaultAvatar;
     if (photoUrl.startsWith('blob:') || photoUrl.startsWith('data:')) return photoUrl;
-    const resolved = resolvePatientPhotoUrl(photoUrl);
-    if (!resolved) return defaultAvatar;
     return defaultAvatar;
   });
 
@@ -63,6 +62,8 @@ export function usePatientAvatar(photoUrl?: string | null, gender?: string | nul
       if (active) {
         setAvatar(loaded || defaultAv);
       }
+    }).catch(() => {
+      if (active) setAvatar(defaultAv);
     });
 
     return () => {
@@ -235,7 +236,7 @@ export function usePatientProfile(patientId?: string): UsePatientProfileReturn {
   }, [patientId]);
 
   const cleanId = patientId?.trim();
-  const safePatient = patient && cleanId && patient.id.toLowerCase() === cleanId.toLowerCase() ? patient : null;
+  const safePatient = patient && cleanId && matchesProfileId(patient, cleanId) ? patient : null;
 
   return {
     patient: safePatient,
@@ -253,14 +254,18 @@ export interface UsePatientRecordsReturn {
   refetch: () => Promise<void>;
 }
 
-export function usePatientRecords(patientId?: string): UsePatientRecordsReturn {
+export function usePatientRecords(
+  patientId?: string,
+  familyMemberId?: string | null
+): UsePatientRecordsReturn {
   const [records, setRecords] = useState<MedicalRecord[]>([]);
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(Boolean(patientId));
+  const [isLoading, setIsLoading] = useState<boolean>(Boolean(patientId || familyMemberId));
   const [error, setError] = useState<string | null>(null);
 
   const fetchRecords = useCallback(async () => {
-    if (!patientId) {
+    const targetPatientId = patientId || (familyMemberId ? `family:${familyMemberId}` : undefined);
+    if (!targetPatientId) {
       setRecords([]);
       setTimeline([]);
       setIsLoading(false);
@@ -270,9 +275,20 @@ export function usePatientRecords(patientId?: string): UsePatientRecordsReturn {
     setIsLoading(true);
     setError(null);
     try {
+      const resolvedFmId =
+        familyMemberId ||
+        (targetPatientId.toLowerCase().startsWith('family:')
+          ? targetPatientId.slice(7).trim()
+          : null);
       const [recordsData, timelineData] = await Promise.allSettled([
-        patientService.getPatientMedicalRecords(patientId),
-        patientService.getPatientTimeline(patientId),
+        patientService.getPatientMedicalRecords(targetPatientId, {
+          familyMemberId: resolvedFmId,
+          recipientType: resolvedFmId ? 'FAMILY_MEMBER' : undefined,
+        }),
+        patientService.getPatientTimeline(targetPatientId, {
+          familyMemberId: resolvedFmId,
+          recipientType: resolvedFmId ? 'FAMILY_MEMBER' : undefined,
+        }),
       ]);
 
       const recordsList: MedicalRecord[] =
@@ -292,7 +308,7 @@ export function usePatientRecords(patientId?: string): UsePatientRecordsReturn {
       const existingIds = new Set(recordsList.map((r) => r.id));
       for (const event of timelineList) {
         if (!existingIds.has(event.id) && (event.eventType === 'MEDICAL_RECORD' || event.details)) {
-          recordsList.push(timelineEventToMedicalRecord(event, patientId));
+          recordsList.push(timelineEventToMedicalRecord(event, targetPatientId, resolvedFmId));
           existingIds.add(event.id);
         }
       }
@@ -308,7 +324,7 @@ export function usePatientRecords(patientId?: string): UsePatientRecordsReturn {
     } finally {
       setIsLoading(false);
     }
-  }, [patientId]);
+  }, [patientId, familyMemberId]);
 
   useEffect(() => {
     fetchRecords();
@@ -332,16 +348,19 @@ export interface UsePatientVitalsReturn {
 }
 
 /**
- * Dedicated hook to retrieve structured patient vital signs telemetry
- * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/vitals
+ * Dedicated hook to retrieve structured patient or family-member vital signs telemetry
  */
-export function usePatientVitals(patientId?: string): UsePatientVitalsReturn {
+export function usePatientVitals(
+  patientId?: string,
+  familyMemberId?: string | null
+): UsePatientVitalsReturn {
   const [vitals, setVitals] = useState<VitalSignsDTO[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(Boolean(patientId));
+  const [isLoading, setIsLoading] = useState<boolean>(Boolean(patientId || familyMemberId));
   const [error, setError] = useState<string | null>(null);
 
   const fetchVitals = useCallback(async () => {
-    if (!patientId) {
+    const targetPatientId = patientId || (familyMemberId ? `family:${familyMemberId}` : undefined);
+    if (!targetPatientId) {
       setVitals([]);
       setIsLoading(false);
       return;
@@ -349,7 +368,15 @@ export function usePatientVitals(patientId?: string): UsePatientVitalsReturn {
     setIsLoading(true);
     setError(null);
     try {
-      const data = await patientService.getPatientVitals(patientId);
+      const resolvedFmId =
+        familyMemberId ||
+        (targetPatientId.toLowerCase().startsWith('family:')
+          ? targetPatientId.slice(7).trim()
+          : null);
+      const data = await patientService.getPatientVitals(targetPatientId, {
+        familyMemberId: resolvedFmId,
+        recipientType: resolvedFmId ? 'FAMILY_MEMBER' : undefined,
+      });
       setVitals(data);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to retrieve patient vitals';
@@ -358,7 +385,7 @@ export function usePatientVitals(patientId?: string): UsePatientVitalsReturn {
     } finally {
       setIsLoading(false);
     }
-  }, [patientId]);
+  }, [patientId, familyMemberId]);
 
   useEffect(() => {
     fetchVitals();

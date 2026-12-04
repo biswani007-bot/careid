@@ -12,6 +12,12 @@ class Patient {
   final String scheduledTime;
   final String primaryComplaint;
   final bool isCritical;
+  final String clinicalSubjectType; // 'SELF' | 'FAMILY_MEMBER'
+  final String? clinicalSubjectId;
+  final String? familyMemberId;
+  final String? bookingAccountId;
+  final String? guardianName;
+  final String? relationship;
 
   const Patient({
     required this.id,
@@ -27,7 +33,78 @@ class Patient {
     this.scheduledTime = '09:00 AM',
     this.primaryComplaint = '',
     this.isCritical = false,
+    this.clinicalSubjectType = 'SELF',
+    this.clinicalSubjectId,
+    this.familyMemberId,
+    this.bookingAccountId,
+    this.guardianName,
+    this.relationship,
   });
+
+  bool get isFamilyMember =>
+      clinicalSubjectType.toUpperCase() == 'FAMILY_MEMBER' ||
+      (familyMemberId != null && familyMemberId!.isNotEmpty);
+
+  String get resolvedBookingAccountId =>
+      (bookingAccountId != null && bookingAccountId!.isNotEmpty)
+          ? bookingAccountId!
+          : id;
+
+  String get resolvedSubjectId {
+    if (clinicalSubjectId != null && clinicalSubjectId!.isNotEmpty) {
+      return clinicalSubjectId!;
+    }
+    if (isFamilyMember &&
+        familyMemberId != null &&
+        familyMemberId!.isNotEmpty) {
+      return familyMemberId!;
+    }
+    return id;
+  }
+
+  Patient copyWith({
+    String? id,
+    String? name,
+    int? age,
+    String? gender,
+    String? bloodGroup,
+    String? careId,
+    List<String>? allergies,
+    List<String>? chronicConditions,
+    String? avatarUrl,
+    String? queueStatus,
+    String? scheduledTime,
+    String? primaryComplaint,
+    bool? isCritical,
+    String? clinicalSubjectType,
+    String? clinicalSubjectId,
+    String? familyMemberId,
+    String? bookingAccountId,
+    String? guardianName,
+    String? relationship,
+  }) {
+    return Patient(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      age: age ?? this.age,
+      gender: gender ?? this.gender,
+      bloodGroup: bloodGroup ?? this.bloodGroup,
+      careId: careId ?? this.careId,
+      allergies: allergies ?? this.allergies,
+      chronicConditions: chronicConditions ?? this.chronicConditions,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+      queueStatus: queueStatus ?? this.queueStatus,
+      scheduledTime: scheduledTime ?? this.scheduledTime,
+      primaryComplaint: primaryComplaint ?? this.primaryComplaint,
+      isCritical: isCritical ?? this.isCritical,
+      clinicalSubjectType: clinicalSubjectType ?? this.clinicalSubjectType,
+      clinicalSubjectId: clinicalSubjectId ?? this.clinicalSubjectId,
+      familyMemberId: familyMemberId ?? this.familyMemberId,
+      bookingAccountId: bookingAccountId ?? this.bookingAccountId,
+      guardianName: guardianName ?? this.guardianName,
+      relationship: relationship ?? this.relationship,
+    );
+  }
 }
 
 class Appointment {
@@ -82,6 +159,11 @@ class MedicalRecordItem {
   final List<String> flags;
   final List<String> addendums;
   final bool hasDocument;
+  final String? documentUrl;
+  final String? mimeType;
+  final String? patientName;
+  final String? originalFileName;
+  final int? fileSize;
 
   const MedicalRecordItem({
     required this.id,
@@ -95,6 +177,11 @@ class MedicalRecordItem {
     this.flags = const [],
     this.addendums = const [],
     this.hasDocument = true,
+    this.documentUrl,
+    this.mimeType,
+    this.patientName,
+    this.originalFileName,
+    this.fileSize,
   });
 }
 

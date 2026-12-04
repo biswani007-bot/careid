@@ -194,7 +194,7 @@ export const TreatmentOfferAcceptedPage: React.FC = () => {
               <div className="flex justify-between items-start border-b border-slate-200 pb-3">
                 <div>
                   <h4 className="font-extrabold text-sm text-[#0f172a]">Care ID Clinical Agreement</h4>
-                  <p className="text-slate-500">{offer.facility || 'CareID Health Center'}</p>
+                  <p className="text-slate-500">{offer.facility || user?.organization || 'Authorized Clinical Facility'}</p>
                 </div>
                 <div className="text-right">
                   <span className="font-bold text-emerald-600">Status: {isAccepted ? 'RATIFIED' : 'PENDING'}</span>

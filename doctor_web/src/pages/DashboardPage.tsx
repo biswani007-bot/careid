@@ -17,9 +17,17 @@ import {
   Users,
 } from 'lucide-react';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
+import {
+  appendSubjectQueryParams,
+  resolveProfileRoute,
+} from '@/utils/clinicalSubject';
+import { Appointment } from '@/services/dashboardService';
 
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const { setSelectedSubject } = useClinicalSubject();
   const {
     doctor,
     isDoctorLoading,
@@ -76,8 +84,45 @@ export const DashboardPage: React.FC = () => {
     return 'Doctor';
   }, [doctor]);
 
+  const handleOpenAppointmentSubjectProfile = (appt: Appointment) => {
+    const isFamily =
+      appt.recipientType === 'FAMILY_MEMBER' ||
+      appt.clinicalSubjectType === 'FAMILY_MEMBER' ||
+      Boolean(appt.familyMemberId || appt.familyMember?.id);
+    const guardianId = appt.bookingAccountId || appt.patientProfileId || appt.patient?.id || '';
+    const fmId = isFamily ? appt.familyMemberId || appt.familyMember?.id || null : null;
+    const displayName = isFamily
+      ? appt.familyMember?.fullName || appt.patientDisplayName || appt.patientName || 'Family Member'
+      : appt.patientDisplayName || appt.patient?.fullName || appt.patientName || 'Patient';
+    const bookingUserName = isFamily
+      ? appt.patient?.fullName || appt.patientName
+      : undefined;
+
+    if (guardianId || fmId) {
+      setSelectedSubject({
+        subjectType: isFamily ? 'FAMILY_MEMBER' : 'PATIENT',
+        clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+        clinicalSubjectId: fmId || guardianId,
+        patientProfileId: guardianId || fmId || '',
+        bookingAccountId: guardianId || fmId || '',
+        familyMemberId: fmId,
+        displayName,
+        bookingUserName,
+        relationship: appt.familyMember?.relationship || null,
+        appointmentId: appt.id,
+      });
+      navigate(resolveProfileRoute(guardianId, fmId));
+    }
+  };
+
   return (
     <div className="w-full">
+      <ClinicalPatientSelector
+        className="mb-4"
+        onSelect={(subj) => {
+          navigate(resolveProfileRoute(subj.bookingAccountId || subj.patientProfileId, subj.familyMemberId));
+        }}
+      />
       {/* Action Error Banner if a mutation fails */}
       {actionError && (
         <div
@@ -152,7 +197,7 @@ export const DashboardPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => navigate('/dashboard')}
+            onClick={() => navigate('/treatment-offers/new/step-1')}
             className="h-[38px] px-4 rounded-lg bg-white border border-[#5b14b8] text-sm font-semibold text-[#5b14b8] hover:bg-purple-50 transition-colors flex items-center gap-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
           >
             <Calendar className="size-4 text-[#5b14b8]" aria-hidden="true" />
@@ -438,14 +483,9 @@ export const DashboardPage: React.FC = () => {
                       {/* Patient Name & Initials strictly from backend */}
                       <td className="py-1">
                         <div
-                          onClick={() => {
-                            const patientId = row.rawAppointment.patientProfileId || row.rawAppointment.patient?.id;
-                            if (patientId) {
-                              navigate(`/patients/${patientId}`);
-                            }
-                          }}
+                          onClick={() => handleOpenAppointmentSubjectProfile(row.rawAppointment)}
                           className="flex items-center gap-2.5 cursor-pointer hover:opacity-80 transition-opacity"
-                          title="View Patient Medical Profile"
+                          title="View Clinical Subject Profile"
                         >
                           <div
                             style={{ backgroundColor: row.initialsBg, color: row.initialsColor }}
@@ -513,18 +553,16 @@ export const DashboardPage: React.FC = () => {
                           {row.actionType === 'wait' && (
                             <button
                               type="button"
-                              className="w-[54px] h-[26px] rounded border border-[#cbc4d4] text-[#494552] hover:bg-slate-50 text-xs font-semibold flex items-center justify-center transition-colors focus:outline-none focus:ring-1 focus:ring-[#cbc4d4]"
+                              onClick={() => navigate(`/appointments/${row.id}`)}
+                              className="w-[74px] h-[26px] rounded border border-[#cbc4d4] text-[#494552] hover:bg-slate-50 text-xs font-semibold flex items-center justify-center transition-colors focus:outline-none focus:ring-1 focus:ring-[#cbc4d4] cursor-pointer"
                             >
-                              Wait
+                              Details
                             </button>
                           )}
                           {row.actionType === 'view' && (
                             <button
                               type="button"
-                              onClick={() => {
-                                const patientId = row.rawAppointment.patientProfileId || row.rawAppointment.patient?.id;
-                                if (patientId) navigate(`/patients/${patientId}`);
-                              }}
+                              onClick={() => handleOpenAppointmentSubjectProfile(row.rawAppointment)}
                               className="w-[74px] h-[26px] rounded border border-[#16a34a] text-[#16a34a] hover:bg-green-50 text-xs font-semibold flex items-center justify-center transition-colors focus:outline-none focus:ring-1 focus:ring-[#16a34a] cursor-pointer"
                             >
                               Completed
@@ -654,15 +692,20 @@ export const DashboardPage: React.FC = () => {
                         ) : (
                           <button
                             type="button"
-                            onClick={() =>
-                              navigate(
-                                lab.id
-                                  ? `/records/labs/${lab.id}${lab.patientProfileId ? `?patientId=${lab.patientProfileId}` : ''}`
-                                  : lab.patientProfileId
-                                  ? `/records/labs?patientId=${lab.patientProfileId}`
-                                  : '/records/labs'
-                              )
-                            }
+                            onClick={() => {
+                              const base = lab.id ? `/records/labs/${lab.id}` : '/records/labs';
+                              if (lab.patientProfileId || lab.familyMemberId) {
+                                navigate(
+                                  appendSubjectQueryParams(base, {
+                                    patientId: lab.patientProfileId,
+                                    familyMemberId: lab.familyMemberId,
+                                    recipientType: lab.familyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+                                  })
+                                );
+                              } else {
+                                navigate(base);
+                              }
+                            }}
                             className="px-3 py-1 rounded text-xs font-semibold border border-[#5b14b8] text-[#5b14b8] hover:bg-purple-50 transition-colors focus:outline-none focus:ring-1 focus:ring-[#5b14b8] cursor-pointer"
                           >
                             View Report

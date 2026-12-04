@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/app_bottom_nav.dart';
-import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
+import '../../data/services/careid_api_services.dart';
 
 enum ScanStatus { verified, denied, expired }
 
@@ -45,15 +45,74 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
   ScanStatus? _selectedStatusFilter;
   int _bottomNavIndex = 0;
 
-  late final List<ScanHistoryItem> _allItems;
+  List<ScanHistoryItem> _allItems = [];
+  bool _isLoading = false;
 
   @override
   void initState() {
     super.initState();
-    _allItems = widget.customItems ?? _buildDefaultHistoryItems();
+    if (widget.customItems != null) {
+      _allItems = widget.customItems!;
+    } else {
+      _loadScanHistory();
+    }
     _searchController.addListener(() {
       setState(() {});
     });
+  }
+
+  Future<void> _loadScanHistory() async {
+    setState(() => _isLoading = true);
+    try {
+      final rawList = await QrService().getDoctorScanHistory();
+      final items = rawList.map((raw) {
+        final patientMap = raw['patient'] is Map
+            ? Map<String, dynamic>.from(raw['patient'] as Map)
+            : <String, dynamic>{};
+        final name = (raw['patientName'] ?? patientMap['fullName'] ?? patientMap['name'] ?? 'Patient').toString();
+        final statusStr = (raw['status'] ?? 'VERIFIED').toString().toUpperCase();
+        final status = statusStr.contains('DENIED') || statusStr.contains('REVOKED')
+            ? ScanStatus.denied
+            : (statusStr.contains('EXPIRED') ? ScanStatus.expired : ScanStatus.verified);
+        final scannedAt = DateTime.tryParse((raw['scannedAt'] ?? raw['createdAt'] ?? '').toString()) ?? DateTime.now();
+        final dateStr = '${scannedAt.year}-${scannedAt.month.toString().padLeft(2, '0')}-${scannedAt.day.toString().padLeft(2, '0')}';
+        final timeStr = '${scannedAt.hour.toString().padLeft(2, '0')}:${scannedAt.minute.toString().padLeft(2, '0')}';
+        final patient = Patient(
+          id: (patientMap['id'] ?? raw['patientId'] ?? '').toString(),
+          name: name,
+          age: int.tryParse((patientMap['age'] ?? '0').toString()) ?? 0,
+          gender: (patientMap['gender'] ?? 'Unknown').toString(),
+          bloodGroup: (patientMap['bloodGroup'] ?? 'Unknown').toString(),
+          careId: (patientMap['careId'] ?? raw['careId'] ?? '').toString(),
+          allergies: const [],
+          chronicConditions: const [],
+          scheduledTime: timeStr,
+          primaryComplaint: 'QR Scan',
+        );
+        return ScanHistoryItem(
+          id: (raw['id'] ?? '').toString(),
+          name: name,
+          date: dateStr,
+          time: timeStr,
+          status: status,
+          imageAsset: 'assets/images/patient_elena_rodriguez.png',
+          patient: patient,
+        );
+      }).toList();
+      if (mounted) {
+        setState(() {
+          _allItems = items;
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _allItems = [];
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   @override
@@ -62,104 +121,7 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
     super.dispose();
   }
 
-  static List<ScanHistoryItem> _buildDefaultHistoryItems() {
-    // Correlate with existing mock patients where available to preserve rich clinical profile data
-    final sarahPatient = MockData.patients.firstWhere(
-      (p) => p.name.contains('Sarah'),
-      orElse: () => MockData.patients[0],
-    );
-    final marcusPatient = MockData.patients.firstWhere(
-      (p) => p.name.contains('Marcus'),
-      orElse: () => MockData.patients[1],
-    );
-
-    const elenaPatient = Patient(
-      id: 'p-elena-rodriguez',
-      name: 'Elena Rodriguez',
-      age: 34,
-      gender: 'Female',
-      bloodGroup: 'O+',
-      careId: 'CID-5521-MIA',
-      allergies: ['Penicillin'],
-      chronicConditions: ['Asthma'],
-      scheduledTime: '09:45 AM',
-      primaryComplaint: 'Cardiovascular scan follow-up',
-    );
-
-    const davidPatient = Patient(
-      id: 'p-david-wilson',
-      name: 'David Wilson',
-      age: 48,
-      gender: 'Male',
-      bloodGroup: 'A-',
-      careId: 'CID-9381-CHI',
-      allergies: ['Sulfa'],
-      chronicConditions: ['Hypertension'],
-      scheduledTime: '02:15 PM',
-      primaryComplaint: 'Hypertension check',
-    );
-
-    const amaraPatient = Patient(
-      id: 'p-amara-okafor',
-      name: 'Amara Okafor',
-      age: 29,
-      gender: 'Female',
-      bloodGroup: 'B+',
-      careId: 'CID-1940-ATL',
-      allergies: [],
-      chronicConditions: [],
-      scheduledTime: '11:05 AM',
-      primaryComplaint: 'General consultation',
-    );
-
-    return [
-      const ScanHistoryItem(
-        id: 'scan-1',
-        name: 'Elena Rodriguez',
-        date: 'May 12, 2024',
-        time: '09:45 AM',
-        status: ScanStatus.verified,
-        imageAsset: 'assets/images/patient_elena_rodriguez.png',
-        patient: elenaPatient,
-      ),
-      ScanHistoryItem(
-        id: 'scan-2',
-        name: 'Marcus Chen',
-        date: 'May 12, 2024',
-        time: '08:30 AM',
-        status: ScanStatus.denied,
-        imageAsset: 'assets/images/patient_marcus_chen.png',
-        patient: marcusPatient,
-      ),
-      ScanHistoryItem(
-        id: 'scan-3',
-        name: 'Sarah Jenkins',
-        date: 'May 11, 2024',
-        time: '04:20 PM',
-        status: ScanStatus.expired,
-        imageAsset: 'assets/images/patient_sarah_jenkins.png',
-        patient: sarahPatient,
-      ),
-      const ScanHistoryItem(
-        id: 'scan-4',
-        name: 'David Wilson',
-        date: 'May 11, 2024',
-        time: '02:15 PM',
-        status: ScanStatus.verified,
-        imageAsset: 'assets/images/patient_david_wilson.png',
-        patient: davidPatient,
-      ),
-      const ScanHistoryItem(
-        id: 'scan-5',
-        name: 'Amara Okafor',
-        date: 'May 11, 2024',
-        time: '11:05 AM',
-        status: ScanStatus.verified,
-        imageAsset: 'assets/images/patient_amara_okafor.png',
-        patient: amaraPatient,
-      ),
-    ];
-  }
+  // Removed hardcoded _buildDefaultHistoryItems(); real history is loaded from getDoctorScanHistory().
 
   List<ScanHistoryItem> get _filteredItems {
     final query = _searchController.text.trim().toLowerCase();
@@ -348,8 +310,21 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
                 const SizedBox(height: 16),
 
                 // Scans List
-                if (filteredList.isEmpty)
-                  _buildEmptyState()
+                if (_isLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (filteredList.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 48),
+                    child: Center(
+                      child: Text(
+                        'No scans yet.',
+                        style: TextStyle(fontSize: 16, color: Color(0xFF64748B)),
+                      ),
+                    ),
+                  )
                 else
                   ...filteredList.map((item) => _buildScanCard(item)),
 

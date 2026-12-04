@@ -74,6 +74,7 @@ export class ImmunisationRepository implements IImmunisationRepository {
     const record = await this.db.vaccinationRecord.create({
       data: {
         patientProfileId: data.patientProfileId,
+        familyMemberId: data.familyMemberId ?? null,
         vaccineId: data.vaccineId,
         scheduleId: data.scheduleId || null,
         doseNumber: data.doseNumber || 1,
@@ -89,7 +90,13 @@ export class ImmunisationRepository implements IImmunisationRepository {
         routeOfAdmin: data.routeOfAdmin || null,
         notes: data.notes || null,
       },
-      include: { vaccine: true, schedule: true, certificates: true, history: true },
+      include: {
+        vaccine: true,
+        schedule: true,
+        certificates: true,
+        history: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
+      },
     });
 
     await this.createHistory(record.id, {
@@ -104,14 +111,34 @@ export class ImmunisationRepository implements IImmunisationRepository {
   async findRecordById(id: string, includeDeleted = false): Promise<VaccinationRecordEntity | null> {
     return (await this.db.vaccinationRecord.findFirst({
       where: { id, ...(includeDeleted ? {} : { isDeleted: false }) },
-      include: { vaccine: true, schedule: true, certificates: true, history: { orderBy: { createdAt: 'desc' } } },
+      include: {
+        vaccine: true,
+        schedule: true,
+        certificates: true,
+        history: { orderBy: { createdAt: 'desc' } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
+      },
     })) as unknown as VaccinationRecordEntity | null;
   }
 
-  async findRecordsByProfile(patientProfileId: string, includeDeleted = false): Promise<VaccinationRecordEntity[]> {
+  async findRecordsByProfile(
+    patientProfileId: string,
+    includeDeleted = false,
+    familyMemberId?: string | null,
+  ): Promise<VaccinationRecordEntity[]> {
     return (await this.db.vaccinationRecord.findMany({
-      where: { patientProfileId, ...(includeDeleted ? {} : { isDeleted: false }) },
-      include: { vaccine: true, schedule: true, certificates: true, history: { orderBy: { createdAt: 'desc' } } },
+      where: {
+        patientProfileId,
+        ...(includeDeleted ? {} : { isDeleted: false }),
+        ...(familyMemberId !== undefined ? { familyMemberId } : {}),
+      },
+      include: {
+        vaccine: true,
+        schedule: true,
+        certificates: true,
+        history: { orderBy: { createdAt: 'desc' } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
+      },
       orderBy: { createdAt: 'desc' },
     })) as unknown as VaccinationRecordEntity[];
   }

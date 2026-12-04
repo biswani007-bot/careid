@@ -357,6 +357,49 @@ export function mapBackendUserToUserItem(
 // API Fetchers
 // ============================================================================
 
+async function fetchAllPaginatedUsers(queryParams: URLSearchParams): Promise<BackendUser[]> {
+  const pageSize = 100;
+  const collected: BackendUser[] = [];
+  const seenIds = new Set<string>();
+  let page = 1;
+  let total = Infinity;
+
+  while (collected.length < total && page <= 50) {
+    const pagedParams = new URLSearchParams(queryParams.toString());
+    pagedParams.set('page', String(page));
+    pagedParams.set('limit', String(pageSize));
+    const usersRes = await apiClient.get<any>(`/api/v1/admin/users?${pagedParams.toString()}`);
+
+    if (!usersRes.success || !usersRes.data) {
+      if (page === 1) throw new Error(usersRes.error || 'Failed to fetch platform users from backend');
+      break;
+    }
+
+    const items: BackendUser[] = Array.isArray(usersRes.data)
+      ? usersRes.data
+      : Array.isArray(usersRes.data.data)
+      ? usersRes.data.data
+      : [];
+
+    if (typeof usersRes.data.total === 'number') {
+      total = usersRes.data.total;
+    }
+
+    for (const u of items) {
+      const key = u?.id ? String(u.id) : `${page}-${collected.length}`;
+      if (!seenIds.has(key)) {
+        seenIds.add(key);
+        collected.push(u);
+      }
+    }
+
+    if (items.length < pageSize) break;
+    page += 1;
+  }
+
+  return collected;
+}
+
 /**
  * Fetch and filter platform users from GET /api/v1/admin/users
  */
@@ -365,7 +408,6 @@ export async function fetchUsers(params: FetchUsersParams = {}): Promise<FetchUs
 
   // Build query string if filters or search are active
   const queryParams = new URLSearchParams();
-  queryParams.set('limit', '100'); // fetch up to 100 for platform-wide correlation & directory view
   if (search.trim()) {
     queryParams.set('search', search.trim());
   }
@@ -375,24 +417,13 @@ export async function fetchUsers(params: FetchUsersParams = {}): Promise<FetchUs
     queryParams.set('status', 'INACTIVE');
   }
 
-  // Fetch full users list and correlate with patient, doctor, and staff metadata
-  const [usersRes, patientsRes, doctorsRes, staffRes] = await Promise.all([
-    apiClient.get<any>(`/api/v1/admin/users?${queryParams.toString()}`),
+  // Fetch full users list (all pages) and correlate with patient, doctor, and staff metadata
+  const [rawUsers, patientsRes, doctorsRes, staffRes] = await Promise.all([
+    fetchAllPaginatedUsers(queryParams),
     apiClient.get<any[]>('/api/v1/admin/patients?limit=100').catch(() => ({ success: false, data: [] })),
     apiClient.get<any[]>('/api/v1/doctors?limit=100').catch(() => ({ success: false, data: [] })),
     apiClient.get<any[]>('/api/v1/staff?limit=100').catch(() => ({ success: false, data: [] })),
   ]);
-
-  let rawUsers: BackendUser[] = [];
-  if (usersRes.success && usersRes.data) {
-    if (Array.isArray(usersRes.data)) {
-      rawUsers = usersRes.data;
-    } else if (Array.isArray(usersRes.data.data)) {
-      rawUsers = usersRes.data.data;
-    }
-  } else {
-    throw new Error(usersRes.error || 'Failed to fetch platform users from backend');
-  }
 
   const rawPatients = Array.isArray(patientsRes.data) ? patientsRes.data : [];
   const rawDoctors = Array.isArray(doctorsRes.data) ? doctorsRes.data : [];

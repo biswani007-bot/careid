@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/network/api_client.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/widgets/country_code_picker.dart';
 import '../../data/services/careid_api_services.dart';
 
 class DoctorLoginScreen extends StatefulWidget {
@@ -16,6 +17,7 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
   final TextEditingController _idController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   final AuthService _authService = AuthService();
+  CountryDialCode _selectedCountry = defaultCountryDialCode();
   bool _isLoading = false;
 
   @override
@@ -27,28 +29,7 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
   Future<void> _handleLogin() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final String input = _idController.text.trim();
-    final bool hasPlus = input.startsWith('+');
-    final String digitsOnly = input.replaceAll(RegExp(r'[^0-9]'), '');
-
-    String phone;
-    if (hasPlus) {
-      phone = '+$digitsOnly';
-    } else if (digitsOnly.length == 10) {
-      if (digitsOnly.startsWith('650') || digitsOnly.startsWith('415')) {
-        phone = '+1$digitsOnly';
-      } else if (RegExp(r'^[6-9]').hasMatch(digitsOnly)) {
-        phone = '+91$digitsOnly';
-      } else {
-        phone = '+1$digitsOnly';
-      }
-    } else if (digitsOnly.length == 11 && digitsOnly.startsWith('1')) {
-      phone = '+$digitsOnly';
-    } else if (digitsOnly.length == 12 && digitsOnly.startsWith('91')) {
-      phone = '+$digitsOnly';
-    } else {
-      phone = '+$digitsOnly';
-    }
+    final String phone = _selectedCountry.formatE164(_idController.text);
 
     if (ApiClient.isTestEnvironment) {
       Navigator.pushNamed(
@@ -273,46 +254,46 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
                           const SizedBox(height: 8),
 
                           // Input Field (Node 10:118)
-                          TextFormField(
-                            controller: _idController,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w400,
-                              color: const Color(0xFF1D1B20),
-                            ),
-                            decoration: InputDecoration(
-                              filled: true,
-                              fillColor: Colors.white,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 16,
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              CountryCodeSelectorButton(
+                                selected: _selectedCountry,
+                                onSelected: (country) =>
+                                    setState(() => _selectedCountry = country),
                               ),
-                              prefixIcon: const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 14),
-                                child: Icon(
-                                  Icons.badge_outlined,
-                                  color: Color(0xFF7A7583),
-                                  size: 20,
-                                ),
-                              ),
-                              prefixIconConstraints: const BoxConstraints(
-                                minWidth: 48,
-                                minHeight: 48,
-                              ),
-                              hintText: 'Enter ID or Mobile Number',
-                              hintStyle: GoogleFonts.plusJakartaSans(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w400,
-                                color: const Color(0xFFCBC4D4),
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                                borderSide: const BorderSide(
-                                  color: Color(0xFF7A7583),
-                                  width: 1.0,
-                                ),
-                              ),
-                              enabledBorder: OutlineInputBorder(
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _idController,
+                                  keyboardType: TextInputType.phone,
+                                  validator: _selectedCountry.validateNationalNumber,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w400,
+                                    color: const Color(0xFF1D1B20),
+                                  ),
+                                  decoration: InputDecoration(
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 16,
+                                    ),
+                                    hintText: 'Mobile Number',
+                                    hintStyle: GoogleFonts.plusJakartaSans(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w400,
+                                      color: const Color(0xFFCBC4D4),
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                      borderSide: const BorderSide(
+                                        color: Color(0xFF7A7583),
+                                        width: 1.0,
+                                      ),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(8),
                                 borderSide: const BorderSide(
                                   color: Color(0xFF7A7583),
@@ -341,12 +322,9 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
                                 ),
                               ),
                             ),
-                            validator: (value) {
-                              if (value == null || value.trim().isEmpty) {
-                                return 'Please enter your Doctor ID or Mobile Number';
-                              }
-                              return null;
-                            },
+                              ),
+                            ),
+                            ],
                           ),
 
                           const SizedBox(height: 24),

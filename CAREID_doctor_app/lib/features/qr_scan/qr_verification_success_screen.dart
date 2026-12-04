@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/models/api_models.dart';
 
@@ -12,17 +13,18 @@ class QrVerificationSuccessScreen extends StatelessWidget {
   const QrVerificationSuccessScreen({super.key, this.patientArg});
 
   String _formatBloodGroup(String bg) {
-    if (bg.isEmpty) return 'B Positive';
-    if (bg.toUpperCase() == 'B+' || bg.toUpperCase() == 'B POSITIVE') {
+    if (bg.trim().isEmpty) return 'Not Specified';
+    final upper = bg.toUpperCase().trim();
+    if (upper == 'B+' || upper == 'B POSITIVE' || upper == 'B_POSITIVE') {
       return 'B Positive';
     }
-    if (bg.toUpperCase() == 'A+' || bg.toUpperCase() == 'A POSITIVE') {
+    if (upper == 'A+' || upper == 'A POSITIVE' || upper == 'A_POSITIVE') {
       return 'A Positive';
     }
-    if (bg.toUpperCase() == 'O+' || bg.toUpperCase() == 'O POSITIVE') {
+    if (upper == 'O+' || upper == 'O POSITIVE' || upper == 'O_POSITIVE') {
       return 'O Positive';
     }
-    if (bg.toUpperCase() == 'AB+' || bg.toUpperCase() == 'AB POSITIVE') {
+    if (upper == 'AB+' || upper == 'AB POSITIVE' || upper == 'AB_POSITIVE') {
       return 'AB Positive';
     }
     return bg;
@@ -30,61 +32,159 @@ class QrVerificationSuccessScreen extends StatelessWidget {
 
   String _formatHvId(String careId) {
     final clean = careId.replaceAll('#', '').trim();
-    if (clean.toUpperCase().startsWith('HV-ID:')) return clean;
-    if (clean.isEmpty) return 'HV-ID: 8821-990-212';
+    if (clean.isEmpty) return 'CareID Unavailable';
+    if (clean.toUpperCase().startsWith('HV-ID:') ||
+        clean.toUpperCase().startsWith('CAREID')) {
+      return clean;
+    }
     return 'HV-ID: $clean';
+  }
+
+  Patient? _resolveVerifiedPatient(dynamic arg) {
+    if (arg is Patient) {
+      return arg;
+    }
+    if (arg is QrVerificationResult) {
+      if (!arg.isValid) return null;
+      final isFamily = arg.isFamilyMember;
+      final subjectMap = isFamily ? (arg.familyMember ?? const <String, dynamic>{}) : (arg.patient ?? const <String, dynamic>{});
+      final subjectId = isFamily
+          ? (arg.familyMemberId ?? arg.clinicalSubjectId ?? arg.entityId)
+          : (arg.bookingAccountId ?? arg.ownerId ?? arg.entityId);
+      final bookingAccountId = arg.bookingAccountId ?? arg.ownerId;
+      final fullName = (subjectMap['fullName'] ??
+              ('${subjectMap['firstName'] ?? ''} ${subjectMap['lastName'] ?? ''}'))
+          .toString()
+          .trim();
+      final careId = (subjectMap['careIdNumber'] ??
+              subjectMap['patientNumber'] ??
+              subjectMap['careId'] ??
+              arg.entityId)
+          .toString()
+          .trim();
+      if (subjectId.isEmpty && fullName.isEmpty) return null;
+      return Patient(
+        id: subjectId,
+        name: fullName.isNotEmpty ? fullName : 'Verified CareID Subject',
+        age: PatientAvatarHelper.calculateAge(
+          subjectMap['age'],
+          subjectMap['dateOfBirth'],
+        ),
+        gender: PatientAvatarHelper.formatGender(subjectMap['gender']?.toString()),
+        bloodGroup: subjectMap['bloodGroup']?.toString() ?? '',
+        careId: careId,
+        allergies: (subjectMap['allergies'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+        chronicConditions:
+            (subjectMap['chronicConditions'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+        avatarUrl: subjectMap['photoUrl']?.toString(),
+        clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+        clinicalSubjectId: subjectId,
+        familyMemberId: isFamily ? subjectId : null,
+        bookingAccountId: bookingAccountId,
+        guardianName: arg.guardian?['fullName']?.toString() ?? arg.patient?['fullName']?.toString(),
+        relationship: subjectMap['relationship']?.toString(),
+      );
+    }
+    if (arg is Map<String, dynamic>) {
+      if (arg['patient'] is Patient) {
+        return arg['patient'] as Patient;
+      }
+      final firstName = (arg['firstName'] ?? '').toString().trim();
+      final lastName = (arg['lastName'] ?? '').toString().trim();
+      final combined = ('$firstName $lastName').trim();
+      final name = (arg['fullName'] ?? arg['name'] ?? combined).toString().trim();
+      final fmId = arg['familyMemberId']?.toString();
+      final isFamily = arg['clinicalSubjectType']?.toString().toUpperCase() == 'FAMILY_MEMBER' ||
+          (fmId != null && fmId.isNotEmpty);
+      final id = (isFamily ? fmId : null) ??
+          arg['clinicalSubjectId']?.toString() ??
+          arg['id']?.toString() ??
+          '';
+      if (id.isEmpty && name.isEmpty) return null;
+      return Patient(
+        id: id,
+        name: name.isNotEmpty ? name : 'Verified CareID Subject',
+        age: PatientAvatarHelper.calculateAge(arg['age'], arg['dateOfBirth']),
+        gender: PatientAvatarHelper.formatGender(arg['gender']?.toString()),
+        bloodGroup: arg['bloodGroup']?.toString() ?? '',
+        careId: (arg['careIdNumber'] ?? arg['patientNumber'] ?? arg['careId'] ?? '').toString(),
+        allergies: (arg['allergies'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+        chronicConditions:
+            (arg['chronicConditions'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+        avatarUrl: arg['photoUrl']?.toString() ?? arg['avatarUrl']?.toString(),
+        clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+        clinicalSubjectId: arg['clinicalSubjectId']?.toString() ?? id,
+        familyMemberId: fmId,
+        bookingAccountId: arg['bookingAccountId']?.toString(),
+        guardianName: arg['guardianName']?.toString(),
+        relationship: arg['relationship']?.toString(),
+      );
+    }
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final arg = patientArg ?? ModalRoute.of(context)?.settings.arguments;
+    final rawPatient = _resolveVerifiedPatient(arg);
 
-    Patient rawPatient;
-    if (arg is Patient) {
-      rawPatient = arg;
-    } else if (arg is QrVerificationResult) {
-      final id = arg.ownerId ?? arg.entityId;
-      rawPatient = Patient(
-        id: id,
-        name: 'Marcus Doe',
-        age: 38,
-        gender: 'Male',
-        bloodGroup: 'O Positive',
-        careId: arg.entityId.length > 12 ? arg.entityId.substring(0, 12) : arg.entityId,
-        allergies: const ['Penicillin'],
-        chronicConditions: const ['Hypertension'],
-      );
-    } else if (arg is Map<String, dynamic>) {
-      final firstName = arg['firstName'] ?? '';
-      final lastName = arg['lastName'] ?? '';
-      final fullName = ('$firstName $lastName').trim();
-      rawPatient = Patient(
-        id: arg['id'] ?? 'p-patient',
-        name: fullName.isNotEmpty ? fullName : (arg['name'] ?? 'Eleanor Vance'),
-        age: arg['age'] is int ? arg['age'] : 42,
-        gender: arg['gender'] ?? 'Female',
-        bloodGroup: arg['bloodGroup'] ?? 'B Positive',
-        careId: arg['patientNumber'] ?? arg['careId'] ?? '8821-990-212',
-        allergies: (arg['allergies'] as List?)?.map((e) => e.toString()).toList() ?? const [],
-        chronicConditions: (arg['chronicConditions'] as List?)?.map((e) => e.toString()).toList() ?? const [],
-      );
-    } else {
-      rawPatient = const Patient(
-        id: 'p-eleanor',
-        name: 'Eleanor Vance',
-        age: 42,
-        gender: 'Female',
-        bloodGroup: 'B Positive',
-        careId: '8821-990-212',
-        allergies: [],
-        chronicConditions: [],
+    if (rawPatient == null) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF8F9FA),
+        appBar: _buildTopAppBar(context),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.qr_code_scanner_rounded,
+                  size: 56,
+                  color: Color(0xFF7A7583),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Verification Data Unavailable',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF191C1D),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'No verified patient or dependent identity was provided. Please scan a valid CareID QR code.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    color: Color(0xFF494552),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pushReplacementNamed(
+                      context,
+                      AppRoutes.cameraPermission,
+                    );
+                  },
+                  icon: const Icon(Icons.qr_code_scanner_rounded),
+                  label: const Text('Scan Another QR'),
+                ),
+              ],
+            ),
+          ),
+        ),
       );
     }
 
     final patientName = rawPatient.name;
     final hvId = _formatHvId(rawPatient.careId);
     final bloodGroup = _formatBloodGroup(rawPatient.bloodGroup);
-    final patientAge = '${rawPatient.age} Years';
+    final patientAge = rawPatient.age > 0 ? '${rawPatient.age} Years' : 'Not Specified';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
@@ -345,24 +445,10 @@ class QrVerificationSuccessScreen extends StatelessWidget {
                       width: 4,
                     ),
                   ),
-                  child: ClipOval(
-                    child: Image.asset(
-                      'assets/images/patient_eleanor_vance.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => Container(
-                        color: const Color(0xFFE8DDFF),
-                        alignment: Alignment.center,
-                        child: const Text(
-                          'EV',
-                          style: TextStyle(
-                            fontFamily: 'Plus Jakarta Sans',
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF28006D),
-                          ),
-                        ),
-                      ),
-                    ),
+                  child: PatientAvatarHelper.buildAvatar(
+                    name: patientName,
+                    photoUrl: patient.avatarUrl,
+                    radius: 44,
                   ),
                 ),
 
@@ -423,6 +509,63 @@ class QrVerificationSuccessScreen extends StatelessWidget {
             ),
             textAlign: TextAlign.center,
           ),
+          if (patient.isFamilyMember) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              alignment: WrapAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8DDFF),
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                  child: const Text(
+                    'FAMILY_MEMBER',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF4B2AAD),
+                    ),
+                  ),
+                ),
+                if (patient.relationship != null &&
+                    patient.relationship!.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3F4F5),
+                      borderRadius: BorderRadius.circular(9999),
+                    ),
+                    child: Text(
+                      patient.relationship!,
+                      style: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF494552),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (patient.guardianName != null &&
+                patient.guardianName!.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Booked / Managed by ${patient.guardianName}',
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 12,
+                  color: Color(0xFF494552),
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ],
           const SizedBox(height: 20),
 
           // Divider
@@ -624,10 +767,76 @@ class QrVerificationSuccessScreen extends StatelessWidget {
               child: InkWell(
                 borderRadius: BorderRadius.circular(9999),
                 onTap: () {
-                  Navigator.pushReplacementNamed(
-                    context,
-                    AppRoutes.patientProfile,
-                    arguments: patient,
+                  showDialog<void>(
+                    context: context,
+                    builder: (dialogContext) => AlertDialog(
+                      title: const Text('Patient QR Scanned Successfully'),
+                      content: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            patient.name,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                          if (patient.isFamilyMember) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              patient.relationship != null &&
+                                      patient.relationship!.isNotEmpty
+                                  ? 'FAMILY_MEMBER • ${patient.relationship}'
+                                  : 'FAMILY_MEMBER',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF4B2AAD),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (patient.guardianName != null &&
+                                patient.guardianName!.isNotEmpty)
+                              Text(
+                                'Booked / Managed by ${patient.guardianName}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Color(0xFF494552),
+                                ),
+                              ),
+                          ],
+                          const SizedBox(height: 8),
+                          const Text('What would you like to view?'),
+                        ],
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () {
+                            Navigator.of(dialogContext).pop();
+                          },
+                          child: const Text('Cancel'),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            Navigator.of(dialogContext).pop();
+                            Navigator.pushReplacementNamed(
+                              context,
+                              AppRoutes.medicalRecords,
+                              arguments: patient,
+                            );
+                          },
+                          child: const Text('View Patient Records'),
+                        ),
+                        ElevatedButton(
+                          onPressed: () {
+                            Navigator.of(dialogContext).pop();
+                            Navigator.pushReplacementNamed(
+                              context,
+                              AppRoutes.patientProfile,
+                              arguments: patient,
+                            );
+                          },
+                          child: const Text('View Patient Profile'),
+                        ),
+                      ],
+                    ),
                   );
                 },
                 child: Row(

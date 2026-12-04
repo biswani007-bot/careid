@@ -1,6 +1,6 @@
 import { IsNotEmpty, IsString, IsOptional, IsEnum, IsNumber, IsArray, ValidateNested, Min } from 'class-validator';
 import { Type } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export enum QrEntityType {
   HEALTH_CARD = 'HEALTH_CARD',
@@ -13,6 +13,9 @@ export enum QrEntityType {
   STAFF_ID = 'STAFF_ID',
   EMERGENCY_CARD = 'EMERGENCY_CARD',
   CUSTOM = 'CUSTOM',
+  PATIENT_IDENTITY = 'PATIENT_IDENTITY',
+  DEPENDENT_IDENTITY = 'DEPENDENT_IDENTITY',
+  APPOINTMENT = 'APPOINTMENT',
 }
 
 export class GenerateQrDto {
@@ -34,17 +37,25 @@ export class GenerateQrDto {
 }
 
 export class VerifyQrPayloadDto {
-  @ApiProperty({ example: 'qr_token_string_or_signed_hash', description: 'QR Token string to verify' })
-  @IsNotEmpty()
+  @ApiPropertyOptional({
+    example: 'CAREID-QR-V1:opaque_token',
+    description: 'Canonical QR payload string (CAREID-QR-V1:... or CAREID-DEP-QR-V1:...)',
+  })
+  @IsOptional()
   @IsString()
-  token!: string;
+  qrPayload?: string;
 
-  @ApiProperty({ example: 'iOS / Chrome 120', required: false })
+  @ApiPropertyOptional({ example: 'qr_token_string_or_signed_hash', description: 'QR Token string to verify' })
+  @IsOptional()
+  @IsString()
+  token?: string;
+
+  @ApiPropertyOptional({ example: 'iOS / Chrome 120', required: false })
   @IsOptional()
   @IsString()
   deviceInfo?: string;
 
-  @ApiProperty({ example: '37.7749,-122.4194', required: false })
+  @ApiPropertyOptional({ example: '37.7749,-122.4194', required: false })
   @IsOptional()
   @IsString()
   location?: string;

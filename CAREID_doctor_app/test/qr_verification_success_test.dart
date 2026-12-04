@@ -6,42 +6,77 @@ import 'package:careid_doctor/data/models/clinical_models.dart';
 
 void main() {
   const testPatient = Patient(
-    id: 'p-eleanor',
-    name: 'Eleanor Vance',
-    age: 42,
-    gender: 'Female',
-    bloodGroup: 'B Positive',
-    careId: '8821-990-212',
+    id: 'p-aarav',
+    name: 'Aarav Mehta',
+    age: 34,
+    gender: 'Male',
+    bloodGroup: 'O Positive',
+    careId: 'CARE-A101',
     allergies: [],
     chronicConditions: [],
   );
 
-  Widget createTestWidget({Patient? patient}) {
+  const testDependent = Patient(
+    id: 'fm-001',
+    name: 'Riya Mehta',
+    age: 8,
+    gender: 'Female',
+    bloodGroup: 'A Positive',
+    careId: 'CARE-DEP-01',
+    clinicalSubjectType: 'FAMILY_MEMBER',
+    clinicalSubjectId: 'fm-001',
+    familyMemberId: 'fm-001',
+    bookingAccountId: 'p-aarav',
+    guardianName: 'Aarav Mehta',
+    relationship: 'Daughter',
+  );
+
+  Widget createTestWidget({dynamic patient}) {
     return MaterialApp(
-      routes: {
-        AppRoutes.qrVerificationSuccess: (context) =>
-            QrVerificationSuccessScreen(patientArg: patient),
-        AppRoutes.patientProfile: (context) =>
-            const Scaffold(body: Text('Patient Profile Screen')),
-        AppRoutes.cameraPermission: (context) =>
-            const Scaffold(body: Text('Camera Permission Screen')),
-        AppRoutes.dashboard: (context) =>
-            const Scaffold(body: Text('Dashboard Screen')),
-        AppRoutes.patientDirectory: (context) =>
-            const Scaffold(body: Text('Patient Directory Screen')),
-        AppRoutes.appointmentsOverview: (context) =>
-            const Scaffold(body: Text('Appointments Overview Screen')),
-        AppRoutes.doctorProfile: (context) =>
-            const Scaffold(body: Text('Doctor Profile Screen')),
-        AppRoutes.notificationCenter: (context) =>
-            const Scaffold(body: Text('Notification Center Screen')),
+      onGenerateRoute: (settings) {
+        switch (settings.name) {
+          case AppRoutes.qrVerificationSuccess:
+            return MaterialPageRoute(
+              builder: (_) => QrVerificationSuccessScreen(patientArg: patient),
+            );
+          case AppRoutes.patientProfile:
+            final arg = settings.arguments as Patient?;
+            return MaterialPageRoute(
+              builder: (_) => Scaffold(
+                body: Text(
+                  'Patient Profile: ${arg?.id} | fm=${arg?.familyMemberId}',
+                ),
+              ),
+            );
+          case AppRoutes.medicalRecords:
+            final arg = settings.arguments;
+            final p = arg is Map ? arg['patient'] as Patient? : arg as Patient?;
+            final fm = arg is Map ? arg['familyMemberId'] : p?.familyMemberId;
+            return MaterialPageRoute(
+              builder: (_) => Scaffold(
+                body: Text('Medical Records: ${p?.id} | fm=$fm'),
+              ),
+            );
+          case AppRoutes.cameraPermission:
+            return MaterialPageRoute(
+              builder: (_) => const Scaffold(body: Text('Camera Permission Screen')),
+            );
+          case AppRoutes.notificationCenter:
+            return MaterialPageRoute(
+              builder: (_) => const Scaffold(body: Text('Notification Center Screen')),
+            );
+          default:
+            return MaterialPageRoute(
+              builder: (_) => const Scaffold(body: Text('Fallback')),
+            );
+        }
       },
       home: QrVerificationSuccessScreen(patientArg: patient),
     );
   }
 
   testWidgets(
-    'QrVerificationSuccessScreen renders exact Figma node 10:708 components',
+    'QrVerificationSuccessScreen renders verified patient details and dependent badge',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.0;
@@ -50,47 +85,74 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
-      await tester.pumpWidget(createTestWidget(patient: testPatient));
+      await tester.pumpWidget(createTestWidget(patient: testDependent));
       await tester.pumpAndSettle();
 
-      // Top Header & Title
       expect(find.text('Patient Verified'), findsOneWidget);
-      expect(
-        find.text(
-          'Secure identity check complete. Encrypted\nhealth records are now accessible for your\nclinical review.',
-        ),
-        findsOneWidget,
-      );
-
-      // Verified shield icon
-      expect(find.byIcon(Icons.verified_user_rounded), findsOneWidget);
-
-      // Patient card details
-      expect(find.text('Eleanor Vance'), findsOneWidget);
-      expect(find.text('HV-ID: 8821-990-212'), findsOneWidget);
-      expect(find.text('Blood Group'), findsOneWidget);
-      expect(find.text('B Positive'), findsOneWidget);
-      expect(find.text('Patient Age'), findsOneWidget);
-      expect(find.text('42 Years'), findsOneWidget);
-
-      // Access banner
-      expect(find.text('Verified Doctor Access'), findsOneWidget);
-      expect(find.text('ACTIVE'), findsOneWidget);
-
-      // Buttons
+      expect(find.text('Riya Mehta'), findsOneWidget);
+      expect(find.text('HV-ID: CARE-DEP-01'), findsOneWidget);
+      expect(find.text('FAMILY_MEMBER'), findsOneWidget);
+      expect(find.text('Daughter'), findsOneWidget);
+      expect(find.text('Booked / Managed by Aarav Mehta'), findsOneWidget);
+      expect(find.text('A Positive'), findsOneWidget);
+      expect(find.text('8 Years'), findsOneWidget);
       expect(find.text('Open Patient Profile'), findsOneWidget);
       expect(find.text('Scan Another QR'), findsOneWidget);
-
-      // Bottom Navigation
-      expect(find.text('Home'), findsOneWidget);
-      expect(find.text('Patients'), findsOneWidget);
-      expect(find.text('Schedule'), findsOneWidget);
-      expect(find.text('Profile'), findsOneWidget);
     },
   );
 
   testWidgets(
-    'QrVerificationSuccessScreen navigates to patientProfile on Open Patient Profile',
+    'QrVerificationSuccessScreen opens 3-action dialog and preserves familyMemberId for Profile & Records',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(createTestWidget(patient: testDependent));
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Open Patient Profile'));
+      await tester.tap(find.text('Open Patient Profile'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Patient QR Scanned Successfully'), findsOneWidget);
+      expect(find.text('View Patient Profile'), findsOneWidget);
+      expect(find.text('View Patient Records'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
+
+      await tester.tap(find.text('View Patient Records'));
+      await tester.pumpAndSettle();
+      expect(find.text('Medical Records: fm-001 | fm=fm-001'), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Open Patient Profile'));
+      await tester.tap(find.text('Open Patient Profile'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('View Patient Profile'));
+      await tester.pumpAndSettle();
+      expect(find.text('Patient Profile: fm-001 | fm=fm-001'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'QrVerificationSuccessScreen with null arg renders explicit unavailable state without mock patient',
+    (WidgetTester tester) async {
+      await tester.pumpWidget(createTestWidget(patient: null));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Verification Data Unavailable'), findsOneWidget);
+      expect(find.text('Eleanor Vance'), findsNothing);
+      expect(find.text('Marcus Doe'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'QrVerificationSuccessScreen navigates to cameraPermission and notificationCenter',
     (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.0;
@@ -102,56 +164,17 @@ void main() {
       await tester.pumpWidget(createTestWidget(patient: testPatient));
       await tester.pumpAndSettle();
 
-      final openProfileBtn = find.text('Open Patient Profile');
-      await tester.ensureVisible(openProfileBtn);
-      await tester.tap(openProfileBtn);
+      await tester.tap(find.byIcon(Icons.notifications_none_rounded));
       await tester.pumpAndSettle();
-
-      expect(find.text('Patient Profile Screen'), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'QrVerificationSuccessScreen navigates to cameraPermission on Scan Another QR',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 2.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      await tester.pumpWidget(createTestWidget(patient: testPatient));
-      await tester.pumpAndSettle();
-
-      final scanAnotherBtn = find.text('Scan Another QR');
-      await tester.ensureVisible(scanAnotherBtn);
-      await tester.tap(scanAnotherBtn);
-      await tester.pumpAndSettle();
-
-      expect(find.text('Camera Permission Screen'), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'QrVerificationSuccessScreen navigates to Notification Center on bell tap',
-    (WidgetTester tester) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 2.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      await tester.pumpWidget(createTestWidget(patient: testPatient));
-      await tester.pumpAndSettle();
-
-      final bellBtn = find.byIcon(Icons.notifications_none_rounded);
-      expect(bellBtn, findsOneWidget);
-      await tester.tap(bellBtn);
-      await tester.pumpAndSettle();
-
       expect(find.text('Notification Center Screen'), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(find.text('Scan Another QR'));
+      await tester.tap(find.text('Scan Another QR'));
+      await tester.pumpAndSettle();
+      expect(find.text('Camera Permission Screen'), findsOneWidget);
     },
   );
 }

@@ -100,8 +100,9 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
   const [resendCooldown, setResendCooldown] = useState<number>(isOtpScreen ? 30 : 0);
   const [isResending, setIsResending] = useState<boolean>(false);
 
-  // Common status states
+  // Common status states and concurrency locks
   const [isLoading, setIsLoading] = useState(false);
+  const isSubmittingRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
@@ -134,7 +135,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
   // Step 1: Request OTP handler (/auth/login)
   const handleRequestOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLoading) return; // Prevent duplicate submission
+    if (isSubmittingRef.current || isLoading) return; // Prevent duplicate submission
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -148,6 +149,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     // 2. Format to E.164
     const e164Phone = authService.formatToE164(selectedCountry.code, mobileNumber);
 
+    isSubmittingRef.current = true;
     setIsLoading(true);
 
     try {
@@ -183,6 +185,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
         setErrorMessage('Failed to send verification code. Please try again.');
       }
     } finally {
+      isSubmittingRef.current = false;
       setIsLoading(false);
     }
   };
@@ -190,7 +193,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
   // Step 1b: Email & Password Login handler (/auth/login with email)
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLoading) return; // Prevent duplicate submission
+    if (isSubmittingRef.current || isLoading) return; // Prevent duplicate submission
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -207,6 +210,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsLoading(true);
 
     try {
@@ -253,6 +257,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
         setErrorMessage('Failed to sign in. Please verify your credentials and try again.');
       }
     } finally {
+      isSubmittingRef.current = false;
       setIsLoading(false);
     }
   };
@@ -314,7 +319,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
   // Step 3: Verify OTP handler (/auth/verify-otp)
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLoading) return; // Prevent duplicate submission
+    if (isSubmittingRef.current || isLoading) return; // Prevent duplicate submission
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -330,6 +335,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsLoading(true);
 
     try {
@@ -339,8 +345,10 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
       // 2. Persist authentication tokens (preserve authenticated session)
       authService.saveTokens(tokens);
 
-      // 3. Clear temporary challenge session
+      // 3. Clear temporary challenge session so it cannot be resubmitted
       authService.clearChallengeData();
+      setChallengeId('');
+      setOtpDigits(['', '', '', '', '', '']);
 
       // 4. Sync clinical session and authenticated doctor profile from Master Registry
       const authUser = await loginWithVerifiedSession(tokens);
@@ -352,16 +360,46 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
       navigate(targetRoute, { replace: true });
     } catch (err: unknown) {
       if (err instanceof ApiError) {
-        if (err.statusCode === 404 && err.message.toLowerCase().includes('master registry')) {
+        const msg = err.message.toLowerCase();
+        if (msg.includes('already been verified') || msg.includes('already verified')) {
+          // If the OTP was already verified, check if valid tokens exist in storage
+          const existingToken = authService.getAccessToken();
+          if (existingToken) {
+            try {
+              setSuccessMessage('Session verified. Redirecting to your workspace...');
+              const authUser = await loginWithVerifiedSession({
+                accessToken: existingToken,
+                refreshToken: authService.getRefreshToken() || '',
+              });
+              const targetRoute = authUser?.workspaceType === 'VETERINARIAN'
+                ? '/veterinary/dashboard'
+                : '/dashboard';
+              navigate(targetRoute, { replace: true });
+              return;
+            } catch (syncErr) {
+              console.warn('[Auth] Session sync failed with existing token:', syncErr);
+            }
+          }
+
+          // If no token exists, the challenge was consumed/expired
+          authService.clearChallengeData();
+          setChallengeId('');
+          setOtpDigits(['', '', '', '', '', '']);
+          setErrorMessage(
+            'This verification code has already been verified or is no longer valid. Please request a new code to continue.'
+          );
+        } else if (err.statusCode === 404 && msg.includes('master registry')) {
           setErrorMessage(
             'Doctor profile not found in Master Registry. Your account is authenticated, but no active Doctor profile could be resolved. Please contact your clinical administrator to provision your profile.'
           );
         } else if (
           err.statusCode === 400 &&
-          (err.message.toLowerCase().includes('challenge') ||
-            err.message.toLowerCase().includes('expired') ||
-            err.message.toLowerCase().includes('uuid'))
+          (msg.includes('challenge') ||
+            msg.includes('expired') ||
+            msg.includes('uuid'))
         ) {
+          authService.clearChallengeData();
+          setChallengeId('');
           setErrorMessage('Your verification challenge has expired. Please request a new code.');
         } else {
           setErrorMessage(err.message);
@@ -372,6 +410,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
         setErrorMessage('Verification failed. Please check the code and try again.');
       }
     } finally {
+      isSubmittingRef.current = false;
       setIsLoading(false);
     }
   };
@@ -383,25 +422,59 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     setSuccessMessage(null);
 
     const activeChallengeId = challengeId || authService.getChallengeData()?.challengeId;
-    if (!activeChallengeId) {
-      setErrorMessage('No active challenge found. Please return to login and enter your mobile number.');
-      return;
-    }
+    const phone =
+      locationState?.phone ||
+      authService.getChallengeData()?.phone ||
+      authService.getSavedUserPhone() ||
+      mobileNumber;
 
     setIsResending(true);
     try {
-      const result = await authService.resendPhoneOtp(activeChallengeId);
-      if (result.challengeId) {
-        setChallengeId(result.challengeId);
-        const existing = authService.getChallengeData();
-        if (existing) {
-          authService.saveChallengeData({
-            ...existing,
-            challengeId: result.challengeId,
-            requestedAt: Date.now(),
-          });
+      if (activeChallengeId) {
+        try {
+          const result = await authService.resendPhoneOtp(activeChallengeId);
+          if (result.challengeId) {
+            setChallengeId(result.challengeId);
+            const existing = authService.getChallengeData();
+            if (existing) {
+              authService.saveChallengeData({
+                ...existing,
+                challengeId: result.challengeId,
+                requestedAt: Date.now(),
+              });
+            }
+          }
+          setSuccessMessage('A new verification code has been sent to your device.');
+          setResendCooldown(60);
+          setOtpDigits(['', '', '', '', '', '']);
+          inputRefs.current[0]?.focus();
+          return;
+        } catch (resendErr) {
+          // If the challenge was already verified, expired, or locked, fall back to requesting a fresh challenge with phone
+          if (phone) {
+            console.log('[Auth] Existing challenge cannot be resent, requesting fresh challenge for:', phone);
+          } else {
+            throw resendErr;
+          }
         }
       }
+
+      if (!phone) {
+        setErrorMessage('No phone number found. Please return to login and enter your mobile number.');
+        return;
+      }
+
+      // Request fresh OTP challenge using saved phone number
+      const freshResult = await authService.requestPhoneOtp(phone);
+      const masked = authService.maskPhoneNumber(phone);
+      authService.saveChallengeData({
+        challengeId: freshResult.challengeId,
+        phone,
+        maskedPhone: masked,
+        requestedAt: Date.now(),
+      });
+      setChallengeId(freshResult.challengeId);
+      setMaskedPhone(masked);
       setSuccessMessage('A new verification code has been sent to your device.');
       setResendCooldown(60);
       setOtpDigits(['', '', '', '', '', '']);
@@ -412,7 +485,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
       } else if (err instanceof Error) {
         setErrorMessage(err.message);
       } else {
-        setErrorMessage('Failed to resend code. Please try again.');
+        setErrorMessage('Failed to send a new verification code. Please return to login.');
       }
     } finally {
       setIsResending(false);
@@ -608,7 +681,33 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
           className="mt-6 p-3.5 rounded-[16px] bg-[#ffdad6]/60 border border-[#ba1a1a]/30 flex items-start gap-2.5 text-sm text-[#ba1a1a] transition-all animate-in fade-in duration-200"
         >
           <AlertCircle className="size-5 shrink-0 mt-0.5 text-[#ba1a1a]" aria-hidden="true" />
-          <div className="flex-1 font-medium leading-5">{errorMessage}</div>
+          <div className="flex-1 font-medium leading-5">
+            <div>{errorMessage}</div>
+            {isOtpScreen && (
+              <div className="mt-2.5 flex items-center gap-3 pt-2 border-t border-[#ba1a1a]/20">
+                <button
+                  type="button"
+                  onClick={handleResendOtp}
+                  disabled={isResending || resendCooldown > 0}
+                  className="font-semibold text-xs text-[#5b14b8] hover:underline cursor-pointer disabled:opacity-50"
+                >
+                  {isResending ? 'Requesting...' : 'Request New Code'}
+                </button>
+                <span className="text-[#ba1a1a]/40 text-xs">•</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    authService.clearChallengeData();
+                    setChallengeId('');
+                    navigate('/auth/login');
+                  }}
+                  className="font-semibold text-xs text-[#494552] hover:underline cursor-pointer"
+                >
+                  Return to Login
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1101,14 +1200,14 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
           <div className="pt-2">
             <button
               type="submit"
-              disabled={isLoading || (isOtpScreen && otpDigits.some((d) => !d))}
+              disabled={isLoading || isSubmittingRef.current || (isOtpScreen && otpDigits.some((d) => !d))}
               className={cn(
                 'w-full h-14 rounded-[9999px] text-white font-semibold text-base',
                 'bg-gradient-to-r from-[#a44cff] via-[#852df8] to-[#5b14b8]',
                 'shadow-[0px_4px_16px_0px_rgba(91,20,184,0.32)]',
                 'flex items-center justify-center gap-2.5 transition-all duration-200',
                 'focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:ring-offset-2',
-                isLoading || (isOtpScreen && otpDigits.some((d) => !d))
+                isLoading || isSubmittingRef.current || (isOtpScreen && otpDigits.some((d) => !d))
                   ? 'opacity-80 cursor-not-allowed'
                   : 'hover:opacity-95 hover:shadow-[0px_6px_22px_0px_rgba(91,20,184,0.42)] active:scale-[0.99] cursor-pointer'
               )}

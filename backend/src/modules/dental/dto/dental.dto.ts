@@ -2,6 +2,21 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, IsOptional, IsBoolean } from 'class-validator';
 
 export class CreateDentalRecordDto {
+  @ApiPropertyOptional({ enum: ['SELF', 'FAMILY_MEMBER'], description: 'Clinical subject scope' })
+  @IsOptional()
+  @IsString()
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiPropertyOptional({ description: 'Target family member UUID when recipientType=FAMILY_MEMBER' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
+  @ApiPropertyOptional({ description: 'Optional associated appointment UUID' })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
+
   @ApiPropertyOptional({ description: 'Tooth identifier (e.g. FDI "11", "26" or Universal "8", "14")' })
   @IsOptional()
   @IsString()
@@ -86,6 +101,30 @@ export class DentalRecordResponseDto {
 
   @ApiProperty()
   patientProfileId!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  familyMemberId?: string | null;
+
+  @ApiPropertyOptional({ enum: ['SELF', 'FAMILY_MEMBER'] })
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiPropertyOptional()
+  clinicalSubjectName?: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  clinicalSubjectRelationship?: string | null;
+
+  @ApiPropertyOptional()
+  sourceType?: string;
+
+  @ApiPropertyOptional()
+  isVerified?: boolean;
+
+  @ApiPropertyOptional()
+  isAmbiguousOwnership?: boolean;
+
+  @ApiPropertyOptional()
+  ownershipStatus?: string;
 
   @ApiProperty()
   doctorId!: string;

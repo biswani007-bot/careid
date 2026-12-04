@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../insurance/data/insurance_service.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
@@ -54,7 +55,7 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
 
   bool get _canProceed => _termsAgreed && _privacyAcknowledged;
 
-  void _onAcceptAndContinue() {
+  void _onAcceptAndContinue() async {
     if (!_canProceed) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -68,6 +69,27 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
       );
       return;
     }
+
+    try {
+      await ApiClient.instance.put('/notifications/preferences', body: {
+        'emailEnabled': true,
+        'smsEnabled': _serviceNotifications,
+        'pushEnabled': _appointmentReminders,
+      });
+      await ApiClient.instance.patch('/patients/me/preferences', body: {
+        'emailNotifications': true,
+        'smsNotifications': _serviceNotifications,
+        'pushNotifications': _appointmentReminders,
+      });
+    } catch (_) {}
+
+    try {
+      await ApiClient.instance.post('/patients/onboarding/complete', body: {});
+    } catch (_) {}
+
+    await DemoPatientProfileStore.instance.loadFromBackend();
+
+    if (!mounted) return;
     Navigator.of(context).pushNamed(AppRoutes.confirmedScreen);
   }
 

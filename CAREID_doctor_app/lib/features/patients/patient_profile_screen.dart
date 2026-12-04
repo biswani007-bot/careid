@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/widgets/clinical_subject_selector.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/models/clinical_models.dart';
+import '../../data/services/careid_api_services.dart';
+import '../../core/services/session_service.dart';
 
 /// Pixel-accurate implementation of Figma Node 10:1635
 /// "Patient Profile - Medical Overview"
 class PatientProfileScreen extends StatefulWidget {
-  final Patient? patientArg;
+  final dynamic patientArg;
 
   const PatientProfileScreen({super.key, this.patientArg});
 
@@ -15,6 +19,326 @@ class PatientProfileScreen extends StatefulWidget {
 
 class _PatientProfileScreenState extends State<PatientProfileScreen> {
   int _selectedTabIndex = 0;
+  Map<String, dynamic>? _patientDetail;
+  Map<String, dynamic>? _latestVitals;
+  List<Map<String, dynamic>> _medications = [];
+  List<Map<String, dynamic>> _insuranceCards = [];
+  String? _authToken;
+  String _doctorName = 'Dr. Attending Physician';
+
+  Patient? _activePatient;
+  String? _loadedSubjectKey;
+  List<ClinicalSubject> _availableSubjects = [];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final patient = _resolveInitialPatient();
+      if (patient != null && patient.id.isNotEmpty) {
+        SessionService().recordViewedPatient(patient.id);
+      }
+    });
+    _loadDoctorInfo();
+  }
+
+  Future<void> _loadDoctorInfo() async {
+    final name = await SessionService().getDoctorName();
+    if (name.isNotEmpty && mounted) {
+      setState(() {
+        _doctorName = name;
+      });
+    }
+  }
+
+  Patient? _resolveInitialPatient() {
+    final raw = widget.patientArg ?? ModalRoute.of(context)?.settings.arguments;
+    if (raw is Patient) return raw;
+    if (raw is Map) {
+      if (raw['patient'] is Patient) return raw['patient'] as Patient;
+      final fmId = raw['familyMemberId']?.toString();
+      final subjType = (raw['clinicalSubjectType'] ??
+              raw['recipientType'] ??
+              ((fmId != null && fmId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF'))
+          .toString()
+          .toUpperCase();
+      final isFam = subjType == 'FAMILY_MEMBER' || (fmId != null && fmId.isNotEmpty);
+      final bookingId = (raw['bookingAccountId'] ??
+              raw['patientProfileId'] ??
+              (!isFam ? (raw['patientId'] ?? raw['id']) : null))
+          ?.toString();
+      final subjId = (raw['clinicalSubjectId'] ??
+              (isFam ? fmId : bookingId) ??
+              raw['patientId'] ??
+              raw['id'])
+          ?.toString() ??
+          '';
+      if (subjId.isEmpty && (bookingId == null || bookingId.isEmpty)) return null;
+      return Patient(
+        id: subjId.isNotEmpty ? subjId : bookingId!,
+        name: (raw['clinicalSubjectName'] ??
+                raw['patientName'] ??
+                raw['fullName'] ??
+                'CareID Patient')
+            .toString(),
+        age: 0,
+        gender: (raw['gender'] ?? 'Not Specified').toString(),
+        bloodGroup: (raw['bloodGroup'] ?? '').toString(),
+        careId: (raw['careId'] ?? raw['careIdNumber'] ?? '').toString(),
+        clinicalSubjectType: isFam ? 'FAMILY_MEMBER' : 'SELF',
+        clinicalSubjectId: subjId.isNotEmpty ? subjId : bookingId,
+        familyMemberId: isFam ? fmId : null,
+        bookingAccountId: bookingId,
+        guardianName: raw['guardianName']?.toString(),
+        relationship: raw['relationship']?.toString(),
+      );
+    }
+    if (raw is String && raw.isNotEmpty) {
+      return Patient(
+        id: raw,
+        name: 'CareID Patient',
+        age: 0,
+        gender: 'Not Specified',
+        bloodGroup: '',
+        careId: '',
+      );
+    }
+    return null;
+  }
+
+  String _subjectKeyFor(Patient p) =>
+      '${p.isFamilyMember ? 'FAMILY_MEMBER' : 'SELF'}:${p.resolvedBookingAccountId}:${p.familyMemberId ?? 'SELF'}';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final resolved = _activePatient ?? _resolveInitialPatient();
+    if (resolved == null) {
+      if (_loadedSubjectKey != null) {
+        _loadedSubjectKey = null;
+        _patientDetail = null;
+        _latestVitals = null;
+        _medications = [];
+        _insuranceCards = [];
+        _recordsList = [];
+        _timelineEvents = [];
+        _availableSubjects = [];
+      }
+      return;
+    }
+    final key = _subjectKeyFor(resolved);
+    if (_loadedSubjectKey != key) {
+      _loadedSubjectKey = key;
+      _activePatient = resolved;
+      _patientDetail = null;
+      _latestVitals = null;
+      _medications = [];
+      _insuranceCards = [];
+      _recordsList = [];
+      _timelineEvents = [];
+      _loadPatientData(resolved);
+    }
+  }
+
+  void _onSubjectChanged(ClinicalSubject subject) {
+    final isFam = subject.isFamilyMember;
+    final fmId = isFam ? subject.familyMemberId : null;
+    final nextId = (isFam && fmId != null && fmId.isNotEmpty)
+        ? fmId
+        : subject.patientProfileId;
+    final nextPatient = Patient(
+      id: nextId,
+      name: subject.displayName,
+      age: 0,
+      gender: 'Not Specified',
+      bloodGroup: '',
+      careId: '',
+      clinicalSubjectType: subject.normalizedSubjectType,
+      clinicalSubjectId: nextId,
+      familyMemberId: fmId,
+      bookingAccountId: subject.patientProfileId,
+      guardianName: subject.bookingUserName,
+      relationship: subject.relationship,
+    );
+    final nextKey = _subjectKeyFor(nextPatient);
+    if (_loadedSubjectKey == nextKey) return;
+    setState(() {
+      _activePatient = nextPatient;
+      _loadedSubjectKey = nextKey;
+      _patientDetail = null;
+      _latestVitals = null;
+      _medications = [];
+      _insuranceCards = [];
+      _recordsList = [];
+      _timelineEvents = [];
+    });
+    _loadPatientData(nextPatient);
+  }
+
+  List<Map<String, dynamic>> _recordsList = [];
+  List<Map<String, dynamic>> _timelineEvents = [];
+
+  Future<void> _loadPatientData(Patient patient) async {
+    if (patient.id.isNotEmpty && !patient.id.startsWith('p-figma')) {
+      try {
+        final docService = DoctorService();
+        final token = await SessionService().getAccessToken();
+        final isFamily = patient.isFamilyMember;
+        final fmId = patient.familyMemberId ?? '';
+
+        Map<String, dynamic> detail = {};
+        List<Map<String, dynamic>> vitalsList = [];
+        List<Map<String, dynamic>> prescList = [];
+        List<Map<String, dynamic>> insList = [];
+        List<Map<String, dynamic>> recs = [];
+        List<Map<String, dynamic>> times = [];
+
+        if (isFamily && fmId.isNotEmpty) {
+          final results = await Future.wait([
+            docService
+                .getFamilyClinicalSubjectProfile(fmId)
+                .catchError((_) => <String, dynamic>{}),
+            docService
+                .getFamilyClinicalSubjectVitals(fmId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+            docService
+                .getFamilyClinicalSubjectPrescriptions(fmId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+            docService
+                .getFamilyClinicalSubjectMedicalRecords(fmId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+          ]);
+          detail = results[0] as Map<String, dynamic>;
+          vitalsList = results[1] as List<Map<String, dynamic>>;
+          prescList = results[2] as List<Map<String, dynamic>>;
+          recs = results[3] as List<Map<String, dynamic>>;
+        } else {
+          final bookingId = patient.resolvedBookingAccountId;
+          final results = await Future.wait([
+            docService
+                .getPatientById(bookingId)
+                .catchError((_) => <String, dynamic>{}),
+            docService
+                .getPatientVitals(bookingId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+            docService
+                .getPatientPrescriptions(bookingId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+            docService
+                .getPatientInsuranceCards(bookingId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+            docService
+                .getPatientMedicalRecords(bookingId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+            docService
+                .getPatientTimeline(bookingId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+          ]);
+          detail = results[0] as Map<String, dynamic>;
+          vitalsList = results[1] as List<Map<String, dynamic>>;
+          prescList = results[2] as List<Map<String, dynamic>>;
+          insList = results[3] as List<Map<String, dynamic>>;
+          recs = results[4] as List<Map<String, dynamic>>;
+          times = results[5] as List<Map<String, dynamic>>;
+        }
+
+        if (mounted) {
+          final List<Map<String, dynamic>> activeMeds = [];
+          for (final presc in prescList) {
+            final items = (presc['medications'] as List?) ?? (presc['items'] as List?);
+            if (items != null && items.isNotEmpty) {
+              for (final it in items) {
+                if (it is Map<String, dynamic>) {
+                  activeMeds.add({
+                    ...it,
+                    'prescribedBy': it['prescribedBy'] ?? presc['prescribedBy'] ?? presc['doctorName'],
+                    'reportDate': it['reportDate'] ?? presc['reportDate'] ?? presc['createdAt'],
+                    'prescriptionStatus': presc['status'],
+                  });
+                }
+              }
+            } else if (presc['drugName'] != null ||
+                presc['medicationName'] != null ||
+                presc['name'] != null ||
+                presc['title'] != null) {
+              activeMeds.add(presc);
+            }
+          }
+
+          final subjects = List<ClinicalSubject>.from(_availableSubjects);
+          if (!isFamily && detail.isNotEmpty) {
+            final selfName = (detail['fullName'] ??
+                    '${detail['firstName'] ?? ''} ${detail['lastName'] ?? ''}')
+                .toString()
+                .trim();
+            final bookingId = patient.resolvedBookingAccountId;
+            final members = detail['familyMembers'];
+            if (members is List && members.isNotEmpty) {
+              subjects.clear();
+              subjects.add(
+                ClinicalSubject(
+                  subjectType: 'SELF',
+                  patientProfileId: bookingId,
+                  displayName: selfName.isNotEmpty ? selfName : patient.name,
+                ),
+              );
+              for (final m in members) {
+                if (m is Map) {
+                  final mId = m['id']?.toString() ?? '';
+                  if (mId.isEmpty) continue;
+                  final mName = (m['fullName'] ??
+                          '${m['firstName'] ?? ''} ${m['lastName'] ?? ''}')
+                      .toString()
+                      .trim();
+                  subjects.add(
+                    ClinicalSubject(
+                      subjectType: 'FAMILY_MEMBER',
+                      patientProfileId: bookingId,
+                      familyMemberId: mId,
+                      displayName: mName.isNotEmpty ? mName : 'Dependent',
+                      bookingUserName: selfName.isNotEmpty ? selfName : null,
+                      relationship: m['relationship']?.toString(),
+                    ),
+                  );
+                }
+              }
+            }
+          }
+
+          setState(() {
+            _authToken = token;
+            _patientDetail = detail.isNotEmpty ? detail : null;
+            _latestVitals = vitalsList.isNotEmpty ? vitalsList.first : null;
+            _medications = activeMeds;
+            _insuranceCards = insList;
+            _recordsList = recs;
+            _timelineEvents = times;
+            _availableSubjects = subjects;
+            if (detail.isNotEmpty && _activePatient != null) {
+              final dName = (detail['fullName'] ??
+                      '${detail['firstName'] ?? ''} ${detail['lastName'] ?? ''}')
+                  .toString()
+                  .trim();
+              final dCareId = (detail['careIdNumber'] ??
+                      detail['patientNumber'] ??
+                      detail['mrn'] ??
+                      '')
+                  .toString()
+                  .trim();
+              _activePatient = _activePatient!.copyWith(
+                name: dName.isNotEmpty ? dName : _activePatient!.name,
+                careId: dCareId.isNotEmpty ? dCareId : _activePatient!.careId,
+                gender: detail['gender']?.toString() ?? _activePatient!.gender,
+                bloodGroup: detail['bloodGroup']?.toString() ?? _activePatient!.bloodGroup,
+                guardianName: detail['guardianName']?.toString() ?? _activePatient!.guardianName,
+                relationship: detail['relationship']?.toString() ?? _activePatient!.relationship,
+              );
+            }
+          });
+        }
+      } catch (_) {}
+    }
+  }
 
   static const List<String> _tabs = [
     'Overview',
@@ -25,45 +349,104 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
     'Timeline',
   ];
 
-  static const Patient _defaultEleanorPatient = Patient(
-    id: 'p-eleanor-thompson',
-    name: 'Eleanor Thompson',
-    age: 42,
-    gender: 'Female',
-    bloodGroup: 'B+',
-    careId: 'CR-8829-4410-X',
-    isCritical: false,
-    queueStatus: 'in_progress',
-    scheduledTime: '10:30 AM',
-    primaryComplaint: 'Hypertension & Type 2 Diabetes Management',
-    allergies: ['Penicillin', 'Latex', 'Peanuts'],
-    chronicConditions: ['Hypertension', 'Type 2 Diabetes'],
-    avatarUrl: 'assets/images/patient_eleanor_profile.png',
-  );
+  String? _getAuthorizedPhotoUrl(Patient patient) {
+    if (_patientDetail != null) {
+      final photo = _patientDetail!['photoUrl'] ??
+          _patientDetail!['profilePhotoUrl'] ??
+          _patientDetail!['avatarUrl'] ??
+          _patientDetail!['photoKey'];
+      final resolved = PatientAvatarHelper.resolvePhotoUrl(photo?.toString());
+      if (resolved != null) return resolved;
+    }
+    return PatientAvatarHelper.resolvePhotoUrl(patient.avatarUrl);
+  }
 
-  String _getAvatarImage(Patient patient) {
-    if (patient.avatarUrl != null && patient.avatarUrl!.isNotEmpty) {
-      return patient.avatarUrl!;
+  int? _calculateAge(Patient patient) {
+    DateTime? dob;
+    if (_patientDetail != null && _patientDetail!['dateOfBirth'] != null) {
+      dob = DateTime.tryParse(_patientDetail!['dateOfBirth'].toString());
     }
-    final lower = patient.name.toLowerCase();
-    if (lower.contains('eleanor') || lower.contains('thompson')) {
-      return 'assets/images/patient_eleanor_profile.png';
-    } else if (lower.contains('elena') || lower.contains('rodriguez')) {
-      return 'assets/images/patient_elena_rodriguez.png';
-    } else if (lower.contains('sarah')) {
-      return 'assets/images/patient_sarah_jenkins.png';
-    } else if (lower.contains('arthur')) {
-      return 'assets/images/patient_arthur.png';
+    if (dob != null) {
+      final today = DateTime.now();
+      int age = today.year - dob.year;
+      if (today.month < dob.month || (today.month == dob.month && today.day < dob.day)) {
+        age--;
+      }
+      return age >= 0 ? age : null;
     }
-    return 'assets/images/patient_eleanor_profile.png';
+    if (patient.age > 0) return patient.age;
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
-    final patient =
-        widget.patientArg ??
-        (ModalRoute.of(context)?.settings.arguments as Patient?) ??
-        _defaultEleanorPatient;
+    final patient = _activePatient ?? _resolveInitialPatient();
+
+    if (patient == null) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF8F9FA),
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildTopAppBar(context),
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.person_search_outlined,
+                          size: 56,
+                          color: Color(0xFF7A7583),
+                        ),
+                        const SizedBox(height: 16),
+                        const Text(
+                          'No Patient Selected',
+                          style: TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF191C1D),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Select a patient from the directory or scan a CareID QR code to view clinical records.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 14,
+                            color: Color(0xFF494552),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        ElevatedButton(
+                          onPressed: () {
+                            Navigator.pushNamed(context, AppRoutes.patientDirectory);
+                          },
+                          child: const Text('Open Patient Directory'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final currentSubject = ClinicalSubject(
+      subjectType: patient.isFamilyMember ? 'FAMILY_MEMBER' : 'SELF',
+      patientProfileId: patient.resolvedBookingAccountId,
+      familyMemberId: patient.familyMemberId,
+      displayName: patient.name,
+      bookingUserName: patient.guardianName,
+      relationship: patient.relationship,
+    );
 
     return Scaffold(
       // Gradient background matching Figma node 10:1635
@@ -100,48 +483,25 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
+                                ClinicalSubjectSelector(
+                                  selected: currentSubject,
+                                  subjects: _availableSubjects,
+                                  onChanged: _onSubjectChanged,
+                                ),
+                                const SizedBox(height: 12),
+
                                 // 1. Patient Header Card (Node 10:1674)
                                 _buildPatientHeaderCard(patient),
 
                                 const SizedBox(height: 16),
 
                                 // 2. Scrollable Tabs (Node 10:1694)
-                                _buildScrollableTabs(context),
+                                _buildScrollableTabs(context, patient),
 
                                 const SizedBox(height: 16),
 
-                                // 3. Clinical Alerts - Known Allergies (Node 10:1708)
-                                _buildClinicalAlertsCard(patient),
-
-                                const SizedBox(height: 16),
-
-                                // 4. Behavioural Figures - Other Relevant Info (Node 10:1728)
-                                _buildOtherRelevantInfoCard(patient),
-
-                                const SizedBox(height: 16),
-
-                                // 5. Latest Vitals Bento Grid (Node 10:1753)
-                                _buildLatestVitalsSection(),
-
-                                const SizedBox(height: 16),
-
-                                // 6. Internal Review Comments (Node 10:1797)
-                                _buildInternalReviewCommentsCard(context),
-
-                                const SizedBox(height: 16),
-
-                                // 7. Current Medications (Node 10:1814)
-                                _buildCurrentMedicationsCard(context),
-
-                                const SizedBox(height: 16),
-
-                                // 8. Insurance Summary (Node 10:1840)
-                                _buildInsuranceCard(),
-
-                                const SizedBox(height: 16),
-
-                                // 9. Care Team & Contacts (Node 10:1856)
-                                _buildCareTeamCard(),
+                                // Dynamic Tab Content
+                                ..._buildTabContent(context, patient),
 
                                 const SizedBox(height: 24),
 
@@ -273,21 +633,13 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 height: 32,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
+                  color: const Color(0xFFE8DDFF),
                   border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
                 ),
-                child: ClipOval(
-                  child: Image.asset(
-                    'assets/images/doctor_profile_avatar_appbar.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      color: const Color(0xFFE8DDFF),
-                      child: const Icon(
-                        Icons.person,
-                        size: 18,
-                        color: Color(0xFF28006D),
-                      ),
-                    ),
-                  ),
+                child: const Icon(
+                  Icons.person,
+                  size: 18,
+                  color: Color(0xFF28006D),
                 ),
               ),
             ],
@@ -301,7 +653,9 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   // CARD 1: PATIENT HEADER CARD (Node 10:1674)
   // ==========================================
   Widget _buildPatientHeaderCard(Patient patient) {
-    final avatarPath = _getAvatarImage(patient);
+    final photoUrl = _getAuthorizedPhotoUrl(patient);
+    final calculatedAge = _calculateAge(patient);
+    final ageText = calculatedAge != null ? '$calculatedAge Years' : 'Age Unavailable';
 
     return Container(
       decoration: BoxDecoration(
@@ -362,17 +716,13 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                     ),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(12),
-                      child: Image.asset(
-                        avatarPath,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(
-                          color: const Color(0xFFE8DDFF),
-                          child: const Icon(
-                            Icons.person,
-                            size: 48,
-                            color: Color(0xFF28006D),
-                          ),
-                        ),
+                      child: PatientAvatarHelper.buildAvatar(
+                        name: patient.name,
+                        photoUrl: photoUrl,
+                        authToken: _authToken,
+                        radius: 44,
+                        backgroundColor: const Color(0xFFE8DDFF),
+                        textColor: const Color(0xFF28006D),
                       ),
                     ),
                   ),
@@ -456,7 +806,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                           ),
                         ),
                         child: Text(
-                          '${patient.age} Years',
+                          ageText,
                           style: const TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
                             fontSize: 12,
@@ -539,7 +889,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   // ==========================================
   // SCROLLABLE TABS (Node 10:1694)
   // ==========================================
-  Widget _buildScrollableTabs(BuildContext context) {
+  Widget _buildScrollableTabs(BuildContext context, Patient patient) {
     return Container(
       height: 38,
       decoration: const BoxDecoration(
@@ -557,13 +907,6 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 setState(() {
                   _selectedTabIndex = index;
                 });
-                if (tabTitle == 'Records' || tabTitle == 'Timeline') {
-                  Navigator.pushNamed(context, AppRoutes.medicalRecords);
-                } else if (tabTitle == 'Prescriptions') {
-                  Navigator.pushNamed(context, AppRoutes.prescriptionHistory);
-                } else if (tabTitle == 'Labs') {
-                  Navigator.pushNamed(context, AppRoutes.uploadCenter);
-                }
               },
               behavior: HitTestBehavior.opaque,
               child: Container(
@@ -600,13 +943,459 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
     );
   }
 
+  List<Widget> _buildTabContent(BuildContext context, Patient patient) {
+    switch (_selectedTabIndex) {
+      case 1: // Records
+        return [
+          _buildRecordsTabContent(context, patient),
+        ];
+      case 2: // Labs
+        return [
+          _buildLabsTabContent(context, patient),
+        ];
+      case 3: // Prescriptions
+        return [
+          _buildPrescriptionsTabContent(context, patient),
+        ];
+      case 4: // Insurance
+        return [
+          _buildInsuranceCard(),
+        ];
+      case 5: // Timeline
+        return [
+          _buildTimelineTabContent(context, patient),
+        ];
+      case 0: // Overview
+      default:
+        return [
+          _buildClinicalAlertsCard(patient),
+          const SizedBox(height: 16),
+          _buildOtherRelevantInfoCard(patient),
+          const SizedBox(height: 16),
+          _buildLatestVitalsSection(),
+          const SizedBox(height: 16),
+          _buildInternalReviewCommentsCard(context),
+          const SizedBox(height: 16),
+          _buildCurrentMedicationsCard(context),
+          const SizedBox(height: 16),
+          _buildInsuranceCard(),
+          const SizedBox(height: 16),
+          _buildCareTeamCard(),
+        ];
+    }
+  }
+
+  Widget _buildRecordsTabContent(BuildContext context, Patient patient) {
+    if (_recordsList.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+        ),
+        child: const Center(
+          child: Text(
+            'No medical records recorded for this patient.',
+            style: TextStyle(fontFamily: 'Plus Jakarta Sans', color: Color(0xFF7A7583)),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: _recordsList.map((rec) {
+        final recId = rec['id']?.toString() ?? '';
+        final title = rec['title']?.toString() ?? 'Clinical Record';
+        final category = rec['category']?.toString() ?? rec['recordType']?.toString() ?? 'GENERAL_MEDICAL';
+        final encounters = rec['encounters'] as List?;
+        String doctorName = 'Not recorded';
+        String facility = 'CareID Facility';
+        if (encounters != null && encounters.isNotEmpty && encounters.first is Map) {
+          final enc = encounters.first as Map;
+          if (enc['providerName'] != null && enc['providerName'].toString().isNotEmpty) {
+            doctorName = enc['providerName'].toString();
+          }
+          if (enc['facilityName'] != null && enc['facilityName'].toString().isNotEmpty) {
+            facility = enc['facilityName'].toString();
+          }
+        } else if (rec['facility'] is Map && rec['facility']['name'] != null) {
+          facility = rec['facility']['name'].toString();
+        }
+        final dateRaw = rec['recordedAt']?.toString() ?? rec['createdAt']?.toString() ?? '';
+        final date = dateRaw.length >= 10 ? dateRaw.substring(0, 10) : 'Recent';
+        final summary = rec['chiefComplaint']?.toString() ??
+            rec['clinicalNotes']?.toString() ??
+            rec['treatmentPlan']?.toString() ??
+            title;
+        final status = rec['status']?.toString() ?? 'FINAL';
+        final attachments = rec['attachments'] as List?;
+        final hasDoc = attachments != null && attachments.isNotEmpty;
+        String? docUrl;
+        String? mime;
+        String? origName;
+        int? fSize;
+        if (hasDoc && attachments.first is Map) {
+          final att = attachments.first as Map;
+          final rawUrl = att['storageUrl'] ?? att['url'] ?? att['fileUrl'];
+          if (rawUrl != null && rawUrl.toString().isNotEmpty) {
+            final s = rawUrl.toString();
+            docUrl = s.startsWith('http') ? s : 'http://127.0.0.1:3001$s';
+          }
+          mime = att['mimeType']?.toString();
+          origName = att['originalName']?.toString() ?? att['fileName']?.toString();
+          if (att['fileSize'] is int) fSize = att['fileSize'] as int;
+        }
+
+        final recordItem = MedicalRecordItem(
+          id: recId,
+          patientId: patient.id,
+          patientName: patient.name,
+          title: title,
+          category: category,
+          date: date,
+          doctor: doctorName,
+          facility: facility,
+          summary: summary,
+          flags: [category, status],
+          hasDocument: hasDoc,
+          documentUrl: docUrl,
+          mimeType: mime,
+          originalFileName: origName,
+          fileSize: fSize,
+        );
+
+        void openSelectedRecord() {
+          if (recId.isEmpty) return;
+          Navigator.pushNamed(
+            context,
+            AppRoutes.medicalRecordDetails,
+            arguments: recordItem,
+          );
+        }
+
+        return GestureDetector(
+          onTap: openSelectedRecord,
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.description_outlined, color: Color(0xFF006971), size: 24),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                          color: Color(0xFF191C1D),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '$facility • $date',
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          color: Color(0xFF7A7583),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right_rounded, color: Color(0xFF494552)),
+                  onPressed: openSelectedRecord,
+                ),
+              ],
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
+  Widget _buildLabsTabContent(BuildContext context, Patient patient) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+      ),
+      child: Column(
+        children: [
+          const Icon(Icons.science_outlined, size: 36, color: Color(0xFF006971)),
+          const SizedBox(height: 12),
+          const Text(
+            'Diagnostic Lab Results',
+            style: TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF191C1D),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'All official pathology and biochemistry reports for this patient.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontFamily: 'Plus Jakarta Sans', fontSize: 13, color: Color(0xFF7A7583)),
+          ),
+          const SizedBox(height: 16),
+          ElevatedButton(
+            onPressed: () => Navigator.pushNamed(context, AppRoutes.uploadCenter, arguments: patient),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF28006D),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
+            ),
+            child: const Text('Open Lab Center', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPrescriptionsTabContent(BuildContext context, Patient patient) {
+    if (_medications.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+        ),
+        child: const Center(
+          child: Text(
+            'No active prescriptions recorded.',
+            style: TextStyle(fontFamily: 'Plus Jakarta Sans', color: Color(0xFF7A7583)),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        ..._medications.map((m) {
+          final drug = m['drugName'] ?? m['name'] ?? m['medicationName'] ?? m['title'] ?? 'Prescription';
+          final dose = m['dosage'] ?? '';
+          final freq = m['frequency'] ?? m['description'] ?? m['instructions'] ?? m['notes'] ?? 'As directed';
+          final clinician = m['prescribedBy'] ?? m['doctorName'];
+          final dateRaw = m['reportDate']?.toString() ?? m['createdAt']?.toString();
+          final dateStr = (dateRaw != null && dateRaw.length >= 10) ? dateRaw.substring(0, 10) : null;
+          final metaLine = [
+            if (clinician != null && clinician.toString().isNotEmpty) clinician.toString(),
+            ?dateStr,
+            if (m['prescriptionStatus'] != null) m['prescriptionStatus'].toString(),
+          ].join(' • ');
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.medication_rounded, color: Color(0xFF5B14B8), size: 24),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '$drug $dose'.trim(),
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                          color: Color(0xFF191C1D),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        freq.toString(),
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          color: Color(0xFF7A7583),
+                        ),
+                      ),
+                      if (metaLine.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          metaLine,
+                          style: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 11,
+                            color: Color(0xFF494552),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+        const SizedBox(height: 8),
+        Center(
+          child: TextButton(
+            onPressed: () => Navigator.pushNamed(context, AppRoutes.prescriptionHistory, arguments: patient),
+            child: const Text('View Full Prescription History', style: TextStyle(color: Color(0xFF28006D))),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTimelineTabContent(BuildContext context, Patient patient) {
+    String registrationDuration = 'Registered Patient';
+    if (_patientDetail != null && _patientDetail!['createdAt'] != null) {
+      final regDate = DateTime.tryParse(_patientDetail!['createdAt'].toString());
+      if (regDate != null) {
+        final days = DateTime.now().difference(regDate).inDays;
+        if (days == 0) {
+          registrationDuration = 'Registered Today';
+        } else if (days < 30) {
+          registrationDuration = 'Registered $days days ago';
+        } else if (days < 365) {
+          final months = (days / 30).floor();
+          registrationDuration = 'CareID Member for $months ${months == 1 ? "month" : "months"}';
+        } else {
+          final years = (days / 365).floor();
+          registrationDuration = 'CareID Member for $years ${years == 1 ? "year" : "years"}';
+        }
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF3F4F5),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFE1E3E4)),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.history_rounded, size: 20, color: Color(0xFF006971)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  registrationDuration,
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF006971),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        if (_timelineEvents.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+            ),
+            child: const Center(
+              child: Text(
+                'No longitudinal clinical events recorded.',
+                style: TextStyle(fontFamily: 'Plus Jakarta Sans', color: Color(0xFF7A7583)),
+              ),
+            ),
+          )
+        else
+          ..._timelineEvents.map((ev) {
+            final type = ev['type']?.toString() ?? ev['eventType']?.toString() ?? 'Clinical Event';
+            final title = ev['title']?.toString() ?? ev['description']?.toString() ?? type;
+            final date = ev['date']?.toString() ?? ev['recordedAt']?.toString() ?? 'Past Event';
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF006971),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                            color: Color(0xFF191C1D),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          date.length >= 10 ? date.substring(0, 10) : date,
+                          style: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 12,
+                            color: Color(0xFF7A7583),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
   // ==========================================
   // CARD 2: CLINICAL ALERTS / ALLERGIES (Node 10:1708)
   // ==========================================
   Widget _buildClinicalAlertsCard(Patient patient) {
-    final allergies = patient.allergies.isNotEmpty
-        ? patient.allergies
-        : const ['Penicillin', 'Latex', 'Peanuts'];
+    List<String> allergies = patient.allergies;
+    if (_patientDetail != null && _patientDetail!['knownAllergies'] is List) {
+      final list = (_patientDetail!['knownAllergies'] as List).map((e) => e.toString()).toList();
+      if (list.isNotEmpty) allergies = list;
+    }
+    if (allergies.isEmpty && patient.id.startsWith('p-figma')) {
+      allergies = const ['Penicillin', 'Latex', 'Peanuts'];
+    }
 
     return Container(
       decoration: BoxDecoration(
@@ -728,6 +1517,17 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   // CARD 3: OTHER RELEVANT INFO (Node 10:1728)
   // ==========================================
   Widget _buildOtherRelevantInfoCard(Patient patient) {
+    String weightText = 'Not recorded';
+    String heightText = 'Not recorded';
+    if (_latestVitals != null) {
+      if (_latestVitals!['weightKg'] != null) {
+        weightText = '${_latestVitals!['weightKg']} kg';
+      }
+      if (_latestVitals!['heightCm'] != null) {
+        heightText = '${_latestVitals!['heightCm']} cm';
+      }
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFFFFF6CC),
@@ -760,12 +1560,12 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
           const SizedBox(height: 14),
 
           // 1. Weight Row (Node 10:1732)
-          _buildInfoRow(label: 'Weight', pillText: 'Not recorded'),
+          _buildInfoRow(label: 'Weight', pillText: weightText),
 
           const SizedBox(height: 10),
 
           // 2. Height Row (Node 10:1737)
-          _buildInfoRow(label: 'Height', pillText: 'Not recorded'),
+          _buildInfoRow(label: 'Height', pillText: heightText),
 
           const SizedBox(height: 10),
 
@@ -895,6 +1695,32 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   // SECTION 5: LATEST VITALS BENTO GRID (Node 10:1753)
   // ==========================================
   Widget _buildLatestVitalsSection() {
+    String bpVal = '—';
+    String hrVal = '—';
+    String spo2Val = '—';
+    String tempVal = '—';
+
+    if (_latestVitals != null && _latestVitals!.isNotEmpty) {
+      if (_latestVitals!['bloodPressure'] != null) {
+        bpVal = _latestVitals!['bloodPressure'].toString().replaceAll(' mmHg', '');
+      } else if (_latestVitals!['systolicBp'] != null && _latestVitals!['diastolicBp'] != null) {
+        bpVal = '${_latestVitals!['systolicBp']}/${_latestVitals!['diastolicBp']}';
+      }
+      if (_latestVitals!['pulseBpm'] != null) {
+        hrVal = '${_latestVitals!['pulseBpm']}';
+      }
+      if (_latestVitals!['oxygenSaturation'] != null) {
+        spo2Val = '${_latestVitals!['oxygenSaturation']}';
+      }
+      if (_latestVitals!['temperatureC'] != null) {
+        final c = double.tryParse(_latestVitals!['temperatureC'].toString());
+        if (c != null) {
+          final f = (c * 9 / 5) + 32;
+          tempVal = f.toStringAsFixed(1);
+        }
+      }
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -965,18 +1791,18 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.baseline,
                         textBaseline: TextBaseline.alphabetic,
-                        children: const [
+                        children: [
                           Text(
-                            '120/80',
-                            style: TextStyle(
+                            bpVal,
+                            style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
                               fontSize: 22,
                               fontWeight: FontWeight.w600,
                               color: Color(0xFF191C1D),
                             ),
                           ),
-                          SizedBox(width: 4),
-                          Text(
+                          const SizedBox(width: 4),
+                          const Text(
                             'mmHg',
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
@@ -1045,18 +1871,18 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.baseline,
                         textBaseline: TextBaseline.alphabetic,
-                        children: const [
+                        children: [
                           Text(
-                            '72',
-                            style: TextStyle(
+                            hrVal,
+                            style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
                               fontSize: 22,
                               fontWeight: FontWeight.w600,
                               color: Color(0xFF191C1D),
                             ),
                           ),
-                          SizedBox(width: 4),
-                          Text(
+                          const SizedBox(width: 4),
+                          const Text(
                             'bpm',
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
@@ -1130,18 +1956,18 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.baseline,
                         textBaseline: TextBaseline.alphabetic,
-                        children: const [
+                        children: [
                           Text(
-                            '98.6',
-                            style: TextStyle(
+                            tempVal,
+                            style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
                               fontSize: 22,
                               fontWeight: FontWeight.w600,
                               color: Color(0xFF191C1D),
                             ),
                           ),
-                          SizedBox(width: 4),
-                          Text(
+                          const SizedBox(width: 4),
+                          const Text(
                             '°F',
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
@@ -1210,18 +2036,18 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.baseline,
                         textBaseline: TextBaseline.alphabetic,
-                        children: const [
+                        children: [
                           Text(
-                            '98',
-                            style: TextStyle(
+                            spo2Val,
+                            style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
                               fontSize: 22,
                               fontWeight: FontWeight.w600,
                               color: Color(0xFF191C1D),
                             ),
                           ),
-                          SizedBox(width: 4),
-                          Text(
+                          const SizedBox(width: 4),
+                          const Text(
                             '%',
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
@@ -1358,7 +2184,15 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                   color: Colors.transparent,
                   child: InkWell(
                     onTap: () {
-                      Navigator.pushNamed(context, AppRoutes.addAddendum);
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.addAddendum,
+                        arguments: {
+                          'patient': _activePatient,
+                          if (_recordsList.isNotEmpty)
+                            'medicalRecordId': _recordsList.first['id']?.toString(),
+                        },
+                      );
                     },
                     borderRadius: BorderRadius.circular(9999),
                     child: Container(
@@ -1402,6 +2236,96 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   // CARD 6: CURRENT MEDICATIONS (Node 10:1814)
   // ==========================================
   Widget _buildCurrentMedicationsCard(BuildContext context) {
+    List<Widget> medWidgets = [];
+    if (_medications.isNotEmpty) {
+      final displayMeds = _medications.take(2).toList();
+      for (int i = 0; i < displayMeds.length; i++) {
+        final med = displayMeds[i];
+        final name = med['drugName']?.toString() ??
+            med['name']?.toString() ??
+            med['medicationName']?.toString() ??
+            med['title']?.toString() ??
+            'Prescription';
+        final dose = med['dosage']?.toString() ?? '';
+        final freq = med['frequency']?.toString() ??
+            med['description']?.toString() ??
+            med['notes']?.toString() ??
+            'As directed';
+        final sub = dose.isNotEmpty ? '$dose • $freq' : freq;
+
+        if (i > 0) medWidgets.add(const SizedBox(height: 12));
+        medWidgets.add(
+          Container(
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF3F4F5),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          height: 24 / 16,
+                          color: Color(0xFF191C1D),
+                        ),
+                      ),
+                      Text(
+                        sub,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                          height: 20 / 14,
+                          color: Color(0xFF494552),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  Icons.info_outline_rounded,
+                  size: 20,
+                  color: Color(0xFF494552),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    } else {
+      medWidgets = [
+        Container(
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF3F4F5),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
+          ),
+          child: const Center(
+            child: Text(
+              'No active medications recorded',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF494552),
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -1451,7 +2375,11 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
               const SizedBox(width: 8),
               InkWell(
                 onTap: () {
-                  Navigator.pushNamed(context, AppRoutes.prescriptionHistory);
+                  Navigator.pushNamed(
+                    context,
+                    AppRoutes.prescriptionHistory,
+                    arguments: _activePatient,
+                  );
                 },
                 child: const Text(
                   'VIEW ALL',
@@ -1469,102 +2397,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
           ),
 
           const SizedBox(height: 16),
-
-          // Medication 1: Lisinopril (Node 10:1823)
-          Container(
-            padding: const EdgeInsets.all(13),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F4F5),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
-                        'Lisinopril',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          height: 24 / 16,
-                          color: Color(0xFF191C1D),
-                        ),
-                      ),
-                      Text(
-                        '10mg • Once daily',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 14,
-                          fontWeight: FontWeight.w400,
-                          height: 20 / 14,
-                          color: Color(0xFF494552),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(
-                  Icons.info_outline_rounded,
-                  size: 20,
-                  color: Color(0xFF494552),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 12),
-
-          // Medication 2: Metformin (Node 10:1831)
-          Container(
-            padding: const EdgeInsets.all(13),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F4F5),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
-                        'Metformin',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          height: 24 / 16,
-                          color: Color(0xFF191C1D),
-                        ),
-                      ),
-                      Text(
-                        '500mg • Twice daily with meals',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 14,
-                          fontWeight: FontWeight.w400,
-                          height: 20 / 14,
-                          color: Color(0xFF494552),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Icon(
-                  Icons.info_outline_rounded,
-                  size: 20,
-                  color: Color(0xFF494552),
-                ),
-              ],
-            ),
-          ),
+          ...medWidgets,
         ],
       ),
     );
@@ -1574,111 +2407,284 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   // CARD 7: INSURANCE SUMMARY (Node 10:1840)
   // ==========================================
   Widget _buildInsuranceCard() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0D000000),
-            blurRadius: 2,
-            offset: Offset(0, 1),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(21),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Heading (Node 10:1841)
-          Row(
-            children: const [
-              Icon(Icons.shield_outlined, size: 20, color: Color(0xFF006971)),
-              SizedBox(width: 8),
-              Text(
-                'Insurance',
-                style: TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  height: 24 / 16,
-                  color: Color(0xFF191C1D),
+    if (_insuranceCards.isEmpty) {
+      return Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x0D000000),
+              blurRadius: 2,
+              offset: Offset(0, 1),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(21),
+        child: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.shield_outlined, size: 20, color: Color(0xFF006971)),
+                SizedBox(width: 8),
+                Text(
+                  'Insurance',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF191C1D),
+                  ),
                 ),
+              ],
+            ),
+            SizedBox(height: 14),
+            Text(
+              'No insurance policies on file.',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 14,
+                color: Color(0xFF7A7583),
               ),
-            ],
-          ),
+            ),
+          ],
+        ),
+      );
+    }
 
-          const SizedBox(height: 14),
+    return Column(
+      children: _insuranceCards.map((ins) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _buildSingleInsuranceCard(ins),
+        );
+      }).toList(),
+    );
+  }
 
-          // Insurance Details Row (Node 10:1846)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildSingleInsuranceCard(Map<String, dynamic> insuranceItem) {
+    String provName = insuranceItem['providerName']?.toString() ?? 'Health Insurance';
+    final rawPol = insuranceItem['policyNumber']?.toString() ?? '';
+    String polNumber = rawPol.isNotEmpty
+        ? (rawPol.length > 4
+            ? 'Policy: ••••${rawPol.substring(rawPol.length - 4)}'
+            : 'Policy: #$rawPol')
+        : 'Active Plan';
+    String status = insuranceItem['status']?.toString() ?? 'Active';
+    bool isActive = (status.toUpperCase() == 'ACTIVE');
+    String? resolveImgUrl(dynamic raw) {
+      if (raw == null || raw.toString().isEmpty) return null;
+      final s = raw.toString();
+      return s.startsWith('http') ? s : 'http://127.0.0.1:3001$s';
+    }
+
+    final String? cardFrontUrl = resolveImgUrl(
+      insuranceItem['documentUrl'] ??
+          insuranceItem['cardFrontUrl'] ??
+          insuranceItem['frontImageUrl'] ??
+          insuranceItem['storageUrl'],
+    );
+    final String? cardBackUrl = resolveImgUrl(
+      insuranceItem['cardBackUrl'] ??
+          insuranceItem['backImageUrl'] ??
+          insuranceItem['backDocumentUrl'],
+    );
+    final authHeaders = _authToken != null && _authToken!.isNotEmpty
+        ? <String, String>{'Authorization': 'Bearer $_authToken'}
+        : null;
+
+    return GestureDetector(
+      onTap: () {
+        if (cardFrontUrl != null || cardBackUrl != null) {
+          showDialog(
+            context: context,
+            builder: (ctx) => Dialog(
+              backgroundColor: Colors.transparent,
+              insetPadding: const EdgeInsets.all(16),
+              child: Stack(
+                alignment: Alignment.topRight,
+                children: [
+                  SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (cardFrontUrl != null)
+                          InteractiveViewer(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: Image.network(
+                                cardFrontUrl,
+                                headers: authHeaders,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, _, _) => Container(
+                                  padding: const EdgeInsets.all(24),
+                                  color: Colors.white,
+                                  child: const Text('Insurance card front preview unavailable'),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (cardFrontUrl != null && cardBackUrl != null)
+                          const SizedBox(height: 12),
+                        if (cardBackUrl != null)
+                          InteractiveViewer(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: Image.network(
+                                cardBackUrl,
+                                headers: authHeaders,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, _, _) => Container(
+                                  padding: const EdgeInsets.all(24),
+                                  color: Colors.white,
+                                  child: const Text('Insurance card back preview unavailable'),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white, size: 28),
+                    onPressed: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+      },
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x0D000000),
+              blurRadius: 2,
+              offset: Offset(0, 1),
+            ),
+          ],
+        ),
+        padding: const EdgeInsets.all(21),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Heading (Node 10:1841)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Row(
                   children: const [
+                    Icon(Icons.shield_outlined, size: 20, color: Color(0xFF006971)),
+                    SizedBox(width: 8),
                     Text(
-                      'Premium Global Care',
+                      'Insurance',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.1,
-                        height: 20 / 14,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        height: 24 / 16,
                         color: Color(0xFF191C1D),
                       ),
                     ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Policy: #PGC-992-AX',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
-                        height: 20 / 14,
-                        color: Color(0xFF494552),
-                      ),
-                    ),
                   ],
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF76F1FF),
-                  borderRadius: BorderRadius.circular(9999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: const [
-                    Icon(
-                      Icons.check_circle_outline_rounded,
-                      size: 13,
-                      color: Color(0xFF006D76),
-                    ),
-                    SizedBox(width: 4),
-                    Text(
-                      'Active',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.5,
-                        height: 16 / 12,
-                        color: Color(0xFF006D76),
+                if (cardFrontUrl != null || cardBackUrl != null)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: const [
+                      Icon(Icons.visibility_outlined, size: 14, color: Color(0xFF006971)),
+                      SizedBox(width: 4),
+                      Text(
+                        'View Card',
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF006971),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
+              ],
+            ),
+
+            const SizedBox(height: 14),
+
+            // Insurance Details Row (Node 10:1846)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        provName,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.1,
+                          height: 20 / 14,
+                          color: Color(0xFF191C1D),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        polNumber,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                          height: 20 / 14,
+                          color: Color(0xFF494552),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-        ],
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isActive ? const Color(0xFF76F1FF) : const Color(0xFFEDEEEF),
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.check_circle_outline_rounded,
+                        size: 13,
+                        color: isActive ? const Color(0xFF006D76) : const Color(0xFF494552),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        status,
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.5,
+                          height: 16 / 12,
+                          color: isActive ? const Color(0xFF006D76) : const Color(0xFF494552),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1687,6 +2693,18 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   // CARD 8: CARE TEAM & CONTACTS (Node 10:1856)
   // ==========================================
   Widget _buildCareTeamCard() {
+    String physName = _doctorName;
+    String emName = 'None on file';
+
+    if (_patientDetail != null && _patientDetail!['emergencyContact'] is Map) {
+      final em = _patientDetail!['emergencyContact'] as Map<String, dynamic>;
+      final n = em['name']?.toString() ?? '';
+      final rel = em['relationship']?.toString() ?? '';
+      final ph = em['phone']?.toString() ?? '';
+      emName = rel.isNotEmpty ? '$n ($rel)' : n;
+      if (ph.isNotEmpty) emName = '$emName • $ph';
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -1740,8 +2758,8 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
+                  children: [
+                    const Text(
                       'PRIMARY PHYSICIAN',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
@@ -1752,10 +2770,10 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                         color: Color(0xFF494552),
                       ),
                     ),
-                    SizedBox(height: 2),
+                    const SizedBox(height: 2),
                     Text(
-                      'Dr. Sarah Jenkins',
-                      style: TextStyle(
+                      physName,
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
@@ -1794,8 +2812,8 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
+                  children: [
+                    const Text(
                       'EMERGENCY CONTACT',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
@@ -1806,10 +2824,10 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                         color: Color(0xFF494552),
                       ),
                     ),
-                    SizedBox(height: 2),
+                    const SizedBox(height: 2),
                     Text(
-                      'Mark Thompson (Husband)',
-                      style: TextStyle(
+                      emName,
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
@@ -1839,7 +2857,11 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
           color: Colors.transparent,
           child: InkWell(
             onTap: () {
-              Navigator.pushNamed(context, AppRoutes.createReferral);
+              Navigator.pushNamed(
+                context,
+                AppRoutes.createReferral,
+                arguments: patient,
+              );
             },
             borderRadius: BorderRadius.circular(9999),
             child: Container(
@@ -1878,12 +2900,53 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
 
         const SizedBox(height: 12),
 
-        // 2. View Health Records Outlined Capsule (Node 10:1881)
+        // 2. Write Prescription Outlined Capsule
         Material(
           color: Colors.transparent,
           child: InkWell(
             onTap: () {
-              Navigator.pushNamed(context, AppRoutes.medicalRecords);
+              Navigator.pushNamed(
+                context,
+                AppRoutes.prescriptionBuilder,
+                arguments: patient,
+              );
+            },
+            borderRadius: BorderRadius.circular(9999),
+            child: Container(
+              width: double.infinity,
+              height: 48,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(9999),
+                border: Border.all(color: const Color(0xFF5B14B8), width: 1),
+              ),
+              child: const Center(
+                child: Text(
+                  'Write Prescription',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF5B14B8),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // 3. View Health Records Outlined Capsule (Node 10:1881)
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () {
+              Navigator.pushNamed(
+                context,
+                AppRoutes.medicalRecords,
+                arguments: patient,
+              );
             },
             borderRadius: BorderRadius.circular(9999),
             child: Container(
@@ -2075,7 +3138,9 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
               // 5. Profile (Node 10:1643)
               Expanded(
                 child: GestureDetector(
-                  onTap: () {},
+                  onTap: () {
+                    Navigator.pushNamed(context, AppRoutes.doctorProfile);
+                  },
                   behavior: HitTestBehavior.opaque,
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,

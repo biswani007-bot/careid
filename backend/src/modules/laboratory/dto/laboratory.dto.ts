@@ -55,6 +55,21 @@ export class CreateLaboratoryTestItemDto {
 }
 
 export class CreateLaboratoryReportDto {
+  @ApiPropertyOptional({ enum: ['SELF', 'FAMILY_MEMBER'], description: 'Clinical subject scope' })
+  @IsOptional()
+  @IsString()
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiPropertyOptional({ description: 'Target family member UUID when recipientType=FAMILY_MEMBER' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
+  @ApiPropertyOptional({ description: 'Optional associated appointment UUID' })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
+
   @ApiProperty({ description: 'Accredited clinical diagnostic laboratory name' })
   @IsNotEmpty()
   @IsString()
@@ -163,6 +178,30 @@ export class LaboratoryReportResponseDto {
 
   @ApiProperty()
   patientProfileId!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  familyMemberId?: string | null;
+
+  @ApiPropertyOptional({ enum: ['SELF', 'FAMILY_MEMBER'] })
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiPropertyOptional()
+  clinicalSubjectName?: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  clinicalSubjectRelationship?: string | null;
+
+  @ApiPropertyOptional()
+  sourceType?: string;
+
+  @ApiPropertyOptional()
+  isVerified?: boolean;
+
+  @ApiPropertyOptional()
+  isAmbiguousOwnership?: boolean;
+
+  @ApiPropertyOptional()
+  ownershipStatus?: string;
 
   @ApiPropertyOptional()
   doctorId?: string;

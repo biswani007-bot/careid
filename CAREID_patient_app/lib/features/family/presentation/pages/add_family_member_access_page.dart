@@ -22,6 +22,74 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
   bool _emergencyContact = true;
   bool _temporaryAccess = true;
   String _selectedDuration = '12 months';
+  bool _initializedFromArgs = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initializedFromArgs) {
+      _initializedFromArgs = true;
+      final args = ModalRoute.of(context)?.settings.arguments;
+      if (args is Map<String, dynamic>) {
+        if (args['shareMedical'] is bool) _medicalRecords = args['shareMedical'] as bool;
+        if (args['shareDental'] is bool) _dentalRecords = args['shareDental'] as bool;
+        if (args['shareVision'] is bool) _visionRecords = args['shareVision'] as bool;
+        if (args['sharePrescriptions'] is bool) _prescriptions = args['sharePrescriptions'] as bool;
+        if (args['shareImmunizations'] is bool) _immunizations = args['shareImmunizations'] as bool;
+        if (args['shareEmergency'] is bool) _emergencyContact = args['shareEmergency'] as bool;
+        if (args['temporaryAccess'] is bool) _temporaryAccess = args['temporaryAccess'] as bool;
+        if (args['duration'] is String) _selectedDuration = args['duration'] as String;
+      }
+    }
+  }
+
+  void _showDurationPicker(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final options = ['1 month', '3 months', '6 months', '12 months', '24 months'];
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Select Access Duration',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ...options.map((opt) => ListTile(
+                  title: Text(
+                    opt,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: opt == _selectedDuration ? FontWeight.w700 : FontWeight.w500,
+                      color: opt == _selectedDuration ? const Color(0xFF28006D) : const Color(0xFF0B1C30),
+                    ),
+                  ),
+                  trailing: opt == _selectedDuration
+                      ? const Icon(Icons.check_circle, color: Color(0xFF28006D))
+                      : null,
+                  onTap: () {
+                    setState(() => _selectedDuration = opt);
+                    Navigator.of(ctx).pop();
+                  },
+                )),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   void _onContinue(Map<String, dynamic> passedData) {
     final accessData = {
@@ -453,25 +521,42 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(
-                    'Starts when the invitation is accepted',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12,
-                      color: const Color(0xFF7A7583),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE5EEFF),
-                      borderRadius: BorderRadius.circular(9999),
-                    ),
+                  Expanded(
                     child: Text(
-                      _selectedDuration,
+                      'Starts when the invitation is accepted',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF28006D),
+                        color: const Color(0xFF7A7583),
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: () {
+                      _showDurationPicker(context);
+                    },
+                    borderRadius: BorderRadius.circular(9999),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE5EEFF),
+                        borderRadius: BorderRadius.circular(9999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _selectedDuration,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF28006D),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.arrow_drop_down, size: 16, color: Color(0xFF28006D)),
+                        ],
                       ),
                     ),
                   ),

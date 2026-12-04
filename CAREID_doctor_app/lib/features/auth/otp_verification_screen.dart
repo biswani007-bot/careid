@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/network/api_client.dart';
 import '../../core/routes/app_routes.dart';
+import '../../data/models/api_models.dart';
 import '../../data/services/careid_api_services.dart';
 
 class OtpVerificationScreen extends StatefulWidget {
@@ -104,16 +105,62 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     });
 
     try {
-      await _authService.verifyOtp(_challengeId, otp);
+      final verifyResult = await _authService.verifyOtp(_challengeId, otp);
+      DoctorProfile? profile;
       try {
-        await _doctorService.getMyProfile();
+        profile = await _doctorService.getMyProfile();
       } catch (_) {}
+
+      final String status = profile?.verificationStatus?.toUpperCase() ??
+          verifyResult.doctorProfile?['verificationStatus']?.toString().toUpperCase() ??
+          '';
+
+      if (status == 'PENDING') {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+        });
+        Navigator.pushReplacementNamed(
+          context,
+          AppRoutes.authError,
+          arguments: {
+            'errorMessage':
+                'Your doctor credentials are currently pending review by your hospital administrator. Clinical access is not yet approved.',
+          },
+        );
+        return;
+      } else if (status == 'SUSPENDED' || status == 'REJECTED') {
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+        });
+        Navigator.pushReplacementNamed(
+          context,
+          AppRoutes.authError,
+          arguments: {
+            'errorMessage':
+                'Your doctor account has been suspended or rejected. Please contact hospital compliance.',
+          },
+        );
+        return;
+      }
 
       if (!mounted) return;
       setState(() {
         _isLoading = false;
       });
-      Navigator.pushReplacementNamed(context, AppRoutes.authSuccess);
+      final resolvedName = profile?.fullName ??
+          verifyResult.doctorProfile?['fullName']?.toString() ??
+          verifyResult.user?['fullName']?.toString() ??
+          '';
+      Navigator.pushReplacementNamed(
+        context,
+        AppRoutes.authSuccess,
+        arguments: {
+          'doctorName': resolvedName,
+          'title': 'Access Verified',
+        },
+      );
     } on ApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -276,8 +323,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                 Expanded(
                   child: SingleChildScrollView(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 24,
+                      horizontal: 16,
+                      vertical: 20,
                     ),
                     child: Center(
                       child: ConstrainedBox(
@@ -288,7 +335,10 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                           children: [
                             // Main Verification Card (Node 10:148)
                             Container(
-                              padding: const EdgeInsets.all(32),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 28,
+                              ),
                               decoration: BoxDecoration(
                                 color: Colors.white,
                                 borderRadius: BorderRadius.circular(12),
@@ -380,109 +430,109 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
                                   const SizedBox(height: 32),
 
                                   // 6-Digit OTP Input Boxes (Node 10:157, 10:158 - CareID 6-digit contract)
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceEvenly,
-                                    children: List.generate(6, (index) {
-                                      final isFocused =
-                                          _focusNodes[index].hasFocus;
-                                      return Container(
-                                        width: 44,
-                                        height: 54,
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          borderRadius: BorderRadius.circular(
-                                            6,
-                                          ),
-                                          border: Border.all(
-                                            color: isFocused
-                                                ? const Color(0xFF2563EB)
-                                                : const Color(0xFF6B7280),
-                                            width: isFocused ? 1.5 : 1.0,
-                                          ),
-                                          boxShadow: isFocused
-                                              ? const [
-                                                  BoxShadow(
-                                                    color: Color(0x332563EB),
-                                                    blurRadius: 4,
-                                                  ),
-                                                ]
-                                              : null,
-                                        ),
-                                        child: Center(
-                                          child: TextField(
-                                            controller: _controllers[index],
-                                            focusNode: _focusNodes[index],
-                                            textAlign: TextAlign.center,
-                                            keyboardType: TextInputType.number,
-                                            autofillHints: null,
-                                            enableSuggestions: false,
-                                            autocorrect: false,
-                                            cursorColor:
-                                                const Color(0xFF2563EB),
-                                            cursorWidth: 1.5,
-                                            inputFormatters: [
-                                              FilteringTextInputFormatter
-                                                  .digitsOnly,
-                                              LengthLimitingTextInputFormatter(
-                                                6,
+                                  LayoutBuilder(
+                                    builder: (context, constraints) {
+                                      // Dynamically calculate box width to guarantee fit without overflow
+                                      // Total padding/margin per box: 5 spaces between 6 items
+                                      const spacing = 6.0;
+                                      final totalAvailable = constraints.maxWidth;
+                                      final computedWidth = ((totalAvailable - (5 * spacing) - 4) / 6).floorToDouble().clamp(32.0, 44.0);
+
+                                      return Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: List.generate(6, (index) {
+                                          final isFocused = _focusNodes[index].hasFocus;
+                                          return Container(
+                                            width: computedWidth,
+                                            height: 48,
+                                            margin: EdgeInsets.only(
+                                              right: index < 5 ? spacing : 0.0,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius: BorderRadius.circular(6),
+                                              border: Border.all(
+                                                color: isFocused
+                                                    ? const Color(0xFF2563EB)
+                                                    : const Color(0xFF6B7280),
+                                                width: isFocused ? 1.5 : 1.0,
                                               ),
-                                            ],
-                                            style: GoogleFonts.plusJakartaSans(
-                                              fontSize: 20,
-                                              fontWeight: FontWeight.w600,
-                                              color: const Color(0xFF191C1D),
+                                              boxShadow: isFocused
+                                                  ? const [
+                                                      BoxShadow(
+                                                        color: Color(0x332563EB),
+                                                        blurRadius: 4,
+                                                      ),
+                                                    ]
+                                                  : null,
                                             ),
-                                            decoration: const InputDecoration(
-                                              border: InputBorder.none,
-                                              enabledBorder: InputBorder.none,
-                                              focusedBorder: InputBorder.none,
-                                              errorBorder: InputBorder.none,
-                                              focusedErrorBorder:
-                                                  InputBorder.none,
-                                              disabledBorder: InputBorder.none,
-                                              filled: false,
-                                              contentPadding: EdgeInsets.zero,
-                                              isDense: true,
-                                            ),
-                                            onChanged: (value) {
-                                              if (value.length > 1) {
-                                                // Handle paste of full 6-digit code
-                                                final clean = value.replaceAll(RegExp(r'[^0-9]'), '');
-                                                for (int i = 0; i < 6 && i < clean.length; i++) {
-                                                  _controllers[i].text = clean[i];
-                                                }
-                                                if (clean.length >= 6) {
-                                                  _focusNodes[5].unfocus();
-                                                  _verifyOtp();
-                                                } else {
-                                                  _focusNodes[clean.length].requestFocus();
-                                                }
-                                                setState(() {});
-                                                return;
-                                              }
-                                              if (value.isNotEmpty &&
-                                                  index < 5) {
-                                                _focusNodes[index + 1]
-                                                    .requestFocus();
-                                              } else if (value.isEmpty &&
-                                                  index > 0) {
-                                                _focusNodes[index - 1]
-                                                    .requestFocus();
-                                              }
-                                              if (index == 5 && value.isNotEmpty) {
-                                                final allFilled = _controllers.every((c) => c.text.isNotEmpty);
-                                                if (allFilled) {
-                                                  _verifyOtp();
-                                                }
-                                              }
-                                              setState(() {});
-                                            },
-                                          ),
-                                        ),
-                                      );
-                                    }),
-                                  ),
+                                            child: Center(
+                                                child: TextField(
+                                                  controller: _controllers[index],
+                                                  focusNode: _focusNodes[index],
+                                                  textAlign: TextAlign.center,
+                                                  keyboardType: TextInputType.number,
+                                                  autofillHints: null,
+                                                  enableSuggestions: false,
+                                                  autocorrect: false,
+                                                  cursorColor: const Color(0xFF2563EB),
+                                                  cursorWidth: 1.5,
+                                                  inputFormatters: [
+                                                    FilteringTextInputFormatter.digitsOnly,
+                                                    LengthLimitingTextInputFormatter(6),
+                                                  ],
+                                                  style: GoogleFonts.plusJakartaSans(
+                                                    fontSize: 18,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: const Color(0xFF191C1D),
+                                                  ),
+                                                  decoration: const InputDecoration(
+                                                    border: InputBorder.none,
+                                                    enabledBorder: InputBorder.none,
+                                                    focusedBorder: InputBorder.none,
+                                                    errorBorder: InputBorder.none,
+                                                    focusedErrorBorder: InputBorder.none,
+                                                    disabledBorder: InputBorder.none,
+                                                    filled: false,
+                                                    contentPadding: EdgeInsets.zero,
+                                                    isDense: true,
+                                                  ),
+                                                  onChanged: (value) {
+                                                    if (value.length > 1) {
+                                                      // Handle paste of full 6-digit code
+                                                      final clean = value.replaceAll(RegExp(r'[^0-9]'), '');
+                                                      for (int i = 0; i < 6 && i < clean.length; i++) {
+                                                        _controllers[i].text = clean[i];
+                                                      }
+                                                      if (clean.length >= 6) {
+                                                        _focusNodes[5].unfocus();
+                                                        _verifyOtp();
+                                                      } else {
+                                                        _focusNodes[clean.length].requestFocus();
+                                                      }
+                                                      setState(() {});
+                                                      return;
+                                                    }
+                                                    if (value.isNotEmpty && index < 5) {
+                                                      _focusNodes[index + 1].requestFocus();
+                                                    } else if (value.isEmpty && index > 0) {
+                                                      _focusNodes[index - 1].requestFocus();
+                                                    }
+                                                    if (index == 5 && value.isNotEmpty) {
+                                                      final allFilled = _controllers.every((c) => c.text.isNotEmpty);
+                                                      if (allFilled) {
+                                                        _verifyOtp();
+                                                      }
+                                                    }
+                                                    setState(() {});
+                                                  },
+                                                ),
+                                              ),
+                                            );
+                                          }),
+                                        );
+                                      },
+                                    ),
 
                                   const SizedBox(height: 20),
 

@@ -21,13 +21,18 @@ import '../../features/records/presentation/pages/document_viewer_page.dart';
 import '../../features/records/presentation/pages/health_records_landing_page.dart';
 import '../../features/records/presentation/pages/medical_records_page.dart';
 import '../../features/records/presentation/pages/ocr_processing_report_page.dart';
+import '../../features/records/presentation/pages/captured_document_preview_page.dart';
 import '../../features/records/presentation/pages/record_details_hub_page.dart';
 import '../../features/records/presentation/pages/record_saved_success_page.dart';
 import '../../features/records/presentation/pages/review_health_record_page.dart';
+import '../../features/records/presentation/pages/choose_record_category_page.dart';
+import '../../features/records/presentation/pages/choose_family_member_page.dart';
 import '../../features/records/presentation/pages/scan_reports_page.dart';
 import '../../features/records/presentation/pages/upload_medical_record_page.dart';
 import '../../features/records/presentation/pages/vision_record_detail_page.dart';
 import '../../features/records/presentation/pages/vision_records_page.dart';
+import '../../features/pet/presentation/pages/pet_records_page.dart';
+import '../../features/pet/presentation/pages/add_pet_page.dart';
 import '../../features/qr/presentation/pages/access_history_page.dart';
 import '../../features/qr/presentation/pages/access_verification_page.dart';
 import '../../features/qr/presentation/pages/manage_shared_access_page.dart';
@@ -49,6 +54,7 @@ import '../../features/family/presentation/pages/shared_health_card_dependent_pa
 import '../../features/family/presentation/pages/shared_medical_records_page.dart';
 import '../../features/appointments/presentation/pages/doctors_page.dart';
 import '../../features/appointments/presentation/pages/doctor_profile_page.dart';
+import '../../features/appointments/presentation/pages/book_appointment_recipient_page.dart';
 import '../../features/appointments/presentation/pages/book_appointment_type_page.dart';
 import '../../features/appointments/presentation/pages/book_appointment_date_time_page.dart';
 import '../../features/appointments/presentation/pages/review_appointment_page.dart';
@@ -120,10 +126,15 @@ class AppRoutes {
   static const String documentViewer = '/document-viewer';
   static const String uploadMedicalRecord = '/upload-medical-record';
   static const String scanReports = '/scan-reports';
+  static const String capturedDocumentPreview = '/captured-document-preview';
   static const String ocrProcessingReport = '/ocr-processing-report';
   static const String reviewHealthRecord = '/review-health-record';
+  static const String chooseRecordCategory = '/choose-record-category';
+  static const String chooseFamilyMember = '/choose-family-member';
   static const String addHealthRecord = '/add-health-record';
   static const String recordSavedSuccess = '/record-saved-success';
+  static const String petRecords = '/pet-records';
+  static const String addPet = '/add-pet';
   static const String familyDashboard = '/family-dashboard';
   static const String familyMemberList = '/family-member-list';
   static const String addFamilyMemberForm = '/add-family-member-form';
@@ -136,6 +147,7 @@ class AppRoutes {
   static const String sharedMedicalRecords = '/shared-medical-records';
   static const String doctors = '/doctors';
   static const String doctorProfile = '/doctor-profile';
+  static const String bookAppointmentRecipient = '/book-appointment-recipient';
   static const String bookAppointmentType = '/book-appointment-type';
   static const String bookAppointmentDateTime = '/book-appointment-datetime';
   static const String reviewAppointment = '/review-appointment';
@@ -210,7 +222,13 @@ class AppRoutes {
           return DentalRecordDetailPage(recordData: args is RecordDetailData ? args : null);
         },
         visionRecords: (context) => const VisionRecordsPage(),
-        visionRecordDetail: (context) => const VisionRecordDetailPage(),
+        visionRecordDetail: (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          if (args is RecordDetailData) {
+            return DentalRecordDetailPage(recordData: args);
+          }
+          return const VisionRecordDetailPage();
+        },
         documentViewer: (context) {
           final args = ModalRoute.of(context)?.settings.arguments;
           final title = args is String ? args : null;
@@ -218,10 +236,15 @@ class AppRoutes {
         },
         uploadMedicalRecord: (context) => const UploadMedicalRecordPage(),
         scanReports: (context) => const ScanReportsPage(),
+        capturedDocumentPreview: (context) => const CapturedDocumentPreviewPage(),
         ocrProcessingReport: (context) => const OcrProcessingReportPage(),
         reviewHealthRecord: (context) => const ReviewHealthRecordPage(),
+        chooseRecordCategory: (context) => const ChooseRecordCategoryPage(),
+        chooseFamilyMember: (context) => const ChooseFamilyMemberPage(),
         addHealthRecord: (context) => const AddHealthRecordPage(),
         recordSavedSuccess: (context) => const RecordSavedSuccessPage(),
+        petRecords: (context) => const PetRecordsPage(),
+        addPet: (context) => const AddPetPage(),
         familyDashboard: (context) => const FamilyDashboardPage(),
         familyMemberList: (context) => const FamilyMemberListPage(),
         addFamilyMemberForm: (context) => const AddFamilyMemberFormPage(),
@@ -232,30 +255,73 @@ class AppRoutes {
         memberPermissionsSharing: (context) => const MemberPermissionsSharingPage(),
         sharedHealthCardDependent: (context) => const SharedHealthCardDependentPage(),
         sharedMedicalRecords: (context) => const SharedMedicalRecordsPage(),
-        doctors: (context) => const DoctorsPage(),
+        doctors: (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          Map<String, dynamic>? pet;
+          if (args is Map) {
+            if (args['petContext'] is Map) {
+              pet = Map<String, dynamic>.from(args['petContext'] as Map);
+            } else if (args['pet'] is Map) {
+              pet = Map<String, dynamic>.from(args['pet'] as Map);
+            }
+          }
+          return DoctorsPage(petContext: pet);
+        },
         doctorProfile: (context) {
           final args = ModalRoute.of(context)?.settings.arguments;
-          final doc = args is Doctor ? args : null;
-          return DoctorProfilePage(doctor: doc);
+          Doctor? doc;
+          Map<String, dynamic>? pet;
+          if (args is Doctor) {
+            doc = args;
+          } else if (args is Map) {
+            if (args['doctor'] is Doctor) doc = args['doctor'] as Doctor;
+            if (args['pet'] is Map) pet = Map<String, dynamic>.from(args['pet'] as Map);
+            if (args['petContext'] is Map) pet = Map<String, dynamic>.from(args['petContext'] as Map);
+          }
+          return DoctorProfilePage(doctor: doc, pet: pet);
+        },
+        bookAppointmentRecipient: (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          Doctor? doc;
+          Map<String, dynamic>? pet;
+          if (args is Doctor) {
+            doc = args;
+          } else if (args is Map<String, dynamic>) {
+            doc = args['doctor'] as Doctor?;
+            pet = args['pet'] as Map<String, dynamic>?;
+          }
+          return BookAppointmentRecipientPage(doctor: doc, pet: pet);
         },
         bookAppointmentType: (context) {
           final args = ModalRoute.of(context)?.settings.arguments;
-          final doc = args is Doctor ? args : null;
-          return BookAppointmentTypePage(doctor: doc);
+          Doctor? doc;
+          Map<String, dynamic>? pet;
+          if (args is Doctor) {
+            doc = args;
+          } else if (args is Map) {
+            if (args['doctor'] is Doctor) doc = args['doctor'] as Doctor;
+            if (args['pet'] is Map) pet = Map<String, dynamic>.from(args['pet'] as Map);
+            if (args['petContext'] is Map) pet = Map<String, dynamic>.from(args['petContext'] as Map);
+          }
+          return BookAppointmentTypePage(doctor: doc, pet: pet);
         },
         bookAppointmentDateTime: (context) {
           final args = ModalRoute.of(context)?.settings.arguments;
           Doctor? doc;
           ConsultationOption? type;
-          if (args is Map<String, dynamic>) {
-            if (args['doctor'] is Doctor) doc = args['doctor'];
+          Map<String, dynamic>? pet;
+          if (args is Map) {
+            if (args['doctor'] is Doctor) doc = args['doctor'] as Doctor;
             if (args['consultationType'] is ConsultationOption) {
-              type = args['consultationType'];
+              type = args['consultationType'] as ConsultationOption;
             }
+            if (args['pet'] is Map) pet = Map<String, dynamic>.from(args['pet'] as Map);
+            if (args['petContext'] is Map) pet = Map<String, dynamic>.from(args['petContext'] as Map);
           }
           return BookAppointmentDateTimePage(
             doctor: doc,
             consultationType: type,
+            pet: pet,
           );
         },
         reviewAppointment: (context) {
@@ -264,27 +330,47 @@ class AppRoutes {
           ConsultationOption? type;
           DateTime? date;
           String? time;
-          if (args is Map<String, dynamic>) {
-            if (args['doctor'] is Doctor) doc = args['doctor'];
+          Map<String, dynamic>? pet;
+          if (args is Map) {
+            if (args['doctor'] is Doctor) doc = args['doctor'] as Doctor;
             if (args['consultationType'] is ConsultationOption) {
-              type = args['consultationType'];
+              type = args['consultationType'] as ConsultationOption;
             }
             if (args['appointmentDate'] is DateTime) {
-              date = args['appointmentDate'];
+              date = args['appointmentDate'] as DateTime;
+            } else if (args['selectedDate'] is DateTime) {
+              date = args['selectedDate'] as DateTime;
             }
-            if (args['timeSlot'] is String) time = args['timeSlot'];
+            if (args['timeSlot'] is String) {
+              time = args['timeSlot'] as String;
+            } else if (args['selectedTime'] is String) {
+              time = args['selectedTime'] as String;
+            }
+            if (args['pet'] is Map) pet = Map<String, dynamic>.from(args['pet'] as Map);
+            if (args['petContext'] is Map) pet = Map<String, dynamic>.from(args['petContext'] as Map);
           }
           return ReviewAppointmentPage(
             doctor: doc,
             consultationType: type,
             appointmentDate: date,
             timeSlot: time,
+            pet: pet,
           );
         },
         appointmentConfirmation: (context) {
           final args = ModalRoute.of(context)?.settings.arguments;
-          final apt = args is PatientAppointment ? args : null;
-          return AppointmentConfirmationPage(appointment: apt);
+          PatientAppointment? apt;
+          Map<String, dynamic>? pet;
+          if (args is PatientAppointment) {
+            apt = args;
+          } else if (args is Map) {
+            if (args['appointment'] is PatientAppointment) {
+              apt = args['appointment'] as PatientAppointment;
+            }
+            if (args['pet'] is Map) pet = Map<String, dynamic>.from(args['pet'] as Map);
+            if (args['petContext'] is Map) pet = Map<String, dynamic>.from(args['petContext'] as Map);
+          }
+          return AppointmentConfirmationPage(appointment: apt, pet: pet);
         },
         myAppointments: (context) => const MyAppointmentsPage(),
         appointmentDetails: (context) {
@@ -318,7 +404,21 @@ class AppRoutes {
         insuranceCameraCapture: (context) => const InsuranceCameraCapturePage(),
         insuranceOcrProcessing: (context) => const InsuranceOcrProcessingPage(),
         insuranceExtractionResults: (context) => const InsuranceExtractionResultsPage(),
-        insuranceManualReview: (context) => const InsuranceManualReviewPage(),
+        insuranceManualReview: (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          if (args is Map<String, dynamic>) {
+            return InsuranceManualReviewPage(
+              initialData: args['initialData'] as Map<String, dynamic>?,
+              attachedDocumentName: args['attachedDocumentName']?.toString(),
+              attachedDocumentUrl: args['attachedDocumentUrl']?.toString(),
+              attachmentId: args['attachmentId']?.toString(),
+              fileBytes: args['fileBytes'] is List<int> ? (args['fileBytes'] as List<int>) : null,
+              policyId: args['policyId']?.toString(),
+              isEditMode: args['isEditMode'] == true,
+            );
+          }
+          return const InsuranceManualReviewPage();
+        },
         insuranceCardDetails: (context) => const InsuranceCardDetailsPage(),
         insuranceFinancingHub: (context) => const InsuranceFinancingHubPage(),
         uninsuredStatus: (context) => const UninsuredStatusPage(),

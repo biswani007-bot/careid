@@ -20,8 +20,27 @@ export enum AttachmentCategory {
   LAB_RESULT = 'LAB_RESULT',
   RADIOLOGY = 'RADIOLOGY',
   CLINICAL_NOTE = 'CLINICAL_NOTE',
-  PROFILE_PHOTO = 'PROFILE_PHOTO',
   OTHER = 'OTHER',
+  GENERAL_MEDICAL_REPORT = 'GENERAL_MEDICAL_REPORT',
+  MEDICAL_CERTIFICATE = 'MEDICAL_CERTIFICATE',
+  DISCHARGE_SUMMARY = 'DISCHARGE_SUMMARY',
+  OTHER_MEDICAL = 'OTHER_MEDICAL',
+  DENTAL_REPORT = 'DENTAL_REPORT',
+  DENTAL_IMAGING = 'DENTAL_IMAGING',
+  DENTAL_XRAY = 'DENTAL_XRAY',
+  DENTAL_TREATMENT_RECORD = 'DENTAL_TREATMENT_RECORD',
+  DENTAL_PRESCRIPTION = 'DENTAL_PRESCRIPTION',
+  VISION_EXAMINATION = 'VISION_EXAMINATION',
+  EYE_TEST_REPORT = 'EYE_TEST_REPORT',
+  RETINAL_IMAGING = 'RETINAL_IMAGING',
+  OPTICAL_PRESCRIPTION = 'OPTICAL_PRESCRIPTION',
+  CONTACT_LENS_RECORD = 'CONTACT_LENS_RECORD',
+  PET_HEALTH_RECORD = 'PET_HEALTH_RECORD',
+  PET_VACCINATION_RECORD = 'PET_VACCINATION_RECORD',
+  DOCTOR_CREDENTIAL = 'DOCTOR_CREDENTIAL',
+  INSURANCE_DOCUMENT = 'INSURANCE_DOCUMENT',
+  REFERRAL_ATTACHMENT = 'REFERRAL_ATTACHMENT',
+  PROFILE_PHOTO = 'PROFILE_PHOTO',
 }
 
 export class EncounterDto {
@@ -157,6 +176,21 @@ export class CreateMedicalRecordDto {
   @IsString()
   patientId?: string;
 
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'], required: false, description: 'Clinical subject scope (SELF or FAMILY_MEMBER)' })
+  @IsOptional()
+  @IsString()
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiProperty({ description: 'Target family member UUID when recipientType is FAMILY_MEMBER', required: false })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
+  @ApiProperty({ description: 'Associated appointment UUID for clinical subject consistency', required: false })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
+
   @ApiProperty({ example: 'Mild fatigue and occasional headache', required: false })
   @IsOptional()
   @IsString()
@@ -177,7 +211,11 @@ export class CreateMedicalRecordDto {
   @IsString()
   followUpInstructions?: string;
 
-  @ApiProperty({ example: 'GENERAL_MEDICAL', enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION'], required: false })
+  @ApiProperty({
+    example: 'GENERAL_MEDICAL',
+    enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'LAB_REPORT'],
+    required: false,
+  })
   @IsOptional()
   @IsString()
   category?: string;
@@ -245,7 +283,11 @@ export class UpdateMedicalRecordDto {
   @IsString()
   followUpInstructions?: string;
 
-  @ApiProperty({ example: 'GENERAL_MEDICAL', enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION'], required: false })
+  @ApiProperty({
+    example: 'GENERAL_MEDICAL',
+    enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'LAB_REPORT'],
+    required: false,
+  })
   @IsOptional()
   @IsString()
   category?: string;

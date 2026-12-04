@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 
@@ -21,27 +22,185 @@ class _MemberPermissionsSharingPageState
   bool _visionRecords = false;
   bool _emergencyContact = true;
   bool _temporaryAccess = false;
+  bool _isSaving = false;
+  String? _memberId;
+  String _memberName = 'Family Member';
 
-  void _onSave() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Permissions updated successfully',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
+  Future<void> _onSave() async {
+    if (_memberId == null || _memberId!.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Missing family member ID')),
+      );
+      return;
+    }
+    setState(() => _isSaving = true);
+    try {
+      await ApiClient().post('/family/consents', body: {
+        'familyMemberId': _memberId,
+        'medicalRecords': _medicalRecords,
+        'dentalRecords': _dentalRecords,
+        'visionRecords': _visionRecords,
+        'emergencyContact': _emergencyContact,
+        'temporaryAccess': _temporaryAccess,
+      });
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Permissions saved for $_memberName',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: const Color(0xFF006971),
+          behavior: SnackBarBehavior.floating,
         ),
-        backgroundColor: const Color(0xFF28006D),
-        behavior: SnackBarBehavior.floating,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to save permissions: $e'),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  Future<void> _onShareWithDoctor() async {
+    if (_memberId == null || _memberId!.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Missing family member ID')),
+      );
+      return;
+    }
+    final categories = <String>[
+      if (_medicalRecords) 'MEDICAL_RECORDS',
+      if (_dentalRecords) 'DENTAL_RECORDS',
+      if (_visionRecords) 'VISION_RECORDS',
+      if (_emergencyContact) 'EMERGENCY_CONTACT',
+    ];
+    if (categories.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Select at least one record category to share')),
+      );
+      return;
+    }
+
+    List<dynamic> doctors = [];
+    try {
+      final res = await ApiClient().get('/doctors');
+      final payload = res.data;
+      if (payload is List) {
+        doctors = payload;
+      } else if (payload is Map && payload['data'] is List) {
+        doctors = payload['data'] as List;
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to load doctors: $e')),
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    String query = '';
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final filtered = doctors.where((d) {
+            final name = (d['fullName'] ?? '').toString().toLowerCase();
+            final spec = (d['primarySpecialization'] ?? '').toString().toLowerCase();
+            return query.isEmpty || name.contains(query) || spec.contains(query);
+          }).toList();
+
+          return DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.7,
+            builder: (_, scrollCtrl) => Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Share $_memberName\'s Records with Doctor',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    decoration: const InputDecoration(
+                      hintText: 'Search doctor by name or specialty...',
+                      prefixIcon: Icon(Icons.search),
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => setModalState(() => query = v.toLowerCase()),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: ListView.builder(
+                      controller: scrollCtrl,
+                      itemCount: filtered.length,
+                      itemBuilder: (_, i) {
+                        final doc = filtered[i];
+                        return ListTile(
+                          leading: const CircleAvatar(child: Icon(Icons.medical_services)),
+                          title: Text(doc['fullName'] ?? 'Doctor'),
+                          subtitle: Text(doc['primarySpecialization'] ?? 'General'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () async {
+                            Navigator.pop(ctx);
+                            try {
+                              await ApiClient().post('/family/members/$_memberId/share-doctor', body: {
+                                'doctorProfileId': doc['id'],
+                                'categories': categories,
+                              });
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Shared with ${doc['fullName']}'),
+                                  backgroundColor: const Color(0xFF006971),
+                                ),
+                              );
+                            } catch (e) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Share failed: $e'),
+                                  backgroundColor: const Color(0xFFBA1A1A),
+                                ),
+                              );
+                            }
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
-    Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final args = ModalRoute.of(context)?.settings.arguments;
     final data = args is Map<String, dynamic> ? args : <String, dynamic>{};
-    final String memberName = data['name'] ?? 'Benjamin Thompson';
-    final String role = data['role'] ?? 'Son • Primary Dependent';
+    _memberId = (data['id'] ?? data['familyMemberId'])?.toString();
+    final String memberName = data['fullName'] ?? data['name'] ?? 'Family Member';
+    _memberName = memberName;
+    final String role = data['relationship'] ?? data['role'] ?? 'Family Member';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
@@ -89,6 +248,32 @@ class _MemberPermissionsSharingPageState
 
             // Save Permissions Button
             _buildSaveButton(),
+
+            const SizedBox(height: 12),
+
+            // Share with Doctor Button
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  side: const BorderSide(color: Color(0xFF28006D), width: 1.5),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                ),
+                onPressed: _onShareWithDoctor,
+                icon: const Icon(Icons.medical_services_outlined, color: Color(0xFF28006D), size: 20),
+                label: Text(
+                  'Share with Doctor',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF28006D),
+                  ),
+                ),
+              ),
+            ),
 
             const SizedBox(height: 32),
           ],
@@ -430,14 +615,14 @@ class _MemberPermissionsSharingPageState
           shadowColor: Colors.transparent,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
         ),
-        onPressed: _onSave,
+        onPressed: _isSaving ? null : _onSave,
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             const Icon(Icons.check_rounded, color: Colors.white, size: 20),
             const SizedBox(width: 8),
             Text(
-              'Save Permissions',
+              _isSaving ? 'Saving...' : 'Save Permissions',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 16,
                 fontWeight: FontWeight.w600,

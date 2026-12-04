@@ -4,9 +4,11 @@ import {
   IsNotEmpty,
   IsOptional,
   IsEnum,
+  IsIn,
   IsUUID,
   IsDateString,
   IsInt,
+  IsBoolean,
   Min,
   Max,
   Matches,
@@ -39,6 +41,27 @@ export class CreateAppointmentDto {
   @IsOptional()
   @IsUUID()
   slotId?: string;
+
+  @ApiPropertyOptional({ description: 'Doctor Consultation Service UUID' })
+  @IsOptional()
+  @IsUUID()
+  consultationServiceId?: string;
+
+  @ApiPropertyOptional({ description: 'Pet UUID (required for veterinary appointments)' })
+  @IsOptional()
+  @IsUUID()
+  petId?: string;
+
+  @ApiPropertyOptional({ description: 'Recipient type: SELF or FAMILY_MEMBER', enum: ['SELF', 'FAMILY_MEMBER'] })
+  @IsOptional()
+  @IsString()
+  @IsIn(['SELF', 'FAMILY_MEMBER'])
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiPropertyOptional({ description: 'Family member / dependent patient profile UUID when recipientType is FAMILY_MEMBER' })
+  @IsOptional()
+  @IsUUID()
+  familyMemberId?: string;
 
   @ApiProperty({ description: 'Appointment Date (YYYY-MM-DD or ISO 8601)', example: '2026-11-15' })
   @IsNotEmpty()
@@ -88,19 +111,40 @@ export class CreateAppointmentDto {
   @IsOptional()
   @IsString()
   holdId?: string;
+
+  @ApiPropertyOptional({ description: 'Linked Patient Referral UUID (when booking via referral)' })
+  @IsOptional()
+  @IsUUID()
+  referralId?: string;
+
+  @ApiPropertyOptional({ description: 'Assigned Facility Room UUID' })
+  @IsOptional()
+  @IsUUID()
+  facilityRoomId?: string;
 }
 
 export class RescheduleAppointmentDto {
-  @ApiProperty({ description: 'New Appointment Date (YYYY-MM-DD or ISO 8601)', example: '2026-11-20' })
-  @IsNotEmpty()
+  @ApiPropertyOptional({ description: 'New Appointment Date (YYYY-MM-DD or ISO 8601)', example: '2026-11-20' })
+  @IsOptional()
   @IsDateString()
-  appointmentDate!: string;
+  appointmentDate?: string;
 
-  @ApiProperty({ description: 'New Start Time (HH:mm)', example: '10:00' })
-  @IsNotEmpty()
+  @ApiPropertyOptional({ description: 'Alias for appointmentDate (YYYY-MM-DD or ISO 8601)' })
+  @IsOptional()
+  @IsDateString()
+  newDate?: string;
+
+  @ApiPropertyOptional({ description: 'New Start Time (HH:mm)', example: '10:00' })
+  @IsOptional()
   @IsString()
   @Matches(/^([01]\d|2[0-3]):([0-5]\d)$/, { message: 'startTime must be in HH:mm 24-hour format' })
-  startTime!: string;
+  startTime?: string;
+
+  @ApiPropertyOptional({ description: 'Alias for startTime (HH:mm)' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):([0-5]\d)$/, { message: 'newStartTime must be in HH:mm 24-hour format' })
+  newStartTime?: string;
 
   @ApiPropertyOptional({ description: 'New End Time (HH:mm)', example: '10:15' })
   @IsOptional()
@@ -108,10 +152,23 @@ export class RescheduleAppointmentDto {
   @Matches(/^([01]\d|2[0-3]):([0-5]\d)$/, { message: 'endTime must be in HH:mm 24-hour format' })
   endTime?: string;
 
+  @ApiPropertyOptional({ description: 'Alias for endTime (HH:mm)' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^([01]\d|2[0-3]):([0-5]\d)$/, { message: 'newEndTime must be in HH:mm 24-hour format' })
+  newEndTime?: string;
+
   @ApiPropertyOptional({ description: 'New Slot UUID' })
   @IsOptional()
   @IsUUID()
   slotId?: string;
+
+  @ApiPropertyOptional({ description: 'Updated duration in minutes', minimum: 5, maximum: 240 })
+  @IsOptional()
+  @IsInt()
+  @Min(5)
+  @Max(240)
+  durationMinutes?: number;
 
   @ApiPropertyOptional({ description: 'Reason for rescheduling' })
   @IsOptional()
@@ -124,6 +181,16 @@ export class CancelAppointmentDto {
   @IsNotEmpty()
   @IsString()
   cancellationReason!: string;
+
+  @ApiPropertyOptional({ description: 'Optional clinician or patient remarks for cancellation' })
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+
+  @ApiPropertyOptional({ description: 'If true and linked to a valid referral, return the referral back to the referring doctor' })
+  @IsOptional()
+  @IsBoolean()
+  returnReferral?: boolean;
 }
 
 export class UpdateAppointmentStatusDto {
@@ -164,6 +231,26 @@ export class AppointmentQueryDto extends PaginationQueryDto {
   @IsEnum(AppointmentType)
   type?: AppointmentType;
 
+  @ApiPropertyOptional({ description: 'Filter by Pet UUID' })
+  @IsOptional()
+  @IsUUID()
+  petId?: string;
+
+  @ApiPropertyOptional({ description: 'Filter by clinical practice type' })
+  @IsOptional()
+  @IsString()
+  practiceType?: string;
+
+  @ApiPropertyOptional({ description: 'Filter by recipientType: SELF or FAMILY_MEMBER' })
+  @IsOptional()
+  @IsString()
+  recipientType?: string;
+
+  @ApiPropertyOptional({ description: 'Filter by family member UUID (or SELF)' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
   @ApiPropertyOptional({ description: 'Filter from date (inclusive, YYYY-MM-DD)' })
   @IsOptional()
   @IsDateString()
@@ -175,29 +262,145 @@ export class AppointmentQueryDto extends PaginationQueryDto {
   toDate?: string;
 }
 
+export class EmergencyContactSummaryDto {
+  @ApiProperty() name!: string;
+  @ApiProperty() relationship!: string;
+  @ApiProperty() phone!: string;
+}
+
+export class InsuranceSummaryDto {
+  @ApiProperty() hasActiveInsurance!: boolean;
+  @ApiPropertyOptional() providerName?: string | null;
+  @ApiPropertyOptional() policyNumberMasked?: string | null;
+  @ApiPropertyOptional() verificationStatus?: string | null;
+}
+
 export class PatientSummaryDto {
   @ApiProperty() id!: string;
+  @ApiPropertyOptional() userId?: string;
   @ApiProperty() firstName!: string;
   @ApiProperty() lastName!: string;
+  @ApiPropertyOptional() fullName?: string;
   @ApiPropertyOptional() mrn?: string;
+  @ApiPropertyOptional() patientNumber?: string;
   @ApiPropertyOptional() gender?: string;
+  @ApiPropertyOptional() bloodGroup?: string | null;
   @ApiPropertyOptional() phone?: string;
+  @ApiPropertyOptional() email?: string;
+  @ApiPropertyOptional() dateOfBirth?: string;
+  @ApiPropertyOptional() age?: number | null;
+  @ApiPropertyOptional() photoUrl?: string;
+  @ApiPropertyOptional({ type: EmergencyContactSummaryDto })
+  emergencyContact?: EmergencyContactSummaryDto | null;
+  @ApiPropertyOptional({ type: InsuranceSummaryDto })
+  insuranceSummary?: InsuranceSummaryDto | null;
+}
+
+export class FacilityRoomSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() roomNumber!: string;
+  @ApiPropertyOptional() roomName?: string | null;
+  @ApiPropertyOptional() floor?: string | null;
+  @ApiPropertyOptional() wing?: string | null;
+  @ApiPropertyOptional() roomType?: string | null;
+}
+
+export class ReferralDoctorSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() fullName!: string;
+  @ApiPropertyOptional() primarySpecialization?: string | null;
+}
+
+export class ReferralAttachmentSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() fileName!: string;
+  @ApiPropertyOptional() originalName?: string | null;
+  @ApiPropertyOptional() fileType?: string | null;
+  @ApiPropertyOptional() mimeType?: string | null;
+  @ApiPropertyOptional() fileSize?: number | null;
+  @ApiPropertyOptional() storageUrl?: string | null;
+}
+
+export class ReferralSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() referralNumber!: string;
+  @ApiProperty() status!: string;
+  @ApiPropertyOptional() urgency?: string;
+  @ApiPropertyOptional() priority?: string;
+  @ApiPropertyOptional() reasonForReferral?: string | null;
+  @ApiPropertyOptional() specialtyRequired?: string | null;
+  @ApiProperty() createdAt!: string;
+  @ApiPropertyOptional() returnedAt?: string | null;
+  @ApiPropertyOptional() returnReason?: string | null;
+  @ApiPropertyOptional({ type: ReferralDoctorSummaryDto })
+  referringDoctor?: ReferralDoctorSummaryDto | null;
+  @ApiPropertyOptional({ type: [ReferralAttachmentSummaryDto] })
+  attachments?: ReferralAttachmentSummaryDto[];
+}
+
+export class ClinicalAlertItemDto {
+  @ApiProperty() category!: 'ALLERGY' | 'CONDITION' | 'DISABILITY';
+  @ApiProperty() severity!: string;
+  @ApiProperty() label!: string;
+  @ApiProperty() source!: string;
+}
+
+export class VaultRecordItemDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() title!: string;
+  @ApiProperty() recordType!: string;
+  @ApiProperty() recordedAt!: string;
+  @ApiPropertyOptional() summary?: string | null;
+  @ApiProperty() attachmentCount!: number;
+}
+
+export class PreAuthorizedVaultRecordsDto {
+  @ApiProperty() authorized!: boolean;
+  @ApiProperty() sharedCount!: number;
+  @ApiProperty({ type: [VaultRecordItemDto] })
+  records!: VaultRecordItemDto[];
 }
 
 export class DoctorSummaryDto {
   @ApiProperty() id!: string;
   @ApiProperty() firstName!: string;
   @ApiProperty() lastName!: string;
+  @ApiPropertyOptional() fullName?: string;
   @ApiPropertyOptional() specialization?: string;
   @ApiPropertyOptional() registrationNumber?: string;
+  @ApiPropertyOptional() clinicalPracticeType?: string;
+  @ApiPropertyOptional() profilePhotoUrl?: string;
   @ApiPropertyOptional() phone?: string;
+  @ApiPropertyOptional() email?: string;
 }
 
 export class FacilitySummaryDto {
   @ApiProperty() id!: string;
   @ApiProperty() name!: string;
+  @ApiPropertyOptional() address?: string;
+  @ApiPropertyOptional() streetAddress?: string;
   @ApiPropertyOptional() city?: string;
+  @ApiPropertyOptional() state?: string;
+  @ApiPropertyOptional() postalCode?: string;
+  @ApiPropertyOptional() country?: string;
   @ApiPropertyOptional() phone?: string;
+  @ApiPropertyOptional() emergencyPhone?: string;
+  @ApiPropertyOptional() timezone?: string;
+  @ApiPropertyOptional() latitude?: number;
+  @ApiPropertyOptional() longitude?: number;
+}
+
+export class PetSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() species!: string;
+  @ApiPropertyOptional() breed?: string;
+  @ApiPropertyOptional() gender?: string;
+  @ApiPropertyOptional() age?: number;
+  @ApiPropertyOptional() dateOfBirth?: string;
+  @ApiPropertyOptional() weight?: number;
+  @ApiPropertyOptional() microchipId?: string;
+  @ApiPropertyOptional() ownerUserId?: string;
 }
 
 export class AppointmentResponseDto {
@@ -208,19 +411,44 @@ export class AppointmentResponseDto {
   @ApiPropertyOptional() facilityId?: string;
   @ApiPropertyOptional() scheduleId?: string;
   @ApiPropertyOptional() slotId?: string;
+  @ApiPropertyOptional() consultationServiceId?: string;
+  @ApiPropertyOptional() bookedPrice?: number;
+  @ApiPropertyOptional() bookedCurrency?: string;
+  @ApiPropertyOptional() bookedServiceName?: string;
+  @ApiPropertyOptional() bookedServiceDescription?: string;
+  @ApiPropertyOptional() timezone?: string;
   @ApiProperty() appointmentDate!: string;
   @ApiProperty() startTime!: string;
   @ApiProperty() endTime!: string;
+  @ApiPropertyOptional() startAtUtc?: string;
+  @ApiPropertyOptional() endAtUtc?: string;
   @ApiProperty() durationMinutes!: number;
   @ApiProperty({ enum: AppointmentType }) type!: AppointmentType;
+  @ApiPropertyOptional({ enum: AppointmentType }) appointmentType?: AppointmentType;
+  @ApiPropertyOptional() isVirtual?: boolean;
   @ApiProperty({ enum: AppointmentStatus }) status!: AppointmentStatus;
   @ApiPropertyOptional() reason?: string;
+  @ApiPropertyOptional() reasonForVisit?: string | null;
   @ApiPropertyOptional() notes?: string;
   @ApiPropertyOptional() bookedBy?: string;
   @ApiPropertyOptional() cancelledAt?: string;
   @ApiPropertyOptional() cancellationReason?: string;
   @ApiPropertyOptional() cancelledBy?: string;
   @ApiPropertyOptional() rescheduledFromId?: string;
+  @ApiPropertyOptional() bookingSource?: string;
+  @ApiPropertyOptional() referralId?: string | null;
+  @ApiPropertyOptional({ type: ReferralSummaryDto })
+  referral?: ReferralSummaryDto | null;
+  @ApiPropertyOptional() facilityRoomId?: string | null;
+  @ApiPropertyOptional({ type: FacilityRoomSummaryDto })
+  facilityRoom?: FacilityRoomSummaryDto | null;
+  @ApiPropertyOptional({ type: [ClinicalAlertItemDto] })
+  clinicalAlerts?: ClinicalAlertItemDto[];
+  @ApiPropertyOptional({ type: PreAuthorizedVaultRecordsDto })
+  preAuthorizedVaultRecords?: PreAuthorizedVaultRecordsDto;
+  @ApiPropertyOptional() petId?: string;
+  @ApiPropertyOptional({ type: PetSummaryDto })
+  pet?: PetSummaryDto;
   @ApiProperty() createdAt!: string;
   @ApiProperty() updatedAt!: string;
 
@@ -231,7 +459,24 @@ export class AppointmentResponseDto {
   doctor?: DoctorSummaryDto;
 
   @ApiPropertyOptional({ type: FacilitySummaryDto })
-  facility?: FacilitySummaryDto;
+  facility?: FacilitySummaryDto | null;
+}
+
+export class CancelDispatchStatusDto {
+  @ApiProperty() appointmentCancelled!: boolean;
+  @ApiProperty() slotReleased!: boolean;
+  @ApiProperty() patientNotified!: boolean;
+  @ApiProperty() referralReturned!: boolean;
+  @ApiPropertyOptional() returnedReferralId?: string;
+  @ApiProperty({ type: [String] }) notificationsSent!: string[];
+}
+
+export class CancelAppointmentResponseDto {
+  @ApiProperty({ type: AppointmentResponseDto })
+  appointment!: AppointmentResponseDto;
+
+  @ApiProperty({ type: CancelDispatchStatusDto })
+  dispatchStatus!: CancelDispatchStatusDto;
 }
 
 export class CreateSlotHoldDto {
@@ -379,4 +624,51 @@ export class UpdateCathLabChecklistDto {
   @IsOptional()
   @IsString()
   notes?: string;
+}
+
+export class AppointmentQrPassDto {
+  @ApiProperty() appointmentId!: string;
+  @ApiProperty() appointmentNumber!: string;
+  @ApiProperty() qrPayload!: string;
+  @ApiProperty() verificationUrl!: string;
+  @ApiProperty() token!: string;
+  @ApiProperty() expiresAt!: string;
+  @ApiProperty() appointmentDate!: string;
+  @ApiProperty() startTime!: string;
+  @ApiProperty() endTime!: string;
+  @ApiProperty() status!: string;
+  @ApiPropertyOptional() patientName?: string;
+  @ApiPropertyOptional() petName?: string;
+  @ApiPropertyOptional() doctorName?: string;
+  @ApiPropertyOptional() facilityName?: string;
+}
+
+export class VerifyAppointmentQrDto {
+  @ApiProperty({ description: 'QR verification token or raw payload' })
+  @IsNotEmpty()
+  @IsString()
+  token!: string;
+}
+
+export class CheckInAppointmentQrDto {
+  @ApiProperty({ description: 'QR verification token' })
+  @IsNotEmpty()
+  @IsString()
+  token!: string;
+
+  @ApiPropertyOptional({ description: 'Kiosk identifier or desk number' })
+  @IsOptional()
+  @IsString()
+  kioskIdentifier?: string;
+}
+
+export class PublicAppointmentVerificationDto {
+  @ApiProperty() valid!: boolean;
+  @ApiPropertyOptional() appointmentNumber?: string;
+  @ApiPropertyOptional() facilityName?: string;
+  @ApiPropertyOptional() appointmentDate?: string;
+  @ApiPropertyOptional() startTime?: string;
+  @ApiPropertyOptional() endTime?: string;
+  @ApiPropertyOptional() status?: string;
+  @ApiPropertyOptional() message?: string;
 }

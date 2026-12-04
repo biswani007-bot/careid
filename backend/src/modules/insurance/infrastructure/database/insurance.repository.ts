@@ -18,6 +18,20 @@ export class InsuranceRepository implements IInsuranceRepository {
     return this.db.patientProfile.findUnique({ where: { userId }, select: { id: true } });
   }
 
+  async findAttachmentById(attachmentId: string) {
+    return this.db.medicalAttachment.findFirst({
+      where: { id: attachmentId, isDeleted: false },
+      select: {
+        id: true,
+        patientProfileId: true,
+        storageUrl: true,
+        originalName: true,
+        fileName: true,
+        mimeType: true,
+      },
+    });
+  }
+
   async createProvider(data: any): Promise<InsuranceProviderEntity> {
     return (await this.db.insuranceProvider.create({
       data: {
@@ -77,6 +91,7 @@ export class InsuranceRepository implements IInsuranceRepository {
         policyNumber,
         coverageDetails: coverageDetails || null,
         status: 'ACTIVE',
+        verificationStatus: 'PENDING',
       },
       include: { beneficiaries: true, claimDrafts: true, history: true },
     });
@@ -91,42 +106,74 @@ export class InsuranceRepository implements IInsuranceRepository {
   }
 
   async createFullPolicy(data: any): Promise<InsurancePolicyEntity> {
-    const policy = await this.db.insurancePolicy.create({
-      data: {
-        patientProfileId: data.patientProfileId,
-        providerId: data.providerId || null,
-        planId: data.planId || null,
-        providerName: data.providerName,
-        policyNumber: data.policyNumber,
-        groupNumber: data.groupNumber || null,
-        status: data.status || 'ACTIVE',
-        coverageDetails: data.coverageDetails || null,
-        startDate: data.startDate ? new Date(data.startDate) : new Date(),
-        expiryDate: data.expiryDate ? new Date(data.expiryDate) : null,
-        copayAmount: data.copayAmount || null,
-        deductibleAmount: data.deductibleAmount || null,
-        maxLimit: data.maxLimit || null,
-        preAuthRequired: data.preAuthRequired ?? false,
-        secondaryProvider: data.secondaryProvider || null,
-        secondaryPolicyNumber: data.secondaryPolicyNumber || null,
-        secondaryCoverage: data.secondaryCoverage || null,
-        beneficiaries: data.beneficiaries ? {
-          create: data.beneficiaries.map((b: any) => ({
-            fullName: b.fullName,
-            relationship: b.relationship,
-            dateOfBirth: b.dateOfBirth ? new Date(b.dateOfBirth) : null,
-            isPrimary: b.isPrimary ?? false,
-          })),
-        } : undefined,
-      },
-      include: { beneficiaries: true, claimDrafts: true, history: true },
-    });
+    const isPrimaryValue = data.isPrimary === undefined ? null : data.isPrimary;
 
-    await this.createHistory(policy.id, {
-      action: 'CREATED',
-      newStatus: policy.status,
-      reason: 'Created full policy',
-      performedBy: data.createdById,
+    const policy = await this.db.$transaction(async (tx) => {
+      if (isPrimaryValue === true) {
+        await tx.insurancePolicy.updateMany({
+          where: {
+            patientProfileId: data.patientProfileId,
+            isDeleted: false,
+            isPrimary: true,
+          },
+          data: { isPrimary: false },
+        });
+      }
+
+      const created = await tx.insurancePolicy.create({
+        data: {
+          patientProfileId: data.patientProfileId,
+          providerId: data.providerId || null,
+          planId: data.planId || null,
+          providerName: data.providerName,
+          policyNumber: data.policyNumber,
+          groupNumber: data.groupNumber ?? null,
+          insuranceType: data.insuranceType ?? null,
+          isPrimary: isPrimaryValue,
+          attachmentId: data.attachmentId ?? null,
+          documentUrl: data.documentUrl ?? null,
+          documentName: data.documentName ?? null,
+          documentMimeType: data.documentMimeType ?? null,
+          backAttachmentId: data.backAttachmentId ?? null,
+          backDocumentUrl: data.backDocumentUrl ?? null,
+          backDocumentName: data.backDocumentName ?? null,
+          backDocumentMimeType: data.backDocumentMimeType ?? null,
+          status: data.status || 'ACTIVE',
+          coverageDetails: data.coverageDetails ?? null,
+          startDate: data.startDate ? new Date(data.startDate) : null,
+          expiryDate: data.expiryDate ? new Date(data.expiryDate) : null,
+          verificationStatus: 'PENDING',
+          copayAmount: data.copayAmount ?? null,
+          deductibleAmount: data.deductibleAmount ?? null,
+          maxLimit: data.maxLimit ?? null,
+          preAuthRequired: data.preAuthRequired ?? false,
+          secondaryProvider: data.secondaryProvider ?? null,
+          secondaryPolicyNumber: data.secondaryPolicyNumber ?? null,
+          secondaryCoverage: data.secondaryCoverage ?? null,
+          beneficiaries: data.beneficiaries ? {
+            create: data.beneficiaries.map((b: any) => ({
+              fullName: b.fullName,
+              relationship: b.relationship,
+              dateOfBirth: b.dateOfBirth ? new Date(b.dateOfBirth) : null,
+              isPrimary: b.isPrimary ?? false,
+            })),
+          } : undefined,
+        },
+        include: { beneficiaries: true, claimDrafts: true, history: true },
+      });
+
+      await tx.insuranceHistory.create({
+        data: {
+          policyId: created.id,
+          action: 'CREATED',
+          previousStatus: null,
+          newStatus: created.status,
+          reason: 'Created full policy',
+          performedBy: data.createdById || null,
+        },
+      });
+
+      return created;
     });
 
     return policy as unknown as InsurancePolicyEntity;
@@ -141,16 +188,23 @@ export class InsuranceRepository implements IInsuranceRepository {
 
   async findPolicyByProfileId(patientProfileId: string, includeDeleted = false): Promise<InsurancePolicyEntity | null> {
     return (await this.db.insurancePolicy.findFirst({
-      where: { patientProfileId, ...(includeDeleted ? {} : { isDeleted: false }) },
+      where: {
+        patientProfileId,
+        ...(includeDeleted ? {} : { isDeleted: false, status: { not: 'ARCHIVED' } }),
+      },
+      orderBy: [{ isPrimary: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
       include: { beneficiaries: true, claimDrafts: true, history: { orderBy: { createdAt: 'desc' } } },
     })) as unknown as InsurancePolicyEntity | null;
   }
 
   async findPoliciesByProfile(patientProfileId: string, includeDeleted = false): Promise<InsurancePolicyEntity[]> {
     return (await this.db.insurancePolicy.findMany({
-      where: { patientProfileId, ...(includeDeleted ? {} : { isDeleted: false }) },
+      where: {
+        patientProfileId,
+        ...(includeDeleted ? {} : { isDeleted: false, status: { not: 'ARCHIVED' } }),
+      },
       include: { beneficiaries: true, claimDrafts: true, history: { orderBy: { createdAt: 'desc' } } },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ isPrimary: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
     })) as unknown as InsurancePolicyEntity[];
   }
 
@@ -167,37 +221,70 @@ export class InsuranceRepository implements IInsuranceRepository {
   }
 
   async updatePolicyDetails(id: string, data: any): Promise<InsurancePolicyEntity> {
-    return (await this.db.insurancePolicy.update({
-      where: { id },
-      data: {
-        providerName: data.providerName || undefined,
-        policyNumber: data.policyNumber || undefined,
-        groupNumber: data.groupNumber || undefined,
-        status: data.status as any || undefined,
-        coverageDetails: data.coverageDetails || undefined,
-        startDate: data.startDate ? new Date(data.startDate) : undefined,
-        expiryDate: data.expiryDate ? new Date(data.expiryDate) : undefined,
-        verificationStatus: data.verificationStatus || undefined,
-        verifiedBy: data.verifiedBy || undefined,
-        verifiedAt: data.verifiedAt ? new Date(data.verifiedAt) : undefined,
-        copayAmount: data.copayAmount ?? undefined,
-        deductibleAmount: data.deductibleAmount ?? undefined,
-        maxLimit: data.maxLimit ?? undefined,
-        preAuthRequired: data.preAuthRequired ?? undefined,
-        secondaryProvider: data.secondaryProvider || undefined,
-        secondaryPolicyNumber: data.secondaryPolicyNumber || undefined,
-        secondaryCoverage: data.secondaryCoverage || undefined,
-        isDeleted: data.isDeleted ?? undefined,
-        deletedAt: data.deletedAt || undefined,
-      },
-      include: { beneficiaries: true, claimDrafts: true, history: { orderBy: { createdAt: 'desc' } } },
+    return (await this.db.$transaction(async (tx) => {
+      if (data.isPrimary === true) {
+        const existing = await tx.insurancePolicy.findUnique({
+          where: { id },
+          select: { patientProfileId: true },
+        });
+        if (existing) {
+          await tx.insurancePolicy.updateMany({
+            where: {
+              patientProfileId: existing.patientProfileId,
+              id: { not: id },
+              isDeleted: false,
+              isPrimary: true,
+            },
+            data: { isPrimary: false },
+          });
+        }
+      }
+
+      const updateData: any = {};
+      if (data.providerName !== undefined && data.providerName !== null) updateData.providerName = data.providerName;
+      if (data.policyNumber !== undefined && data.policyNumber !== null) updateData.policyNumber = data.policyNumber;
+      if (data.providerId !== undefined) updateData.providerId = data.providerId;
+      if (data.planId !== undefined) updateData.planId = data.planId;
+      if (data.groupNumber !== undefined) updateData.groupNumber = data.groupNumber;
+      if (data.insuranceType !== undefined) updateData.insuranceType = data.insuranceType;
+      if (data.isPrimary !== undefined) updateData.isPrimary = data.isPrimary;
+      if (data.attachmentId !== undefined) updateData.attachmentId = data.attachmentId;
+      if (data.documentUrl !== undefined) updateData.documentUrl = data.documentUrl;
+      if (data.documentName !== undefined) updateData.documentName = data.documentName;
+      if (data.documentMimeType !== undefined) updateData.documentMimeType = data.documentMimeType;
+      if (data.backAttachmentId !== undefined) updateData.backAttachmentId = data.backAttachmentId;
+      if (data.backDocumentUrl !== undefined) updateData.backDocumentUrl = data.backDocumentUrl;
+      if (data.backDocumentName !== undefined) updateData.backDocumentName = data.backDocumentName;
+      if (data.backDocumentMimeType !== undefined) updateData.backDocumentMimeType = data.backDocumentMimeType;
+      if (data.status !== undefined && data.status !== null) updateData.status = data.status;
+      if (data.coverageDetails !== undefined) updateData.coverageDetails = data.coverageDetails;
+      if (data.startDate !== undefined) updateData.startDate = data.startDate ? new Date(data.startDate) : null;
+      if (data.expiryDate !== undefined) updateData.expiryDate = data.expiryDate ? new Date(data.expiryDate) : null;
+      if (data.verificationStatus !== undefined && data.verificationStatus !== null) updateData.verificationStatus = data.verificationStatus;
+      if (data.verifiedBy !== undefined) updateData.verifiedBy = data.verifiedBy;
+      if (data.verifiedAt !== undefined) updateData.verifiedAt = data.verifiedAt ? new Date(data.verifiedAt) : null;
+      if (data.copayAmount !== undefined) updateData.copayAmount = data.copayAmount;
+      if (data.deductibleAmount !== undefined) updateData.deductibleAmount = data.deductibleAmount;
+      if (data.maxLimit !== undefined) updateData.maxLimit = data.maxLimit;
+      if (data.preAuthRequired !== undefined && data.preAuthRequired !== null) updateData.preAuthRequired = data.preAuthRequired;
+      if (data.secondaryProvider !== undefined) updateData.secondaryProvider = data.secondaryProvider;
+      if (data.secondaryPolicyNumber !== undefined) updateData.secondaryPolicyNumber = data.secondaryPolicyNumber;
+      if (data.secondaryCoverage !== undefined) updateData.secondaryCoverage = data.secondaryCoverage;
+      if (data.isDeleted !== undefined && data.isDeleted !== null) updateData.isDeleted = data.isDeleted;
+      if (data.deletedAt !== undefined) updateData.deletedAt = data.deletedAt ? new Date(data.deletedAt) : null;
+
+      return tx.insurancePolicy.update({
+        where: { id },
+        data: updateData,
+        include: { beneficiaries: true, claimDrafts: true, history: { orderBy: { createdAt: 'desc' } } },
+      });
     })) as unknown as InsurancePolicyEntity;
   }
 
   async softDeletePolicy(id: string): Promise<void> {
     await this.db.insurancePolicy.update({
       where: { id },
-      data: { isDeleted: true, deletedAt: new Date() },
+      data: { isDeleted: true, deletedAt: new Date(), status: 'ARCHIVED' },
     });
   }
 

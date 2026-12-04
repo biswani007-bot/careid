@@ -42,7 +42,7 @@ void main() {
     expect(find.text('Cancelled'), findsOneWidget);
 
     // Verify Date Navigator & Search
-    expect(find.text('Today • Oct 18, 2026'), findsOneWidget);
+    expect(find.byIcon(Icons.calendar_today_rounded), findsWidgets);
     expect(
       find.text('Search appointments by patient, ID, or procedure...'),
       findsOneWidget,

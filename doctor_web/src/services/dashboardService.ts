@@ -81,6 +81,19 @@ export interface Appointment {
   reason: string;
   notes?: string;
   facilityId?: string;
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  familyMemberId?: string | null;
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+  clinicalSubjectId?: string;
+  bookingAccountId?: string;
+  patientDisplayName?: string;
+  familyMember?: {
+    id: string;
+    fullName: string;
+    relationship?: string | null;
+    gender?: string | null;
+    dateOfBirth?: string | null;
+  } | null;
   patient?: PatientSummary;
   patientName?: string;
   createdAt?: string;
@@ -102,6 +115,8 @@ export interface AppointmentListResponse {
 export interface DiagnosticLabReport {
   id: string;
   patientProfileId?: string;
+  familyMemberId?: string | null;
+  recipientType?: 'SELF' | 'FAMILY_MEMBER' | string;
   title: string;
   description?: string;
   category: string;

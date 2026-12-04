@@ -130,6 +130,16 @@ export class DoctorRegisterPatientDto {
   @IsString()
   country?: string;
 
+  @ApiPropertyOptional({ example: '/api/v1/patients/me/photo/file/patient-xxx.jpg', description: 'Patient profile photo URL' })
+  @IsOptional()
+  @IsString()
+  photoUrl?: string;
+
+  @ApiPropertyOptional({ example: 'uploads/photos/patient-xxx.jpg', description: 'Patient profile photo key' })
+  @IsOptional()
+  @IsString()
+  photoKey?: string;
+
   @ApiPropertyOptional({ type: EmergencyContactInputDto })
   @IsOptional()
   @ValidateNested()
@@ -180,6 +190,7 @@ export class DoctorRegisterPatientResponseDto {
     bloodGroup?: string | null;
     phone?: string | null;
     email?: string | null;
+    photoUrl?: string | null;
     status: string;
     onboardingStep: number;
     createdAt: string;

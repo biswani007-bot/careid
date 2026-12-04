@@ -2,7 +2,9 @@ import '../../data/services/careid_api_services.dart';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/app_bottom_nav.dart';
-import '../../data/mock_data.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
+import '../../data/models/api_models.dart';
 import '../../data/models/clinical_models.dart';
 
 /// Clinical appointment item matching Figma node 10:5164
@@ -11,7 +13,7 @@ class _OverviewAppointmentItem {
   final String patientName;
   final String patientAge;
   final String patientId;
-  final String? avatarAsset;
+  final String? photoUrl;
   final String status;
   final Color statusBg;
   final Color statusTextColor;
@@ -32,7 +34,7 @@ class _OverviewAppointmentItem {
     required this.patientName,
     required this.patientAge,
     required this.patientId,
-    this.avatarAsset,
+    this.photoUrl,
     required this.status,
     required this.statusBg,
     required this.statusTextColor,
@@ -78,20 +80,21 @@ class _AppointmentsOverviewScreenState
   int _selectedStatusTab = 0; // 0: Upcoming, 1: Completed, 2: Cancelled
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  DateTime _currentDate = DateTime(2026, 10, 18);
+  DateTime _currentDate = DateTime.now();
 
   final List<Map<String, dynamic>> _statusTabs = [
-    {'label': 'Upcoming', 'count': 4},
-    {'label': 'Completed', 'count': 12},
-    {'label': 'Cancelled', 'count': 2},
+    {'label': 'Upcoming', 'count': 0},
+    {'label': 'Completed', 'count': 0},
+    {'label': 'Cancelled', 'count': 0},
   ];
 
   List<_OverviewAppointmentItem> _allItems = [];
+  bool _isLoading = true;
+  String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    _initAppointmentData();
     _searchController.addListener(() {
       setState(() {
         _searchQuery = _searchController.text.trim().toLowerCase();
@@ -101,194 +104,195 @@ class _AppointmentsOverviewScreenState
   }
 
   Future<void> _loadLiveAppointments() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
     try {
-      final live = await AppointmentService().getMyAppointments();
-      if (live.isNotEmpty && mounted) {
-        final mapped = live.map((apt) {
-          final patientMap = apt.patientProfile ?? {};
-          final patientUser = patientMap['user'] as Map<String, dynamic>? ?? {};
-          final patientName = patientMap['fullName']?.toString() ??
+      final List<AppointmentModel> allLive = [];
+      final seenIds = <String>{};
+      int page = 1;
+      while (true) {
+        final pageList = await AppointmentService().getMyAppointments(
+          page: page,
+          limit: 50,
+        );
+        if (pageList.isEmpty) break;
+        for (final apt in pageList) {
+          if (seenIds.add(apt.id)) {
+            allLive.add(apt);
+          }
+        }
+        if (pageList.length < 50 || page >= 20) break;
+        page++;
+      }
+
+      if (!mounted) return;
+      final mapped = allLive.map((apt) {
+        final patientMap = apt.patientProfile ?? {};
+        final patientUser = patientMap['user'] as Map<String, dynamic>? ?? {};
+        final aptPatient = apt.patient;
+        final aptPet = apt.pet;
+
+        String patientName = 'Patient';
+        String patientAge = '--';
+        String gender = 'Unknown';
+        if (aptPet != null) {
+          final petName = aptPet['name']?.toString() ?? 'Pet';
+          final species = aptPet['species']?.toString() ?? 'Animal';
+          final breed = aptPet['breed']?.toString();
+          gender = aptPet['gender']?.toString() ?? 'Unknown';
+          patientName = '$petName ($species)';
+          patientAge = breed ?? 'Pet';
+        } else if (aptPatient != null) {
+          final fn = aptPatient['firstName']?.toString() ?? '';
+          final ln = aptPatient['lastName']?.toString() ?? '';
+          gender = aptPatient['gender']?.toString() ?? 'Unknown';
+          final fallbackName = '$fn $ln'.trim().isNotEmpty
+              ? '$fn $ln'.trim()
+              : (aptPatient['fullName']?.toString() ?? 'Patient');
+          patientName = apt.displayPatientName.isNotEmpty
+              ? apt.displayPatientName
+              : fallbackName;
+          final dobStr = aptPatient['dateOfBirth']?.toString();
+          if (dobStr != null) {
+            final dob = DateTime.tryParse(dobStr);
+            if (dob != null) {
+              final now = DateTime.now();
+              int age = now.year - dob.year;
+              if (now.month < dob.month || (now.month == dob.month && now.day < dob.day)) {
+                age--;
+              }
+              if (age >= 0) patientAge = '${age}y';
+            }
+          }
+        } else {
+          final fallbackName = patientMap['fullName']?.toString() ??
               patientUser['fullName']?.toString() ??
               'Patient';
-          final patientId = apt.patientProfileId != null
-              ? '#${apt.patientProfileId!.substring(0, apt.patientProfileId!.length > 8 ? 8 : apt.patientProfileId!.length)}'
-              : '#HV-00000';
-          return _OverviewAppointmentItem(
-            id: apt.id,
-            patientName: patientName,
-            patientAge: '35y',
-            patientId: patientId,
-            avatarAsset: 'assets/images/patient_sterling.png',
-            status: apt.status.isNotEmpty ? apt.status : 'Confirmed',
-            statusBg: const Color(0xFF87F3FF),
-            statusTextColor: const Color(0xFF001F23),
-            leftBarColor: const Color(0xFF006971),
-            timeAndType: '${apt.startTime} (${apt.durationMinutes} min) • ${apt.type}',
-            facility: apt.facility?['name']?.toString() ?? 'CareID Medical Center',
-            complaintPrefix: 'Reason: ',
-            complaintText: apt.reason ?? 'General Consultation',
-            complaintIcon: Icons.medical_services_outlined,
-            tags: const [
-              _AppointmentTag(
-                label: 'Verified Patient',
-                bg: Color(0xFFEDEEEF),
-                textColor: Color(0xFF494552),
-                icon: Icons.verified_user_outlined,
-              ),
-            ],
-            secondaryActionLabel: 'Reschedule',
-            secondaryActionColor: const Color(0xFF006971),
-            rawAppointment: Appointment(
-              id: apt.id,
-              patient: Patient(
-                id: apt.patientProfileId ?? '',
-                name: patientName,
-                age: 35,
-                gender: 'Unknown',
-                bloodGroup: 'O+',
-                careId: patientId,
-              ),
-              time: apt.startTime,
-              date: apt.appointmentDate,
-              type: apt.type,
-              status: apt.status,
+          patientName = apt.displayPatientName.isNotEmpty
+              ? apt.displayPatientName
+              : fallbackName;
+        }
+
+        final realPhoto = aptPatient?['photoUrl']?.toString() ??
+            aptPatient?['profilePhotoUrl']?.toString() ??
+            aptPatient?['avatarUrl']?.toString() ??
+            patientMap['photoUrl']?.toString() ??
+            patientMap['profilePhotoUrl']?.toString() ??
+            patientUser['photoUrl']?.toString();
+        final resolvedPhoto = PatientAvatarHelper.resolvePhotoUrl(realPhoto);
+
+        final petIdStr = aptPet?['id']?.toString() ?? '';
+        final mrnStr = aptPatient?['mrn']?.toString();
+        final patientId = aptPet != null
+            ? '#PET-${petIdStr.length >= 4 ? petIdStr.substring(0, 4).toUpperCase() : '0000'}'
+            : (mrnStr?.isNotEmpty == true
+                ? mrnStr!
+                : (apt.patientProfileId != null
+                    ? '#CID-${apt.patientProfileId!.substring(0, apt.patientProfileId!.length > 4 ? 4 : apt.patientProfileId!.length).toUpperCase()}'
+                    : '#HV-${apt.appointmentNumber}'));
+
+        final statusNorm = apt.status.trim().toUpperCase();
+        final isCompleted = statusNorm == 'COMPLETED';
+        final isCancelled = statusNorm == 'CANCELLED' || statusNorm == 'NO_SHOW';
+
+        return _OverviewAppointmentItem(
+          id: apt.id,
+          patientName: patientName,
+          patientAge: patientAge,
+          patientId: patientId,
+          photoUrl: resolvedPhoto,
+          status: apt.status.isNotEmpty ? apt.status : 'SCHEDULED',
+          statusBg: isCompleted
+              ? const Color(0xFFE1E3E4)
+              : (isCancelled ? const Color(0xFFFFDAD6) : const Color(0xFF87F3FF)),
+          statusTextColor: isCancelled
+              ? const Color(0xFFBA1A1A)
+              : const Color(0xFF001F23),
+          leftBarColor: isCancelled
+              ? const Color(0xFFBA1A1A)
+              : (isCompleted ? const Color(0xFF494552) : const Color(0xFF006971)),
+          timeAndType: '${apt.startTime} (${apt.durationMinutes} min) • ${apt.type}',
+          facility: apt.isVirtual
+              ? 'Virtual Teleconsultation'
+              : (apt.facility?['name']?.toString() ?? 'Facility unavailable'),
+          complaintPrefix: 'Reason: ',
+          complaintText: apt.reasonForVisit ?? apt.reason ?? (apt.bookedServiceName ?? 'Clinical Visit'),
+          complaintIcon: Icons.medical_services_outlined,
+          tags: [
+            _AppointmentTag(
+              label: aptPet != null
+                  ? 'Veterinary Patient'
+                  : (apt.isFamilyMember ? 'Family Member' : 'Verified Patient'),
+              bg: const Color(0xFFEDEEEF),
+              textColor: const Color(0xFF494552),
+              icon: Icons.verified_user_outlined,
             ),
-          );
-        }).toList();
-
-        final upcomingCount = mapped.where((i) => i.status.toLowerCase() != 'completed' && i.status.toLowerCase() != 'cancelled').length;
-        final completedCount = mapped.where((i) => i.status.toLowerCase() == 'completed').length;
-        final cancelledCount = mapped.where((i) => i.status.toLowerCase() == 'cancelled').length;
-
-        setState(() {
-          _allItems = mapped;
-          _statusTabs[0]['count'] = upcomingCount > 0 ? upcomingCount : 4;
-          _statusTabs[1]['count'] = completedCount > 0 ? completedCount : 12;
-          _statusTabs[2]['count'] = cancelledCount > 0 ? cancelledCount : 2;
-        });
-      }
-    } catch (_) {}
-  }
-
-  void _initAppointmentData() {
-    _allItems = [
-      // Card 1: Robert J. Sterling (Figma Node 10:5214)
-      _OverviewAppointmentItem(
-        id: 'apt-f1',
-        patientName: 'Robert J. Sterling',
-        patientAge: '45y',
-        patientId: '#HV-94285-M',
-        avatarAsset: 'assets/images/patient_sterling.png',
-        status: 'Confirmed',
-        statusBg: const Color(0xFF87F3FF),
-        statusTextColor: const Color(0xFF001F23),
-        leftBarColor: const Color(0xFF006971),
-        timeAndType: '10:30 AM (45 min) • In-Person Clinical Review',
-        facility: 'Mount Sinai Heart Center • Suite 400',
-        complaintPrefix: 'Chief Complaint: ',
-        complaintText:
-            'Persistent lower back pain radiating to left leg; lipid follow-up.',
-        complaintIcon: Icons.medical_services_outlined,
-        tags: const [
-          _AppointmentTag(
-            label: 'Insured - BlueCross',
-            bg: Color(0xFFEDEEEF),
-            textColor: Color(0xFF494552),
-            icon: Icons.verified_user_outlined,
+          ],
+          secondaryActionLabel: 'Reschedule',
+          secondaryActionColor: const Color(0xFF006971),
+          rawAppointment: Appointment(
+            id: apt.id,
+            patient: Patient(
+              id: apt.effectiveSubjectId ?? apt.patientProfileId ?? '',
+              name: apt.subjectDisplayName.isNotEmpty
+                  ? apt.subjectDisplayName
+                  : patientName,
+              age: int.tryParse(patientAge.replaceAll('y', '')) ?? 0,
+              gender: gender,
+              bloodGroup: aptPatient?['bloodGroup']?.toString() ?? 'Unknown',
+              careId: patientId,
+              avatarUrl: resolvedPhoto,
+              clinicalSubjectType: apt.effectiveSubjectType,
+              clinicalSubjectId: apt.effectiveSubjectId,
+              familyMemberId: apt.familyMemberId,
+              bookingAccountId: apt.effectiveBookingAccountId,
+              guardianName: apt.isFamilyMember ? apt.guardianDisplayName : null,
+              relationship: apt.familyMember?['relationship']?.toString(),
+            ),
+            time: apt.startTime,
+            date: apt.appointmentDate,
+            type: apt.type,
+            status: apt.status,
           ),
-          _AppointmentTag(
-            label: 'Referred Patient • Dr. Sarah Jenkins',
-            bg: Color(0xFFE8DDFF),
-            textColor: Color(0xFF21005D),
-            icon: Icons.swap_horiz_rounded,
-          ),
-        ],
-        secondaryActionLabel: 'Reschedule',
-        secondaryActionColor: const Color(0xFF006971),
-        rawAppointment: MockData.appointments.isNotEmpty
-            ? MockData.appointments[0]
-            : Appointment(
-                id: 'apt-f1',
-                patient: MockData.patients[0],
-                time: '10:30 AM',
-                date: 'Oct 18, 2026',
-                type: 'In-Person Clinical Review',
-              ),
-      ),
+        );
+      }).toList();
 
-      // Card 2: Eleanor Pena (Figma Node 10:5261)
-      _OverviewAppointmentItem(
-        id: 'apt-f2',
-        patientName: 'Eleanor Pena',
-        patientAge: '38y',
-        patientId: '#HV-88120-F',
-        avatarAsset: 'assets/images/patient_pena.png',
-        status: 'Confirmed',
-        statusBg: const Color(0xFF87F3FF),
-        statusTextColor: const Color(0xFF001F23),
-        leftBarColor: const Color(0xFF006971),
-        timeAndType: '11:15 AM (30 min) • Follow-up Consultation',
-        facility: 'Mount Sinai Heart Center',
-        complaintPrefix: 'Reason: ',
-        complaintText: 'Post-op recovery assessment and suture check.',
-        complaintIcon: Icons.healing_outlined,
-        tags: const [
-          _AppointmentTag(
-            label: 'Waiting in Clinic',
-            bg: Color(0xFF76F1FF),
-            textColor: Color(0xFF006D76),
-            hasTealDot: true,
-          ),
-        ],
-        secondaryActionLabel: 'Reschedule',
-        secondaryActionColor: const Color(0xFF006971),
-        rawAppointment: MockData.appointments.length > 1
-            ? MockData.appointments[1]
-            : Appointment(
-                id: 'apt-f2',
-                patient: MockData.patients[1],
-                time: '11:15 AM',
-                date: 'Oct 18, 2026',
-                type: 'Follow-up Consultation',
-              ),
-      ),
+      final upcomingCount = mapped
+          .where((i) {
+            final s = i.status.toUpperCase();
+            return s != 'COMPLETED' && s != 'CANCELLED' && s != 'NO_SHOW';
+          })
+          .length;
+      final completedCount = mapped.where((i) => i.status.toUpperCase() == 'COMPLETED').length;
+      final cancelledCount = mapped
+          .where((i) {
+            final s = i.status.toUpperCase();
+            return s == 'CANCELLED' || s == 'NO_SHOW';
+          })
+          .length;
 
-      // Card 3: Arthur Miller (Figma Node 10:5303)
-      _OverviewAppointmentItem(
-        id: 'apt-f3',
-        patientName: 'Arthur Miller',
-        patientAge: '62y',
-        patientId: '#HV-33190-M',
-        avatarAsset: 'assets/images/patient_miller.png',
-        status: 'Requested',
-        statusBg: const Color(0xFFE8DDFF),
-        statusTextColor: const Color(0xFF21005D),
-        leftBarColor: const Color(0xFF28006D),
-        timeAndType: '02:00 PM • Cardiac Stress Test',
-        facility: null,
-        complaintPrefix: null,
-        complaintText: null,
-        tags: const [
-          _AppointmentTag(
-            label: 'Referral Handover',
-            bg: Color(0xFFEDEEEF),
-            textColor: Color(0xFF494552),
-            icon: Icons.compare_arrows_rounded,
-          ),
-        ],
-        secondaryActionLabel: 'Review Request',
-        secondaryActionColor: const Color(0xFF28006D),
-        rawAppointment: MockData.appointments.length > 2
-            ? MockData.appointments[2]
-            : Appointment(
-                id: 'apt-f3',
-                patient: MockData.patients[0],
-                time: '02:00 PM',
-                date: 'Oct 18, 2026',
-                type: 'Cardiac Stress Test',
-              ),
-      ),
-    ];
+      setState(() {
+        _allItems = mapped;
+        _statusTabs[0]['count'] = upcomingCount;
+        _statusTabs[1]['count'] = completedCount;
+        _statusTabs[2]['count'] = cancelledCount;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _allItems = [];
+        _statusTabs[0]['count'] = 0;
+        _statusTabs[1]['count'] = 0;
+        _statusTabs[2]['count'] = 0;
+        _isLoading = false;
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   @override
@@ -297,12 +301,38 @@ class _AppointmentsOverviewScreenState
     super.dispose();
   }
 
+  String _formatDisplayDate(DateTime date) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final now = DateTime.now();
+    final isToday = date.year == now.year && date.month == now.month && date.day == now.day;
+    final prefix = isToday ? 'Today • ' : '';
+    return '$prefix${months[date.month - 1]} ${date.day}, ${date.year}';
+  }
+
   List<_OverviewAppointmentItem> get _filteredItems {
-    if (_allItems.isEmpty) {
-      _initAppointmentData();
+    final selectedDateStr = '${_currentDate.year.toString().padLeft(4, '0')}-${_currentDate.month.toString().padLeft(2, '0')}-${_currentDate.day.toString().padLeft(2, '0')}';
+    
+    // Status filter: 0: Upcoming, 1: Completed, 2: Cancelled
+    Iterable<_OverviewAppointmentItem> items = _allItems;
+    if (_selectedStatusTab == 0) {
+      items = items.where((i) => i.status.toLowerCase() != 'completed' && i.status.toLowerCase() != 'cancelled');
+    } else if (_selectedStatusTab == 1) {
+      items = items.where((i) => i.status.toLowerCase() == 'completed');
+    } else if (_selectedStatusTab == 2) {
+      items = items.where((i) => i.status.toLowerCase() == 'cancelled');
     }
-    if (_searchQuery.isEmpty) return _allItems;
-    return _allItems.where((item) {
+
+    // Filter by selected date
+    final dateFiltered = items.where((item) {
+      final d = item.rawAppointment.date;
+      return d.startsWith(selectedDateStr);
+    }).toList();
+
+    // Strictly show only appointments matching the selected date
+    final baseList = dateFiltered;
+
+    if (_searchQuery.isEmpty) return baseList;
+    return baseList.where((item) {
       final nameMatches = item.patientName.toLowerCase().contains(_searchQuery);
       final idMatches = item.patientId.toLowerCase().contains(_searchQuery);
       final procMatches = item.timeAndType.toLowerCase().contains(_searchQuery);
@@ -484,27 +514,8 @@ class _AppointmentsOverviewScreenState
                               width: 2.0,
                             ),
                           ),
-                          child: ClipOval(
-                            child: Image.asset(
-                              'assets/images/doctor_vance_avatar.png',
-                              width: 40,
-                              height: 40,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  Container(
-                                    color: const Color(0xFFE8DDFF),
-                                    alignment: Alignment.center,
-                                    child: const Text(
-                                      'SV',
-                                      style: TextStyle(
-                                        fontFamily: 'Plus Jakarta Sans',
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF28006D),
-                                      ),
-                                    ),
-                                  ),
-                            ),
+                          child: const ClipOval(
+                            child: DoctorAvatarWidget(size: 36),
                           ),
                         ),
                       ),
@@ -788,7 +799,7 @@ class _AppointmentsOverviewScreenState
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    'Today • Oct 18, 2026',
+                    _formatDisplayDate(_currentDate),
                     style: const TextStyle(
                       fontFamily: 'Plus Jakarta Sans',
                       fontSize: 16,
@@ -888,15 +899,65 @@ class _AppointmentsOverviewScreenState
 
   // --- Appointment Cards List (Figma Node 10:5213) ---
   Widget _buildAppointmentCardsList() {
+    if (_isLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_errorMessage != null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFFCA5A5)),
+        ),
+        child: Column(
+          children: [
+            const Icon(Icons.error_outline_rounded, size: 36, color: Color(0xFFDC2626)),
+            const SizedBox(height: 10),
+            const Text(
+              'Unable to load appointments',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF191C1D),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _errorMessage!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFF494552),
+              ),
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: _loadLiveAppointments,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+
     final items = _filteredItems;
 
     if (items.isEmpty) {
       return Container(
         padding: const EdgeInsets.symmetric(vertical: 36),
         alignment: Alignment.center,
-        child: const Text(
-          'No matching appointments found',
-          style: TextStyle(
+        child: Text(
+          _searchQuery.isEmpty
+              ? 'No appointments scheduled for this date.'
+              : 'No matching appointments found',
+          style: const TextStyle(
             fontFamily: 'Plus Jakarta Sans',
             fontSize: 14,
             color: Color(0xFF7A7583),
@@ -949,28 +1010,12 @@ class _AppointmentsOverviewScreenState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         // Avatar
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: const BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Color(0xFFEDEEEF),
-                          ),
-                          child: ClipOval(
-                            child: item.avatarAsset != null
-                                ? Image.asset(
-                                    item.avatarAsset!,
-                                    width: 48,
-                                    height: 48,
-                                    fit: BoxFit.cover,
-                                    errorBuilder:
-                                        (context, error, stackTrace) =>
-                                            _buildAvatarFallback(
-                                              item.patientName,
-                                            ),
-                                  )
-                                : _buildAvatarFallback(item.patientName),
-                          ),
+                        PatientAvatarHelper.buildAvatar(
+                          name: item.patientName,
+                          photoUrl: item.photoUrl,
+                          radius: 24,
+                          backgroundColor: const Color(0xFFE8DDFF),
+                          textColor: const Color(0xFF28006D),
                         ),
                         const SizedBox(width: 12),
 

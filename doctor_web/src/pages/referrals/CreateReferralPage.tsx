@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom';
 import {
   Clock,
   History,
@@ -12,15 +12,17 @@ import {
   X,
   FileText,
   Upload,
-  CheckCircle2,
   Droplet,
   ChevronDown,
   Loader2,
+  User,
+  ArrowRight,
+  AlertCircle,
 } from 'lucide-react';
-import doctorAvatarPrimary from '@/assets/avatars/doctor-profile-primary.png';
 import { referralService, DoctorDirectoryItem, CreateReferralPayload } from '@/services/referralService';
 import { facilityService, FacilityProfileDTO } from '@/services/facilityService';
-import { patientService } from '@/services/patientService';
+import { patientService, MedicalRecord } from '@/services/patientService';
+import { usePatientList } from '@/hooks/usePatients';
 
 interface ReferralLocationState {
   patient?: {
@@ -39,24 +41,37 @@ interface ReferralLocationState {
 export const CreateReferralPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navState = (location.state as ReferralLocationState) || null;
 
-  // Active patient context
+  const queryPatientId = searchParams.get('patientId') || navState?.patient?.id || '';
+
+  // Patient directory search state (when no patient selected)
+  const [patientSearchTerm, setPatientSearchTerm] = useState('');
+  const {
+    patients: searchablePatients,
+    isLoading: isSearchPatientsLoading,
+    error: searchPatientsError,
+  } = usePatientList({
+    q: patientSearchTerm.trim() || undefined,
+    limit: 25,
+  });
+
+  // Active patient context (never auto-selects default/first patient)
   const [activePatient, setActivePatient] = useState<{
     name: string;
     id: string;
     mrn?: string;
     ageGender: string;
     bloodGroup?: string;
-  }>(
-    navState?.patient || {
-      name: 'Marcus Doe',
-      id: '787e5187-7859-4320-bb1a-465a57dd086a',
-      mrn: 'PT-CAREID-2026-0004',
-      ageGender: '36 Yrs / Male',
-      bloodGroup: 'O Positive',
-    }
-  );
+  } | null>(navState?.patient || null);
+  const [isPatientLoading, setIsPatientLoading] = useState(false);
+  const [patientLoadError, setPatientLoadError] = useState<string | null>(null);
+
+  // Dynamic patient medical records for Included Data
+  const [patientRecords, setPatientRecords] = useState<MedicalRecord[]>([]);
+  const [isRecordsLoading, setIsRecordsLoading] = useState(false);
+  const [selectedRecordIds, setSelectedRecordIds] = useState<Set<string>>(new Set());
 
   // Live directories
   const [facilities, setFacilities] = useState<FacilityProfileDTO[]>([]);
@@ -78,25 +93,74 @@ export const CreateReferralPage: React.FC = () => {
   const [clinicalSummary, setClinicalSummary] = useState(navState?.clinicalSummary || '');
   const [priority, setPriority] = useState<'routine' | 'urgent'>(navState?.priority || 'routine');
 
-  // Included records state
-  const [bundledRecords, setBundledRecords] = useState({
-    labs: true,
-    imaging: true,
-    prescriptions: false,
-    notes: true,
-  });
-
   const [showToast, setShowToast] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const selectedCount = Object.values(bundledRecords).filter(Boolean).length;
 
   const triggerToast = (msg: string) => {
     setToastMessage(msg);
     setShowToast(true);
     setTimeout(() => setShowToast(false), 3500);
   };
+
+  // Fetch active patient and patient's real medical records when queryPatientId is present
+  useEffect(() => {
+    let isMounted = true;
+    if (!queryPatientId) {
+      setActivePatient(null);
+      setPatientRecords([]);
+      setSelectedRecordIds(new Set());
+      setIsPatientLoading(false);
+      return;
+    }
+
+    if (navState?.patient && navState.patient.id === queryPatientId) {
+      setActivePatient(navState.patient);
+    }
+
+    setIsPatientLoading(true);
+    setIsRecordsLoading(true);
+    setPatientLoadError(null);
+
+    Promise.allSettled([
+      patientService.getPatientById(queryPatientId),
+      patientService.getPatientMedicalRecords(queryPatientId),
+    ]).then(([profileRes, recordsRes]) => {
+      if (!isMounted) return;
+      setIsPatientLoading(false);
+      setIsRecordsLoading(false);
+
+      if (profileRes.status === 'fulfilled' && profileRes.value) {
+        const p = profileRes.value;
+        const calcAge = p.dateOfBirth
+          ? Math.abs(new Date(Date.now() - new Date(p.dateOfBirth).getTime()).getUTCFullYear() - 1970)
+          : 35;
+        setActivePatient({
+          name: p.fullName || `${p.firstName || ''} ${p.lastName || ''}`.trim() || 'Patient',
+          id: p.id,
+          mrn: (p as unknown as { mrn?: string }).mrn || p.patientNumber || p.id.slice(0, 8),
+          ageGender: `${calcAge} Yrs / ${p.gender || 'Patient'}`,
+          bloodGroup: p.bloodGroup || 'O Positive',
+        });
+      } else if (!navState?.patient) {
+        setPatientLoadError('Could not load patient profile for referral.');
+      }
+
+      if (recordsRes.status === 'fulfilled' && Array.isArray(recordsRes.value)) {
+        setPatientRecords(recordsRes.value);
+        // By default select all existing records so receiving specialist has complete clinical context
+        const allIds = new Set(recordsRes.value.map((r) => r.id));
+        setSelectedRecordIds(allIds);
+      } else {
+        setPatientRecords([]);
+        setSelectedRecordIds(new Set());
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [queryPatientId, navState]);
 
   // Debounced live search across enterprise doctor directory and facilities (300ms)
   useEffect(() => {
@@ -139,7 +203,7 @@ export const CreateReferralPage: React.FC = () => {
     };
   }, [doctorSearch]);
 
-  // Load facilities, registered doctors, and verify patient context
+  // Load facilities and registered doctors
   useEffect(() => {
     let isMounted = true;
 
@@ -181,35 +245,13 @@ export const CreateReferralPage: React.FC = () => {
       } catch (err) {
         console.warn('Directory prefetch warning:', err);
       }
-
-      // If no patient was passed, attempt to fetch doctor's authentic active patient
-      if (!navState?.patient) {
-        try {
-          const patientPanel = await patientService.getDoctorAssignedPatients();
-          if (patientPanel?.data && patientPanel.data.length > 0 && isMounted) {
-            const first = patientPanel.data[0];
-            const calcAge = first.dateOfBirth
-              ? Math.abs(new Date(Date.now() - new Date(first.dateOfBirth).getTime()).getUTCFullYear() - 1970)
-              : 40;
-            setActivePatient({
-              name: first.fullName,
-              id: first.id,
-              mrn: first.mrn || first.patientNumber || first.id.slice(0, 8),
-              ageGender: `${calcAge} Yrs / ${first.gender || 'Patient'}`,
-              bloodGroup: first.bloodGroup || 'O Positive',
-            });
-          }
-        } catch {
-          // Keep canonical activePatient
-        }
-      }
     }
 
     loadDirectoryData();
     return () => {
       isMounted = false;
     };
-  }, [navState]);
+  }, []);
 
   // Handle facility selection change and refresh affiliated doctors
   const handleFacilityChange = async (facilityId: string) => {
@@ -300,11 +342,19 @@ export const CreateReferralPage: React.FC = () => {
     }
   };
 
-  const handleToggleRecord = (key: keyof typeof bundledRecords) => {
-    setBundledRecords((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
+  // Explicit Change Patient action with unsaved data confirmation
+  const handleChangePatient = () => {
+    if (primaryReason.trim() || clinicalSummary.trim()) {
+      if (!window.confirm('Changing the patient will reset referral details. Continue?')) {
+        return;
+      }
+    }
+    setPrimaryReason('');
+    setClinicalSummary('');
+    setSelectedRecordIds(new Set());
+    setPatientRecords([]);
+    setActivePatient(null);
+    setSearchParams({});
   };
 
   const handleSaveDraft = () => {
@@ -313,6 +363,11 @@ export const CreateReferralPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!activePatient) {
+      triggerToast('Please select a patient before dispatching referral.');
+      return;
+    }
 
     if (!selectedFacility) {
       triggerToast('Please select a target hospital / facility.');
@@ -323,18 +378,14 @@ export const CreateReferralPage: React.FC = () => {
     triggerToast('Securely bundling clinical records and dispatching referral...');
 
     try {
-      // Validate patient UUID format (fallback to Marcus Doe if non-UUID MRN string was passed in state)
-      const validUuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      const targetPatientId = validUuidRegex.test(activePatient.id)
-        ? activePatient.id
-        : '787e5187-7859-4320-bb1a-465a57dd086a';
-
-      // Strictly ensure receiving doctor is genuinely affiliated with selected facility
       const affiliatedDoctor = doctors.find((d) => d.id === selectedDoctorId);
       const targetDoctorId = affiliatedDoctor ? affiliatedDoctor.id : (doctors.length > 0 ? doctors[0].id : undefined);
 
+      const selectedRecordsList = patientRecords.filter((r) => selectedRecordIds.has(r.id));
+      const primaryRecordId = selectedRecordsList.length > 0 ? selectedRecordsList[0].id : undefined;
+
       const payload: CreateReferralPayload = {
-        patientId: targetPatientId,
+        patientId: activePatient.id,
         receivingFacilityId: selectedFacility,
         priority: priority === 'urgent' ? ('URGENT' as const) : ('ROUTINE' as const),
         referralType: 'SPECIALIST_CONSULTATION',
@@ -342,6 +393,7 @@ export const CreateReferralPage: React.FC = () => {
         clinicalSummary: clinicalSummary.trim() || 'Clinical summary recorded in CareID medical record.',
         specialtyRequired: selectedSpecialty || 'Cardiology',
         ...(targetDoctorId ? { receivingDoctorId: targetDoctorId } : {}),
+        ...(primaryRecordId ? { medicalRecordId: primaryRecordId } : {}),
       };
 
       console.log('Dispatching Referral Payload:', JSON.stringify(payload, null, 2));
@@ -349,16 +401,12 @@ export const CreateReferralPage: React.FC = () => {
       const created = await referralService.createReferral(payload);
 
       // Persist bundled clinical records selection as clinical coordination note
-      const bundledLabels: string[] = [];
-      if (bundledRecords.labs) bundledLabels.push('Comprehensive Lab Panel');
-      if (bundledRecords.imaging) bundledLabels.push('Diagnostic Imaging');
-      if (bundledRecords.prescriptions) bundledLabels.push('Active Medications');
-      if (bundledRecords.notes) bundledLabels.push('Clinical Notes');
+      const bundledLabels = selectedRecordsList.map((r) => r.title || `${r.category || 'Clinical'} Record`);
 
       if (bundledLabels.length > 0 && created.id) {
         try {
           await referralService.addReferralNote(created.id, {
-            noteText: `Bundled clinical records for specialist intake: ${bundledLabels.join(', ')}`,
+            noteText: `Bundled clinical records for specialist intake (${bundledLabels.length}): ${bundledLabels.join(', ')}`,
             isPrivate: false,
           });
         } catch {
@@ -432,14 +480,16 @@ export const CreateReferralPage: React.FC = () => {
         </div>
       )}
 
-      {/* Breadcrumb Header Row */}
+      {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
             Create New Referral
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Doctor Portal › Patient Directory › {activePatient.name} › New Referral
+            {activePatient
+              ? `Doctor Portal › Patient Directory › ${activePatient.name} › New Referral`
+              : 'Doctor Portal › Referrals › Select Patient'}
           </p>
         </div>
 
@@ -453,431 +503,519 @@ export const CreateReferralPage: React.FC = () => {
         </button>
       </div>
 
-      {/* Patient Summary Card (Top Banner) */}
-      <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-[0px_1px_2px_rgba(0,0,0,0.04)] flex flex-wrap items-center justify-between gap-6">
-        <div className="flex items-center gap-4">
+      {/* CONDITIONAL RENDERING: Patient Selection Screen vs Referral Form */}
+      {queryPatientId && isPatientLoading && !activePatient ? (
+        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-12 flex flex-col items-center justify-center text-slate-400 gap-3 shadow-sm">
+          <Loader2 className="size-8 animate-spin text-[#5b14b8]" />
+          <span className="text-sm font-medium text-slate-600">Loading patient profile for referral...</span>
+        </div>
+      ) : queryPatientId && patientLoadError && !activePatient ? (
+        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-8 shadow-sm space-y-4">
+          <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-xl flex items-center gap-3">
+            <AlertCircle className="size-5 shrink-0" />
+            <span>{patientLoadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleChangePatient}
+            className="px-4 py-2 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors"
+          >
+            Return to Patient Selection
+          </button>
+        </div>
+      ) : !queryPatientId || !activePatient ? (
+        /* Patient Selection Screen (Preserves Prescriptions & Medical Records Pattern) */
+        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-6 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#e1e3e4]">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-[#191c1d] flex items-center gap-2">
+                <User className="size-5 text-[#28006d]" />
+                <span>Select Patient to Create Referral</span>
+              </h2>
+              <p className="text-xs text-[#494552]">
+                CareID requires an explicit clinical patient context. Select a patient from your clinical registry to create an official specialist referral.
+              </p>
+            </div>
+          </div>
+
+          {/* Search Bar */}
           <div className="relative">
-            <img
-              src={doctorAvatarPrimary}
-              alt={activePatient.name}
-              className="size-14 rounded-full object-cover border-2 border-slate-100 shadow-sm"
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#7a7583]" />
+            <input
+              type="text"
+              value={patientSearchTerm}
+              onChange={(e) => setPatientSearchTerm(e.target.value)}
+              placeholder="Search patients by name, CareID (e.g. PT-...), or phone number..."
+              className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-[#cbc4d4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#28006d] transition-all"
             />
-            <div className="absolute -bottom-1 -right-1 size-5 rounded-full bg-teal-500 text-white flex items-center justify-center border-2 border-white shadow-xs">
-              <CheckCircle2 className="size-3 stroke-[3]" />
+          </div>
+
+          {/* Patient Selection Directory */}
+          {isSearchPatientsLoading ? (
+            <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
+              <Loader2 className="size-6 animate-spin text-[#28006d]" />
+              <span className="text-xs font-medium">Searching patient directory...</span>
             </div>
-          </div>
-          <div>
-            <div className="text-xs text-slate-400 font-medium">Patient Name</div>
-            <div className="text-base font-bold text-slate-900">{activePatient.name}</div>
-          </div>
-        </div>
-
-        <div>
-          <div className="text-xs text-slate-400 font-medium">
-            {activePatient.mrn && activePatient.mrn !== activePatient.id ? 'Patient ID / MRN' : 'Patient ID'}
-          </div>
-          <div className="text-sm font-semibold text-slate-800">
-            {activePatient.id}
-            {activePatient.mrn && activePatient.mrn !== activePatient.id && (
-              <span className="text-xs text-slate-500 ml-1.5 font-normal">(MRN: {activePatient.mrn})</span>
-            )}
-          </div>
-        </div>
-
-        <div>
-          <div className="text-xs text-slate-400 font-medium">Age / Gender</div>
-          <div className="text-sm font-semibold text-slate-800">{activePatient.ageGender}</div>
-        </div>
-
-        <div>
-          <div className="text-xs text-slate-400 font-medium">Blood Group</div>
-          <div className="text-sm font-semibold text-slate-800 flex items-center gap-1 text-red-600">
-            <Droplet className="size-3.5 fill-red-600 text-red-600" />
-            <span>{activePatient.bloodGroup || 'O Positive'}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Main 2-Column Workstation */}
-      <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: Form Details (~65% / 8 cols) */}
-        <div className="lg:col-span-8 space-y-6">
-          {/* Section 1: Receiving Specialist */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-[0px_1px_2px_rgba(0,0,0,0.04)] space-y-5">
-            <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-              <Stethoscope className="size-4.5 text-[#5b14b8]" />
-              <h2 className="text-sm font-bold text-slate-900">Receiving Specialist</h2>
+          ) : searchPatientsError ? (
+            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0" />
+              <span>{searchPatientsError}</span>
             </div>
+          ) : searchablePatients.length === 0 ? (
+            <div className="py-10 text-center text-slate-500 space-y-2 border border-dashed border-[#cbc4d4] rounded-xl">
+              <User className="size-8 mx-auto text-slate-300" />
+              <p className="text-sm font-semibold text-[#191c1d]">No patients found matching your search</p>
+              <p className="text-xs text-[#7a7583]">Try a different search term or clear the search input.</p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#e1e3e4] border border-[#e1e3e4] rounded-xl overflow-hidden">
+              {searchablePatients.map((p) => (
+                <div
+                  key={p.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="size-10 rounded-full bg-[#3f1d8b]/10 text-[#28006d] font-bold text-sm flex items-center justify-center shrink-0">
+                      {p.fullName ? p.fullName.slice(0, 2).toUpperCase() : 'PT'}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-sm text-[#191c1d]">{p.fullName}</span>
+                        <span className="bg-[#3f1d8b]/15 text-[#28006d] text-xs font-semibold px-2 py-0.5 rounded">
+                          #{p.patientNumber}
+                        </span>
+                      </div>
+                      <div className="text-xs text-[#494552] flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
+                        <span>Phone: {p.phone || 'N/A'}</span>
+                        <span>•</span>
+                        <span>Gender: {p.gender || 'N/A'}</span>
+                        {p.dateOfBirth && (
+                          <>
+                            <span>•</span>
+                            <span>DOB: {String(p.dateOfBirth).substring(0, 10)}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
 
-            {/* Doctor or Facility Search */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Search Doctor or Facility
-                </label>
-                {isSearching && (
-                  <span className="text-[11px] text-[#5b14b8] flex items-center gap-1 font-medium">
-                    <Loader2 className="size-3 animate-spin" /> Searching live directory...
-                  </span>
-                )}
-              </div>
-              <div className="relative">
-                <Search className="size-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={doctorSearch}
-                  onChange={(e) => setDoctorSearch(e.target.value)}
-                  placeholder="Type name, specialty, or department..."
-                  className="w-full h-10 pl-9 pr-9 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 transition-colors"
-                />
-                {doctorSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setDoctorSearch('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
-                    title="Clear search"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {/* Dynamic Doctor Selection Chips */}
-              {displayedDoctors.length > 0 && (
-                <div className="pt-1 flex flex-wrap gap-1.5">
-                  {displayedDoctors.slice(0, 8).map((doc) => (
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                    <Link
+                      to={`/patients/${p.id}`}
+                      className="px-3 py-1.5 rounded-lg border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors"
+                    >
+                      View Profile
+                    </Link>
                     <button
-                      key={doc.id}
                       type="button"
-                      onClick={() => handleSelectDoctor(doc)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                        selectedDoctorId === doc.id
-                          ? 'bg-[#3f1d8b] text-white border-[#3f1d8b] shadow-xs'
-                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      onClick={() => setSearchParams({ patientId: p.id })}
+                      className="px-3.5 py-1.5 rounded-lg bg-[#28006d] hover:bg-[#3f1d8b] text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <span>Select Patient</span>
+                      <ArrowRight className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* Referral Creation Form with Active Patient */
+        <>
+          {/* Patient Summary Card (Top Banner) */}
+          <div className="bg-white rounded-2xl border border-slate-200/90 p-5 shadow-[0px_1px_2px_rgba(0,0,0,0.04)] flex flex-wrap items-center justify-between gap-6">
+            <div className="flex items-center gap-4">
+              <div className="size-12 rounded-full bg-[#5b14b8]/10 text-[#5b14b8] font-bold text-base flex items-center justify-center shrink-0 border border-[#5b14b8]/20">
+                {activePatient.name ? activePatient.name.slice(0, 2).toUpperCase() : 'PT'}
+              </div>
+              <div>
+                <div className="text-xs text-slate-400 font-medium">Patient Name</div>
+                <div className="text-base font-bold text-slate-900">{activePatient.name}</div>
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs text-slate-400 font-medium">
+                {activePatient.mrn && activePatient.mrn !== activePatient.id ? 'Patient ID / MRN' : 'Patient ID'}
+              </div>
+              <div className="text-sm font-semibold text-slate-800">
+                {activePatient.id}
+                {activePatient.mrn && activePatient.mrn !== activePatient.id && (
+                  <span className="text-xs text-slate-500 ml-1.5 font-normal">(MRN: {activePatient.mrn})</span>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs text-slate-400 font-medium">Age / Gender</div>
+              <div className="text-sm font-semibold text-slate-800">{activePatient.ageGender}</div>
+            </div>
+
+            <div>
+              <div className="text-xs text-slate-400 font-medium">Blood Group</div>
+              <div className="text-sm font-semibold text-slate-800 flex items-center gap-1 text-red-600">
+                <Droplet className="size-3.5 fill-red-600 text-red-600" />
+                <span>{activePatient.bloodGroup || 'O Positive'}</span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleChangePatient}
+              className="px-3.5 py-2 rounded-xl border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs cursor-pointer ml-auto"
+              title="Choose a different patient for this referral"
+            >
+              <User className="size-3.5 text-slate-500" />
+              <span>Change Patient</span>
+            </button>
+          </div>
+
+          {/* Main 2-Column Workstation */}
+          <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Left Column: Form Details (~65% / 8 cols) */}
+            <div className="lg:col-span-8 space-y-6">
+              {/* Section 1: Receiving Specialist */}
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-[0px_1px_2px_rgba(0,0,0,0.04)] space-y-5">
+                <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+                  <Stethoscope className="size-4.5 text-[#5b14b8]" />
+                  <h2 className="text-sm font-bold text-slate-900">Receiving Specialist</h2>
+                </div>
+
+                {/* Doctor or Facility Search */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Search Doctor or Facility
+                    </label>
+                    {isSearching && (
+                      <span className="text-[11px] text-[#5b14b8] flex items-center gap-1 font-medium">
+                        <Loader2 className="size-3 animate-spin" /> Searching live directory...
+                      </span>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <Search className="size-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={doctorSearch}
+                      onChange={(e) => setDoctorSearch(e.target.value)}
+                      placeholder="Type name, specialty, or department..."
+                      className="w-full h-10 pl-9 pr-9 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 transition-colors"
+                    />
+                    {doctorSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setDoctorSearch('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                        title="Clear search"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Dynamic Doctor Selection Chips */}
+                  {displayedDoctors.length > 0 && (
+                    <div className="pt-1 flex flex-wrap gap-1.5">
+                      {displayedDoctors.slice(0, 8).map((doc) => (
+                        <button
+                          key={doc.id}
+                          type="button"
+                          onClick={() => handleSelectDoctor(doc)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                            selectedDoctorId === doc.id
+                              ? 'bg-[#3f1d8b] text-white border-[#3f1d8b] shadow-xs'
+                              : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                          }`}
+                        >
+                          {doc.fullName} ({doc.primarySpecialization || doc.department || 'Specialist'})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Facility Search Results (if matching facility query) */}
+                  {isSearchActive && facilitySearchResults.length > 0 && (
+                    <div className="pt-1.5 space-y-1">
+                      <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                        Matching Facilities:
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {facilitySearchResults.slice(0, 4).map((fac) => (
+                          <button
+                            key={fac.id}
+                            type="button"
+                            onClick={() => handleSelectFacilityFromSearch(fac.id)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors flex items-center gap-1 ${
+                              selectedFacility === fac.id
+                                ? 'bg-teal-700 text-white border-teal-700 shadow-xs'
+                                : 'bg-teal-50 border-teal-200 text-teal-800 hover:bg-teal-100'
+                            }`}
+                          >
+                            <span>🏥 {fac.name} {fac.city ? `(${fac.city})` : ''}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Empty state feedback */}
+                  {isSearchActive && !isSearching && displayedDoctors.length === 0 && facilitySearchResults.length === 0 && (
+                    <p className="text-[11px] text-slate-400 italic pt-1">
+                      No matching specialists or facilities found for &quot;{doctorSearch}&quot;.
+                    </p>
+                  )}
+                </div>
+
+                {/* Specialty and Target Facility Grid */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Specialty Required
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={selectedSpecialty}
+                        onChange={(e) => setSelectedSpecialty(e.target.value)}
+                        required
+                        className="w-full h-10 px-3 pr-8 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 appearance-none transition-colors text-slate-800"
+                      >
+                        {SPECIALTY_OPTIONS.map((spec) => (
+                          <option key={spec} value={spec}>
+                            {spec}
+                          </option>
+                        ))}
+                        {!SPECIALTY_OPTIONS.includes(selectedSpecialty) && (
+                          <option value={selectedSpecialty}>{selectedSpecialty}</option>
+                        )}
+                      </select>
+                      <ChevronDown className="size-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Target Hospital / Clinic
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={selectedFacility}
+                        onChange={(e) => handleFacilityChange(e.target.value)}
+                        required
+                        className="w-full h-10 px-3 pr-8 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 appearance-none transition-colors text-slate-800"
+                      >
+                        {facilities.length > 0 ? (
+                          facilities.map((fac) => (
+                            <option key={fac.id} value={fac.id}>
+                              {fac.name} {fac.city ? `(${fac.city})` : ''}
+                            </option>
+                          ))
+                        ) : (
+                          <option value="" disabled>Loading facilities...</option>
+                        )}
+                      </select>
+                      <ChevronDown className="size-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 2: Clinical Context */}
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-[0px_1px_2px_rgba(0,0,0,0.04)] space-y-5">
+                <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+                  <FileText className="size-4.5 text-[#5b14b8]" />
+                  <h2 className="text-sm font-bold text-slate-900">Clinical Context</h2>
+                </div>
+
+                {/* Primary Reason for Referral */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Primary Reason for Referral
+                  </label>
+                  <input
+                    type="text"
+                    value={primaryReason}
+                    onChange={(e) => setPrimaryReason(e.target.value)}
+                    placeholder="e.g., Evaluation for persistent angina and dyspnea on exertion"
+                    required
+                    className="w-full h-10 px-3 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 transition-colors text-slate-800"
+                  />
+                </div>
+
+                {/* Clinical Summary & Findings */}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Clinical Summary & Findings
+                  </label>
+                  <textarea
+                    value={clinicalSummary}
+                    onChange={(e) => setClinicalSummary(e.target.value)}
+                    rows={4}
+                    required
+                    placeholder="Provide a brief history, current findings, and what specific action is requested from the specialist..."
+                    className="w-full p-3 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 transition-colors text-slate-800 resize-none leading-relaxed"
+                  />
+                </div>
+
+                {/* Referral Priority */}
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Referral Priority
+                  </label>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setPriority('routine')}
+                      className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
+                        priority === 'routine'
+                          ? 'bg-slate-900 text-white shadow-sm'
+                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
                       }`}
                     >
-                      {doc.fullName} ({doc.primarySpecialization || doc.department || 'Specialist'})
+                      <Clock className="size-3.5" />
+                      <span>Routine</span>
                     </button>
-                  ))}
-                </div>
-              )}
 
-              {/* Facility Search Results (if matching facility query) */}
-              {isSearchActive && facilitySearchResults.length > 0 && (
-                <div className="pt-1.5 space-y-1">
-                  <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                    Matching Facilities:
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {facilitySearchResults.slice(0, 4).map((fac) => (
-                      <button
-                        key={fac.id}
-                        type="button"
-                        onClick={() => handleSelectFacilityFromSearch(fac.id)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors flex items-center gap-1 ${
-                          selectedFacility === fac.id
-                            ? 'bg-teal-700 text-white border-teal-700 shadow-xs'
-                            : 'bg-teal-50 border-teal-200 text-teal-800 hover:bg-teal-100'
-                        }`}
-                      >
-                        <span>🏥 {fac.name} {fac.city ? `(${fac.city})` : ''}</span>
-                      </button>
-                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setPriority('urgent')}
+                      className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
+                        priority === 'urgent'
+                          ? 'bg-red-600 text-white shadow-sm'
+                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <TriangleAlert className="size-3.5" />
+                      <span>Urgent</span>
+                    </button>
                   </div>
                 </div>
-              )}
+              </div>
+            </div>
 
-              {/* Empty state feedback */}
-              {isSearchActive && !isSearching && displayedDoctors.length === 0 && facilitySearchResults.length === 0 && (
-                <p className="text-[11px] text-slate-400 italic pt-1">
-                  No matching specialists or facilities found for &quot;{doctorSearch}&quot;.
+            {/* Right Column: Included Data & Actions (~35% / 4 cols) */}
+            <div className="lg:col-span-4 space-y-6">
+              {/* Included Data Card */}
+              <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-[0px_1px_2px_rgba(0,0,0,0.04)] space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+                  <div className="flex items-center gap-2">
+                    <Paperclip className="size-4 text-slate-700" />
+                    <h3 className="text-xs font-bold text-slate-900">Included Records</h3>
+                  </div>
+                  <span className="text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-100">
+                    {selectedRecordIds.size} of {patientRecords.length} Selected
+                  </span>
+                </div>
+
+                <p className="text-xs text-slate-500">
+                  Select verified patient records to bundle with this referral.
                 </p>
-              )}
-            </div>
 
-            {/* Specialty and Target Facility Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Specialty Required
-                </label>
-                <div className="relative">
-                  <select
-                    value={selectedSpecialty}
-                    onChange={(e) => setSelectedSpecialty(e.target.value)}
-                    required
-                    className="w-full h-10 px-3 pr-8 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 appearance-none transition-colors text-slate-800"
-                  >
-                    {SPECIALTY_OPTIONS.map((spec) => (
-                      <option key={spec} value={spec}>
-                        {spec}
-                      </option>
-                    ))}
-                    {!SPECIALTY_OPTIONS.includes(selectedSpecialty) && (
-                      <option value={selectedSpecialty}>{selectedSpecialty}</option>
-                    )}
-                  </select>
-                  <ChevronDown className="size-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-              </div>
+                {isRecordsLoading ? (
+                  <div className="py-8 flex flex-col items-center justify-center text-slate-400 gap-2">
+                    <Loader2 className="size-5 animate-spin text-[#5b14b8]" />
+                    <span className="text-xs font-medium">Loading clinical records...</span>
+                  </div>
+                ) : patientRecords.length === 0 ? (
+                  <div className="p-4 rounded-xl border border-dashed border-slate-200 text-center space-y-1">
+                    <FileText className="size-6 text-slate-300 mx-auto" />
+                    <p className="text-xs font-semibold text-slate-700">No records found for patient</p>
+                    <p className="text-[11px] text-slate-400">Referral will be created without previous clinical attachments.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
+                    {patientRecords.map((r) => {
+                      const isChecked = selectedRecordIds.has(r.id);
+                      return (
+                        <div
+                          key={r.id}
+                          onClick={() => {
+                            setSelectedRecordIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(r.id)) next.delete(r.id);
+                              else next.add(r.id);
+                              return next;
+                            });
+                          }}
+                          className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                            isChecked
+                              ? 'border-purple-200 bg-purple-50/30'
+                              : 'border-slate-200 hover:border-slate-300 bg-white'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => {}}
+                            className="mt-0.5 size-4 rounded text-[#5b14b8] focus:ring-[#5b14b8] cursor-pointer"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-xs font-semibold text-slate-900 truncate">
+                                {r.title || 'Clinical Encounter'}
+                              </span>
+                              <span className="text-[10px] uppercase font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 shrink-0">
+                                {r.category || 'Record'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2">
+                              <span>{r.createdAt ? new Date(r.createdAt).toLocaleDateString() : 'Recent'}</span>
+                              {r.attachments && r.attachments.length > 0 && (
+                                <>
+                                  <span>•</span>
+                                  <span className="flex items-center gap-1 text-slate-600 font-medium">
+                                    <Paperclip className="size-3" />
+                                    {r.attachments.length} attachment{r.attachments.length > 1 ? 's' : ''}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
-              <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">
-                  Target Hospital / Clinic
-                </label>
-                <div className="relative">
-                  <select
-                    value={selectedFacility}
-                    onChange={(e) => handleFacilityChange(e.target.value)}
-                    required
-                    className="w-full h-10 px-3 pr-8 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 appearance-none transition-colors text-slate-800"
-                  >
-                    {facilities.length > 0 ? (
-                      facilities.map((fac) => (
-                        <option key={fac.id} value={fac.id}>
-                          {fac.name} {fac.city ? `(${fac.city})` : ''}
-                        </option>
-                      ))
-                    ) : (
-                      <option value="" disabled>Loading facilities...</option>
-                    )}
-                  </select>
-                  <ChevronDown className="size-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Section 2: Clinical Context */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-[0px_1px_2px_rgba(0,0,0,0.04)] space-y-5">
-            <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-              <FileText className="size-4.5 text-[#5b14b8]" />
-              <h2 className="text-sm font-bold text-slate-900">Clinical Context</h2>
-            </div>
-
-            {/* Primary Reason for Referral */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">
-                Primary Reason for Referral
-              </label>
-              <input
-                type="text"
-                value={primaryReason}
-                onChange={(e) => setPrimaryReason(e.target.value)}
-                placeholder="e.g., Evaluation for persistent angina and dyspnea on exertion"
-                required
-                className="w-full h-10 px-3 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 transition-colors text-slate-800"
-              />
-            </div>
-
-            {/* Clinical Summary & Findings */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">
-                Clinical Summary & Findings
-              </label>
-              <textarea
-                value={clinicalSummary}
-                onChange={(e) => setClinicalSummary(e.target.value)}
-                rows={4}
-                required
-                placeholder="Provide a brief history, current findings, and what specific action is requested from the specialist..."
-                className="w-full p-3 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 transition-colors text-slate-800 resize-none leading-relaxed"
-              />
-            </div>
-
-            {/* Referral Priority */}
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-700">
-                Referral Priority
-              </label>
-              <div className="flex items-center gap-3">
+                {/* Attach External File Button */}
                 <button
                   type="button"
-                  onClick={() => setPriority('routine')}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
-                    priority === 'routine'
-                      ? 'bg-slate-900 text-white shadow-sm'
-                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
+                  onClick={() => triggerToast('External file attachment dialog opened')}
+                  className="w-full py-2.5 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
-                  <Clock className="size-3.5" />
-                  <span>Routine</span>
+                  <Upload className="size-3.5 text-slate-500" />
+                  <span>Attach External File</span>
+                </button>
+              </div>
+
+              {/* Action CTAs */}
+              <div className="space-y-3">
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full h-12 rounded-xl bg-[#5b14b8] hover:bg-[#4a0fa0] text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-[#5b14b8] disabled:opacity-50 cursor-pointer"
+                >
+                  {isSubmitting ? (
+                    <Loader2 className="size-4 animate-spin text-white" />
+                  ) : (
+                    <Send className="size-4 text-white" />
+                  )}
+                  <span>{isSubmitting ? 'Dispatching...' : 'Send Referral'}</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setPriority('urgent')}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
-                    priority === 'urgent'
-                      ? 'bg-red-600 text-white shadow-sm'
-                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
-                  }`}
+                  onClick={handleSaveDraft}
+                  className="w-full text-center text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors py-1 cursor-pointer"
                 >
-                  <TriangleAlert className="size-3.5" />
-                  <span>Urgent</span>
+                  Save as Draft
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-
-        {/* Right Column: Included Data & Actions (~35% / 4 cols) */}
-        <div className="lg:col-span-4 space-y-6">
-          {/* Included Data Card */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 p-6 shadow-[0px_1px_2px_rgba(0,0,0,0.04)] space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <div className="flex items-center gap-2">
-                <Paperclip className="size-4 text-slate-700" />
-                <h3 className="text-xs font-bold text-slate-900">Included Data</h3>
-              </div>
-              <span className="text-[11px] font-semibold text-purple-700 bg-purple-50 px-2 py-0.5 rounded-full border border-purple-100">
-                {selectedCount} Selected
-              </span>
-            </div>
-
-            <p className="text-xs text-slate-500">
-              Select records to bundle with this referral.
-            </p>
-
-            {/* Checkbox Options */}
-            <div className="space-y-2.5">
-              {/* Option 1: Labs */}
-              <div
-                onClick={() => handleToggleRecord('labs')}
-                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
-                  bundledRecords.labs
-                    ? 'border-purple-200 bg-purple-50/30'
-                    : 'border-slate-200 hover:border-slate-300 bg-white'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={bundledRecords.labs}
-                  onChange={() => {}}
-                  className="mt-0.5 size-4 rounded text-[#5b14b8] focus:ring-[#5b14b8]"
-                />
-                <div className="min-w-0 flex-1">
-                  <span className="text-xs font-semibold text-slate-900">
-                    Comprehensive Lab Panel
-                  </span>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    CBC, Lipid, Troponin Series
-                  </div>
-                </div>
-              </div>
-
-              {/* Option 2: Imaging */}
-              <div
-                onClick={() => handleToggleRecord('imaging')}
-                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
-                  bundledRecords.imaging
-                    ? 'border-purple-200 bg-purple-50/30'
-                    : 'border-slate-200 hover:border-slate-300 bg-white'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={bundledRecords.imaging}
-                  onChange={() => {}}
-                  className="mt-0.5 size-4 rounded text-[#5b14b8] focus:ring-[#5b14b8]"
-                />
-                <div className="min-w-0 flex-1">
-                  <span className="text-xs font-semibold text-slate-900">
-                    Diagnostic Imaging
-                  </span>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Chest X-Ray, 12-Lead ECG
-                  </div>
-                </div>
-              </div>
-
-              {/* Option 3: Prescriptions */}
-              <div
-                onClick={() => handleToggleRecord('prescriptions')}
-                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
-                  bundledRecords.prescriptions
-                    ? 'border-purple-200 bg-purple-50/30'
-                    : 'border-slate-200 hover:border-slate-300 bg-white'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={bundledRecords.prescriptions}
-                  onChange={() => {}}
-                  className="mt-0.5 size-4 rounded text-[#5b14b8] focus:ring-[#5b14b8]"
-                />
-                <div className="min-w-0 flex-1">
-                  <span className="text-xs font-semibold text-slate-900">
-                    Active Prescriptions
-                  </span>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Active medication regimen
-                  </div>
-                </div>
-              </div>
-
-              {/* Option 4: Notes */}
-              <div
-                onClick={() => handleToggleRecord('notes')}
-                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
-                  bundledRecords.notes
-                    ? 'border-purple-200 bg-purple-50/30'
-                    : 'border-slate-200 hover:border-slate-300 bg-white'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={bundledRecords.notes}
-                  onChange={() => {}}
-                  className="mt-0.5 size-4 rounded text-[#5b14b8] focus:ring-[#5b14b8]"
-                />
-                <div className="min-w-0 flex-1">
-                  <span className="text-xs font-semibold text-slate-900">
-                    Recent Clinical Notes
-                  </span>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    Consultation notes & assessment
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Attach External File Button */}
-            <button
-              type="button"
-              onClick={() => triggerToast('External file attachment dialog opened')}
-              className="w-full py-2.5 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center justify-center gap-2 transition-colors"
-            >
-              <Upload className="size-3.5 text-slate-500" />
-              <span>Attach External File</span>
-            </button>
-          </div>
-
-          {/* Action CTAs */}
-          <div className="space-y-3">
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full h-12 rounded-xl bg-white hover:bg-slate-50 border border-slate-300 text-slate-900 font-semibold text-sm flex items-center justify-center gap-2 shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-[#5b14b8] disabled:opacity-50"
-            >
-              {isSubmitting ? (
-                <Loader2 className="size-4 animate-spin text-[#5b14b8]" />
-              ) : (
-                <Send className="size-4 text-slate-700" />
-              )}
-              <span>{isSubmitting ? 'Dispatching...' : 'Send Referral'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleSaveDraft}
-              className="w-full text-center text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors py-1"
-            >
-              Save as Draft
-            </button>
-          </div>
-        </div>
-      </form>
+          </form>
+        </>
+      )}
     </div>
   );
 };

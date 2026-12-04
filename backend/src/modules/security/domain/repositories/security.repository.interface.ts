@@ -8,6 +8,9 @@ export interface ISecurityRepository {
   createConsent(data: any): Promise<SecurityConsentRecordEntity>;
   findConsents(filters?: any, status?: string): Promise<{ data: SecurityConsentRecordEntity[]; total: number } | any>;
   findActiveConsents(patientId?: string): Promise<SecurityConsentRecordEntity[]>;
+  findActiveConsentForDoctor(patientId: string, authorizedDoctorId: string): Promise<SecurityConsentRecordEntity | null>;
+  findDoctorSummariesByIds(doctorIds: string[]): Promise<Record<string, any>>;
+  isDoctorVerified(doctorId: string): Promise<boolean>;
   findConsentById(id: string): Promise<SecurityConsentRecordEntity | null>;
   withdrawConsent(id: string): Promise<SecurityConsentRecordEntity>;
   confirmConsent(id: string): Promise<SecurityConsentRecordEntity>;

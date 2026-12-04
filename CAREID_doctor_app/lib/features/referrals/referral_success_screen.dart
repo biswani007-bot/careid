@@ -1,7 +1,7 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
-import '../../data/models/clinical_models.dart';
+import '../../core/widgets/app_bottom_nav.dart';
 
 /// Referral Success Screen
 ///
@@ -19,9 +19,9 @@ import '../../data/models/clinical_models.dart';
 /// - Body Text: Node 10:3837 (3 lines wrapped, 16px, Regular, #494552, line-height 26px)
 /// - Primary Button: Node 10:3839 ("Return to Referrals", 276 x 48px, gradient #A44CFF -> #5B14B8)
 /// - Secondary Button: Node 10:3842 ("View Referral Details", 276 x 48px, outlined 2px #CBC4D4, text #28006D)
-/// - Bottom Nav: Node 10:3782 (Height: 71px, Radius: 36px, Elevated QR button, Profile cyan pill)
+/// - Bottom Nav: Centralized AppBottomNav
 class ReferralSuccessScreen extends StatelessWidget {
-  final ReferralItem? referral;
+  final dynamic referral;
 
   const ReferralSuccessScreen({super.key, this.referral});
 
@@ -29,7 +29,7 @@ class ReferralSuccessScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final activeReferral =
         referral ??
-        (ModalRoute.of(context)?.settings.arguments as ReferralItem?);
+        ModalRoute.of(context)?.settings.arguments;
 
     return Scaffold(
       backgroundColor: const Color(0xFFFFF7ED),
@@ -109,7 +109,7 @@ class ReferralSuccessScreen extends StatelessWidget {
                       right: 24,
                       top: 48,
                       bottom:
-                          120, // clearance for floating bottom navigation shell
+                          140, // clearance for floating bottom navigation shell
                     ),
                     child: Center(
                       child: _buildSuccessCard(context, activeReferral),
@@ -120,12 +120,12 @@ class ReferralSuccessScreen extends StatelessWidget {
             ),
           ),
 
-          // 4. Floating Bottom Navigation Shell (Node 10:3782)
-          Positioned(
-            left: 16,
-            right: 16,
-            bottom: 24,
-            child: _buildBottomNavShell(context),
+          // 4. Standardized Centralized AppBottomNav
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: AppBottomNav(currentIndex: 0),
           ),
         ],
       ),
@@ -259,7 +259,7 @@ class ReferralSuccessScreen extends StatelessWidget {
   // Success Container Card (Node 10:3825)
   // Exact Figma: Width: 342px, Height: 580px, Padding: 33px all around, Radius: 24px
   // ---------------------------------------------------------------------------
-  Widget _buildSuccessCard(BuildContext context, ReferralItem? activeReferral) {
+  Widget _buildSuccessCard(BuildContext context, dynamic activeReferral) {
     return Container(
       width: 342,
       padding: const EdgeInsets.all(33),
@@ -421,7 +421,7 @@ class ReferralSuccessScreen extends StatelessWidget {
   // ---------------------------------------------------------------------------
   Widget _buildActionButtons(
     BuildContext context,
-    ReferralItem? activeReferral,
+    dynamic activeReferral,
   ) {
     return Column(
       children: [
@@ -516,206 +516,6 @@ class ReferralSuccessScreen extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // Floating Bottom Navigation Shell (Figma Node 10:3782)
-  // Height: 71px, Radius: 36px, Soft shadow, 5 tabs: Home, Patients, QR, Schedule, Profile
-  // ---------------------------------------------------------------------------
-  Widget _buildBottomNavShell(BuildContext context) {
-    return Container(
-      height: 71,
-      decoration: BoxDecoration(
-        color: const Color(0xFFF3F4F5).withValues(alpha: 0.95),
-        borderRadius: BorderRadius.circular(36),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x26000000), // soft bottom shadow
-            blurRadius: 18,
-            offset: Offset(0, 6),
-          ),
-        ],
-      ),
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.center,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              // 1. Home (Node 10:3784)
-              Expanded(
-                child: InkWell(
-                  key: const Key('referral_success_nav_home'),
-                  onTap: () => Navigator.pushNamedAndRemoveUntil(
-                    context,
-                    AppRoutes.dashboard,
-                    (route) => false,
-                  ),
-                  child: const Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.home_outlined,
-                        size: 20,
-                        color: Color(0xFF28006D),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'Home',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 0.5,
-                          color: Color(0xFF28006D),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // 2. Patients (Node 10:3789)
-              Expanded(
-                child: InkWell(
-                  key: const Key('referral_success_nav_patients'),
-                  onTap: () =>
-                      Navigator.pushNamed(context, AppRoutes.patientDirectory),
-                  child: const Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.people_outline_rounded,
-                        size: 20,
-                        color: Color(0xFF494552),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'Patients',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 0.5,
-                          color: Color(0xFF494552),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Spacer for center elevated Scan QR button
-              const SizedBox(width: 56),
-
-              // 3. Schedule (Node 10:3799)
-              Expanded(
-                child: InkWell(
-                  key: const Key('referral_success_nav_schedule'),
-                  onTap: () => Navigator.pushNamed(
-                    context,
-                    AppRoutes.appointmentsOverview,
-                  ),
-                  child: const Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.calendar_today_outlined,
-                        size: 18,
-                        color: Color(0xFF494552),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'Schedule',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 10,
-                          fontWeight: FontWeight.w400,
-                          color: Color(0xFF494552),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // 4. Profile (Node 10:3804) - Active cyan pill
-              Expanded(
-                child: InkWell(
-                  key: const Key('referral_success_nav_profile'),
-                  onTap: () =>
-                      Navigator.pushNamed(context, AppRoutes.doctorProfile),
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF76F1FF),
-                        borderRadius: BorderRadius.circular(9999),
-                      ),
-                      child: const Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.person_outline_rounded,
-                            size: 16,
-                            color: Color(0xFF006D76),
-                          ),
-                          Text(
-                            'Profile',
-                            style: TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF006D76),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          // Center Elevated Scan QR Button (Node 10:3794, 10:3795)
-          Positioned(
-            top: -18,
-            child: GestureDetector(
-              onTap: () =>
-                  Navigator.pushNamed(context, AppRoutes.cameraPermission),
-              child: Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: const Color(0xFF5B14B8),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFF8F9FF), width: 4),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x40000000), // rgba(0,0,0,0.25)
-                      blurRadius: 25,
-                      offset: Offset(0, 12),
-                    ),
-                  ],
-                ),
-                child: const Center(
-                  child: Icon(
-                    Icons.qr_code_scanner_rounded,
-                    color: Colors.white,
-                    size: 26,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

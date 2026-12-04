@@ -100,18 +100,8 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
   const [facilityCurrency, setFacilityCurrency] = useState<string>('USD');
   const [facilityRooms, setFacilityRooms] = useState<FacilityRoomDTO[]>([]);
   const [liveSlots, setLiveSlots] = useState<ScheduleSlotDTO[]>([]);
-  const morningSlots = React.useMemo(() => {
-    return liveSlots.filter((slot) => {
-      const h = parseInt(slot.startTime?.split(':')[0] || '0', 10);
-      return h < 13;
-    });
-  }, [liveSlots]);
-  const afternoonSlots = React.useMemo(() => {
-    return liveSlots.filter((slot) => {
-      const h = parseInt(slot.startTime?.split(':')[0] || '0', 10);
-      return h >= 13;
-    });
-  }, [liveSlots]);
+  const [weekOffset, setWeekOffset] = useState<number>(0);
+  const [isSlotsLoading, setIsSlotsLoading] = useState<boolean>(false);
   const [selectedSlot, setSelectedSlot] = useState<ScheduleSlotDTO | null>(null);
   const [activeHoldId, setActiveHoldId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -206,15 +196,16 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
 
   const weekDays = React.useMemo(() => {
     const start = new Date(nextTargetDate);
+    start.setDate(start.getDate() + weekOffset * 7);
     // Find monday of that target week
     const day = start.getDay();
     const diff = start.getDate() - day + (day === 0 ? -6 : 1);
     const mon = new Date(start.setDate(diff));
 
+    const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
     return [0, 1, 2, 3, 4].map((offset) => {
       const cur = new Date(mon);
       cur.setDate(mon.getDate() + offset);
-      const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
       return {
         name: names[offset],
         dateLabel: cur.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
@@ -222,7 +213,23 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
         iso: cur.toISOString().split('T')[0],
       };
     });
-  }, [nextTargetDate]);
+  }, [nextTargetDate, weekOffset]);
+
+  const selectedDayIso = weekDays[selectedDayIndex]?.iso;
+  const morningSlots = React.useMemo(() => {
+    return liveSlots.filter((slot) => {
+      if (selectedDayIso && slot.slotDate && slot.slotDate !== selectedDayIso) return false;
+      const h = parseInt(slot.startTime?.split(':')[0] || '0', 10);
+      return h < 13;
+    });
+  }, [liveSlots, selectedDayIso]);
+  const afternoonSlots = React.useMemo(() => {
+    return liveSlots.filter((slot) => {
+      if (selectedDayIso && slot.slotDate && slot.slotDate !== selectedDayIso) return false;
+      const h = parseInt(slot.startTime?.split(':')[0] || '0', 10);
+      return h >= 13;
+    });
+  }, [liveSlots, selectedDayIso]);
 
   useEffect(() => {
     setMode(resolveInitialMode());
@@ -262,6 +269,7 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
       }
 
       try {
+        setIsSlotsLoading(true);
         const schedules = await appointmentService.listSchedules({ facilityId: facId });
         if (!cancelled && schedules.length > 0 && weekDays.length > 0) {
           const fromDate = weekDays[0].iso;
@@ -269,12 +277,26 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
           const slots = await appointmentService.getScheduleSlots(schedules[0].id, fromDate, toDate);
           if (!cancelled) {
             setLiveSlots(slots);
-            const firstAvailable = slots.find((s) => s.status === 'AVAILABLE');
-            if (firstAvailable) setSelectedSlot(firstAvailable);
+            const targetIso = weekDays[selectedDayIndex]?.iso;
+            const daySlots = slots.filter((s) => s.slotDate === targetIso);
+            const firstAvailable = daySlots.find((s) => s.status === 'AVAILABLE');
+            if (firstAvailable) {
+              setSelectedSlot(firstAvailable);
+            } else {
+              setSelectedSlot(null);
+            }
           }
+        } else if (!cancelled) {
+          setLiveSlots([]);
+          setSelectedSlot(null);
         }
       } catch {
-        // Schedules optional if facility has not published slots yet
+        if (!cancelled) {
+          setLiveSlots([]);
+          setSelectedSlot(null);
+        }
+      } finally {
+        if (!cancelled) setIsSlotsLoading(false);
       }
     };
     loadSchedulingData();
@@ -314,7 +336,11 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
 
   // Step transitions
   const handleProceedToReview = async () => {
-    if (selectedSlot && resolvedFacilityId && !activeHoldId) {
+    if (!selectedSlot) {
+      triggerToast('Please select an available procedural slot before continuing.');
+      return;
+    }
+    if (resolvedFacilityId && !activeHoldId) {
       try {
         const hold = await appointmentService.createAppointmentHold({
           facilityId: resolvedFacilityId,
@@ -360,6 +386,10 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
         setActiveHoldId(null);
       }
 
+      if (!selectedSlot) {
+        throw new Error('Please select an authentic procedural slot before confirming reservation.');
+      }
+
       const doctorProfileId =
         user?.id ||
         (user as { profile?: { id?: string } })?.profile?.id ||
@@ -372,11 +402,10 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
         throw new Error('Patient profile identifier is required for scheduling.');
       }
 
-      const chosenDay = weekDays[selectedDayIndex] || weekDays[2];
-      const dateStr = selectedSlot?.slotDate || chosenDay.iso;
-      const startTime = selectedSlot?.startTime || '09:30';
-      const endTime = selectedSlot?.endTime || '11:00';
-      const durationMinutes = selectedSlot?.durationMinutes || 90;
+      const dateStr = selectedSlot.slotDate;
+      const startTime = selectedSlot.startTime;
+      const endTime = selectedSlot.endTime;
+      const durationMinutes = selectedSlot.durationMinutes || 90;
 
       // Fetch authentic facility ID if not already resolved from offer
       let facilityId = resolvedFacilityId;
@@ -523,12 +552,16 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
               <div className="flex items-center gap-2">
                 <span className="font-bold text-sm text-[#0f172a]">{offer.patientName}</span>
                 <span className="text-xs text-slate-400 font-mono">CID {offer.patientCid}</span>
-                <span className="bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold px-1.5 py-0.2 rounded">
-                  Allergy: Penicillin (Severe)
-                </span>
+                {offer.patientAllergy && (
+                  <span className="bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold px-1.5 py-0.2 rounded">
+                    Allergy: {offer.patientAllergy}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
-                <span>45 yrs • Male</span>
+                <span>
+                  {[offer.patientAge ? `${offer.patientAge} yrs` : null, offer.patientGender || null].filter(Boolean).join(' • ') || 'Demographics on file'}
+                </span>
                 <span>•</span>
                 <span>Blood: {offer.patientBlood || 'On file'}</span>
                 <span>•</span>
@@ -658,21 +691,38 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => triggerToast('Previous week schedule')}
-                      className="size-7 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center cursor-pointer"
+                      onClick={() => {
+                        setWeekOffset((prev) => prev - 1);
+                        setSelectedSlot(null);
+                      }}
+                      className="size-7 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center cursor-pointer transition-colors"
+                      title="Previous Week"
                     >
                       <ChevronLeft className="size-4 text-slate-600" />
                     </button>
                     <button
                       type="button"
-                      className="px-2.5 py-1 text-xs font-bold rounded-lg bg-slate-100 text-slate-700"
+                      onClick={() => {
+                        setWeekOffset(0);
+                        setSelectedSlot(null);
+                      }}
+                      className={`px-2.5 py-1 text-xs font-bold rounded-lg cursor-pointer transition-colors ${
+                        weekOffset === 0
+                          ? 'bg-[#3f1d8b] text-white shadow-xs'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      }`}
+                      title="Navigate to Target Week"
                     >
                       Target Week
                     </button>
                     <button
                       type="button"
-                      onClick={() => triggerToast('Next week schedule')}
-                      className="size-7 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center cursor-pointer"
+                      onClick={() => {
+                        setWeekOffset((prev) => prev + 1);
+                        setSelectedSlot(null);
+                      }}
+                      className="size-7 rounded-lg border border-slate-200 hover:bg-slate-50 flex items-center justify-center cursor-pointer transition-colors"
+                      title="Next Week"
                     >
                       <ChevronRight className="size-4 text-slate-600" />
                     </button>
@@ -687,7 +737,13 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                     return (
                       <div
                         key={wd.name}
-                        onClick={() => setSelectedDayIndex(idx)}
+                        onClick={() => {
+                          setSelectedDayIndex(idx);
+                          const targetIso = weekDays[idx]?.iso;
+                          if (selectedSlot && selectedSlot.slotDate !== targetIso) {
+                            setSelectedSlot(null);
+                          }
+                        }}
                         className={`rounded-xl p-3 text-center flex flex-col gap-1 cursor-pointer transition-all ${
                           isSelected
                             ? 'border-2 border-[#5b14b8] bg-[#1e1b4b] text-white shadow-sm relative'
@@ -762,7 +818,11 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                 </div>
 
                 <div className="flex flex-col gap-3">
-                  {morningSlots.length === 0 ? (
+                  {isSlotsLoading ? (
+                    <div className="border border-slate-200 bg-slate-50/80 rounded-xl p-5 text-center text-xs text-slate-500 animate-pulse">
+                      Loading morning procedural slots...
+                    </div>
+                  ) : morningSlots.length === 0 ? (
                     <div className="border border-dashed border-slate-300 bg-slate-50 rounded-xl p-5 text-center text-xs text-slate-600">
                       <p className="font-bold text-slate-800">
                         {liveSlots.length === 0
@@ -859,7 +919,11 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                 </div>
 
                 <div className="flex flex-col gap-3">
-                  {afternoonSlots.length === 0 ? (
+                  {isSlotsLoading ? (
+                    <div className="border border-slate-200 bg-slate-50/80 rounded-xl p-5 text-center text-xs text-slate-500 animate-pulse">
+                      Loading afternoon procedural slots...
+                    </div>
+                  ) : afternoonSlots.length === 0 ? (
                     <div className="border border-dashed border-slate-300 bg-slate-50 rounded-xl p-5 text-center text-xs text-slate-600">
                       <p className="font-bold text-slate-800">
                         {liveSlots.length === 0
@@ -969,8 +1033,12 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                 <div className="bg-purple-50/60 border border-purple-200 rounded-xl p-3.5 flex flex-col gap-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] uppercase font-bold text-[#3f1d8b]">DATE & WINDOW</span>
-                    <span className="bg-emerald-100 text-emerald-800 text-[9px] font-bold px-1.5 py-0.2 rounded">
-                      Confirmed Hold
+                    <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                      selectedSlot
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}>
+                      {selectedSlot ? 'Slot Selected' : 'Pending Selection'}
                     </span>
                   </div>
                   <h4 className="text-base font-black text-[#0f172a]">
@@ -1057,8 +1125,13 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                 <div className="flex flex-col gap-2 pt-1">
                   <button
                     type="button"
+                    disabled={!selectedSlot}
                     onClick={handleProceedToReview}
-                    className="w-full py-3 bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-bold rounded-xl shadow-md hover:opacity-95 transition-opacity flex items-center justify-center gap-2 cursor-pointer"
+                    className={`w-full py-3 text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 ${
+                      selectedSlot
+                        ? 'bg-gradient-to-b from-[#a44cff] to-[#5b14b8] hover:opacity-95 cursor-pointer'
+                        : 'bg-slate-300 cursor-not-allowed opacity-60'
+                    }`}
                   >
                     <span>Continue to Confirm Slot</span>
                     <ArrowRight className="w-4 h-4" />

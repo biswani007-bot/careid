@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/routes/app_routes.dart';
 import 'core/theme/app_theme.dart';
+import 'data/models/clinical_models.dart';
 
 // Auth & Onboarding
 import 'features/auth/splash_screen.dart';
@@ -12,6 +13,8 @@ import 'features/auth/otp_verification_screen.dart';
 import 'features/auth/biometric_setup_screen.dart';
 import 'features/auth/verification_success_screen.dart';
 import 'features/auth/doctor_auth_error_screen.dart';
+import 'features/auth/doctor_registration_screen.dart';
+import 'features/auth/pending_approval_screen.dart';
 
 // Dashboard
 import 'features/dashboard/doctor_dashboard_screen.dart';
@@ -78,6 +81,8 @@ import 'features/notifications_messages/patient_messages_screen.dart';
 // Profile & Settings
 import 'features/profile_settings/doctor_profile_screen.dart';
 import 'features/profile_settings/doctor_settings_hub_screen.dart';
+import 'features/profile_settings/consultation_services_screen.dart';
+import 'features/profile_settings/schedule_slots_screen.dart';
 import 'features/profile_settings/notification_preferences_screen.dart';
 import 'features/profile_settings/support_app_info_screen.dart';
 import 'features/profile_settings/security_privacy_screen.dart';
@@ -144,6 +149,8 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
         AppRoutes.biometricSetup: (context) => const BiometricSetupScreen(),
         AppRoutes.authSuccess: (context) => const VerificationSuccessScreen(),
         AppRoutes.authError: (context) => const DoctorAuthErrorScreen(),
+        AppRoutes.register: (context) => const DoctorRegistrationScreen(),
+        AppRoutes.pendingApproval: (context) => const PendingApprovalScreen(),
 
         // Dashboard
         AppRoutes.dashboard: (context) => const DoctorDashboardScreen(),
@@ -184,9 +191,26 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
         AppRoutes.uploadSuccess: (context) => const ReportUploadSuccessScreen(),
 
         // Clinical Referrals
-        AppRoutes.referralDashboard: (context) =>
-            const ReferralDashboardScreen(),
-        AppRoutes.createReferral: (context) => const CreateReferralScreen(),
+        AppRoutes.referralDashboard: (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          int initialTabIndex = 0;
+          if (args is Map && args['tabIndex'] != null) {
+            initialTabIndex = int.tryParse(args['tabIndex'].toString()) ?? 0;
+          } else if (args is int) {
+            initialTabIndex = args;
+          }
+          return ReferralDashboardScreen(initialTabIndex: initialTabIndex);
+        },
+        AppRoutes.referralsIncoming: (context) =>
+            const ReferralDashboardScreen(initialTabIndex: 1),
+        AppRoutes.createReferral: (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          Patient? patientArg;
+          if (args is Patient) {
+            patientArg = args;
+          }
+          return CreateReferralScreen(patientArg: patientArg);
+        },
         AppRoutes.referralDetails: (context) => const ReferralDetailsScreen(),
         AppRoutes.referralSuccess: (context) => const ReferralSuccessScreen(),
         AppRoutes.incomingReferral: (context) => const IncomingReferralScreen(),
@@ -227,6 +251,10 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
         // Profile & Settings
         AppRoutes.doctorProfile: (context) => const DoctorProfileScreen(),
         AppRoutes.settingsHub: (context) => const DoctorSettingsHubScreen(),
+        AppRoutes.consultationServices: (context) =>
+            const ConsultationServicesScreen(),
+        AppRoutes.scheduleSlots: (context) =>
+            const ScheduleSlotsScreen(),
         AppRoutes.notificationPreferences: (context) =>
             const NotificationPreferencesScreen(),
         AppRoutes.supportInfo: (context) => const SupportAppInfoScreen(),

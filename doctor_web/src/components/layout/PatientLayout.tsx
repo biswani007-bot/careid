@@ -19,6 +19,11 @@ import { Logo } from '@/components/shared/Logo';
 import { Breadcrumbs } from './Breadcrumbs';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import {
+  appendSubjectQueryParams,
+  resolveSubjectFromSearchParams,
+} from '@/utils/clinicalSubject';
 
 const getInitials = (name?: string): string => {
   if (!name) return 'DR';
@@ -33,6 +38,7 @@ export const PatientLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuth();
+  const { selectedSubject } = useClinicalSubject();
 
   const isSpecialWorkstation =
     location.pathname.includes('/financing') ||
@@ -56,6 +62,8 @@ export const PatientLayout: React.FC = () => {
 
   const isPatientsRoute =
     location.pathname.startsWith('/patients') ||
+    location.pathname.startsWith('/clinical-subjects') ||
+    location.pathname.startsWith('/appointments') ||
     (location.pathname.startsWith('/records') &&
       !location.pathname.startsWith('/records/labs') &&
       !location.pathname.startsWith('/records/imaging')) ||
@@ -63,7 +71,9 @@ export const PatientLayout: React.FC = () => {
     location.pathname.startsWith('/cath-lab-safety') ||
     location.pathname.startsWith('/ocr');
 
-  const isPatientDetailsActive = location.pathname.startsWith('/patients');
+  const isPatientDetailsActive =
+    location.pathname.startsWith('/patients') ||
+    location.pathname.startsWith('/clinical-subjects');
   const isHealthRecordsActive =
     location.pathname === '/records' ||
     (location.pathname.startsWith('/records') &&
@@ -103,18 +113,46 @@ export const PatientLayout: React.FC = () => {
     location.pathname === '/settings/support';
 
   const currentParams = new URLSearchParams(location.search);
-  const currentPatientParam =
-    currentParams.get('patientId') ||
-    currentParams.get('id') ||
-    (location.pathname.startsWith('/patients/') && !location.pathname.includes('/financing')
-      ? location.pathname.split('/')[2]
-      : undefined);
-  const labReportsPath = currentPatientParam
-    ? `/records/labs?patientId=${encodeURIComponent(currentPatientParam)}`
+  const patientPathMatch = location.pathname.match(/^\/patients\/([^/?#]+)/);
+  const familyPathMatch = location.pathname.match(/^\/clinical-subjects\/family\/([^/?#]+)/);
+  const routeId =
+    patientPathMatch &&
+    !['new', 'financing', 'history', 'vitals'].includes(patientPathMatch[1])
+      ? patientPathMatch[1]
+      : undefined;
+  const routeFamilyId = familyPathMatch ? familyPathMatch[1] : undefined;
+
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    currentParams,
+    { id: routeId, familyMemberId: routeFamilyId },
+    selectedSubject
+  );
+  const hasScopedSubject = Boolean(
+    resolvedSubject.patientProfileId || resolvedSubject.familyMemberId
+  );
+  const subjectQueryInput = hasScopedSubject
+    ? {
+        patientId: resolvedSubject.patientProfileId || undefined,
+        bookingAccountId: resolvedSubject.bookingAccountId || undefined,
+        familyMemberId: resolvedSubject.familyMemberId || undefined,
+        recipientType: resolvedSubject.recipientType,
+        clinicalSubjectType: resolvedSubject.clinicalSubjectType,
+        clinicalSubjectId: resolvedSubject.clinicalSubjectId || undefined,
+        appointmentId: resolvedSubject.appointmentId || undefined,
+        encounterId: resolvedSubject.encounterId || undefined,
+      }
+    : null;
+
+  const healthRecordsPath = subjectQueryInput
+    ? appendSubjectQueryParams('/records', subjectQueryInput)
+    : '/records';
+  const prescriptionsPath = subjectQueryInput
+    ? appendSubjectQueryParams('/records/prescriptions', subjectQueryInput)
+    : '/records/prescriptions';
+  const labReportsPath = subjectQueryInput
+    ? appendSubjectQueryParams('/records/labs', subjectQueryInput)
     : '/records/labs';
-  const imagingPath = currentPatientParam
-    ? `/records/imaging?patientId=${encodeURIComponent(currentPatientParam)}`
-    : '/records/imaging';
+  const imagingPath = '/records/imaging';
 
   const [isPatientsExpanded, setIsPatientsExpanded] = useState(() => isPatientsRoute);
   const [isReportsExpanded, setIsReportsExpanded] = useState(() => isReportsRoute);
@@ -131,7 +169,7 @@ export const PatientLayout: React.FC = () => {
     <div className="min-h-screen bg-[#f8f9fa] text-[#191c1d] flex font-sans">
       {/* Left: Full-Height Dedicated Clinical Sidebar (Figma node 1:6934 / 1:667) */}
       <aside
-        className="w-64 shrink-0 bg-[#f3f4f5] border-r border-[#e1e3e4] h-screen sticky top-0 flex flex-col justify-between overflow-y-auto z-40"
+        className="w-64 shrink-0 bg-[#f3f4f5] border-r border-[#e1e3e4] h-screen sticky top-0 flex flex-col justify-between overflow-y-auto z-40 print:hidden no-print"
         aria-label="CareID Doctor Portal Navigation"
       >
         <div className="flex flex-col">
@@ -176,10 +214,10 @@ export const PatientLayout: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const patientMatch = location.pathname.match(/^\/patients\/([^/?#]+)/);
-                const activeId = patientMatch && patientMatch[1] !== 'financing' ? patientMatch[1] : undefined;
-                if (activeId) {
-                  navigate(`/treatment-offers/new/step-1?patientId=${encodeURIComponent(activeId)}`);
+                if (subjectQueryInput) {
+                  navigate(
+                    appendSubjectQueryParams('/treatment-offers/new/step-1', subjectQueryInput)
+                  );
                 } else {
                   navigate('/treatment-offers/new/step-1');
                 }
@@ -276,7 +314,7 @@ export const PatientLayout: React.FC = () => {
                   </NavLink>
 
                   <NavLink
-                    to="/records"
+                    to={healthRecordsPath}
                     end
                     className={cn(
                       'w-[216px] h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
@@ -301,7 +339,7 @@ export const PatientLayout: React.FC = () => {
                   </NavLink>
 
                   <NavLink
-                    to="/records/prescriptions"
+                    to={prescriptionsPath}
                     className={cn(
                       'w-[216px] h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
                       isPrescriptionsActive
@@ -496,7 +534,7 @@ export const PatientLayout: React.FC = () => {
       <div className="flex-1 min-w-0 flex flex-col bg-[#f8f9fa] min-h-screen">
         {/* Workspace Header - TopNavBar (Figma node 1:6659 / 1:475) */}
         {!isSpecialWorkstation && (
-          <header className="h-16 w-full bg-[#f8f9fa] border-b border-[#e1e3e4] px-6 flex items-center justify-between drop-shadow-[0px_1px_1px_rgba(0,0,0,0.05)] sticky top-0 z-30 shrink-0">
+          <header className="h-16 w-full bg-[#f8f9fa] border-b border-[#e1e3e4] px-6 flex items-center justify-between drop-shadow-[0px_1px_1px_rgba(0,0,0,0.05)] sticky top-0 z-30 shrink-0 print:hidden no-print">
             {/* Left: Global Search Input (Figma node 1:6661) */}
             <div className="relative w-full max-w-[410px]">
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#7a7583]">

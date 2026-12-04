@@ -1,28 +1,44 @@
 /**
  * CareID Doctor Web - Prescription & Clinical History Backend API Service
- * 
- * Source of Truth: Postman Collection (CareID-Staging.postman_collection.json)
+ *
+ * Source of Truth:
  * - 05. Doctor Portal:
- *   - GET /api/v1/doctors/patients/:patientProfileId/prescriptions (List prescriptions for authorized patient)
- *   - POST /api/v1/doctors/patients/:patientProfileId/prescriptions (Create prescription for authorized patient)
- *   - GET /api/v1/doctors/patients/:patientProfileId/admissions (List hospital admissions for authorized patient)
- *   - POST /api/v1/doctors/patients/:patientProfileId/admissions (Record hospital admission for authorized patient)
- *   - GET /api/v1/doctors/patients/:patientProfileId/medical-records/timeline (Unified chronological timeline)
- *   - GET /api/v1/doctors/patients/:patientProfileId/medical-records (Longitudinal medical records)
- * - 08. Medical Records (General, Dental & Vision):
- *   - GET /api/v1/prescriptions/:prescriptionId (Get detailed prescription by UUID)
- *   - POST /api/v1/prescriptions/:prescriptionId/refill (Authorize and record a prescription refill)
- *   - GET /api/v1/prescriptions/:prescriptionId/export (Export clinical prescription summary)
- *   - PATCH /api/v1/prescriptions/:prescriptionId/discontinue (Discontinue active prescription)
+ *   - GET /api/v1/doctors/patients/:patientProfileId/prescriptions
+ *   - GET /api/v1/doctors/clinical-subjects/family/:familyMemberId/prescriptions
+ *   - POST /api/v1/doctors/patients/:patientProfileId/prescriptions
+ *   - GET /api/v1/doctors/patients/:patientProfileId/admissions
+ *   - POST /api/v1/doctors/patients/:patientProfileId/admissions
+ *   - GET /api/v1/doctors/patients/:patientProfileId/medical-records/timeline
+ *   - GET /api/v1/doctors/patients/:patientProfileId/medical-records
+ *   - GET /api/v1/doctors/clinical-subjects/family/:familyMemberId/medical-records
+ * - 08. Medical Records:
+ *   - GET /api/v1/prescriptions/:prescriptionId
+ *   - POST /api/v1/prescriptions/:prescriptionId/refill
+ *   - GET /api/v1/prescriptions/:prescriptionId/export
+ *   - PATCH /api/v1/prescriptions/:prescriptionId/discontinue
  */
 
 import { apiClient, ApiResponse, ApiDownloadResult, triggerBrowserDownload } from './apiClient';
-import { MedicalRecord, MedicalAttachment, TimelineEvent } from './patientService';
+import {
+  MedicalRecord,
+  MedicalAttachment,
+  TimelineEvent,
+  unwrapMedicalRecords,
+  unwrapTimelineEvents,
+} from './patientService';
 import {
   convertUnifiedJsonToCsv,
   ConvertCsvResult,
   UnifiedExportData,
 } from '@/utils/medicalRecordCsv';
+import {
+  buildMedicalRecordExportUrl,
+  buildMedicalRecordsUrl,
+  buildPrescriptionsUrl,
+  buildTimelineUrl,
+  extractFamilyMemberIdFromTarget,
+  stripFamilyPrefix,
+} from '@/utils/clinicalSubject';
 
 export { triggerBrowserDownload, convertUnifiedJsonToCsv };
 export type { ApiDownloadResult, ConvertCsvResult, UnifiedExportData };
@@ -38,16 +54,36 @@ export interface BackendMedication {
 export interface BackendPrescription {
   id: string;
   patientProfileId: string;
+  familyMemberId?: string | null;
+  recipientType?: 'SELF' | 'FAMILY_MEMBER' | string;
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER' | string;
+  clinicalSubjectId?: string;
+  bookingAccountId?: string;
+  appointmentId?: string | null;
+  encounterId?: string | null;
+  idempotencyKey?: string | null;
+  clinicalSubjectName?: string;
+  clinicalSubjectRelationship?: string | null;
   title: string;
   description?: string;
   category?: string;
+  diagnosis?: string;
+  diagnosisCode?: string;
   status: string;
   reportDate?: string;
+  prescribedAt?: string;
   prescribedBy?: string;
   doctorName?: string;
   providerName?: string;
   facilityName?: string;
   medications: BackendMedication[];
+  items?: Array<{
+    drugName?: string;
+    dosage?: string;
+    frequency?: string;
+    durationDays?: number;
+    instructions?: string;
+  }>;
   tags?: string[];
   notes?: string;
   verificationStatus?: string;
@@ -76,6 +112,7 @@ export interface HospitalAdmission {
   id: string;
   medicalRecordId?: string;
   patientProfileId: string;
+  familyMemberId?: string | null;
   title: string;
   encounterType: string;
   encounterDate: string;
@@ -114,6 +151,13 @@ export interface PrescriptionItem {
   prescriptionId: string;
   recordId?: string;
   patientProfileId?: string;
+  familyMemberId?: string | null;
+  recipientType?: string;
+  clinicalSubjectType?: string;
+  clinicalSubjectId?: string;
+  bookingAccountId?: string;
+  appointmentId?: string | null;
+  encounterId?: string | null;
   patientName?: string;
   isElectronicRx: boolean;
   medicine: string;
@@ -149,6 +193,14 @@ export interface CreatePrescriptionPayload {
   pickupReminderHours?: number;
   collected?: boolean;
   collectedAt?: string;
+  encounterId?: string | null;
+  appointmentId?: string | null;
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  familyMemberId?: string | null;
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+  clinicalSubjectId?: string;
+  bookingAccountId?: string;
+  idempotencyKey?: string;
 }
 
 export interface PrescriptionExportData {
@@ -177,6 +229,16 @@ export interface ParsedPrescriptionDetails {
   duration: string;
 }
 
+function omitUndefined<T extends Record<string, unknown>>(obj: T): Partial<T> {
+  const result: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) {
+      result[k] = v;
+    }
+  }
+  return result as Partial<T>;
+}
+
 /**
  * Intelligent regex parser to extract dosage, frequency, and duration from
  * treatment plans and clinical orders when converting unstructured notes.
@@ -193,17 +255,20 @@ export function parseTreatmentPlan(treatmentPlan: string, fallbackTitle: string)
 
   const cleanPlan = treatmentPlan.trim();
 
-  // If delimited by bullet or bullet-like separators (e.g., "Atorvastatin 20mg • Once daily • 90 days")
   const parts = cleanPlan.split(/\s*[•|;]\s*/);
   if (parts.length >= 2) {
     const medPart = parts[0].trim();
     const doseMatch = medPart.match(/(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|units?|tablets?|capsules?))/i);
-    const dose = doseMatch ? doseMatch[1] : (parts[1] && parts[1].match(/\d+\s*(?:mg|mcg|g|ml)/i) ? parts[1].trim() : '—');
+    const dose = doseMatch
+      ? doseMatch[1]
+      : parts[1] && parts[1].match(/\d+\s*(?:mg|mcg|g|ml)/i)
+        ? parts[1].trim()
+        : '—';
     const medicine = doseMatch ? medPart.replace(doseMatch[0], '').trim() : medPart;
 
     return {
       medicine: medicine || medPart,
-      dose: dose,
+      dose,
       frequency: parts[1] || 'As directed',
       duration: parts[2] || '—',
     };
@@ -213,7 +278,8 @@ export function parseTreatmentPlan(treatmentPlan: string, fallbackTitle: string)
   const doseMatch = cleanPlan.match(doseRegex);
   const dose = doseMatch ? doseMatch[1].trim() : '—';
 
-  const freqRegex = /(once\s+daily|twice\s+daily|thrice\s+daily|three\s+times\s+daily|every\s+\d+\s+hours?|daily|bid|tid|qid|prn|as\s+needed|at\s+bedtime|q\d+h|weekly)/i;
+  const freqRegex =
+    /(once\s+daily|twice\s+daily|thrice\s+daily|three\s+times\s+daily|every\s+\d+\s+hours?|daily|bid|tid|qid|prn|as\s+needed|at\s+bedtime|q\d+h|weekly)/i;
   const freqMatch = cleanPlan.match(freqRegex);
   const frequency = freqMatch ? freqMatch[1].trim() : 'As directed';
 
@@ -279,17 +345,24 @@ export function unwrapAdmissions(rawData: unknown): HospitalAdmission[] {
 
 export const prescriptionService = {
   /**
-   * Fetch authentic prescriptions from the backend
-   * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/prescriptions
+   * Fetch authentic prescriptions from the backend with strict SELF vs FAMILY_MEMBER scoping.
    */
-  async getPatientPrescriptions(patientProfileId: string): Promise<BackendPrescription[]> {
-    if (!patientProfileId) return [];
+  async getPatientPrescriptions(
+    patientProfileId: string,
+    familyMemberId?: string | null,
+    recipientType?: 'SELF' | 'FAMILY_MEMBER'
+  ): Promise<BackendPrescription[]> {
+    const fmId = extractFamilyMemberIdFromTarget(patientProfileId, familyMemberId);
+    if (!patientProfileId && !fmId) return [];
 
     try {
-      const response = await apiClient.get<unknown>(
-        `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/prescriptions?page=1&limit=50`
-      );
-
+      const endpoint = buildPrescriptionsUrl(patientProfileId, {
+        familyMemberId: fmId,
+        recipientType: recipientType || (fmId ? 'FAMILY_MEMBER' : undefined),
+        page: 1,
+        limit: 50,
+      });
+      const response = await apiClient.get<unknown>(endpoint);
       const payload = response.data !== undefined ? response.data : response;
       return unwrapPrescriptions(payload);
     } catch (err: unknown) {
@@ -299,14 +372,20 @@ export const prescriptionService = {
   },
 
   /**
-   * Submit a new authentic prescription to the live backend
-   * Endpoint: POST /api/v1/doctors/patients/:patientProfileId/prescriptions
+   * Submit a new authentic prescription to the live backend.
+   * Omits undefined/empty optional properties to satisfy NestJS ValidationPipe(forbidNonWhitelisted).
    */
   async createPrescription(
     patientProfileId: string,
     payload: CreatePrescriptionPayload
   ): Promise<BackendPrescription> {
-    if (!patientProfileId) {
+    const resolvedBookingId = stripFamilyPrefix(payload.bookingAccountId || patientProfileId);
+    const resolvedFmId = extractFamilyMemberIdFromTarget(
+      patientProfileId,
+      payload.familyMemberId
+    );
+    const targetPathId = resolvedBookingId || resolvedFmId;
+    if (!targetPathId) {
       throw new Error('Patient Profile ID is required to create a prescription.');
     }
 
@@ -316,26 +395,44 @@ export const prescriptionService = {
       if (!isNaN(parsedDays) && parsedDays > 0) durationDays = parsedDays;
     }
 
-    const requestBody = {
-      diagnosisCode: payload.indication?.trim() || undefined,
-      notes: payload.instructions?.trim() || `Prescription for ${payload.indication?.trim() || 'General indication'}`,
+    const resolvedRecipientType =
+      payload.recipientType ||
+      payload.clinicalSubjectType ||
+      (resolvedFmId ? 'FAMILY_MEMBER' : undefined);
+
+    const requestBody = omitUndefined({
+      title:
+        payload.title?.trim() ||
+        `Prescription for ${payload.indication?.trim() || payload.medicationName.trim()}`,
+      diagnosis: payload.indication?.trim() || undefined,
+      notes: payload.instructions?.trim() || undefined,
+      status: payload.status?.trim() || undefined,
+      facilityName: payload.facilityName?.trim() || undefined,
       pickupReminderEnabled: Boolean(payload.pickupReminderEnabled),
       pickupReminderHours: payload.pickupReminderHours ? Number(payload.pickupReminderHours) : 2,
-      items: [
-        {
-          drugName: payload.medicationName.trim(),
+      encounterId: payload.encounterId?.trim() || undefined,
+      appointmentId: payload.appointmentId?.trim() || undefined,
+      recipientType: resolvedRecipientType,
+      familyMemberId: resolvedFmId || undefined,
+      clinicalSubjectType: payload.clinicalSubjectType || resolvedRecipientType,
+      clinicalSubjectId:
+        payload.clinicalSubjectId?.trim() ||
+        (resolvedFmId || resolvedBookingId || undefined),
+      bookingAccountId: resolvedBookingId || undefined,
+      idempotencyKey: payload.idempotencyKey?.trim() || undefined,
+      medications: [
+        omitUndefined({
+          name: payload.medicationName.trim(),
           dosage: payload.dosage.trim(),
-          form: 'Tablet',
-          route: 'ORAL',
           frequency: payload.frequency.trim(),
-          durationDays,
+          duration: payload.duration?.trim() || `${durationDays} days`,
           instructions: payload.instructions?.trim() || undefined,
-        },
+        }),
       ],
-    };
+    });
 
     const response = await apiClient.post<BackendPrescription>(
-      `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/prescriptions`,
+      `/api/v1/doctors/patients/${encodeURIComponent(targetPathId)}/prescriptions`,
       requestBody
     );
 
@@ -382,10 +479,10 @@ export const prescriptionService = {
       throw new Error('Prescription ID is required to discontinue.');
     }
 
-    const payload = {
+    const payload = omitUndefined({
       reason,
       notes: notes || undefined,
-    };
+    });
 
     const response = await apiClient.patch<Record<string, unknown>>(
       `/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/discontinue`,
@@ -396,39 +493,50 @@ export const prescriptionService = {
   },
 
   /**
-   * Mark prescription as collected by patient/pharmacy (CR-08)
+   * Mark prescription as collected by patient/pharmacy
    * Endpoint: PATCH /api/v1/prescriptions/:prescriptionId/collect
    */
   async markPrescriptionCollected(
     patientProfileId: string,
     prescriptionId: string
-  ): Promise<any> {
+  ): Promise<Record<string, unknown>> {
     if (!prescriptionId) {
       throw new Error('Prescription ID is required to mark as collected.');
     }
 
     try {
-      const response = await apiClient.patch<any>(
-        `/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/collect`
-      );
-      return (response.data as any)?.data || response.data;
+      const response = await apiClient.patch<
+        Record<string, unknown> | { data: Record<string, unknown> }
+      >(`/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/collect`);
+      const payload = response.data;
+      if (payload && typeof payload === 'object' && 'data' in payload && payload.data) {
+        return payload.data as Record<string, unknown>;
+      }
+      return payload as Record<string, unknown>;
     } catch {
-      const response = await apiClient.patch<any>(
-        `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/prescriptions/${encodeURIComponent(prescriptionId)}/collect`
+      const cleanPatientId = stripFamilyPrefix(patientProfileId);
+      const response = await apiClient.patch<
+        Record<string, unknown> | { data: Record<string, unknown> }
+      >(
+        `/api/v1/doctors/patients/${encodeURIComponent(cleanPatientId)}/prescriptions/${encodeURIComponent(prescriptionId)}/collect`
       );
-      return (response.data as any)?.data || response.data;
+      const payload = response.data;
+      if (payload && typeof payload === 'object' && 'data' in payload && payload.data) {
+        return payload.data as Record<string, unknown>;
+      }
+      return payload as Record<string, unknown>;
     }
   },
 
   /**
-   * Update prescription pickup reminder configuration (CR-08)
+   * Update prescription pickup reminder configuration
    * Endpoint: PATCH /api/v1/prescriptions/:prescriptionId/reminder
    */
   async updateReminderSettings(
     prescriptionId: string,
     enabled?: boolean,
     hours?: number
-  ): Promise<any> {
+  ): Promise<Record<string, unknown>> {
     if (!prescriptionId) {
       throw new Error('Prescription ID is required to update reminder settings.');
     }
@@ -437,28 +545,34 @@ export const prescriptionService = {
     if (enabled !== undefined) payload.enabled = enabled;
     if (hours !== undefined) payload.hours = hours;
 
-    const response = await apiClient.patch<any>(
-      `/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/reminder`,
-      payload
-    );
-    return (response.data as any)?.data || response.data;
+    const response = await apiClient.patch<
+      Record<string, unknown> | { data: Record<string, unknown> }
+    >(`/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/reminder`, payload);
+    const data = response.data;
+    if (data && typeof data === 'object' && 'data' in data && data.data) {
+      return data.data as Record<string, unknown>;
+    }
+    return data as Record<string, unknown>;
   },
 
   /**
-   * Export complete unified clinical medical record for authorized patient
-   * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/medical-records/export?format=PDF
+   * Export complete unified clinical medical record for authorized patient or dependent
    */
   async exportPatientMedicalRecord(
     patientProfileId: string,
-    format: 'PDF' | 'JSON' = 'PDF'
+    format: 'PDF' | 'JSON' = 'PDF',
+    options?: { familyMemberId?: string | null; recipientType?: 'SELF' | 'FAMILY_MEMBER' }
   ): Promise<ApiDownloadResult> {
     if (!patientProfileId) {
       throw new Error('Patient Profile ID is required to export medical record.');
     }
 
-    const endpoint = `/api/v1/doctors/patients/${encodeURIComponent(
-      patientProfileId
-    )}/medical-records/export?format=${format}`;
+    const baseUrl = buildMedicalRecordExportUrl(patientProfileId, {
+      familyMemberId: options?.familyMemberId,
+      recipientType: options?.recipientType,
+      format: format.toLowerCase() as 'json' | 'csv',
+    });
+    const endpoint = baseUrl.replace(/format=json|format=csv/i, `format=${format}`);
 
     return await apiClient.download(endpoint, {
       headers: {
@@ -468,29 +582,32 @@ export const prescriptionService = {
   },
 
   /**
-   * Export complete patient medical record as an RFC 4180 normalized CSV file
-   * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/medical-records/export?format=JSON
+   * Export complete patient/dependent medical record as an RFC 4180 normalized CSV file
    */
   async exportPatientMedicalRecordCsv(
     patientProfileId: string,
-    fallbackPatientName = ''
+    fallbackPatientName = '',
+    options?: { familyMemberId?: string | null; recipientType?: 'SELF' | 'FAMILY_MEMBER' }
   ): Promise<ConvertCsvResult> {
     if (!patientProfileId) {
       throw new Error('Patient Profile ID is required to export medical record.');
     }
 
-    const endpoint = `/api/v1/doctors/patients/${encodeURIComponent(
-      patientProfileId
-    )}/medical-records/export?format=JSON`;
+    const endpoint = buildMedicalRecordExportUrl(patientProfileId, {
+      familyMemberId: options?.familyMemberId,
+      recipientType: options?.recipientType,
+      format: 'json',
+    }).replace(/format=json/i, 'format=JSON');
 
     const response = await apiClient.get<UnifiedExportData>(endpoint, {
       Accept: 'application/json',
     });
 
-    const exportData = (response.data as unknown as { data?: UnifiedExportData })?.data || response.data || (response as unknown as UnifiedExportData);
-    const result = convertUnifiedJsonToCsv(exportData, fallbackPatientName);
-
-    return result;
+    const exportData =
+      (response.data as unknown as { data?: UnifiedExportData })?.data ||
+      response.data ||
+      (response as unknown as UnifiedExportData);
+    return convertUnifiedJsonToCsv(exportData, fallbackPatientName);
   },
 
   /**
@@ -520,7 +637,8 @@ export const prescriptionService = {
     const result = await apiClient.download(
       `/api/v1/prescriptions/${encodeURIComponent(prescriptionId)}/export?format=PDF`
     );
-    const filename = result.filename || `prescription-${prescriptionId.substring(0, 8).toUpperCase()}.pdf`;
+    const filename =
+      result.filename || `prescription-${prescriptionId.substring(0, 8).toUpperCase()}.pdf`;
     triggerBrowserDownload(result.blob, filename);
     return { ...result, filename };
   },
@@ -531,6 +649,10 @@ export const prescriptionService = {
    */
   async checkInteractions(payload: {
     patientProfileId?: string;
+    familyMemberId?: string | null;
+    recipientType?: 'SELF' | 'FAMILY_MEMBER';
+    clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+    clinicalSubjectId?: string;
     medications: Array<{
       drugName: string;
       dosage?: string;
@@ -540,12 +662,70 @@ export const prescriptionService = {
   }): Promise<{
     hasConflict: boolean;
     severity: string;
-    interactions: Array<{ drugA: string; drugB: string; severity: string; clinicalDescription: string; recommendation: string }>;
-    allergyAlerts: Array<{ drugName: string; allergyMatched: string; severity: string; reaction: string }>;
-    duplicateTherapyAlerts: Array<{ drugA: string; drugB: string; therapeuticClass: string; warning: string }>;
+    interactions: Array<{
+      drugA: string;
+      drugB: string;
+      severity: string;
+      clinicalDescription: string;
+      recommendation: string;
+    }>;
+    allergyAlerts: Array<{
+      drugName: string;
+      allergyMatched: string;
+      severity: string;
+      reaction: string;
+    }>;
+    duplicateTherapyAlerts: Array<{
+      drugA: string;
+      drugB: string;
+      therapeuticClass: string;
+      warning: string;
+    }>;
   }> {
-    const res = await apiClient.post<any>('/api/v1/prescriptions/check-interactions', payload);
-    return (res.data as any)?.data || res.data;
+    const cleanBody = omitUndefined({
+      patientProfileId: payload.patientProfileId
+        ? stripFamilyPrefix(payload.patientProfileId)
+        : undefined,
+      familyMemberId: payload.familyMemberId || undefined,
+      recipientType:
+        payload.recipientType || (payload.familyMemberId ? 'FAMILY_MEMBER' : undefined),
+      clinicalSubjectType:
+        payload.clinicalSubjectType || (payload.familyMemberId ? 'FAMILY_MEMBER' : undefined),
+      clinicalSubjectId: payload.clinicalSubjectId || undefined,
+      medications: payload.medications,
+    });
+    const res = await apiClient.post<Record<string, unknown>>(
+      '/api/v1/prescriptions/check-interactions',
+      cleanBody
+    );
+    const data = res.data;
+    return (
+      (data && typeof data === 'object' && 'data' in data
+        ? (data as { data: unknown }).data
+        : data) as {
+        hasConflict: boolean;
+        severity: string;
+        interactions: Array<{
+          drugA: string;
+          drugB: string;
+          severity: string;
+          clinicalDescription: string;
+          recommendation: string;
+        }>;
+        allergyAlerts: Array<{
+          drugName: string;
+          allergyMatched: string;
+          severity: string;
+          reaction: string;
+        }>;
+        duplicateTherapyAlerts: Array<{
+          drugA: string;
+          drugB: string;
+          therapeuticClass: string;
+          warning: string;
+        }>;
+      }
+    );
   },
 
   /**
@@ -558,6 +738,16 @@ export const prescriptionService = {
       diagnosisCode?: string;
       notes?: string;
       status?: string;
+      facilityName?: string;
+      refillsAllowed?: number;
+      encounterId?: string | null;
+      appointmentId?: string | null;
+      recipientType?: 'SELF' | 'FAMILY_MEMBER';
+      familyMemberId?: string | null;
+      clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+      clinicalSubjectId?: string;
+      bookingAccountId?: string;
+      idempotencyKey?: string;
       items: Array<{
         drugName: string;
         dosage: string;
@@ -568,27 +758,83 @@ export const prescriptionService = {
         instructions?: string;
       }>;
     }
-  ): Promise<any> {
-    if (!patientProfileId) {
+  ): Promise<BackendPrescription> {
+    const resolvedBookingId = stripFamilyPrefix(payload.bookingAccountId || patientProfileId);
+    const resolvedFmId = extractFamilyMemberIdFromTarget(
+      patientProfileId,
+      payload.familyMemberId
+    );
+    const targetPathId = resolvedBookingId || resolvedFmId;
+    if (!targetPathId) {
       throw new Error('Patient Profile ID is required to write a prescription.');
     }
-    const res = await apiClient.post<any>(
-      `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/prescriptions`,
-      payload
+
+    const medicationNames = payload.items.map((m) => m.drugName.trim()).filter(Boolean);
+    const resolvedRecipientType =
+      payload.recipientType ||
+      payload.clinicalSubjectType ||
+      (resolvedFmId ? 'FAMILY_MEMBER' : undefined);
+
+    const requestBody = omitUndefined({
+      title: payload.diagnosisCode?.trim()
+        ? `Prescription for ${payload.diagnosisCode.trim()}`
+        : `Prescription (${medicationNames.join(', ') || 'Medication Order'})`,
+      diagnosis: payload.diagnosisCode?.trim() || undefined,
+      notes: payload.notes?.trim() || undefined,
+      status: payload.status?.trim() || undefined,
+      facilityName: payload.facilityName?.trim() || undefined,
+      encounterId: payload.encounterId?.trim() || undefined,
+      appointmentId: payload.appointmentId?.trim() || undefined,
+      recipientType: resolvedRecipientType,
+      familyMemberId: resolvedFmId || undefined,
+      clinicalSubjectType: payload.clinicalSubjectType || resolvedRecipientType,
+      clinicalSubjectId:
+        payload.clinicalSubjectId?.trim() ||
+        (resolvedFmId || resolvedBookingId || undefined),
+      bookingAccountId: resolvedBookingId || undefined,
+      idempotencyKey: payload.idempotencyKey?.trim() || undefined,
+      medications: payload.items.map((m) => {
+        const extra = [m.form?.trim(), m.route?.trim(), m.instructions?.trim()]
+          .filter(Boolean)
+          .join(' • ');
+        return omitUndefined({
+          name: m.drugName.trim(),
+          dosage: m.dosage.trim(),
+          frequency: m.frequency.trim(),
+          duration: `${m.durationDays} days`,
+          instructions: extra || undefined,
+        });
+      }),
+    });
+
+    const res = await apiClient.post<BackendPrescription | { data: BackendPrescription }>(
+      `/api/v1/doctors/patients/${encodeURIComponent(targetPathId)}/prescriptions`,
+      requestBody
     );
-    return (res.data as any)?.data || res.data;
+    const data = res.data;
+    if (data && typeof data === 'object' && 'data' in data && data.data) {
+      return data.data;
+    }
+    return data as BackendPrescription;
   },
 
   /**
    * Fetch authentic hospital admission records for an authorized patient
    * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/admissions
    */
-  async getPatientAdmissions(patientProfileId: string): Promise<HospitalAdmission[]> {
-    if (!patientProfileId) return [];
+  async getPatientAdmissions(
+    patientProfileId: string,
+    familyMemberId?: string | null
+  ): Promise<HospitalAdmission[]> {
+    const cleanId = stripFamilyPrefix(patientProfileId);
+    if (!cleanId) return [];
 
     try {
+      const fmParam = familyMemberId
+        ? `&familyMemberId=${encodeURIComponent(familyMemberId)}`
+        : '';
       const response = await apiClient.get<unknown>(
-        `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/admissions?page=1&limit=50`
+        `/api/v1/doctors/patients/${encodeURIComponent(cleanId)}/admissions?page=1&limit=50${fmParam}`
       );
 
       const payload = response.data !== undefined ? response.data : response;
@@ -607,12 +853,13 @@ export const prescriptionService = {
     patientProfileId: string,
     payload: CreateHospitalAdmissionPayload
   ): Promise<HospitalAdmission> {
-    if (!patientProfileId) {
+    const cleanId = stripFamilyPrefix(patientProfileId);
+    if (!cleanId) {
       throw new Error('Patient Profile ID is required to record admission.');
     }
 
     const response = await apiClient.post<HospitalAdmission>(
-      `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/admissions`,
+      `/api/v1/doctors/patients/${encodeURIComponent(cleanId)}/admissions`,
       payload
     );
 
@@ -621,43 +868,50 @@ export const prescriptionService = {
 
   /**
    * Fetch chronological patient clinical records timeline
-   * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/medical-records/timeline
    */
-  async getPatientTimeline(patientProfileId: string): Promise<TimelineEvent[]> {
-    if (!patientProfileId) return [];
+  async getPatientTimeline(
+    patientProfileId: string,
+    options?: { familyMemberId?: string | null; recipientType?: 'SELF' | 'FAMILY_MEMBER' }
+  ): Promise<TimelineEvent[]> {
+    const fmId = extractFamilyMemberIdFromTarget(patientProfileId, options?.familyMemberId);
+    const cleanPatientId = stripFamilyPrefix(patientProfileId);
+    if (!cleanPatientId || patientProfileId.trim().toLowerCase().startsWith('family:')) {
+      return [];
+    }
 
     try {
-      const response = await apiClient.get<TimelineEvent[]>(
-        `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/medical-records/timeline?page=1&limit=50`
-      );
-
-      const items = Array.isArray(response.data)
-        ? response.data
-        : (response.data as unknown as { data?: TimelineEvent[] })?.data || [];
-
-      return items;
+      const url = buildTimelineUrl(cleanPatientId, {
+        familyMemberId: fmId,
+        recipientType: options?.recipientType || (fmId ? 'FAMILY_MEMBER' : undefined),
+        page: 1,
+        limit: 50,
+      });
+      const response = await apiClient.get<unknown>(url);
+      return unwrapTimelineEvents(response.data);
     } catch {
       return [];
     }
   },
 
   /**
-   * Fetch medical records for patient
-   * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/medical-records
+   * Fetch medical records for patient or family member
    */
-  async getPatientMedicalRecords(patientProfileId: string): Promise<MedicalRecord[]> {
-    if (!patientProfileId) return [];
+  async getPatientMedicalRecords(
+    patientProfileId: string,
+    options?: { familyMemberId?: string | null; recipientType?: 'SELF' | 'FAMILY_MEMBER' }
+  ): Promise<MedicalRecord[]> {
+    const fmId = extractFamilyMemberIdFromTarget(patientProfileId, options?.familyMemberId);
+    if (!patientProfileId && !fmId) return [];
 
     try {
-      const response: ApiResponse<MedicalRecord[]> = await apiClient.get<MedicalRecord[]>(
-        `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/medical-records?page=1&limit=50`
-      );
-
-      const items = Array.isArray(response.data)
-        ? response.data
-        : (response.data as unknown as { data?: MedicalRecord[] })?.data || [];
-
-      return items;
+      const url = buildMedicalRecordsUrl(patientProfileId, {
+        familyMemberId: fmId,
+        recipientType: options?.recipientType || (fmId ? 'FAMILY_MEMBER' : undefined),
+        page: 1,
+        limit: 50,
+      });
+      const response: ApiResponse<unknown> = await apiClient.get<unknown>(url);
+      return unwrapMedicalRecords(response.data);
     } catch {
       return [];
     }

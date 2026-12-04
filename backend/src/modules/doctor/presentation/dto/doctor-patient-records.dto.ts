@@ -9,6 +9,14 @@ export class DoctorPatientRecordsQueryDto extends PaginationQueryDto {
   @IsString()
   status?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Filter by record category (ALL, GENERAL_MEDICAL, MEDICAL, DENTAL, VISION, PET, CLINICAL_NOTE, LAB_REPORT, LAB_RESULT)',
+  })
+  @IsOptional()
+  @IsString()
+  category?: string;
+
   @ApiPropertyOptional({ description: 'Filter by record created on or after ISO timestamp' })
   @IsOptional()
   @IsDateString()
@@ -24,5 +32,15 @@ export class DoctorPatientRecordsQueryDto extends PaginationQueryDto {
   @Transform(({ value }) => value === 'true' || value === true)
   @IsBoolean()
   includeArchived?: boolean = false;
+
+  @ApiPropertyOptional({ description: 'Clinical subject scope (SELF or FAMILY_MEMBER)' })
+  @IsOptional()
+  @IsString()
+  recipientType?: string;
+
+  @ApiPropertyOptional({ description: 'Target family member UUID (or SELF)' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
 }
 

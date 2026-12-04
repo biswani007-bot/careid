@@ -35,9 +35,23 @@ export class AppointmentEntity {
   cancellationReason?: string | null;
   cancelledBy?: string | null;
   rescheduledFromId?: string | null;
+  petId?: string | null;
   isDeleted!: boolean;
   createdAt!: Date;
   updatedAt!: Date;
+
+  pet?: {
+    id: string;
+    name: string;
+    species: string;
+    breed?: string | null;
+    gender?: string | null;
+    age?: number | null;
+    dob?: string | null;
+    weight?: number | null;
+    microchipId?: string | null;
+    ownerUserId?: string | null;
+  };
 
   patientProfile?: {
     id: string;
@@ -56,8 +70,11 @@ export class AppointmentEntity {
     id: string;
     firstName: string;
     lastName: string;
+    fullName?: string | null;
     specialization?: string | null;
     registrationNumber?: string | null;
+    clinicalPracticeType?: string | null;
+    profilePhotoUrl?: string | null;
     user?: {
       phone?: string | null;
       email?: string | null;
@@ -68,8 +85,16 @@ export class AppointmentEntity {
     id: string;
     name: string;
     address?: string | null;
+    streetAddress?: string | null;
     city?: string | null;
+    state?: string | null;
+    country?: string | null;
+    pinCode?: string | null;
     phone?: string | null;
+    emergencyPhone?: string | null;
+    timezone?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
   };
 
   slot?: {

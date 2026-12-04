@@ -2,8 +2,10 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/services/session_service.dart';
+import '../../data/services/careid_api_services.dart';
 
-class VerificationSuccessScreen extends StatelessWidget {
+class VerificationSuccessScreen extends StatefulWidget {
   final String? customTitle;
   final String? customSubtitle;
   final String? nextRoute;
@@ -16,7 +18,60 @@ class VerificationSuccessScreen extends StatelessWidget {
   });
 
   @override
+  State<VerificationSuccessScreen> createState() => _VerificationSuccessScreenState();
+}
+
+class _VerificationSuccessScreenState extends State<VerificationSuccessScreen> {
+  String _doctorName = '';
+  bool _isLoading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveDoctorIdentity();
+  }
+
+  Future<void> _resolveDoctorIdentity() async {
+    final session = SessionService();
+    final cached = await session.getDoctorName();
+    if (cached.isNotEmpty && mounted) {
+      setState(() {
+        _doctorName = cached;
+        _isLoading = false;
+      });
+    }
+
+    try {
+      final profile = await DoctorService().getMyProfile();
+      if (mounted) {
+        setState(() {
+          _doctorName = profile.fullName;
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted && _doctorName.isEmpty) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final routeArgs = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
+    final doctorArg = routeArgs?['doctorName'] as String?;
+    final title = routeArgs?['title'] as String? ?? widget.customTitle ?? 'Access Verified';
+    
+    final effectiveDoctorName = doctorArg ?? (_doctorName.isNotEmpty ? _doctorName : '');
+    final greetingPrefix = effectiveDoctorName.isNotEmpty
+        ? (effectiveDoctorName.startsWith('Dr. ') ? effectiveDoctorName : 'Dr. $effectiveDoctorName')
+        : 'Dr. Vance';
+
+    final subtitle = routeArgs?['subtitle'] as String? ??
+        widget.customSubtitle ??
+        'Welcome, $greetingPrefix. Your secure\nclinical workspace is ready.';
     return Scaffold(
       body: Stack(
         children: [
@@ -109,7 +164,7 @@ class VerificationSuccessScreen extends StatelessWidget {
                           colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
                         ).createShader(bounds),
                         child: Text(
-                          customTitle ?? 'Access Verified',
+                          title,
                           textAlign: TextAlign.center,
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 40,
@@ -125,8 +180,7 @@ class VerificationSuccessScreen extends StatelessWidget {
 
                       // Subtitle (Node 10:242)
                       Text(
-                        customSubtitle ??
-                            'Welcome, Dr. Vance. Your secure\nclinical workspace is ready.',
+                        subtitle,
                         textAlign: TextAlign.center,
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 16,
@@ -166,7 +220,7 @@ class VerificationSuccessScreen extends StatelessWidget {
                             onTap: () {
                               Navigator.pushNamedAndRemoveUntil(
                                 context,
-                                nextRoute ?? AppRoutes.dashboard,
+                                routeArgs?['nextRoute'] as String? ?? widget.nextRoute ?? AppRoutes.dashboard,
                                 (route) => false,
                               );
                             },

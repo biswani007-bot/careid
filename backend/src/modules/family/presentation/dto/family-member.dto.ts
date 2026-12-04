@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsBoolean, IsEnum } from 'class-validator';
+import { IsOptional, IsString, IsBoolean, IsEnum, IsNotEmpty } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { FamilyRelationshipType } from './invitation.dto';
 
@@ -6,6 +6,53 @@ export enum FamilyMemberStatus {
   ACTIVE = 'ACTIVE',
   INACTIVE = 'INACTIVE',
   ARCHIVED = 'ARCHIVED',
+}
+
+export class CreateFamilyMemberDto {
+  @ApiProperty({ example: 'Maya Thompson', description: 'Full name of family member' })
+  @IsNotEmpty()
+  @IsString()
+  fullName!: string;
+
+  @ApiProperty({ example: '+16505550005', description: 'Contact phone number' })
+  @IsNotEmpty()
+  @IsString()
+  phone!: string;
+
+  @ApiProperty({ example: 'Sister', description: 'Human-readable relationship label' })
+  @IsNotEmpty()
+  @IsString()
+  relationship!: string;
+
+  @ApiProperty({ enum: FamilyRelationshipType, example: 'SIBLING', required: false })
+  @IsOptional()
+  @IsEnum(FamilyRelationshipType)
+  relationshipType?: FamilyRelationshipType;
+
+  @ApiProperty({ example: false, required: false })
+  @IsOptional()
+  @IsBoolean()
+  isPrimary?: boolean;
+
+  @ApiProperty({ example: false, required: false })
+  @IsOptional()
+  @IsBoolean()
+  isGuardian?: boolean;
+
+  @ApiProperty({ example: false, required: false })
+  @IsOptional()
+  @IsBoolean()
+  isDependent?: boolean;
+
+  @ApiProperty({ example: false, required: false })
+  @IsOptional()
+  @IsBoolean()
+  isCaregiver?: boolean;
+
+  @ApiProperty({ example: 'Supporting Doc: birth_cert.pdf', required: false })
+  @IsOptional()
+  @IsString()
+  notes?: string;
 }
 
 export class UpdateFamilyMemberDto {

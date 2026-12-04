@@ -24,24 +24,36 @@ export class ReportController {
   @ApiOperation({ summary: 'Upload and register a diagnostic medical report' })
   @SwaggerResponse({ status: 201, type: FullReportResponseDto })
   async uploadReport(@Req() req: any, @Body() dto: UploadReportDto): Promise<FullReportResponseDto> {
-    return this.reportService.uploadReport(req.user.userId, dto);
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.reportService.uploadReport(req.user.userId, dto, roles);
   }
 
   @Get()
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Get all diagnostic reports for the patient (supports category filtering)' })
+  @ApiOperation({ summary: 'Get all diagnostic reports for the patient (supports category and subject filtering)' })
   @ApiQuery({ name: 'category', required: false, description: 'Filter by category (LAB, RADIOLOGY, etc.)' })
+  @ApiQuery({ name: 'familyMemberId', required: false })
+  @ApiQuery({ name: 'recipientType', required: false })
   @SwaggerResponse({ status: 200, type: [FullReportResponseDto] })
-  async getReportsList(@Req() req: any, @Query('category') category?: string): Promise<FullReportResponseDto[]> {
-    return this.reportService.getReportsList(req.user.userId, category);
+  async getReportsList(
+    @Req() req: any,
+    @Query('category') category?: string,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<FullReportResponseDto[]> {
+    return this.reportService.getReportsList(req.user.userId, category, { familyMemberId, recipientType });
   }
 
   @Get('categories')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get report categories list with record count breakdown' })
   @SwaggerResponse({ status: 200, description: 'Category count map' })
-  async getCategories(@Req() req: any): Promise<any> {
-    return this.reportService.getCategories(req.user.userId);
+  async getCategories(
+    @Req() req: any,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<any> {
+    return this.reportService.getCategories(req.user.userId, { familyMemberId, recipientType });
   }
 
   @Get('search')
@@ -49,16 +61,25 @@ export class ReportController {
   @ApiOperation({ summary: 'Search diagnostic reports by title, description, doctor, provider, or tags' })
   @ApiQuery({ name: 'q', required: true, description: 'Search query' })
   @SwaggerResponse({ status: 200, type: [FullReportResponseDto] })
-  async searchReports(@Req() req: any, @Query('q') query: string): Promise<FullReportResponseDto[]> {
-    return this.reportService.searchReports(req.user.userId, query);
+  async searchReports(
+    @Req() req: any,
+    @Query('q') query: string,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<FullReportResponseDto[]> {
+    return this.reportService.searchReports(req.user.userId, query, { familyMemberId, recipientType });
   }
 
   @Get('timeline')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get diagnostic reports timeline ordered by report date' })
   @SwaggerResponse({ status: 200, description: 'Diagnostic timeline items' })
-  async getTimeline(@Req() req: any): Promise<any[]> {
-    return this.reportService.getTimeline(req.user.userId);
+  async getTimeline(
+    @Req() req: any,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<any[]> {
+    return this.reportService.getTimeline(req.user.userId, { familyMemberId, recipientType });
   }
 
   @Get('export')
@@ -66,25 +87,30 @@ export class ReportController {
   @ApiOperation({ summary: 'Export diagnostic reports as PDF or CSV' })
   @ApiQuery({ name: 'format', required: false, enum: ['PDF', 'CSV'] })
   @ApiQuery({ name: 'category', required: false })
+  @ApiQuery({ name: 'familyMemberId', required: false })
+  @ApiQuery({ name: 'recipientType', required: false })
   async exportReports(
     @Req() req: any,
     @Res({ passthrough: true }) res: any,
     @Query('format') format = 'PDF',
     @Query('category') category?: string,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
   ): Promise<any> {
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
     const userId = req.user?.userId || req.user?.id;
     const upperFormat = format?.toUpperCase() || 'PDF';
+    const subject = { familyMemberId, recipientType };
 
     if (upperFormat === 'PDF') {
-      const { buffer } = await this.reportService.exportReports({ userId, roles }, 'PDF', category);
+      const { buffer } = await this.reportService.exportReports({ userId, roles }, 'PDF', category, subject);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'attachment; filename="careid-diagnostic-reports.pdf"');
       res.setHeader('Content-Length', (buffer?.length || 0).toString());
       return new StreamableFile(buffer!);
     }
 
-    const { csv } = await this.reportService.exportReports({ userId, roles }, 'CSV', category);
+    const { csv } = await this.reportService.exportReports({ userId, roles }, 'CSV', category, subject);
     res.setHeader('Content-Type', 'text/csv');
     res.setHeader('Content-Disposition', 'attachment; filename="careid-diagnostic-reports.csv"');
     return new StreamableFile(Buffer.from(csv || '', 'utf-8'));
@@ -159,7 +185,8 @@ export class ReportController {
   @ApiParam({ name: 'id', description: 'Medical Report ID' })
   @SwaggerResponse({ status: 200, type: FullReportResponseDto })
   async verifyReport(@Req() req: any, @Param('id') id: string, @Body() dto: VerifyReportDto): Promise<FullReportResponseDto> {
-    return this.reportService.verifyReport(req.user.userId, id, dto);
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.reportService.verifyReport(req.user.userId, id, dto, roles);
   }
 
   @Get('download/:id')

@@ -1,6 +1,6 @@
-import { IsNotEmpty, IsString, IsOptional, IsNumber, IsBoolean, IsArray, ValidateNested, IsDateString, IsEnum, Min } from 'class-validator';
-import { Type } from 'class-transformer';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsNotEmpty, IsString, IsOptional, IsNumber, IsBoolean, IsArray, ValidateNested, IsDateString, IsEnum, IsIn, Min } from 'class-validator';
+import { Type, Transform } from 'class-transformer';
+import { ApiProperty, PartialType } from '@nestjs/swagger';
 
 export enum InsurancePolicyStatus {
   DRAFT = 'DRAFT',
@@ -133,30 +133,105 @@ export class CreateFullPolicyDto {
   @IsString()
   policyNumber!: string;
 
-  @ApiProperty({ example: 'GRP-100200', required: false })
+  @ApiProperty({ example: 'GRP-100200', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
   @IsOptional()
   @IsString()
-  groupNumber?: string;
+  groupNumber?: string | null;
+
+  @ApiProperty({ example: 'John Doe', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  memberName?: string | null;
+
+  @ApiProperty({ example: 'Health', enum: ['Health', 'Dental', 'Vision', 'Other'], required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsIn(['Health', 'Dental', 'Vision', 'Other'])
+  insuranceType?: string | null;
+
+  @ApiProperty({ example: true, required: false, nullable: true })
+  @Transform(({ value }) => {
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+    if (value === '' || value === undefined) return undefined;
+    return value;
+  })
+  @IsOptional()
+  @IsBoolean()
+  isPrimary?: boolean | null;
+
+  @ApiProperty({ example: 'attachment-uuid-1', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  attachmentId?: string | null;
+
+  @ApiProperty({ example: '/api/v1/attachments/file/att-123-card.pdf', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  documentUrl?: string | null;
+
+  @ApiProperty({ example: 'insurance_front.jpg', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  documentName?: string | null;
+
+  @ApiProperty({ example: 'image/jpeg', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  documentMimeType?: string | null;
+
+  @ApiProperty({ example: 'attachment-uuid-2', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  backAttachmentId?: string | null;
+
+  @ApiProperty({ example: '/api/v1/attachments/file/att-124-back.jpg', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  backDocumentUrl?: string | null;
+
+  @ApiProperty({ example: 'insurance_back.jpg', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  backDocumentName?: string | null;
+
+  @ApiProperty({ example: 'image/jpeg', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
+  @IsOptional()
+  @IsString()
+  backDocumentMimeType?: string | null;
 
   @ApiProperty({ enum: InsurancePolicyStatus, example: 'ACTIVE', required: false })
+  @Transform(({ value }) => (value === '' ? undefined : value))
   @IsOptional()
   @IsEnum(InsurancePolicyStatus)
   status?: InsurancePolicyStatus;
 
-  @ApiProperty({ example: 'Inpatient & Outpatient 80/20 coverage up to $500,000', required: false })
+  @ApiProperty({ example: 'Inpatient & Outpatient 80/20 coverage up to $500,000', required: false, nullable: true })
   @IsOptional()
   @IsString()
-  coverageDetails?: string;
+  coverageDetails?: string | null;
 
-  @ApiProperty({ example: '2026-01-01', required: false })
+  @ApiProperty({ example: '2026-01-01', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
   @IsOptional()
   @IsDateString()
-  startDate?: string;
+  startDate?: string | null;
 
-  @ApiProperty({ example: '2026-12-31', required: false })
+  @ApiProperty({ example: '2026-12-31', required: false, nullable: true })
+  @Transform(({ value }) => (value === '' ? undefined : value))
   @IsOptional()
   @IsDateString()
-  expiryDate?: string;
+  expiryDate?: string | null;
 
   @ApiProperty({ example: 25, required: false })
   @IsOptional()
@@ -178,6 +253,21 @@ export class CreateFullPolicyDto {
   @IsBoolean()
   preAuthRequired?: boolean;
 
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  secondaryProvider?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  secondaryPolicyNumber?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  secondaryCoverage?: string | null;
+
   @ApiProperty({ type: [CreateBeneficiaryDto], required: false })
   @IsOptional()
   @IsArray()
@@ -185,6 +275,8 @@ export class CreateFullPolicyDto {
   @Type(() => CreateBeneficiaryDto)
   beneficiaries?: CreateBeneficiaryDto[];
 }
+
+export class UpdateInsurancePolicyDto extends PartialType(CreateFullPolicyDto) {}
 
 export class PolicyActionDto {
   @ApiProperty({ example: 'Action requested by policy holder/admin', required: false })

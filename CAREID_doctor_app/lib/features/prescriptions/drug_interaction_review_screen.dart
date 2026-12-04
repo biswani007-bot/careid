@@ -1,28 +1,238 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/routes/app_routes.dart';
+import '../../data/models/api_models.dart';
+import '../../data/models/clinical_models.dart' hide PrescriptionItem;
+import '../../data/services/careid_api_services.dart';
+import 'prescription_builder_screen.dart';
 
-/// Drug Interaction Review screen matching exact Figma Node 10:4604.
-class DrugInteractionReviewScreen extends StatelessWidget {
-  final String prescribingDrug;
-  final String currentDrug;
-  final String duplicateDrug;
-  final String allergen;
-  final String severity;
-  final String allergySeverity;
+/// Drug Interaction Review screen — Real clinical safety check & prescription submission (F14).
+class DrugInteractionReviewScreen extends StatefulWidget {
+  final DrugInteractionCheckResponse? interactionResult;
+  final dynamic routeArgsOverride;
 
   const DrugInteractionReviewScreen({
     super.key,
-    this.prescribingDrug = 'Aspirin',
-    this.currentDrug = 'Warfarin',
-    this.duplicateDrug = 'Metformin 500mg',
-    this.allergen = 'Penicillin',
-    this.severity = 'Moderate',
-    this.allergySeverity = 'Severe',
+    this.interactionResult,
+    this.routeArgsOverride,
   });
 
   @override
+  State<DrugInteractionReviewScreen> createState() =>
+      _DrugInteractionReviewScreenState();
+}
+
+class _DrugInteractionReviewScreenState
+    extends State<DrugInteractionReviewScreen> {
+  bool _initialized = false;
+  bool _isChecking = false;
+  bool _isSubmitting = false;
+  String? _checkError;
+  String? _submitError;
+
+  List<PrescriptionItem> _items = const [];
+  DrugInteractionCheckResponse? _result;
+  String? _appointmentId;
+  String? _encounterId;
+  String? _doctorId;
+  String _bookingAccountId = '';
+  String _clinicalSubjectType = 'SELF';
+  String _clinicalSubjectId = '';
+  String? _familyMemberId;
+  Patient? _patient;
+  String _diagnosis = '';
+  String _notes = '';
+  String? _facilityName;
+  String _idempotencyKey = '';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _initialized = true;
+      _parseArgs();
+    }
+  }
+
+  void _parseArgs() {
+    final rawArgs =
+        widget.routeArgsOverride ?? ModalRoute.of(context)?.settings.arguments;
+
+    if (widget.interactionResult != null) {
+      _result = widget.interactionResult;
+    }
+
+    if (rawArgs is List<PrescriptionItem>) {
+      _items = rawArgs;
+    } else if (rawArgs is Map) {
+      final rawItems = rawArgs['items'];
+      if (rawItems is List<PrescriptionItem>) {
+        _items = rawItems;
+      } else if (rawItems is List) {
+        _items = rawItems.whereType<PrescriptionItem>().toList();
+      }
+      if (rawArgs['interactionResult'] is DrugInteractionCheckResponse) {
+        _result = rawArgs['interactionResult'] as DrugInteractionCheckResponse;
+      }
+      _appointmentId = rawArgs['appointmentId']?.toString();
+      _encounterId = rawArgs['encounterId']?.toString();
+      _doctorId = rawArgs['doctorId']?.toString();
+      _patient = rawArgs['patient'] is Patient ? rawArgs['patient'] as Patient : null;
+      _familyMemberId = rawArgs['familyMemberId']?.toString() ?? _patient?.familyMemberId;
+      final rawType = rawArgs['clinicalSubjectType']?.toString() ??
+          rawArgs['recipientType']?.toString() ??
+          _patient?.clinicalSubjectType;
+      _clinicalSubjectType = (rawType?.toUpperCase() == 'FAMILY_MEMBER' ||
+              (_familyMemberId != null && _familyMemberId!.isNotEmpty))
+          ? 'FAMILY_MEMBER'
+          : 'SELF';
+      _bookingAccountId = (rawArgs['bookingAccountId'] ??
+              rawArgs['patientProfileId'] ??
+              _patient?.resolvedBookingAccountId ??
+              '')
+          .toString();
+      _clinicalSubjectId = (rawArgs['clinicalSubjectId'] ??
+              (_clinicalSubjectType == 'FAMILY_MEMBER'
+                  ? _familyMemberId
+                  : _bookingAccountId) ??
+              _patient?.resolvedSubjectId ??
+              '')
+          .toString();
+      _diagnosis = (rawArgs['diagnosis'] ?? '').toString();
+      _notes = (rawArgs['notes'] ?? '').toString();
+      _facilityName = rawArgs['facilityName']?.toString();
+      _idempotencyKey = rawArgs['idempotencyKey']?.toString() ?? '';
+    }
+
+    if (_idempotencyKey.isEmpty) {
+      final rand = math.Random.secure().nextInt(1 << 30).toRadixString(16);
+      _idempotencyKey = 'rx_${DateTime.now().microsecondsSinceEpoch}_$rand';
+    }
+
+    if (_result == null && _items.isNotEmpty) {
+      _runInteractionCheck();
+    }
+  }
+
+  Future<void> _runInteractionCheck() async {
+    if (_items.isEmpty) return;
+    setState(() {
+      _isChecking = true;
+      _checkError = null;
+    });
+    try {
+      final res = await InteractionService().checkInteractions(
+        patientProfileId:
+            _bookingAccountId.isNotEmpty ? _bookingAccountId : null,
+        familyMemberId:
+            (_familyMemberId != null && _familyMemberId!.isNotEmpty)
+                ? _familyMemberId
+                : null,
+        medications: _items.map((e) => e.toApiItem()).toList(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _result = res;
+        _isChecking = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isChecking = false;
+        _checkError = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  Future<void> _submitPrescription() async {
+    if (_isSubmitting) return;
+    if (_bookingAccountId.isEmpty) {
+      setState(() {
+        _submitError = 'Cannot submit prescription without a verified patient account.';
+      });
+      return;
+    }
+    if (_items.isEmpty) {
+      setState(() {
+        _submitError = 'No medications to prescribe.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+      _submitError = null;
+    });
+
+    try {
+      final payload = <String, dynamic>{
+        if (_appointmentId != null && _appointmentId!.isNotEmpty)
+          'appointmentId': _appointmentId,
+        if (_encounterId != null && _encounterId!.isNotEmpty)
+          'encounterId': _encounterId,
+        'recipientType': _clinicalSubjectType,
+        if (_familyMemberId != null && _familyMemberId!.isNotEmpty)
+          'familyMemberId': _familyMemberId,
+        'clinicalSubjectType': _clinicalSubjectType,
+        if (_clinicalSubjectId.isNotEmpty)
+          'clinicalSubjectId': _clinicalSubjectId,
+        'bookingAccountId': _bookingAccountId,
+        'idempotencyKey': _idempotencyKey,
+        'title': _diagnosis.isNotEmpty
+            ? 'Rx: $_diagnosis'
+            : 'Clinical Prescription',
+        if (_diagnosis.isNotEmpty) 'diagnosis': _diagnosis,
+        if (_notes.isNotEmpty) 'notes': _notes,
+        if (_facilityName != null && _facilityName!.isNotEmpty)
+          'facilityName': _facilityName,
+        'status': 'ACTIVE',
+        'items': _items.map((e) => e.toApiItem()).toList(),
+      };
+
+      final created = await DoctorService().addPatientPrescription(
+        _bookingAccountId,
+        payload,
+      );
+      final createdId = created['id']?.toString() ?? '';
+      if (createdId.isEmpty) {
+        throw Exception('Server did not return a created prescription ID.');
+      }
+
+      if (!mounted) return;
+      Navigator.pushReplacementNamed(
+        context,
+        AppRoutes.prescriptionPreview,
+        arguments: {
+          'prescriptionId': createdId,
+          'patientProfileId': _bookingAccountId,
+          'familyMemberId': _familyMemberId,
+          'recipientType': _clinicalSubjectType,
+          if (_doctorId != null && _doctorId!.isNotEmpty) 'doctorId': _doctorId,
+          'prescriptionData': created,
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      setState(() {
+        _isSubmitting = false;
+        _submitError = msg;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Submission failed: $msg'),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final result = _result;
+    final hasConflict = result?.hasConflict ?? false;
+
     return Scaffold(
       body: Container(
         width: double.infinity,
@@ -37,7 +247,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
         ),
         child: Stack(
           children: [
-            // Scrollable Content Area
             Positioned.fill(
               child: SingleChildScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
@@ -50,31 +259,105 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 800),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        // Alert Header Section (Node 10:4606)
-                        _buildAlertHeaderSection(),
-                        const SizedBox(height: 16),
-
-                        // Interaction Details Card (Node 10:4616)
-                        _buildInteractionDetailsCard(),
-                        const SizedBox(height: 16),
-
-                        // Duplicate Warning Card (Node 10:4646)
-                        _buildDuplicateWarningCard(),
-                        const SizedBox(height: 16),
-
-                        // Allergy Conflict Card (Node 10:4656)
-                        _buildAllergyConflictCard(),
-                      ],
-                    ),
+                    child: _isChecking
+                        ? const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 64),
+                            child: Column(
+                              children: [
+                                CircularProgressIndicator(),
+                                SizedBox(height: 16),
+                                Text('Checking drug interactions and allergies...'),
+                              ],
+                            ),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              if (_submitError != null) ...[
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(14),
+                                  margin: const EdgeInsets.only(bottom: 16),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFFDAD6),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: const Color(0xFFBA1A1A),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _submitError!,
+                                    style: const TextStyle(
+                                      color: Color(0xFF93000A),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              if (_checkError != null) ...[
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(16),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(16),
+                                    border: Border.all(
+                                      color: const Color(0xFFBA1A1A),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Text(
+                                        'Safety check failed: $_checkError',
+                                        textAlign: TextAlign.center,
+                                      ),
+                                      const SizedBox(height: 12),
+                                      ElevatedButton(
+                                        onPressed: _runInteractionCheck,
+                                        child: const Text('Retry Check'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ] else if (result == null && _items.isEmpty) ...[
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 48),
+                                  child: Text(
+                                    'No prescription items provided for interaction review.',
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ] else if (!hasConflict) ...[
+                                _buildNoConflictCard(),
+                              ] else ...[
+                                _buildAlertHeaderSection(result!),
+                                const SizedBox(height: 16),
+                                ...result.interactions.map(
+                                  (i) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 16),
+                                    child: _buildInteractionDetailsCard(i),
+                                  ),
+                                ),
+                                ...result.duplicateTherapyAlerts.map(
+                                  (d) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 16),
+                                    child: _buildDuplicateWarningCard(d),
+                                  ),
+                                ),
+                                ...result.allergyAlerts.map(
+                                  (a) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 16),
+                                    child: _buildAllergyConflictCard(a),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                   ),
                 ),
               ),
             ),
 
-            // Top App Bar (Node 10:4669)
             Positioned(
               top: 0,
               left: 0,
@@ -82,15 +365,56 @@ class DrugInteractionReviewScreen extends StatelessWidget {
               child: _buildTopAppBar(context),
             ),
 
-            // Bottom Actions & Navigation Area (Node 10:4679)
             Positioned(
               bottom: 0,
               left: 0,
               right: 0,
-              child: _buildBottomActionsArea(context),
+              child: _buildBottomActionsArea(context, hasConflict: hasConflict),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildNoConflictCard() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 24),
+      child: Column(
+        children: [
+          Container(
+            width: 80,
+            height: 80,
+            decoration: const BoxDecoration(
+              color: Color(0xFFD1FAE5),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.verified_user_rounded,
+              size: 44,
+              color: Color(0xFF065F46),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'No Drug Interactions or Allergy Conflicts Detected',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              color: const Color(0xFF191C1D),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Safety check passed for ${_items.length} medication(s). You may confirm and submit the prescription.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 14,
+              color: const Color(0xFF494552),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -161,7 +485,9 @@ class DrugInteractionReviewScreen extends StatelessWidget {
               borderRadius: BorderRadius.circular(9999),
               child: InkWell(
                 borderRadius: BorderRadius.circular(9999),
-                onTap: () {},
+                onTap: () {
+                  Navigator.pushNamed(context, AppRoutes.notificationCenter);
+                },
                 child: const SizedBox(
                   width: 32,
                   height: 36,
@@ -184,13 +510,12 @@ class DrugInteractionReviewScreen extends StatelessWidget {
   // ==========================================
   // ALERT HEADER SECTION (Node 10:4606)
   // ==========================================
-  Widget _buildAlertHeaderSection() {
+  Widget _buildAlertHeaderSection(DrugInteractionCheckResponse result) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          // Yellow Circle with Amber Warning Triangle (Node 10:4608)
           Container(
             width: 80,
             height: 80,
@@ -214,7 +539,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
 
-          // Heading 2 (Node 10:4611)
           Text(
             'Potential Interaction\nDetected',
             textAlign: TextAlign.center,
@@ -227,9 +551,8 @@ class DrugInteractionReviewScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
 
-          // Subtitle Container (Node 10:4614)
           Text(
-            'Please review the conflicts below before\nproceeding with the prescription.',
+            '${result.totalAlertsCount} safety alert(s) (${result.severity}). Please review the conflicts below before proceeding.',
             textAlign: TextAlign.center,
             style: GoogleFonts.plusJakartaSans(
               fontSize: 14,
@@ -244,13 +567,13 @@ class DrugInteractionReviewScreen extends StatelessWidget {
   }
 
   // ==========================================
-  // CARD 1: INTERACTION DETAILS CARD (Node 10:4616)
+  // CARD 1: INTERACTION DETAILS CARD
   // ==========================================
-  Widget _buildInteractionDetailsCard() {
+  Widget _buildInteractionDetailsCard(DrugInteractionResultModel item) {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: const Color(0xD9FFFFFF), // 85% opacity white
+        color: const Color(0xD9FFFFFF),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: const Color(0x4DFFFFFF), width: 1),
         boxShadow: [
@@ -265,7 +588,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header Row: Icon + Drug-Drug Interaction + Moderate Badge
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -305,7 +627,7 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                   borderRadius: BorderRadius.circular(9999),
                 ),
                 child: Text(
-                  severity,
+                  item.severity,
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
@@ -319,7 +641,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
 
-          // Background+Border (Node 10:4625)
           Container(
             width: double.infinity,
             decoration: BoxDecoration(
@@ -332,7 +653,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                // Prescribing Column
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -349,7 +669,7 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        prescribingDrug,
+                        item.medicationA,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 16,
@@ -362,7 +682,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                   ),
                 ),
 
-                // Center Interaction Arrows (Node 10:4631)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   child: CustomPaint(
@@ -371,13 +690,12 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                   ),
                 ),
 
-                // Current Column
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        'CURRENT',
+                        'INTERACTS WITH',
                         textAlign: TextAlign.right,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.plusJakartaSans(
@@ -389,7 +707,7 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        currentDrug,
+                        item.medicationB,
                         textAlign: TextAlign.right,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.plusJakartaSans(
@@ -407,7 +725,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
 
-          // Recommendation Box (Node 10:4638)
           Container(
             width: double.infinity,
             decoration: BoxDecoration(
@@ -430,18 +747,22 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Recommendation',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: const Color(0xFF191C1D),
-                          letterSpacing: 0.1,
-                          height: 20 / 14,
+                      if (item.description.isNotEmpty) ...[
+                        Text(
+                          item.description,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: const Color(0xFF191C1D),
+                            height: 20 / 14,
+                          ),
                         ),
-                      ),
+                        const SizedBox(height: 4),
+                      ],
                       Text(
-                        'Monitor INR closely. Increased risk of bleeding when concurrent use of antiplatelet agents and anticoagulants.',
+                        item.clinicalRecommendation.isNotEmpty
+                            ? item.clinicalRecommendation
+                            : 'Review clinical necessity and monitor patient.',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 14,
                           fontWeight: FontWeight.w400,
@@ -461,9 +782,9 @@ class DrugInteractionReviewScreen extends StatelessWidget {
   }
 
   // ==========================================
-  // CARD 2: DUPLICATE WARNING CARD (Node 10:4646)
+  // CARD 2: DUPLICATE WARNING CARD
   // ==========================================
-  Widget _buildDuplicateWarningCard() {
+  Widget _buildDuplicateWarningCard(DuplicateTherapyAlertModel alert) {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -482,7 +803,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         child: Stack(
           children: [
-            // Left Accent Border (4px #0EA5E9)
             Positioned(
               left: 0,
               top: 0,
@@ -494,7 +814,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Icon Pill Badge (Node 10:4648)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Container(
@@ -514,13 +833,12 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                   ),
                   const SizedBox(width: 16),
 
-                  // Content Column
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Duplicate Medication',
+                          'Duplicate Medication${alert.therapeuticClass.isNotEmpty ? ' (${alert.therapeuticClass})' : ''}',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 16,
                             fontWeight: FontWeight.w600,
@@ -529,26 +847,14 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 4),
-                        RichText(
-                          text: TextSpan(
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 14,
-                              color: const Color(0xFF494552),
-                              height: 20 / 14,
-                            ),
-                            children: [
-                              TextSpan(
-                                text: '$duplicateDrug ',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF494552),
-                                ),
-                              ),
-                              const TextSpan(
-                                text:
-                                    'already exists in patient history. Consider adjusting dosage instead of creating a new prescription.',
-                              ),
-                            ],
+                        Text(
+                          alert.warning.isNotEmpty
+                              ? alert.warning
+                              : '${alert.drugA} and ${alert.drugB} represent duplicate therapy.',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            color: const Color(0xFF494552),
+                            height: 20 / 14,
                           ),
                         ),
                       ],
@@ -564,9 +870,9 @@ class DrugInteractionReviewScreen extends StatelessWidget {
   }
 
   // ==========================================
-  // CARD 3: ALLERGY CONFLICT CARD (Node 10:4656)
+  // CARD 3: ALLERGY CONFLICT CARD
   // ==========================================
-  Widget _buildAllergyConflictCard() {
+  Widget _buildAllergyConflictCard(AllergyAlertModel alert) {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -585,7 +891,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         child: Stack(
           children: [
-            // Left Accent Border (4px #BA1A1A)
             Positioned(
               left: 0,
               top: 0,
@@ -597,7 +902,6 @@ class DrugInteractionReviewScreen extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Icon Pill Badge (Node 10:4658)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Container(
@@ -617,19 +921,17 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                   ),
                   const SizedBox(width: 16),
 
-                  // Content Column
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Header with Allergy Alert + Severe badge
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Expanded(
                               child: Text(
-                                'Allergy Alert',
+                                'Allergy Alert: ${alert.drugName}',
                                 overflow: TextOverflow.ellipsis,
                                 style: GoogleFonts.plusJakartaSans(
                                   fontSize: 16,
@@ -650,7 +952,7 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                                 borderRadius: BorderRadius.circular(9999),
                               ),
                               child: Text(
-                                allergySeverity,
+                                alert.severity,
                                 style: GoogleFonts.plusJakartaSans(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w500,
@@ -663,30 +965,14 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 4),
-                        RichText(
-                          text: TextSpan(
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 14,
-                              color: const Color(0xFF494552),
-                              height: 20 / 14,
-                            ),
-                            children: [
-                              const TextSpan(
-                                text:
-                                    'Patient has a documented severe allergy to ',
-                              ),
-                              TextSpan(
-                                text: allergen,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF494552),
-                                ),
-                              ),
-                              const TextSpan(
-                                text:
-                                    '. Ensure cross-reactivity is checked if prescribing cephalosporins.',
-                              ),
-                            ],
+                        Text(
+                          alert.reaction.isNotEmpty
+                              ? 'Matched allergy: ${alert.allergyMatched}. ${alert.reaction}'
+                              : 'Patient has a documented allergy to ${alert.allergyMatched}.',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            color: const Color(0xFF494552),
+                            height: 20 / 14,
                           ),
                         ),
                       ],
@@ -702,12 +988,15 @@ class DrugInteractionReviewScreen extends StatelessWidget {
   }
 
   // ==========================================
-  // BOTTOM ACTIONS AREA (Node 10:4679)
+  // BOTTOM ACTIONS AREA
   // ==========================================
-  Widget _buildBottomActionsArea(BuildContext context) {
+  Widget _buildBottomActionsArea(
+    BuildContext context, {
+    required bool hasConflict,
+  }) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xE6F8F9FA), // 90% opacity #F8F9FA
+        color: const Color(0xE6F8F9FA),
         border: const Border(
           top: BorderSide(color: Color(0xFFCBC4D4), width: 1),
         ),
@@ -726,36 +1015,39 @@ class DrugInteractionReviewScreen extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.end,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            // Button 1: Ignore & Proceed (Node 10:4681)
             Material(
               color: Colors.transparent,
               borderRadius: BorderRadius.circular(9999),
               child: InkWell(
+                key: const Key('interaction_review_submit_button'),
                 borderRadius: BorderRadius.circular(9999),
-                onTap: () {
-                  Navigator.pushNamed(context, AppRoutes.prescriptionPreview);
-                },
+                onTap: _isSubmitting ? null : _submitPrescription,
                 child: Container(
                   height: 60,
                   alignment: Alignment.center,
                   padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: Text(
-                    'Ignore &\nProceed',
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: const Color(0xFF28006D),
-                      letterSpacing: 0.1,
-                      height: 20 / 14,
-                    ),
-                  ),
+                  child: _isSubmitting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(
+                          hasConflict ? 'Ignore &\nProceed' : 'Confirm &\nSubmit',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: const Color(0xFF28006D),
+                            letterSpacing: 0.1,
+                            height: 20 / 14,
+                          ),
+                        ),
                 ),
               ),
             ),
             const SizedBox(width: 16),
 
-            // Button 2: Edit Prescription (Node 10:4683)
             Container(
               width: 167.33,
               height: 60,
@@ -771,13 +1063,13 @@ class DrugInteractionReviewScreen extends StatelessWidget {
                 color: Colors.transparent,
                 borderRadius: BorderRadius.circular(9999),
                 child: InkWell(
+                  key: const Key('interaction_review_edit_button'),
                   borderRadius: BorderRadius.circular(9999),
                   onTap: () => Navigator.pop(context),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      // Pencil Edit Icon (Node 10:4684)
                       CustomPaint(
                         size: const Size(13.5, 13.5),
                         painter: _EditPencilPainter(),

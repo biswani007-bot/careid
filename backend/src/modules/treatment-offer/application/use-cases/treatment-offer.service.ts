@@ -2056,7 +2056,7 @@ export class TreatmentOfferService {
       facilityName: facility.name,
       currency: 'PKR',
       rules: policyConfig,
-      effectiveDate: '2026-01-01T00:00:00.000Z',
+      effectiveDate: (facility as any).updatedAt?.toISOString?.() || null,
     };
   }
 
@@ -2094,7 +2094,7 @@ export class TreatmentOfferService {
     return {
       version: '2026.1',
       title: 'Institutional Treatment Proposal & Clinical Care Terms',
-      lastUpdated: '2026-01-01T00:00:00.000Z',
+      lastUpdated: null,
       status: 'SYSTEM_BASELINE_DRAFT',
       isApprovedByInstitution: false,
       sections: [

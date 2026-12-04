@@ -282,14 +282,39 @@ export class ScheduleRepository implements IScheduleRepository {
 
   async findSlotsByScheduleAndDate(scheduleId: string, fromDate: Date, toDate: Date): Promise<GeneratedSlotEntity[]> {
     return (await this.db.generatedSlot.findMany({
-      where: { scheduleId, slotDate: { gte: fromDate, lte: toDate } },
+      where: {
+        scheduleId,
+        slotDate: { gte: fromDate, lte: toDate },
+        status: { not: 'CANCELLED' as any },
+      },
+      include: {
+        consultationService: {
+          select: {
+            id: true,
+            name: true,
+            consultationType: true,
+            durationMinutes: true,
+            price: true,
+            currency: true,
+          },
+        },
+        schedule: {
+          select: { timezone: true },
+        },
+      },
       orderBy: [{ slotDate: 'asc' }, { startTime: 'asc' }],
     })) as unknown as GeneratedSlotEntity[];
   }
 
   async deleteSlotsByScheduleAndDate(scheduleId: string, fromDate: Date, toDate: Date): Promise<void> {
+    // Preserve MANUAL, BOOKED, BLOCKED, LEAVE, HOLIDAY, EXCEPTION, and CANCELLED slots
     await this.db.generatedSlot.deleteMany({
-      where: { scheduleId, slotDate: { gte: fromDate, lte: toDate }, status: 'AVAILABLE' },
+      where: {
+        scheduleId,
+        slotDate: { gte: fromDate, lte: toDate },
+        status: 'AVAILABLE',
+        source: 'GENERATED' as any,
+      },
     });
   }
 

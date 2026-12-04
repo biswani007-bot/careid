@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/services/session_service.dart';
 import '../../data/services/careid_api_services.dart';
 
 /// Doctor Settings Hub Screen — Pixel-perfect reproduction of Figma node 10:3847
@@ -47,6 +48,7 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
   String? _liveName;
   String? _liveSpecialty;
   String? _liveReg;
+  String? _livePhotoUrl;
 
   @override
   void initState() {
@@ -55,15 +57,34 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
   }
 
   Future<void> _loadLiveDoctorProfile() async {
+    final session = SessionService();
+    final cachedName = await session.getDoctorName();
+    final cachedSpec = await session.getDoctorSpecialization();
+    final cachedLic = await session.getDoctorLicense();
+    if (mounted) {
+      setState(() {
+        if (cachedName.isNotEmpty) _liveName = cachedName;
+        if (cachedSpec.isNotEmpty) _liveSpecialty = cachedSpec;
+        if (cachedLic.isNotEmpty) _liveReg = 'REG: $cachedLic';
+      });
+    }
+
     try {
       final profile = await DoctorService().getMyProfile();
       if (mounted) {
         setState(() {
-          _liveName = profile.fullName;
-          _liveSpecialty = profile.primarySpecialization;
-          if (profile.registrationNumber != null) {
-            _liveReg = 'REG: ${profile.registrationNumber}';
+          if (profile.fullName.isNotEmpty) _liveName = profile.fullName;
+          if (profile.primarySpecialization.isNotEmpty) {
+            _liveSpecialty = profile.primarySpecialization;
           }
+          if (profile.registrationNumber != null &&
+              profile.registrationNumber!.isNotEmpty) {
+            _liveReg = 'REG: ${profile.registrationNumber}';
+          } else if (profile.licenseNumber != null &&
+              profile.licenseNumber!.isNotEmpty) {
+            _liveReg = 'REG: ${profile.licenseNumber}';
+          }
+          _livePhotoUrl = profile.profilePhotoUrl;
         });
       }
     } catch (_) {}
@@ -79,35 +100,35 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
         _liveName ??
         widget.doctorName ??
         args?['doctorName'] as String? ??
-        'Dr. Sarah Jenkins,\nMD';
+        'Doctor Profile';
     final subtitle =
         _liveSpecialty ??
         widget.subtitle ??
         args?['subtitle'] as String? ??
-        'Senior Cardiologist • HV360 Verified';
+        'Specialty not specified';
     final regNumber =
         _liveReg ??
         widget.regNumber ??
         args?['regNumber'] as String? ??
-        'Reg No: MED-8942-TX';
+        'Reg No: —';
     final hospitalName =
         widget.hospitalName ??
         args?['hospitalName'] as String? ??
-        'City General Hospital';
+        'Not specified';
     final specialty =
         widget.specialty ??
         args?['specialty'] as String? ??
-        'Cardiology, Internal Medicine';
+        'Not specified';
     final yearsExperience =
         widget.yearsExperience ??
         args?['yearsExperience'] as String? ??
-        '14 Years';
+        '—';
     final consultationFee =
         widget.consultationFee ??
         args?['consultationFee'] as String? ??
-        '\$150.00 USD';
+        '—';
     final languages =
-        widget.languages ?? args?['languages'] as String? ?? 'English, Spanish';
+        widget.languages ?? args?['languages'] as String? ?? '—';
     final bio =
         widget.bio ??
         args?['bio'] as String? ??
@@ -319,19 +340,21 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
                     ),
                   ),
                   child: ClipOval(
-                    child: Image.asset(
-                      'assets/images/doctor_sarah_jenkins.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Image.asset(
-                        'assets/images/patient_sarah_jenkins.png',
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => const Icon(
-                          Icons.person,
-                          size: 64,
-                          color: Color(0xFF494552),
-                        ),
-                      ),
-                    ),
+                    child: (_livePhotoUrl != null && _livePhotoUrl!.isNotEmpty)
+                        ? Image.network(
+                            _livePhotoUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => const Icon(
+                              Icons.person,
+                              size: 64,
+                              color: Color(0xFF494552),
+                            ),
+                          )
+                        : const Icon(
+                            Icons.person,
+                            size: 64,
+                            color: Color(0xFF494552),
+                          ),
                   ),
                 ),
 
@@ -933,6 +956,32 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
   Widget _buildSettingsModules(BuildContext context) {
     return Column(
       children: [
+        // Module 0: Consultation Services & Pricing
+        _buildModuleCard(
+          context,
+          icon: Icons.medical_services_outlined,
+          title: 'Consultation Services',
+          subtitle:
+              'Configure consultation modes, durations, prices, currencies, and active status.',
+          onTap: () {
+            Navigator.pushNamed(context, AppRoutes.consultationServices);
+          },
+        ),
+        const SizedBox(height: 24),
+
+        // Module 0.5: Schedule & Manual Slots
+        _buildModuleCard(
+          context,
+          icon: Icons.calendar_month_outlined,
+          title: 'Schedule & Manual Slots',
+          subtitle:
+              'Create, edit, and cancel manual appointment slots synced with Doctor Web.',
+          onTap: () {
+            Navigator.pushNamed(context, AppRoutes.scheduleSlots);
+          },
+        ),
+        const SizedBox(height: 24),
+
         // Module 1: Account Settings (Node 10:3986)
         _buildModuleCard(
           context,

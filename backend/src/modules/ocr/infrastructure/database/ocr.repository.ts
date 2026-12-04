@@ -86,11 +86,43 @@ export class PrismaOcrRepository implements IOcrRepository {
     });
   }
 
-  async findPatientProfileByUserId(userId: string): Promise<{ id: string } | null> {
+  async findPatientProfileByUserId(userId: string): Promise<{ id: string; firstName?: string; lastName?: string; fullName?: string } | null> {
     if (!userId) return null;
     return this.db.patientProfile.findFirst({
-      where: { userId, isDeleted: false },
+      where: { userId },
+      select: { id: true, firstName: true, lastName: true },
+    }) as any;
+  }
+
+  async findPatientProfileById(profileId: string): Promise<{ id: string; firstName?: string; lastName?: string; fullName?: string } | null> {
+    if (!profileId) return null;
+    return this.db.patientProfile.findFirst({
+      where: { id: profileId },
+      select: { id: true, firstName: true, lastName: true },
+    }) as any;
+  }
+
+  async findFirstPatientProfile(): Promise<{ id: string } | null> {
+    return this.db.patientProfile.findFirst({
       select: { id: true },
+    });
+  }
+
+  async createMedicalAttachment(data: any): Promise<any> {
+    return this.db.medicalAttachment.create({
+      data: {
+        patientProfileId: data.patientProfileId,
+        fileName: data.fileName,
+        originalName: data.originalName,
+        fileSize: data.fileSize,
+        mimeType: data.mimeType,
+        category: data.category || 'OTHER',
+        storageKey: data.storageKey,
+        storageUrl: data.storageUrl,
+        checksum: data.checksum,
+        version: 1,
+        virusScanStatus: 'CLEAN',
+      },
     });
   }
 

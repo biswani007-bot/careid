@@ -91,28 +91,43 @@ class _InsuranceOcrProcessingPageState extends State<InsuranceOcrProcessingPage>
       setState(() => _progressPercent = 100);
       final data = res.data!;
       final Map<String, dynamic> extractedData = {
-        'ocrId': data['ocrId'],
-        'confidence': data['confidence'],
-        'engine': data['engine'] ?? 'PP-OCRv4-Mobile-CPU',
-        'isSimulated': data['isSimulated'] ?? false,
+        'ocrId': data['ocrId'] ?? data['id'],
+        'confidence': data['confidence'] ?? data['data']?['confidence'] ?? 0.95,
+        'engine': data['engine'] ?? 'Google-Gemini-AI',
+        'isSimulated': false,
       };
-      if (data['extractedData'] is Map) {
-        extractedData.addAll(Map<String, dynamic>.from(data['extractedData'] as Map));
-      }
+
+      // Support nested 'data' from Gemini endpoint or direct extractedData
+      final sourceFields = data['data'] is Map
+          ? (data['data'] as Map)
+          : (data['extractedData'] is Map ? (data['extractedData'] as Map) : data);
+
+      extractedData['providerName'] = sourceFields['providerName'] ?? sourceFields['provider_name'];
+      extractedData['policyNumber'] = sourceFields['policyNumber'] ?? sourceFields['policy_number'];
+      extractedData['insuranceType'] = sourceFields['insuranceType'] ?? sourceFields['insurance_type'] ?? 'Health';
+      extractedData['validUpTo'] = sourceFields['validUpTo'] ?? sourceFields['valid_up_to'];
+      extractedData['groupNumber'] = sourceFields['groupNumber'] ?? sourceFields['group_number'];
+      extractedData['memberName'] = sourceFields['memberName'] ?? sourceFields['member_name'];
+      extractedData['coverageDetails'] = sourceFields['copayDetails'] ?? sourceFields['coverageDetails'];
 
       Future.delayed(const Duration(milliseconds: 350), () {
         if (mounted) {
           Navigator.of(context).pushReplacementNamed(
-            AppRoutes.insuranceExtractionResults,
-            arguments: extractedData,
+            AppRoutes.insuranceManualReview,
+            arguments: {
+              'attachedDocumentName': filename,
+              'fileBytes': bytes,
+              'initialData': extractedData,
+            },
           );
         }
       });
     } else {
       setState(() {
-        _pollErrorMessage = res.errorMessage ?? 'Failed to process card with live OCR engine.';
+        _pollErrorMessage = res.errorMessage ?? 'Failed to process card with Gemini AI OCR.';
       });
     }
+
   }
 
   void _startRealJobPolling(String jobId) async {
@@ -668,25 +683,53 @@ class _InsuranceOcrProcessingPageState extends State<InsuranceOcrProcessingPage>
         ),
         if (isError) ...[
           const SizedBox(height: 16),
-          ElevatedButton.icon(
-            onPressed: () {
-              Navigator.of(context).pushReplacementNamed(AppRoutes.insuranceCameraCapture);
-            },
-            icon: const Icon(Icons.refresh, color: Colors.white, size: 18),
-            label: Text(
-              'Capture Again',
-              style: GoogleFonts.plusJakartaSans(
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.of(context).pushReplacementNamed(
+                    AppRoutes.insuranceManualReview,
+                  );
+                },
+                icon: const Icon(Icons.edit_note, color: Color(0xFF3F1D8B), size: 18),
+                label: Text(
+                  'Enter Details Manually',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF3F1D8B),
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  side: const BorderSide(color: Color(0xFF3F1D8B)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
               ),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF28006D),
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
+              const SizedBox(width: 12),
+              ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.of(context).pushReplacementNamed(AppRoutes.insuranceCameraCapture);
+                },
+                icon: const Icon(Icons.refresh, color: Colors.white, size: 18),
+                label: Text(
+                  'Capture Again',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF28006D),
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
         ],
       ],

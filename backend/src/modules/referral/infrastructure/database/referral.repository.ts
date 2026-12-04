@@ -33,6 +33,8 @@ export class PrismaReferralRepository implements IReferralRepository {
         data: {
           referralNumber,
           patientId: data.patientId,
+          familyMemberId: data.familyMemberId ?? null,
+          appointmentId: data.appointmentId || null,
           referringDoctorId: data.referringDoctorId,
           referringFacilityId: data.referringFacilityId,
           receivingDoctorId: data.receivingDoctorId || null,
@@ -55,7 +57,12 @@ export class PrismaReferralRepository implements IReferralRepository {
             },
           },
         },
-        include: { notes: true, attachments: true, statusHistory: true },
+        include: {
+          notes: true,
+          attachments: true,
+          statusHistory: true,
+          familyMember: { select: { id: true, fullName: true, relationship: true } },
+        },
       });
 
       return rec;
@@ -117,6 +124,7 @@ export class PrismaReferralRepository implements IReferralRepository {
 
   async findReferrals(filters: {
     patientId?: string;
+    familyMemberId?: string | null;
     referringDoctorId?: string;
     receivingDoctorId?: string;
     receivingFacilityId?: string;
@@ -151,6 +159,7 @@ export class PrismaReferralRepository implements IReferralRepository {
 
     const where: any = {
       isDeleted: false,
+      ...(filters.familyMemberId !== undefined ? { familyMemberId: filters.familyMemberId } : {}),
       ...(filters.referringDoctorId ? { referringDoctorId: filters.referringDoctorId } : {}),
       ...(filters.receivingDoctorId ? { receivingDoctorId: filters.receivingDoctorId } : {}),
       ...(filters.receivingFacilityId ? { receivingFacilityId: filters.receivingFacilityId } : {}),
@@ -230,7 +239,12 @@ export class PrismaReferralRepository implements IReferralRepository {
     const [data, total] = await Promise.all([
       this.db.patientReferral.findMany({
         where,
-        include: { notes: true, attachments: true, statusHistory: true },
+        include: {
+          notes: true,
+          attachments: true,
+          statusHistory: true,
+          familyMember: { select: { id: true, fullName: true, relationship: true } },
+        },
         orderBy: { [sortField]: sortDirection },
         skip,
         take: limit,
@@ -371,6 +385,27 @@ export class PrismaReferralRepository implements IReferralRepository {
     })) as unknown as ReferralAttachmentEntity[];
   }
 
+  async findMedicalAttachmentsByIds(attachmentIds: string[]): Promise<any[]> {
+    if (!attachmentIds || attachmentIds.length === 0) return [];
+    try {
+      return (await this.db.medicalAttachment.findMany({
+        where: { id: { in: attachmentIds }, isDeleted: false },
+        select: {
+          id: true,
+          patientProfileId: true,
+          fileName: true,
+          originalName: true,
+          fileSize: true,
+          mimeType: true,
+          storageUrl: true,
+          category: true,
+        },
+      })) as any[];
+    } catch {
+      return [];
+    }
+  }
+
   async findStatusHistory(referralId: string): Promise<ReferralStatusHistoryEntity[]> {
     return (await this.db.referralStatusHistory.findMany({
       where: { referralId },
@@ -378,25 +413,49 @@ export class PrismaReferralRepository implements IReferralRepository {
     })) as unknown as ReferralStatusHistoryEntity[];
   }
 
-  async getDashboardStats(facilityId?: string) {
-    const where = {
+  async getDashboardStats(facilityId?: string, allowedFacilityIds?: string[]) {
+    const where: any = {
       isDeleted: false,
-      ...(facilityId ? { receivingFacilityId: facilityId } : {}),
     };
+    if (facilityId) {
+      where.OR = [
+        { receivingFacilityId: facilityId },
+        { referringFacilityId: facilityId },
+      ];
+    } else if (allowedFacilityIds && allowedFacilityIds.length > 0) {
+      where.OR = [
+        { receivingFacilityId: { in: allowedFacilityIds } },
+        { referringFacilityId: { in: allowedFacilityIds } },
+      ];
+    }
 
-    const [total, pendingTriage, accepted, completed] = await Promise.all([
+    const [total, pendingTriage, accepted, completed, completedRows] = await Promise.all([
       this.db.patientReferral.count({ where }),
       this.db.patientReferral.count({ where: { ...where, status: 'SUBMITTED' } }),
       this.db.patientReferral.count({ where: { ...where, status: 'ACCEPTED' } }),
       this.db.patientReferral.count({ where: { ...where, status: 'COMPLETED' } }),
+      this.db.patientReferral.findMany({
+        where: { ...where, status: 'COMPLETED', completedAt: { not: null } },
+        select: { createdAt: true, completedAt: true },
+      }),
     ]);
+
+    let avgCompletionTimeHours = 0;
+    if (completedRows && completedRows.length > 0) {
+      const totalHours = completedRows.reduce((acc: number, row: any) => {
+        if (!row.completedAt || !row.createdAt) return acc;
+        const diffMs = Math.max(0, new Date(row.completedAt).getTime() - new Date(row.createdAt).getTime());
+        return acc + diffMs / 3600000;
+      }, 0);
+      avgCompletionTimeHours = Math.round((totalHours / completedRows.length) * 100) / 100;
+    }
 
     return {
       totalReferrals: total,
       pendingTriageCount: pendingTriage,
       acceptedCount: accepted,
       completedCount: completed,
-      avgCompletionTimeHours: 18.5,
+      avgCompletionTimeHours,
     };
   }
 
@@ -442,6 +501,16 @@ export class PrismaReferralRepository implements IReferralRepository {
       select: { id: true },
     });
     return !!patient;
+  }
+
+  async validateMedicalRecordBelongsToPatient(medicalRecordId: string, patientProfileId: string): Promise<boolean> {
+    if (!medicalRecordId || !patientProfileId) return false;
+    const rec = await this.db.medicalRecord.findUnique({
+      where: { id: medicalRecordId },
+      select: { id: true, patientProfileId: true },
+    });
+    if (!rec) return false;
+    return rec.patientProfileId === patientProfileId;
   }
 
   async validateFacilityExists(facilityId: string): Promise<boolean> {

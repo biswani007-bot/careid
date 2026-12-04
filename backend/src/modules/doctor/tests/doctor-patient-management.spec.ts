@@ -4,6 +4,8 @@ import { ForbiddenException, NotFoundException, BadRequestException } from '@nes
 import { ROLES_KEY } from '@modules/auth/infrastructure/decorators/roles.decorator';
 import { DoctorController } from '../presentation/controllers/doctor.controller';
 import { DoctorService } from '../application/use-cases/doctor.service';
+import { PrescriptionController } from '@modules/prescription/prescription.controller';
+import { PrescriptionService } from '@modules/prescription/prescription.service';
 import {
   DoctorPatientsQueryDto,
   CreateDoctorPrescriptionDto,
@@ -12,6 +14,7 @@ import {
 
 describe('Doctor Patient Module Management APIs (Integration & Security)', () => {
   let controller: DoctorController;
+  let prescriptionController: PrescriptionController;
   let service: DoctorService;
   let reflector: Reflector;
 
@@ -28,6 +31,11 @@ describe('Doctor Patient Module Management APIs (Integration & Security)', () =>
     getPatientMedicalRecords: jest.fn(),
     createPatientEncounter: jest.fn(),
     updatePatientMedicalRecord: jest.fn(),
+  };
+
+  const mockPrescriptionService = {
+    getPatientPrescriptions: jest.fn(),
+    createForPatient: jest.fn(),
   };
 
   const mockDoctor = {
@@ -61,17 +69,22 @@ describe('Doctor Patient Module Management APIs (Integration & Security)', () =>
     jest.clearAllMocks();
 
     const module: TestingModule = await Test.createTestingModule({
-      controllers: [DoctorController],
+      controllers: [DoctorController, PrescriptionController],
       providers: [
         {
           provide: DoctorService,
           useValue: mockDoctorService,
+        },
+        {
+          provide: PrescriptionService,
+          useValue: mockPrescriptionService,
         },
         Reflector,
       ],
     }).compile();
 
     controller = module.get<DoctorController>(DoctorController);
+    prescriptionController = module.get<PrescriptionController>(PrescriptionController);
     service = module.get<DoctorService>(DoctorService);
     reflector = module.get<Reflector>(Reflector);
   });
@@ -89,16 +102,12 @@ describe('Doctor Patient Module Management APIs (Integration & Security)', () =>
       expect(requiredRoles).toEqual(['DOCTOR']);
     });
 
-    it('should strictly require DOCTOR role for GET /doctors/patients/:patientProfileId/prescriptions', () => {
-      const requiredRoles = reflector.get<string[]>(ROLES_KEY, controller.getPatientPrescriptions);
+    it('should enforce canonical route ownership on PrescriptionController for POST /doctors/patients/:patientProfileId/prescriptions', () => {
+      const requiredRoles = reflector.get<string[]>(ROLES_KEY, prescriptionController.createPatientPrescription);
       expect(requiredRoles).toBeDefined();
-      expect(requiredRoles).toEqual(['DOCTOR']);
-    });
-
-    it('should strictly require DOCTOR role for POST /doctors/patients/:patientProfileId/prescriptions', () => {
-      const requiredRoles = reflector.get<string[]>(ROLES_KEY, controller.createPatientPrescription);
-      expect(requiredRoles).toBeDefined();
-      expect(requiredRoles).toEqual(['DOCTOR']);
+      expect(requiredRoles).toContain('DOCTOR');
+      expect((controller as any).createPatientPrescription).toBeUndefined();
+      expect((controller as any).getPatientPrescriptions).toBeUndefined();
     });
 
     it('should strictly require DOCTOR role for GET /doctors/patients/:patientProfileId/vitals', () => {
@@ -119,16 +128,12 @@ describe('Doctor Patient Module Management APIs (Integration & Security)', () =>
 
       const patientsListIndex = propertyNames.indexOf('getPatients');
       const patientProfileIndex = propertyNames.indexOf('getPatientProfile');
-      const prescriptionsGetIndex = propertyNames.indexOf('getPatientPrescriptions');
-      const prescriptionsPostIndex = propertyNames.indexOf('createPatientPrescription');
       const vitalsGetIndex = propertyNames.indexOf('getPatientVitals');
       const vitalsPostIndex = propertyNames.indexOf('createPatientVitals');
       const getByIdIndex = propertyNames.indexOf('getDoctorById');
 
       expect(patientsListIndex).toBeGreaterThan(-1);
       expect(patientProfileIndex).toBeGreaterThan(-1);
-      expect(prescriptionsGetIndex).toBeGreaterThan(-1);
-      expect(prescriptionsPostIndex).toBeGreaterThan(-1);
       expect(vitalsGetIndex).toBeGreaterThan(-1);
       expect(vitalsPostIndex).toBeGreaterThan(-1);
       expect(getByIdIndex).toBeGreaterThan(-1);
@@ -136,8 +141,6 @@ describe('Doctor Patient Module Management APIs (Integration & Security)', () =>
       // Crucial: All patient routes precede getDoctorById to prevent route shadowing
       expect(patientsListIndex).toBeLessThan(getByIdIndex);
       expect(patientProfileIndex).toBeLessThan(getByIdIndex);
-      expect(prescriptionsGetIndex).toBeLessThan(getByIdIndex);
-      expect(prescriptionsPostIndex).toBeLessThan(getByIdIndex);
       expect(vitalsGetIndex).toBeLessThan(getByIdIndex);
       expect(vitalsPostIndex).toBeLessThan(getByIdIndex);
     });
@@ -217,51 +220,53 @@ describe('Doctor Patient Module Management APIs (Integration & Security)', () =>
   });
 
   describe('4. Patient Prescriptions — List (GET /api/v1/doctors/patients/:patientProfileId/prescriptions)', () => {
-    it('should return paginated prescriptions list for authorized doctor', async () => {
-      const mockPrescriptions = {
-        data: [
-          {
-            id: 'rx-1',
-            patientProfileId: 'pat-profile-200',
-            title: 'Prescription for Acute Bronchitis',
-            category: 'PRESCRIPTION',
-            status: 'UPLOADED',
-            reportDate: '2026-11-05T09:00:00.000Z',
-            prescribedBy: 'Dr. Evelyn Reed',
-            medications: [
-              {
-                name: 'Amoxicillin',
-                dosage: '500mg',
-                frequency: 'Three times daily',
-                duration: '7 days',
-              },
-            ],
-            tags: ['Amoxicillin', 'Acute Bronchitis'],
-            verificationStatus: 'VERIFIED',
-          },
-        ],
-        meta: { totalItems: 1, page: 1, limit: 20, totalPages: 1, hasNextPage: false, hasPreviousPage: false },
-      };
-      mockDoctorService.getPatientPrescriptions.mockResolvedValue(mockPrescriptions);
+    it('should return prescriptions list for authorized doctor via canonical PrescriptionController', async () => {
+      const mockPrescriptions = [
+        {
+          id: 'rx-1',
+          patientProfileId: 'pat-profile-200',
+          title: 'Prescription for Acute Bronchitis',
+          recipientType: 'SELF',
+          familyMemberId: null,
+          sourceType: 'Prescribed by Doctor',
+          isVerified: true,
+          medications: [
+            {
+              name: 'Amoxicillin',
+              dosage: '500mg',
+              frequency: 'Three times daily',
+              duration: '7 days',
+            },
+          ],
+          verificationStatus: 'VERIFIED',
+        },
+      ];
+      mockPrescriptionService.getPatientPrescriptions.mockResolvedValue(mockPrescriptions);
 
       const req = { user: { userId: 'user-doc-1', roles: ['DOCTOR'] }, ip: '127.0.0.1' };
-      const response = await controller.getPatientPrescriptions(req, 'pat-profile-200', { page: 1, limit: 10 });
+      const response = await prescriptionController.getPatientPrescriptions(req, 'pat-profile-200');
 
-      expect(mockDoctorService.getPatientPrescriptions).toHaveBeenCalledWith('user-doc-1', 'pat-profile-200', { page: 1, limit: 10 }, '127.0.0.1');
-      expect(response.data[0].id).toBe('rx-1');
-      expect(response.data[0].medications[0].name).toBe('Amoxicillin');
+      expect(mockPrescriptionService.getPatientPrescriptions).toHaveBeenCalledWith(
+        'user-doc-1',
+        'pat-profile-200',
+        ['DOCTOR'],
+        undefined,
+        undefined,
+      );
+      expect(response[0].id).toBe('rx-1');
+      expect(response[0].medications[0].name).toBe('Amoxicillin');
     });
 
     it('should reject prescription listing for unauthorized doctor with 403', async () => {
-      mockDoctorService.getPatientPrescriptions.mockRejectedValue(new ForbiddenException('Access denied'));
+      mockPrescriptionService.getPatientPrescriptions.mockRejectedValue(new ForbiddenException('Access denied'));
 
       const req = { user: { userId: 'user-doc-1', roles: ['DOCTOR'] } };
-      await expect(controller.getPatientPrescriptions(req, 'pat-profile-200', {})).rejects.toThrow(ForbiddenException);
+      await expect(prescriptionController.getPatientPrescriptions(req, 'pat-profile-200')).rejects.toThrow(ForbiddenException);
     });
   });
 
   describe('5. Patient Prescriptions — Create (POST /api/v1/doctors/patients/:patientProfileId/prescriptions)', () => {
-    const validPrescriptionDto: CreateDoctorPrescriptionDto = {
+    const validPrescriptionDto: any = {
       title: 'Prescription for Acute Pharyngitis',
       description: 'Sore throat and mild fever for 2 days',
       medications: [
@@ -277,42 +282,48 @@ describe('Doctor Patient Module Management APIs (Integration & Security)', () =>
       notes: 'Stay hydrated',
     };
 
-    it('should successfully create prescription associated with doctor and patient', async () => {
+    it('should successfully create prescription associated with doctor and patient via canonical PrescriptionController', async () => {
       const mockCreated = {
         id: 'rx-new-1',
         patientProfileId: 'pat-profile-200',
         title: validPrescriptionDto.title,
         description: validPrescriptionDto.description,
-        category: 'PRESCRIPTION',
-        status: 'UPLOADED',
-        prescribedBy: 'Dr. Evelyn Reed',
+        recipientType: 'SELF',
+        familyMemberId: null,
+        sourceType: 'Prescribed by Doctor',
+        isVerified: true,
         doctorName: 'Dr. Evelyn Reed',
         medications: validPrescriptionDto.medications,
         verificationStatus: 'VERIFIED',
         createdAt: '2026-11-05T09:30:00.000Z',
       };
-      mockDoctorService.createPatientPrescription.mockResolvedValue(mockCreated);
+      mockPrescriptionService.createForPatient.mockResolvedValue(mockCreated);
 
       const req = { user: { userId: 'user-doc-1', roles: ['DOCTOR'] }, ip: '127.0.0.1' };
-      const response = await controller.createPatientPrescription(req, 'pat-profile-200', validPrescriptionDto);
+      const response = await prescriptionController.createPatientPrescription(req, 'pat-profile-200', validPrescriptionDto);
 
-      expect(mockDoctorService.createPatientPrescription).toHaveBeenCalledWith('user-doc-1', 'pat-profile-200', validPrescriptionDto, '127.0.0.1');
+      expect(mockPrescriptionService.createForPatient).toHaveBeenCalledWith(
+        'user-doc-1',
+        'pat-profile-200',
+        validPrescriptionDto,
+        ['DOCTOR'],
+      );
       expect(response.id).toBe('rx-new-1');
-      expect(response.prescribedBy).toBe('Dr. Evelyn Reed');
+      expect(response.doctorName).toBe('Dr. Evelyn Reed');
     });
 
     it('should reject prescription creation if medications array is empty', async () => {
-      mockDoctorService.createPatientPrescription.mockRejectedValue(new BadRequestException('Prescription must include at least one medication item'));
+      mockPrescriptionService.createForPatient.mockRejectedValue(new BadRequestException('Prescription must contain at least one medication item'));
 
       const req = { user: { userId: 'user-doc-1', roles: ['DOCTOR'] } };
-      await expect(controller.createPatientPrescription(req, 'pat-profile-200', { ...validPrescriptionDto, medications: [] })).rejects.toThrow(BadRequestException);
+      await expect(prescriptionController.createPatientPrescription(req, 'pat-profile-200', { ...validPrescriptionDto, medications: [] })).rejects.toThrow(BadRequestException);
     });
 
     it('should reject prescription creation for unauthorized doctor with 403', async () => {
-      mockDoctorService.createPatientPrescription.mockRejectedValue(new ForbiddenException('Access denied'));
+      mockPrescriptionService.createForPatient.mockRejectedValue(new ForbiddenException('Access denied'));
 
       const req = { user: { userId: 'user-doc-1', roles: ['DOCTOR'] } };
-      await expect(controller.createPatientPrescription(req, 'pat-profile-200', validPrescriptionDto)).rejects.toThrow(ForbiddenException);
+      await expect(prescriptionController.createPatientPrescription(req, 'pat-profile-200', validPrescriptionDto)).rejects.toThrow(ForbiddenException);
     });
   });
 

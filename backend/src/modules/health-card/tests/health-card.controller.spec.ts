@@ -77,5 +77,21 @@ describe('HealthCardController (Mobile Harmonization & List Contract)', () => {
       expect(response.cardNumber).toBe('HC-2026-9999');
     });
   });
+
+  describe('verifyQr (POST /health-cards/verify-qr)', () => {
+    it('should enforce @Roles metadata restricting verify-qr to authorized clinical/admin roles', () => {
+      const roles = Reflect.getMetadata('roles', HealthCardController.prototype.verifyQr);
+      expect(roles).toEqual(['DOCTOR', 'ADMIN', 'SUPER_ADMIN', 'STAFF', 'FACILITY_ADMIN']);
+      expect(roles).not.toContain('PATIENT');
+      expect(roles).not.toContain('VETERINARIAN');
+    });
+  });
+
+  describe('getGoogleWalletPass (GET /health-cards/:id/wallet/google)', () => {
+    it('should enforce @Roles(PATIENT) metadata on getGoogleWalletPass', () => {
+      const roles = Reflect.getMetadata('roles', HealthCardController.prototype.getGoogleWalletPass);
+      expect(roles).toEqual(['PATIENT']);
+    });
+  });
 });
 

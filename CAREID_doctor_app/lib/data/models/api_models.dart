@@ -23,11 +23,15 @@ class OtpVerifyResult {
   final String accessToken;
   final String refreshToken;
   final String? expiresIn;
+  final Map<String, dynamic>? doctorProfile;
+  final Map<String, dynamic>? user;
 
   OtpVerifyResult({
     required this.accessToken,
     required this.refreshToken,
     this.expiresIn,
+    this.doctorProfile,
+    this.user,
   });
 
   factory OtpVerifyResult.fromJson(Map<String, dynamic> json) {
@@ -35,6 +39,8 @@ class OtpVerifyResult {
       accessToken: json['accessToken'] ?? '',
       refreshToken: json['refreshToken'] ?? '',
       expiresIn: json['expiresIn']?.toString(),
+      doctorProfile: json['doctorProfile'] is Map<String, dynamic> ? json['doctorProfile'] : null,
+      user: json['user'] is Map<String, dynamic> ? json['user'] : null,
     );
   }
 }
@@ -114,7 +120,9 @@ class DoctorProfile {
   final String? providerIdentifier;
   final String verificationStatus;
   final String? department;
+  final String? clinicalPracticeType;
   final List<String> languagesSpoken;
+  final String? profilePhotoUrl;
   final String? createdAt;
 
   DoctorProfile({
@@ -133,7 +141,9 @@ class DoctorProfile {
     this.providerIdentifier,
     required this.verificationStatus,
     this.department,
+    this.clinicalPracticeType,
     this.languagesSpoken = const [],
+    this.profilePhotoUrl,
     this.createdAt,
   });
 
@@ -141,7 +151,7 @@ class DoctorProfile {
     return DoctorProfile(
       id: json['id'] ?? '',
       userId: json['userId'] ?? '',
-      fullName: json['fullName'] ?? 'Dr. Vance',
+      fullName: json['fullName'] ?? 'Doctor',
       gender: json['gender'],
       dateOfBirth: json['dateOfBirth'],
       professionalSummary: json['professionalSummary'],
@@ -157,10 +167,12 @@ class DoctorProfile {
       providerIdentifier: json['providerIdentifier'],
       verificationStatus: json['verificationStatus'] ?? 'PENDING',
       department: json['department'],
+      clinicalPracticeType: json['clinicalPracticeType']?.toString(),
       languagesSpoken: (json['languagesSpoken'] as List<dynamic>?)
               ?.map((e) => e.toString())
               .toList() ??
           [],
+      profilePhotoUrl: json['profilePhotoUrl']?.toString() ?? json['photoUrl']?.toString(),
       createdAt: json['createdAt'],
     );
   }
@@ -171,6 +183,10 @@ class DoctorDocumentItem {
   final String documentType;
   final String? medicalAttachmentId;
   final String verificationStatus;
+  final String? fileName;
+  final String? mimeType;
+  final int? fileSize;
+  final String? fileUrl;
   final String? createdAt;
 
   DoctorDocumentItem({
@@ -178,6 +194,10 @@ class DoctorDocumentItem {
     required this.documentType,
     this.medicalAttachmentId,
     required this.verificationStatus,
+    this.fileName,
+    this.mimeType,
+    this.fileSize,
+    this.fileUrl,
     this.createdAt,
   });
 
@@ -187,6 +207,10 @@ class DoctorDocumentItem {
       documentType: json['documentType'] ?? 'DOCUMENT',
       medicalAttachmentId: json['medicalAttachmentId'],
       verificationStatus: json['verificationStatus'] ?? 'PENDING',
+      fileName: json['fileName'],
+      mimeType: json['mimeType'],
+      fileSize: json['fileSize'] is int ? json['fileSize'] : int.tryParse('${json['fileSize'] ?? ''}'),
+      fileUrl: json['fileUrl'],
       createdAt: json['createdAt'],
     );
   }
@@ -282,6 +306,16 @@ class QrVerificationResult {
   final String? ownerId;
   final String? scannedAt;
   final String? failureReason;
+  final String? qrType;
+  final String? clinicalSubjectType;
+  final String? clinicalSubjectId;
+  final String? familyMemberId;
+  final String? bookingAccountId;
+  final String? errorCode;
+  final Map<String, dynamic>? patient;
+  final Map<String, dynamic>? familyMember;
+  final Map<String, dynamic>? guardian;
+  final Map<String, dynamic>? clinicalAccess;
 
   QrVerificationResult({
     required this.isValid,
@@ -291,17 +325,74 @@ class QrVerificationResult {
     this.ownerId,
     this.scannedAt,
     this.failureReason,
+    this.qrType,
+    this.clinicalSubjectType,
+    this.clinicalSubjectId,
+    this.familyMemberId,
+    this.bookingAccountId,
+    this.errorCode,
+    this.patient,
+    this.familyMember,
+    this.guardian,
+    this.clinicalAccess,
   });
 
+  bool get valid => isValid;
+
+  bool get isFamilyMember =>
+      (clinicalSubjectType?.toUpperCase() == 'FAMILY_MEMBER') ||
+      (qrType?.toUpperCase() == 'DEPENDENT_IDENTITY_QR') ||
+      (familyMemberId != null && familyMemberId!.isNotEmpty);
+
   factory QrVerificationResult.fromJson(Map<String, dynamic> json) {
+    final fm = json['familyMember'] is Map<String, dynamic>
+        ? json['familyMember'] as Map<String, dynamic>
+        : null;
+    final fmId = json['familyMemberId']?.toString() ?? fm?['id']?.toString();
+    final rawSubjectType = json['clinicalSubjectType']?.toString();
+    final rawQrType = json['qrType']?.toString();
+    final derivedSubjectType = (rawSubjectType != null && rawSubjectType.isNotEmpty)
+        ? rawSubjectType
+        : ((rawQrType?.toUpperCase() == 'DEPENDENT_IDENTITY_QR' ||
+                (fmId != null && fmId.isNotEmpty))
+            ? 'FAMILY_MEMBER'
+            : 'SELF');
+    final derivedBookingAccountId =
+        json['bookingAccountId']?.toString() ??
+        json['ownerId']?.toString() ??
+        (json['guardian'] is Map ? json['guardian']['id']?.toString() : null);
+    final derivedSubjectId =
+        json['clinicalSubjectId']?.toString() ??
+        (derivedSubjectType == 'FAMILY_MEMBER'
+            ? fmId
+            : (json['entityId']?.toString() ?? derivedBookingAccountId));
+
     return QrVerificationResult(
-      isValid: json['isValid'] == true,
-      status: json['status'] ?? 'INVALID',
-      entityType: json['entityType'] ?? 'UNKNOWN',
-      entityId: json['entityId'] ?? '',
-      ownerId: json['ownerId'],
-      scannedAt: json['scannedAt'],
-      failureReason: json['failureReason'],
+      isValid: json['valid'] == true || json['isValid'] == true,
+      status: json['status']?.toString() ??
+          ((json['valid'] == true || json['isValid'] == true) ? 'ACTIVE' : 'INVALID'),
+      entityType: json['entityType']?.toString() ??
+          (rawQrType ?? 'UNKNOWN'),
+      entityId: json['entityId']?.toString() ?? derivedSubjectId ?? '',
+      ownerId: json['ownerId']?.toString() ?? derivedBookingAccountId,
+      scannedAt: json['scannedAt']?.toString(),
+      failureReason: json['failureReason']?.toString(),
+      qrType: rawQrType,
+      clinicalSubjectType: derivedSubjectType,
+      clinicalSubjectId: derivedSubjectId,
+      familyMemberId: fmId,
+      bookingAccountId: derivedBookingAccountId,
+      errorCode: json['errorCode']?.toString(),
+      patient: json['patient'] is Map<String, dynamic>
+          ? json['patient'] as Map<String, dynamic>
+          : null,
+      familyMember: fm,
+      guardian: json['guardian'] is Map<String, dynamic>
+          ? json['guardian'] as Map<String, dynamic>
+          : null,
+      clinicalAccess: json['clinicalAccess'] is Map<String, dynamic>
+          ? json['clinicalAccess'] as Map<String, dynamic>
+          : null,
     );
   }
 }
@@ -351,14 +442,38 @@ class AppointmentModel {
   final String appointmentDate;
   final String startTime;
   final String endTime;
+  final String? startAtUtc;
+  final String? endAtUtc;
   final int durationMinutes;
   final String type;
+  final String? consultationType;
+  final bool isVirtual;
   final String status;
   final String? reason;
+  final String? reasonForVisit;
   final String? notes;
+  final String? bookedServiceName;
+  final String? timezone;
+  final String? bookingSource;
+  final String? referralId;
+  final Map<String, dynamic>? referral;
+  final String? facilityRoomId;
+  final Map<String, dynamic>? facilityRoom;
+  final String? bookedBy;
+  final String? recipientType;
+  final String? clinicalSubjectType;
+  final String? clinicalSubjectId;
+  final String? familyMemberId;
+  final String? bookingAccountId;
+  final Map<String, dynamic>? familyMember;
+  final String? patientDisplayName;
+  final Map<String, dynamic>? patient;
+  final Map<String, dynamic>? pet;
   final Map<String, dynamic>? patientProfile;
   final Map<String, dynamic>? doctorProfile;
   final Map<String, dynamic>? facility;
+  final List<Map<String, dynamic>> clinicalAlerts;
+  final Map<String, dynamic>? preAuthorizedVaultRecords;
 
   AppointmentModel({
     required this.id,
@@ -369,34 +484,233 @@ class AppointmentModel {
     required this.appointmentDate,
     required this.startTime,
     required this.endTime,
+    this.startAtUtc,
+    this.endAtUtc,
     this.durationMinutes = 15,
     required this.type,
+    this.consultationType,
+    this.isVirtual = false,
     required this.status,
     this.reason,
+    this.reasonForVisit,
     this.notes,
+    this.bookedServiceName,
+    this.timezone,
+    this.bookingSource,
+    this.referralId,
+    this.referral,
+    this.facilityRoomId,
+    this.facilityRoom,
+    this.bookedBy,
+    this.recipientType,
+    this.clinicalSubjectType,
+    this.clinicalSubjectId,
+    this.familyMemberId,
+    this.bookingAccountId,
+    this.familyMember,
+    this.patientDisplayName,
+    this.patient,
+    this.pet,
     this.patientProfile,
     this.doctorProfile,
     this.facility,
+    this.clinicalAlerts = const [],
+    this.preAuthorizedVaultRecords,
   });
 
+  bool get isFamilyMember =>
+      (clinicalSubjectType?.toUpperCase() == 'FAMILY_MEMBER') ||
+      (recipientType?.toUpperCase() == 'FAMILY_MEMBER') ||
+      (familyMemberId != null && familyMemberId!.isNotEmpty);
+
+  String get effectiveSubjectType => isFamilyMember ? 'FAMILY_MEMBER' : 'SELF';
+
+  String? get effectiveBookingAccountId =>
+      (bookingAccountId != null && bookingAccountId!.isNotEmpty)
+          ? bookingAccountId
+          : patientProfileId;
+
+  String? get effectiveSubjectId {
+    if (clinicalSubjectId != null && clinicalSubjectId!.isNotEmpty) {
+      return clinicalSubjectId;
+    }
+    if (isFamilyMember &&
+        familyMemberId != null &&
+        familyMemberId!.isNotEmpty) {
+      return familyMemberId;
+    }
+    return effectiveBookingAccountId;
+  }
+
   factory AppointmentModel.fromJson(Map<String, dynamic> json) {
+    final fmId = json['familyMemberId']?.toString();
+    final rawRecipientType = json['recipientType']?.toString();
+    final rawSubjectType = json['clinicalSubjectType']?.toString();
+    final isFam = (rawSubjectType?.toUpperCase() == 'FAMILY_MEMBER') ||
+        (rawRecipientType?.toUpperCase() == 'FAMILY_MEMBER') ||
+        (fmId != null && fmId.isNotEmpty);
+    final derivedSubjectType = (rawSubjectType != null && rawSubjectType.isNotEmpty)
+        ? rawSubjectType
+        : (isFam ? 'FAMILY_MEMBER' : 'SELF');
+    final patProfileId = json['patientProfileId']?.toString();
+    final derivedBookingAccountId =
+        json['bookingAccountId']?.toString() ?? patProfileId;
+    final derivedSubjectId = json['clinicalSubjectId']?.toString() ??
+        (isFam ? fmId : derivedBookingAccountId);
+    final rawType = (json['type'] ?? json['appointmentType'] ?? 'IN_PERSON').toString();
+    final parsedAlerts = json['clinicalAlerts'] is List
+        ? (json['clinicalAlerts'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : const <Map<String, dynamic>>[];
+
     return AppointmentModel(
-      id: json['id'] ?? '',
-      appointmentNumber: json['appointmentNumber'],
-      patientProfileId: json['patientProfileId'],
-      doctorProfileId: json['doctorProfileId'],
-      facilityId: json['facilityId'],
+      id: json['id']?.toString() ?? '',
+      appointmentNumber: json['appointmentNumber']?.toString(),
+      patientProfileId: patProfileId,
+      doctorProfileId: json['doctorProfileId']?.toString(),
+      facilityId: json['facilityId']?.toString(),
       appointmentDate: json['appointmentDate']?.toString() ?? '',
-      startTime: json['startTime'] ?? '09:00',
-      endTime: json['endTime'] ?? '09:30',
-      durationMinutes: json['durationMinutes'] ?? 15,
-      type: json['type'] ?? 'IN_PERSON',
-      status: json['status'] ?? 'SCHEDULED',
-      reason: json['reason'],
-      notes: json['notes'],
-      patientProfile: json['patientProfile'] as Map<String, dynamic>?,
-      doctorProfile: json['doctorProfile'] as Map<String, dynamic>?,
-      facility: json['facility'] as Map<String, dynamic>?,
+      startTime: json['startTime']?.toString() ?? '09:00',
+      endTime: json['endTime']?.toString() ?? '09:30',
+      startAtUtc: json['startAtUtc']?.toString(),
+      endAtUtc: json['endAtUtc']?.toString(),
+      durationMinutes: (json['durationMinutes'] as num?)?.toInt() ?? 15,
+      type: rawType,
+      consultationType: json['consultationType']?.toString() ?? rawType,
+      isVirtual: json['isVirtual'] == true ||
+          rawType.toUpperCase().contains('TELE') ||
+          rawType.toUpperCase().contains('VIRTUAL'),
+      status: json['status']?.toString() ?? 'SCHEDULED',
+      reason: json['reason']?.toString(),
+      reasonForVisit: json['reasonForVisit']?.toString() ?? json['reason']?.toString(),
+      notes: json['notes']?.toString(),
+      bookedServiceName: json['bookedServiceName']?.toString(),
+      timezone: json['timezone']?.toString(),
+      bookingSource: json['bookingSource']?.toString(),
+      referralId: json['referralId']?.toString(),
+      referral: json['referral'] is Map<String, dynamic>
+          ? json['referral'] as Map<String, dynamic>
+          : null,
+      facilityRoomId: json['facilityRoomId']?.toString(),
+      facilityRoom: json['facilityRoom'] is Map<String, dynamic>
+          ? json['facilityRoom'] as Map<String, dynamic>
+          : null,
+      bookedBy: json['bookedBy']?.toString(),
+      recipientType: rawRecipientType ?? derivedSubjectType,
+      clinicalSubjectType: derivedSubjectType,
+      clinicalSubjectId: derivedSubjectId,
+      familyMemberId: fmId,
+      bookingAccountId: derivedBookingAccountId,
+      familyMember: json['familyMember'] is Map<String, dynamic>
+          ? json['familyMember'] as Map<String, dynamic>
+          : null,
+      patientDisplayName: json['patientDisplayName']?.toString(),
+      patient: json['patient'] is Map<String, dynamic>
+          ? json['patient'] as Map<String, dynamic>
+          : null,
+      pet: json['pet'] is Map<String, dynamic>
+          ? json['pet'] as Map<String, dynamic>
+          : null,
+      patientProfile: json['patientProfile'] is Map<String, dynamic>
+          ? json['patientProfile'] as Map<String, dynamic>
+          : null,
+      doctorProfile: (json['doctorProfile'] ?? json['doctor']) is Map<String, dynamic>
+          ? (json['doctorProfile'] ?? json['doctor']) as Map<String, dynamic>
+          : null,
+      facility: json['facility'] is Map<String, dynamic>
+          ? json['facility'] as Map<String, dynamic>
+          : null,
+      clinicalAlerts: parsedAlerts,
+      preAuthorizedVaultRecords: json['preAuthorizedVaultRecords'] is Map<String, dynamic>
+          ? json['preAuthorizedVaultRecords'] as Map<String, dynamic>
+          : null,
+    );
+  }
+
+  String get subjectDisplayName {
+    if (isFamilyMember && familyMember != null) {
+      final fmName = (familyMember?['fullName'] ?? '').toString().trim();
+      if (fmName.isNotEmpty) return fmName;
+    }
+    if (patientDisplayName != null && patientDisplayName!.trim().isNotEmpty) {
+      return patientDisplayName!.trim();
+    }
+    return (patient?['fullName'] ?? patientProfile?['fullName'] ?? '').toString().trim();
+  }
+
+  String get guardianDisplayName {
+    return (patient?['fullName'] ??
+            patientProfile?['fullName'] ??
+            bookedBy ??
+            '')
+        .toString()
+        .trim();
+  }
+
+  String get displayPatientName {
+    if (patientDisplayName != null && patientDisplayName!.trim().isNotEmpty) {
+      return patientDisplayName!.trim();
+    }
+    final bookingName =
+        (patient?['fullName'] ?? patientProfile?['fullName'] ?? '').toString().trim();
+    if (isFamilyMember && familyMember != null) {
+      final fmName = (familyMember?['fullName'] ?? '').toString().trim();
+      if (fmName.isNotEmpty) {
+        return bookingName.isNotEmpty ? '$fmName ($bookingName)' : fmName;
+      }
+    }
+    return bookingName;
+  }
+}
+
+class StartVisitResult {
+  final String appointmentId;
+  final String encounterId;
+  final String? medicalRecordId;
+  final String doctorId;
+  final String bookingAccountId;
+  final String clinicalSubjectType;
+  final String clinicalSubjectId;
+  final String? familyMemberId;
+  final String status;
+  final bool resumed;
+
+  StartVisitResult({
+    required this.appointmentId,
+    required this.encounterId,
+    this.medicalRecordId,
+    required this.doctorId,
+    required this.bookingAccountId,
+    required this.clinicalSubjectType,
+    required this.clinicalSubjectId,
+    this.familyMemberId,
+    required this.status,
+    this.resumed = false,
+  });
+
+  bool get isFamilyMember =>
+      clinicalSubjectType.toUpperCase() == 'FAMILY_MEMBER' ||
+      (familyMemberId != null && familyMemberId!.isNotEmpty);
+
+  factory StartVisitResult.fromJson(Map<String, dynamic> json) {
+    final fmId = json['familyMemberId']?.toString();
+    final subjectType = json['clinicalSubjectType']?.toString() ??
+        ((fmId != null && fmId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF');
+    final bookingId = json['bookingAccountId']?.toString() ?? '';
+    return StartVisitResult(
+      appointmentId: json['appointmentId']?.toString() ?? '',
+      encounterId: json['encounterId']?.toString() ?? '',
+      medicalRecordId: json['medicalRecordId']?.toString(),
+      doctorId: json['doctorId']?.toString() ?? '',
+      bookingAccountId: bookingId,
+      clinicalSubjectType: subjectType,
+      clinicalSubjectId: json['clinicalSubjectId']?.toString() ??
+          (subjectType == 'FAMILY_MEMBER' ? (fmId ?? '') : bookingId),
+      familyMemberId: (fmId != null && fmId.isNotEmpty) ? fmId : null,
+      status: json['status']?.toString() ?? 'IN_PROGRESS',
+      resumed: json['resumed'] == true,
     );
   }
 }
@@ -421,6 +735,14 @@ class ReferralModel {
   final String? specialtyRequired;
   final String? expiresAt;
   final String? createdAt;
+  final Map<String, dynamic>? patient;
+  final Map<String, dynamic>? referringDoctor;
+  final Map<String, dynamic>? receivingDoctor;
+  final Map<String, dynamic>? referringFacility;
+  final Map<String, dynamic>? receivingFacility;
+  final List<Map<String, dynamic>> attachments;
+  final List<Map<String, dynamic>> statusHistory;
+  final List<Map<String, dynamic>> notes;
 
   ReferralModel({
     required this.id,
@@ -438,6 +760,14 @@ class ReferralModel {
     this.specialtyRequired,
     this.expiresAt,
     this.createdAt,
+    this.patient,
+    this.referringDoctor,
+    this.receivingDoctor,
+    this.referringFacility,
+    this.receivingFacility,
+    this.attachments = const [],
+    this.statusHistory = const [],
+    this.notes = const [],
   });
 
   factory ReferralModel.fromJson(Map<String, dynamic> json) {
@@ -457,6 +787,20 @@ class ReferralModel {
       specialtyRequired: json['specialtyRequired'],
       expiresAt: json['expiresAt'],
       createdAt: json['createdAt'],
+      patient: json['patient'] is Map<String, dynamic> ? json['patient'] : null,
+      referringDoctor: json['referringDoctor'] is Map<String, dynamic> ? json['referringDoctor'] : null,
+      receivingDoctor: json['receivingDoctor'] is Map<String, dynamic> ? json['receivingDoctor'] : null,
+      referringFacility: json['referringFacility'] is Map<String, dynamic> ? json['referringFacility'] : null,
+      receivingFacility: json['receivingFacility'] is Map<String, dynamic> ? json['receivingFacility'] : null,
+      attachments: json['attachments'] is List
+          ? (json['attachments'] as List).whereType<Map<String, dynamic>>().toList()
+          : const [],
+      statusHistory: json['statusHistory'] is List
+          ? (json['statusHistory'] as List).whereType<Map<String, dynamic>>().toList()
+          : const [],
+      notes: json['notes'] is List
+          ? (json['notes'] as List).whereType<Map<String, dynamic>>().toList()
+          : const [],
     );
   }
 }
@@ -562,6 +906,35 @@ class NotificationPreferencesModel {
 // ==========================================
 // 8. OCR & DOCUMENT EXTRACTION
 // ==========================================
+
+class OcrDashboardStats {
+  final int totalJobs;
+  final int completedJobs;
+  final int reviewRequiredJobs;
+  final int failedJobs;
+  final double averageConfidence;
+  final int activeTemplatesCount;
+
+  OcrDashboardStats({
+    required this.totalJobs,
+    required this.completedJobs,
+    required this.reviewRequiredJobs,
+    required this.failedJobs,
+    required this.averageConfidence,
+    required this.activeTemplatesCount,
+  });
+
+  factory OcrDashboardStats.fromJson(Map<String, dynamic> json) {
+    return OcrDashboardStats(
+      totalJobs: json['totalJobs'] ?? 0,
+      completedJobs: json['completedJobs'] ?? 0,
+      reviewRequiredJobs: json['reviewRequiredJobs'] ?? 0,
+      failedJobs: json['failedJobs'] ?? 0,
+      averageConfidence: (json['averageConfidence'] as num?)?.toDouble() ?? 0.0,
+      activeTemplatesCount: json['activeTemplatesCount'] ?? 0,
+    );
+  }
+}
 
 class OcrJobItem {
   final String id;
@@ -669,6 +1042,9 @@ class PetItem {
   final String name;
   final String species;
   final String? breed;
+  final String? gender;
+  final num? weight;
+  final String? ownerName;
   final int? age;
   final String? ownerId;
   final String? microchipNumber;
@@ -678,6 +1054,9 @@ class PetItem {
     required this.name,
     required this.species,
     this.breed,
+    this.gender,
+    this.weight,
+    this.ownerName,
     this.age,
     this.ownerId,
     this.microchipNumber,
@@ -689,8 +1068,11 @@ class PetItem {
       name: json['name'] ?? '',
       species: json['species'] ?? 'Canine',
       breed: json['breed'],
+      gender: json['gender']?.toString(),
+      weight: json['weight'] as num?,
+      ownerName: json['ownerName']?.toString(),
       age: json['age'] as int?,
-      ownerId: json['ownerId'],
+      ownerId: json['ownerId'] ?? json['ownerUserId'],
       microchipNumber: json['microchipNumber'],
     );
   }
@@ -703,6 +1085,10 @@ class PetItem {
 class MedicalRecordModel {
   final String id;
   final String patientProfileId;
+  final String? familyMemberId;
+  final String? clinicalSubjectType;
+  final String? clinicalSubjectId;
+  final String? bookingAccountId;
   final String? doctorProfileId;
   final String? facilityId;
   final String recordType;
@@ -720,6 +1106,10 @@ class MedicalRecordModel {
   MedicalRecordModel({
     required this.id,
     required this.patientProfileId,
+    this.familyMemberId,
+    this.clinicalSubjectType,
+    this.clinicalSubjectId,
+    this.bookingAccountId,
     this.doctorProfileId,
     this.facilityId,
     required this.recordType,
@@ -752,9 +1142,21 @@ class MedicalRecordModel {
           .toList();
     }
 
+    final fmId = json['familyMemberId']?.toString();
+    final patId = json['patientProfileId']?.toString() ?? '';
+    final subjType = json['clinicalSubjectType']?.toString() ??
+        ((fmId != null && fmId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF');
+    final bookingId = json['bookingAccountId']?.toString() ?? patId;
+    final subjId = json['clinicalSubjectId']?.toString() ??
+        (subjType == 'FAMILY_MEMBER' ? fmId : bookingId);
+
     return MedicalRecordModel(
       id: json['id']?.toString() ?? '',
-      patientProfileId: json['patientProfileId']?.toString() ?? '',
+      patientProfileId: patId,
+      familyMemberId: fmId,
+      clinicalSubjectType: subjType,
+      clinicalSubjectId: subjId,
+      bookingAccountId: bookingId,
       doctorProfileId: json['doctorProfileId']?.toString(),
       facilityId: json['facilityId']?.toString(),
       recordType: json['recordType']?.toString() ?? json['type']?.toString() ?? 'GENERAL',
@@ -774,6 +1176,10 @@ class MedicalRecordModel {
   Map<String, dynamic> toJson() {
     return {
       'patientProfileId': patientProfileId,
+      if (familyMemberId != null) 'familyMemberId': familyMemberId,
+      if (clinicalSubjectType != null) 'clinicalSubjectType': clinicalSubjectType,
+      if (clinicalSubjectId != null) 'clinicalSubjectId': clinicalSubjectId,
+      if (bookingAccountId != null) 'bookingAccountId': bookingAccountId,
       if (doctorProfileId != null) 'doctorProfileId': doctorProfileId,
       if (facilityId != null) 'facilityId': facilityId,
       'recordType': recordType,
@@ -992,19 +1398,66 @@ class LaboratoryReportModel {
 
 class PrescriptionSubmissionModel {
   final String patientProfileId;
+  final String? appointmentId;
+  final String? encounterId;
+  final String? recipientType;
+  final String? familyMemberId;
+  final String? clinicalSubjectType;
+  final String? clinicalSubjectId;
+  final String? bookingAccountId;
+  final String? idempotencyKey;
+  final String? title;
+  final String? diagnosis;
+  final String? diagnosisCode;
+  final String? facilityName;
   final String? notes;
+  final String? status;
   final List<Map<String, dynamic>> items;
 
   PrescriptionSubmissionModel({
     required this.patientProfileId,
+    this.appointmentId,
+    this.encounterId,
+    this.recipientType,
+    this.familyMemberId,
+    this.clinicalSubjectType,
+    this.clinicalSubjectId,
+    this.bookingAccountId,
+    this.idempotencyKey,
+    this.title,
+    this.diagnosis,
+    this.diagnosisCode,
+    this.facilityName,
     this.notes,
+    this.status,
     required this.items,
   });
 
   Map<String, dynamic> toJson() {
+    final effBookingId = (bookingAccountId != null && bookingAccountId!.isNotEmpty)
+        ? bookingAccountId!
+        : patientProfileId;
+    final effSubjectType = clinicalSubjectType ??
+        recipientType ??
+        ((familyMemberId != null && familyMemberId!.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF');
+    final effSubjectId = clinicalSubjectId ??
+        (effSubjectType == 'FAMILY_MEMBER' ? familyMemberId : effBookingId);
+
     return {
-      'patientProfileId': patientProfileId,
-      if (notes != null) 'notes': notes,
+      if (appointmentId != null && appointmentId!.isNotEmpty) 'appointmentId': appointmentId,
+      if (encounterId != null && encounterId!.isNotEmpty) 'encounterId': encounterId,
+      'recipientType': recipientType ?? effSubjectType,
+      if (familyMemberId != null && familyMemberId!.isNotEmpty) 'familyMemberId': familyMemberId,
+      'clinicalSubjectType': effSubjectType,
+      if (effSubjectId != null && effSubjectId.isNotEmpty) 'clinicalSubjectId': effSubjectId,
+      'bookingAccountId': effBookingId,
+      if (idempotencyKey != null && idempotencyKey!.isNotEmpty) 'idempotencyKey': idempotencyKey,
+      if (title != null && title!.isNotEmpty) 'title': title,
+      if (diagnosis != null && diagnosis!.isNotEmpty) 'diagnosis': diagnosis,
+      if (diagnosisCode != null && diagnosisCode!.isNotEmpty) 'diagnosisCode': diagnosisCode,
+      if (facilityName != null && facilityName!.isNotEmpty) 'facilityName': facilityName,
+      if (notes != null && notes!.isNotEmpty) 'notes': notes,
+      if (status != null && status!.isNotEmpty) 'status': status,
       'items': items,
     };
   }
@@ -1016,6 +1469,7 @@ class DrugInteractionResultModel {
   final String medicationB;
   final String description;
   final String clinicalRecommendation;
+  final String? source;
 
   DrugInteractionResultModel({
     required this.severity,
@@ -1023,15 +1477,112 @@ class DrugInteractionResultModel {
     required this.medicationB,
     required this.description,
     required this.clinicalRecommendation,
+    this.source,
   });
 
   factory DrugInteractionResultModel.fromJson(Map<String, dynamic> json) {
     return DrugInteractionResultModel(
       severity: json['severity']?.toString() ?? 'LOW',
-      medicationA: json['medicationA']?.toString() ?? '',
-      medicationB: json['medicationB']?.toString() ?? '',
-      description: json['description']?.toString() ?? '',
-      clinicalRecommendation: json['clinicalRecommendation']?.toString() ?? '',
+      medicationA: json['drugA']?.toString() ?? json['medicationA']?.toString() ?? '',
+      medicationB: json['drugB']?.toString() ?? json['medicationB']?.toString() ?? '',
+      description: json['clinicalDescription']?.toString() ?? json['description']?.toString() ?? '',
+      clinicalRecommendation:
+          json['recommendation']?.toString() ?? json['clinicalRecommendation']?.toString() ?? '',
+      source: json['source']?.toString(),
+    );
+  }
+}
+
+class AllergyAlertModel {
+  final String drugName;
+  final String allergyMatched;
+  final String severity;
+  final String reaction;
+
+  AllergyAlertModel({
+    required this.drugName,
+    required this.allergyMatched,
+    required this.severity,
+    required this.reaction,
+  });
+
+  factory AllergyAlertModel.fromJson(Map<String, dynamic> json) {
+    return AllergyAlertModel(
+      drugName: json['drugName']?.toString() ?? '',
+      allergyMatched: json['allergyMatched']?.toString() ?? json['allergen']?.toString() ?? '',
+      severity: json['severity']?.toString() ?? 'MODERATE',
+      reaction: json['reaction']?.toString() ?? json['description']?.toString() ?? '',
+    );
+  }
+}
+
+class DuplicateTherapyAlertModel {
+  final String drugA;
+  final String drugB;
+  final String therapeuticClass;
+  final String warning;
+
+  DuplicateTherapyAlertModel({
+    required this.drugA,
+    required this.drugB,
+    required this.therapeuticClass,
+    required this.warning,
+  });
+
+  factory DuplicateTherapyAlertModel.fromJson(Map<String, dynamic> json) {
+    return DuplicateTherapyAlertModel(
+      drugA: json['drugA']?.toString() ?? json['medicationA']?.toString() ?? '',
+      drugB: json['drugB']?.toString() ?? json['medicationB']?.toString() ?? '',
+      therapeuticClass: json['therapeuticClass']?.toString() ?? '',
+      warning: json['warning']?.toString() ?? json['description']?.toString() ?? '',
+    );
+  }
+}
+
+class DrugInteractionCheckResponse {
+  final bool hasConflict;
+  final String severity;
+  final List<DrugInteractionResultModel> interactions;
+  final List<AllergyAlertModel> allergyAlerts;
+  final List<DuplicateTherapyAlertModel> duplicateTherapyAlerts;
+
+  DrugInteractionCheckResponse({
+    required this.hasConflict,
+    required this.severity,
+    this.interactions = const [],
+    this.allergyAlerts = const [],
+    this.duplicateTherapyAlerts = const [],
+  });
+
+  int get totalAlertsCount =>
+      interactions.length + allergyAlerts.length + duplicateTherapyAlerts.length;
+
+  factory DrugInteractionCheckResponse.fromJson(Map<String, dynamic> json) {
+    final interactions = json['interactions'] is List
+        ? (json['interactions'] as List)
+            .whereType<Map>()
+            .map((e) => DrugInteractionResultModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : const <DrugInteractionResultModel>[];
+    final allergies = json['allergyAlerts'] is List
+        ? (json['allergyAlerts'] as List)
+            .whereType<Map>()
+            .map((e) => AllergyAlertModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : const <AllergyAlertModel>[];
+    final duplicates = json['duplicateTherapyAlerts'] is List
+        ? (json['duplicateTherapyAlerts'] as List)
+            .whereType<Map>()
+            .map((e) => DuplicateTherapyAlertModel.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : const <DuplicateTherapyAlertModel>[];
+    final hasAny = interactions.isNotEmpty || allergies.isNotEmpty || duplicates.isNotEmpty;
+    return DrugInteractionCheckResponse(
+      hasConflict: json['hasConflict'] == true || hasAny,
+      severity: json['severity']?.toString() ?? (hasAny ? 'MODERATE' : 'NONE'),
+      interactions: interactions,
+      allergyAlerts: allergies,
+      duplicateTherapyAlerts: duplicates,
     );
   }
 }

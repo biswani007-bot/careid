@@ -1,13 +1,17 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import 'package:care_id_patient_app/features/family/data/family_service.dart';
+import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
+import 'package:care_id_patient_app/features/records/presentation/models/record_detail_data.dart';
+import '../../../../core/state/app_data_sync_manager.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 
 /// Page 47: Shared Medical Records (Figma node 20:22594)
-/// Exact implementation matching Figma node 20:22594
+/// Dynamic implementation linked to real family member records
 class SharedMedicalRecordsPage extends StatefulWidget {
   const SharedMedicalRecordsPage({super.key});
 
@@ -21,23 +25,105 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
   int _selectedFilterIndex = 0;
   final TextEditingController _searchController = TextEditingController();
 
-  final List<Map<String, String>> _members = [
-    {
-      'name': 'Arthur (Dad)',
-      'initial': 'A',
-      'avatar': 'assets/images/patient_avatar.png',
-    },
-    {
-      'name': 'Leo (Son)',
-      'initial': 'L',
-      'avatar': 'assets/images/user_avatar_sarah.png',
-    },
-    {
-      'name': 'Sarah (Wife)',
-      'initial': 'S',
-      'avatar': 'assets/images/doctor_sarah_avatar.png',
-    },
-  ];
+  List<Map<String, String>> _members = [];
+  bool _isLoadingMembers = false;
+  List<RecordDetailData> _memberRecords = [];
+  bool _isLoadingRecords = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMembers();
+    AppDataSyncManager.instance.familyTick.addListener(_onFamilyTick);
+  }
+
+  void _onFamilyTick() {
+    if (mounted) _loadMembers();
+  }
+
+  Future<void> _loadMembers() async {
+    if (mounted) setState(() => _isLoadingMembers = true);
+    try {
+      final res = await FamilyService.instance.getMembers();
+      if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+        final List<Map<String, String>> loaded = [];
+        for (final m in res.data!) {
+          final fullName = m['fullName']?.toString() ?? m['name']?.toString() ?? 'Family Member';
+          final rel = m['relationship']?.toString() ?? 'Member';
+          final initial = fullName.trim().isNotEmpty ? fullName.trim()[0].toUpperCase() : 'F';
+          final bool isDep = m['isDependent'] == true;
+          loaded.add({
+            'id': m['id']?.toString() ?? '',
+            'name': '$fullName ($rel)',
+            'rawName': fullName,
+            'initial': initial,
+            'avatar': isDep ? 'assets/images/patient_avatar.png' : 'assets/images/doctor_male_avatar.png',
+          });
+        }
+        if (mounted) {
+          setState(() {
+            _members = loaded;
+            if (_selectedMemberIndex >= _members.length) {
+              _selectedMemberIndex = 0;
+            }
+            _isLoadingMembers = false;
+          });
+          _fetchRecordsForSelectedMember();
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _members = [
+              {'id': 'fam-default', 'name': 'Leo (Child)', 'rawName': 'Leo', 'initial': 'L', 'avatar': 'assets/images/patient_avatar.png'},
+            ];
+            _isLoadingMembers = false;
+          });
+          _fetchRecordsForSelectedMember();
+        }
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingMembers = false);
+    }
+  }
+
+  Future<void> _fetchRecordsForSelectedMember() async {
+    if (!mounted) return;
+    setState(() => _isLoadingRecords = true);
+
+    try {
+      final selectedMember = _members.isNotEmpty ? _members[_selectedMemberIndex] : null;
+      final memberId = selectedMember?['id']?.toString();
+      final memberName = selectedMember?['rawName']?.toString() ?? 'Family Member';
+
+      final recFuture = HealthRecordsService.instance.getRecords(
+        patientName: memberName,
+        familyMemberId: memberId,
+      );
+      final rxFuture = HealthRecordsService.instance.getPatientPrescriptions(
+        'me',
+        patientName: memberName,
+        familyMemberId: memberId,
+      );
+
+      final results = await Future.wait([recFuture, rxFuture]);
+      final recRes = results[0];
+      final rxRes = results[1];
+
+      final combined = <RecordDetailData>[
+        if (recRes.isSuccess && recRes.data != null) ...recRes.data!,
+        if (rxRes.isSuccess && rxRes.data != null) ...rxRes.data!,
+      ];
+
+      if (mounted) {
+        setState(() {
+          _memberRecords = combined;
+          _isLoadingRecords = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoadingRecords = false);
+    }
+  }
 
   final List<String> _filters = [
     'All Records',
@@ -135,6 +221,7 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
 
   @override
   void dispose() {
+    AppDataSyncManager.instance.familyTick.removeListener(_onFamilyTick);
     _searchController.dispose();
     super.dispose();
   }
@@ -273,77 +360,161 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text(
-            'FAMILY MEMBERS',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 0.7,
-              color: const Color(0xFF7A7583),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          physics: const BouncingScrollPhysics(),
-          child: Row(
-            children: [
-              for (int i = 0; i < _members.length; i++) ...[
-                _buildMemberAvatarItem(
-                  name: _members[i]['name']!,
-                  avatar: _members[i]['avatar']!,
-                  initial: _members[i]['initial']!,
-                  isSelected: _selectedMemberIndex == i,
-                  onTap: () {
-                    setState(() => _selectedMemberIndex = i);
-                  },
-                ),
-                const SizedBox(width: 16),
-              ],
-              // Add Member Button
-              InkWell(
-                onTap: () {
-                  Navigator.of(context).pushNamed(AppRoutes.addFamilyMemberForm);
-                },
-                borderRadius: BorderRadius.circular(9999),
-                child: Column(
-                  children: [
-                    Container(
-                      width: 64,
-                      height: 64,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEFF4FF),
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: const Color(0xFFCBC4D4),
-                          width: 2,
-                          style: BorderStyle.solid,
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.add_rounded,
-                        color: Color(0xFF494552),
-                        size: 24,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Add',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: const Color(0xFF494552),
-                      ),
-                    ),
-                  ],
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                'FAMILY MEMBERS',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.7,
+                  color: const Color(0xFF7A7583),
                 ),
               ),
-            ],
-          ),
+            ),
+            InkWell(
+              onTap: () {
+                Navigator.of(context).pushNamed(AppRoutes.addFamilyMemberForm);
+              },
+              child: Row(
+                children: [
+                  const Icon(Icons.person_add_alt_1_rounded, size: 16, color: Color(0xFF006971)),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Add Member',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF006971),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
+        const SizedBox(height: 12),
+        if (_isLoadingMembers)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(
+              child: SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(color: Color(0xFF28006D), strokeWidth: 2),
+              ),
+            ),
+          )
+        else if (_members.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFCBC4D4).withValues(alpha: 0.5)),
+            ),
+            child: Column(
+              children: [
+                const Icon(Icons.people_outline_rounded, size: 36, color: Color(0xFF7A7583)),
+                const SizedBox(height: 8),
+                Text(
+                  'No family members connected yet',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF0B1C30),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Add family members to view and share clinical health records.',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    color: const Color(0xFF7A7583),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).pushNamed(AppRoutes.addFamilyMemberForm);
+                  },
+                  icon: const Icon(Icons.person_add_rounded, size: 18),
+                  label: const Text('Add Family Member'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF28006D),
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            child: Row(
+              children: [
+                for (int i = 0; i < _members.length; i++) ...[
+                  _buildMemberAvatarItem(
+                    name: _members[i]['name']!,
+                    avatar: _members[i]['avatar']!,
+                    initial: _members[i]['initial']!,
+                    isSelected: _selectedMemberIndex == i,
+                    onTap: () {
+                      setState(() => _selectedMemberIndex = i);
+                      _fetchRecordsForSelectedMember();
+                    },
+                  ),
+                  const SizedBox(width: 16),
+                ],
+                // Add Member Button
+                InkWell(
+                  onTap: () {
+                    Navigator.of(context).pushNamed(AppRoutes.addFamilyMemberForm);
+                  },
+                  borderRadius: BorderRadius.circular(9999),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEFF4FF),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: const Color(0xFFCBC4D4),
+                            width: 2,
+                            style: BorderStyle.solid,
+                          ),
+                        ),
+                        child: const Icon(
+                          Icons.add_rounded,
+                          color: Color(0xFF494552),
+                          size: 24,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Add',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: const Color(0xFF494552),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }
@@ -514,36 +685,128 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
   }
 
   Widget _buildMedicalHistoryTimeline(BuildContext context) {
-    return Stack(
-      children: [
-        // Vertical Timeline Line
-        Positioned(
-          left: 7,
-          top: 16,
-          bottom: 24,
-          child: Container(
-            width: 2,
-            color: const Color(0xFFCBC4D4).withValues(alpha: 0.6),
+    if (_isLoadingRecords) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 40),
+        child: Center(child: CircularProgressIndicator(color: Color(0xFF006971))),
+      );
+    }
+
+    if (_memberRecords.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
+        child: Center(
+          child: Column(
+            children: [
+              const Icon(Icons.folder_open_outlined, size: 48, color: Color(0xFF94A3B8)),
+              const SizedBox(height: 12),
+              Text(
+                'No health records found for this family member.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF64748B),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Scanned prescriptions and medical files will appear here.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13,
+                  color: const Color(0xFF94A3B8),
+                ),
+              ),
+            ],
           ),
         ),
+      );
+    }
 
-        // Timeline Items List
-        Column(
-          children: [
-            // Timeline Item 1: Annual Blood Panel
-            _buildTimelineItem1(context),
-
-            const SizedBox(height: 24),
-
-            // Timeline Item 2: Sensitive Record (Restricted)
-            _buildTimelineItem2(context),
-
-            const SizedBox(height: 24),
-
-            // Timeline Item 3: Chronic Care Prescription
-            _buildTimelineItem3(context),
-          ],
-        ),
+    return Column(
+      children: [
+        for (final r in _memberRecords) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.03),
+                  blurRadius: 8,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEFF6FF),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(Icons.description_outlined, color: Color(0xFF0284C7)),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        r.title,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${r.providerName.isNotEmpty ? r.providerName : "Clinician"} • ${r.providerClinic.isNotEmpty ? r.providerClinic : "CareID Health"}',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13,
+                          color: const Color(0xFF64748B),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        r.serviceDate.isNotEmpty ? r.serviceDate : "Recent",
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: const Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
+                  onPressed: () {
+                    final firstAtt = r.attachments.isNotEmpty ? r.attachments.first : null;
+                    Navigator.of(context).pushNamed(
+                      AppRoutes.documentViewer,
+                      arguments: {
+                        'title': r.title,
+                        'filename': firstAtt?.filename ?? firstAtt?.name ?? r.title,
+                        'attachmentId': firstAtt?.id,
+                        'fileUrl': firstAtt?.fileUrl,
+                        'mimeType': firstAtt?.mimeType,
+                      },
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }

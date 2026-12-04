@@ -16,6 +16,8 @@ class SessionService {
   static const String _keyPhone = 'careid_doctor_phone';
   static const String _keyRoles = 'careid_doctor_roles';
   static const String _keyPermissions = 'careid_doctor_permissions';
+  static const String _keyPracticeType = 'careid_doctor_practice_type';
+  static const String _keyRecentPatientIds = 'careid_recent_patient_ids';
 
   SharedPreferences? _prefs;
 
@@ -65,6 +67,7 @@ class SessionService {
     String? specialization,
     String? facility,
     String? licenseNumber,
+    String? practiceType,
   }) async {
     await init();
     await _prefs?.setString(_keyDoctorId, doctorId);
@@ -78,6 +81,31 @@ class SessionService {
     if (licenseNumber != null) {
       await _prefs?.setString(_keyDoctorLicense, licenseNumber);
     }
+    if (practiceType != null) {
+      await _prefs?.setString(_keyPracticeType, practiceType);
+    }
+  }
+
+  Future<String> getDoctorPracticeType() async {
+    await init();
+    return _prefs?.getString(_keyPracticeType) ?? '';
+  }
+
+  Future<void> recordViewedPatient(String patientId) async {
+    if (patientId.isEmpty) return;
+    await init();
+    final list = _prefs?.getStringList(_keyRecentPatientIds) ?? [];
+    list.remove(patientId);
+    list.insert(0, patientId);
+    if (list.length > 10) {
+      list.removeRange(10, list.length);
+    }
+    await _prefs?.setStringList(_keyRecentPatientIds, list);
+  }
+
+  Future<List<String>> getRecentPatientIds() async {
+    await init();
+    return _prefs?.getStringList(_keyRecentPatientIds) ?? [];
   }
 
   Future<String?> getUserId() async {
@@ -92,27 +120,37 @@ class SessionService {
 
   Future<String> getDoctorName() async {
     await init();
-    return _prefs?.getString(_keyDoctorName) ?? 'Dr. Sarah Jenkins, MD';
+    return _prefs?.getString(_keyDoctorName) ?? '';
   }
 
   Future<String> getDoctorSpecialization() async {
     await init();
-    return _prefs?.getString(_keyDoctorSpecialization) ?? 'Cardiology';
+    return _prefs?.getString(_keyDoctorSpecialization) ?? '';
   }
 
   Future<String> getDoctorFacility() async {
     await init();
-    return _prefs?.getString(_keyDoctorFacility) ?? 'City General Hospital';
+    return _prefs?.getString(_keyDoctorFacility) ?? '';
   }
 
   Future<String> getDoctorLicense() async {
     await init();
-    return _prefs?.getString(_keyDoctorLicense) ?? 'MED-REG-2026-9081';
+    return _prefs?.getString(_keyDoctorLicense) ?? '';
   }
 
   Future<String?> getPhone() async {
     await init();
     return _prefs?.getString(_keyPhone);
+  }
+
+  Future<List<String>> getRoles() async {
+    await init();
+    return _prefs?.getStringList(_keyRoles) ?? [];
+  }
+
+  Future<List<String>> getPermissions() async {
+    await init();
+    return _prefs?.getStringList(_keyPermissions) ?? [];
   }
 
   Future<bool> isLoggedIn() async {
@@ -133,5 +171,7 @@ class SessionService {
     await _prefs?.remove(_keyPhone);
     await _prefs?.remove(_keyRoles);
     await _prefs?.remove(_keyPermissions);
+    await _prefs?.remove(_keyPracticeType);
+    await _prefs?.remove(_keyRecentPatientIds);
   }
 }

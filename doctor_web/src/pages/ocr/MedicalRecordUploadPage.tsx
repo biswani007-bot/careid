@@ -45,6 +45,12 @@ import { authService } from '@/services/authService';
 import patientAvatarHero from '@/assets/avatars/patient-avatar-hero.png';
 import patientAvatarMale from '@/assets/avatars/patient-avatar-male.png';
 import { usePatientAvatar } from '@/hooks/usePatients';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import {
+  appendSubjectQueryParams,
+  resolveProfileRoute,
+  resolveSubjectFromSearchParams,
+} from '@/utils/clinicalSubject';
 import scannedLabReport from '@/assets/medical/scanned-lab-report.png';
 
 interface UploadedFileMeta {
@@ -63,9 +69,48 @@ export const MedicalRecordUploadPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
+  const { selectedSubject } = useClinicalSubject();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
+
+  const navState = location.state as {
+    patientId?: string;
+    patientProfileId?: string;
+    bookingAccountId?: string;
+    familyMemberId?: string | null;
+    recipientType?: string;
+    patient?: { id?: string };
+  } | null;
+
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    searchParams,
+    undefined,
+    selectedSubject
+  );
+  const effectiveGuardianId =
+    resolvedSubject.bookingAccountId ||
+    resolvedSubject.patientProfileId ||
+    navState?.bookingAccountId ||
+    navState?.patientProfileId ||
+    navState?.patientId ||
+    navState?.patient?.id ||
+    '';
+  const effectiveFmId = resolvedSubject.familyMemberId || navState?.familyMemberId || null;
+  const effectiveProfileLookupId = effectiveFmId
+    ? `family:${effectiveFmId}`
+    : effectiveGuardianId || undefined;
+  const effectiveRecipientType: 'SELF' | 'FAMILY_MEMBER' = effectiveFmId
+    ? 'FAMILY_MEMBER'
+    : 'SELF';
+  const subjectQueryPayload = {
+    patientId: effectiveGuardianId || undefined,
+    bookingAccountId: effectiveGuardianId || undefined,
+    familyMemberId: effectiveFmId,
+    recipientType: effectiveRecipientType,
+    clinicalSubjectType: effectiveRecipientType,
+    clinicalSubjectId: effectiveFmId || effectiveGuardianId || undefined,
+  };
 
   // ---------------------------------------------------------------------------
   // 1. Target Active Patient (EHR Context)
@@ -132,26 +177,25 @@ export const MedicalRecordUploadPage: React.FC = () => {
     setPatientLoading(true);
     setPatientError(null);
     try {
-      const urlPatientId =
-        searchParams.get('patientId') ||
-        searchParams.get('patientProfileId') ||
-        searchParams.get('id') ||
-        (location.state as { patientId?: string })?.patientId ||
-        (location.state as { patientProfileId?: string })?.patientProfileId ||
-        (location.state as { patient?: { id?: string } })?.patient?.id;
+      if (!effectiveProfileLookupId) {
+        setPatient(null);
+        setPatientError(
+          'No clinical patient or family member selected. Please choose a subject from the Patient Directory before uploading records.'
+        );
+        return;
+      }
 
-      const activePatientId = urlPatientId?.trim() || '787e5187-7859-4320-bb1a-465a57dd086a';
-
-      const profile = await patientService.getDoctorPatientProfile(activePatientId);
+      const profile = await patientService.getDoctorPatientProfile(effectiveProfileLookupId);
       const ageNum = calculateAge(profile.dateOfBirth);
       const ageStr = ageNum !== null ? `${ageNum} yrs` : 'Age N/A';
+      const resolvedId = profile.id || effectiveFmId || effectiveGuardianId;
       const formattedHvId =
         profile.patientNumber ||
         profile.healthCard?.cardNumber ||
-        `HV-${activePatientId.slice(0, 8).toUpperCase()}`;
+        `HV-${resolvedId.slice(0, 8).toUpperCase()}`;
 
       const summary: PatientSummary = {
-        id: profile.id,
+        id: profile.bookingAccountId || profile.patientProfileId || effectiveGuardianId || profile.id,
         name: profile.fullName || `${profile.firstName} ${profile.lastName}`.trim(),
         healthVaultId: formattedHvId,
         age: ageStr,
@@ -169,20 +213,23 @@ export const MedicalRecordUploadPage: React.FC = () => {
       };
       setPatient(summary);
 
-      // Fetch Recent Uploads / Medical Records for this patient
-      loadPatientRecentRecords(profile.id);
+      // Fetch Recent Uploads / Medical Records for this patient or dependent
+      loadPatientRecentRecords(summary.id, effectiveFmId);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Unable to load patient profile.';
       setPatientError(msg);
     } finally {
       setPatientLoading(false);
     }
-  }, [searchParams, location.state]);
+  }, [effectiveProfileLookupId, effectiveFmId, effectiveGuardianId]);
 
-  const loadPatientRecentRecords = async (patientId: string) => {
+  const loadPatientRecentRecords = async (patientId: string, fmId?: string | null) => {
     setLoadingRecentUploads(true);
     try {
-      const records = await patientService.getPatientMedicalRecords(patientId);
+      const records = await patientService.getPatientMedicalRecords(patientId, {
+        familyMemberId: fmId,
+        recipientType: fmId ? 'FAMILY_MEMBER' : 'SELF',
+      });
       const mapped = records.slice(0, 10).map(mapMedicalRecordToRecentUpload);
       setRecentUploads(mapped);
     } catch {
@@ -740,7 +787,7 @@ export const MedicalRecordUploadPage: React.FC = () => {
       await patientService.createMedicalRecord(patient.id, payload);
 
       // Refresh recent records list from backend
-      loadPatientRecentRecords(patient.id);
+      loadPatientRecentRecords(patient.id, effectiveFmId);
 
       // Transition to success screen
       setCurrentStep('success');
@@ -777,7 +824,13 @@ export const MedicalRecordUploadPage: React.FC = () => {
             <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
             <button
               type="button"
-              onClick={() => navigate(patient ? `/patients/${patient.id}` : '/patients')}
+              onClick={() =>
+                navigate(
+                  patient
+                    ? resolveProfileRoute(effectiveGuardianId || patient.id, effectiveFmId)
+                    : '/patients'
+                )
+              }
               className="hover:text-[#191c1d] transition-colors cursor-pointer"
             >
               Patient Profile
@@ -785,7 +838,13 @@ export const MedicalRecordUploadPage: React.FC = () => {
             <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
             <button
               type="button"
-              onClick={() => navigate(patient ? `/records?patientId=${patient.id}` : '/records')}
+              onClick={() =>
+                navigate(
+                  patient
+                    ? appendSubjectQueryParams('/records', subjectQueryPayload)
+                    : '/records'
+                )
+              }
               className="hover:text-[#191c1d] transition-colors cursor-pointer"
             >
               Medical Records
@@ -889,7 +948,9 @@ export const MedicalRecordUploadPage: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => navigate(`/records?patientId=${patient.id}`)}
+                onClick={() =>
+                  navigate(appendSubjectQueryParams('/records', subjectQueryPayload))
+                }
                 className="text-xs font-semibold text-[#5b14b8] hover:underline cursor-pointer"
               >
                 View Full Medical Records
@@ -1843,7 +1904,13 @@ export const MedicalRecordUploadPage: React.FC = () => {
               {/* Return Button (Figma node 1:1521) */}
               <button
                 type="button"
-                onClick={() => navigate(patient ? `/records?patientId=${patient.id}` : '/records')}
+                onClick={() =>
+                  navigate(
+                    patient
+                      ? appendSubjectQueryParams('/records', subjectQueryPayload)
+                      : '/records'
+                  )
+                }
                 className="w-full sm:w-auto px-6 py-2.5 rounded-full border border-[#7a7583] hover:bg-slate-100 text-[#191c1d] text-sm font-medium transition-colors cursor-pointer"
               >
                 Return to Medical Records

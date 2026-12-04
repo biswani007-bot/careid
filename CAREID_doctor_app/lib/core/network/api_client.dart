@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show Uint8List, visibleForTesting;
 import 'package:http/http.dart' as http;
 import '../constants/api_constants.dart';
 import '../routes/app_routes.dart';
@@ -10,12 +11,14 @@ class ApiException implements Exception {
   final int statusCode;
   final String message;
   final String? error;
+  final String? errorCode;
   final String? path;
 
   ApiException({
     required this.statusCode,
     required this.message,
     this.error,
+    this.errorCode,
     this.path,
   });
 
@@ -62,6 +65,13 @@ class ApiClient {
   final SessionService _session = SessionService();
   final http.Client _httpClient = http.Client();
 
+  @visibleForTesting
+  static http.Client? testHttpClient;
+
+  bool get hasTestHttpClient => testHttpClient != null;
+
+  http.Client get _activeClient => testHttpClient ?? _httpClient;
+
   static const Duration _timeout = Duration(seconds: 15);
 
   Uri _buildUri(String path, [Map<String, dynamic>? queryParameters]) {
@@ -104,7 +114,7 @@ class ApiClient {
   Future<http.Response> _executeWithRefresh(
     Future<http.Response> Function() requestFn,
   ) async {
-    if (isTestEnvironment) {
+    if (isTestEnvironment && testHttpClient == null) {
       throw ApiException(
         statusCode: 0,
         message: 'Network execution disabled in test environment.',
@@ -141,7 +151,7 @@ class ApiClient {
     }
     try {
       final uri = _buildUri(ApiConstants.tokenRefresh);
-      final response = await _httpClient.post(
+      final response = await _activeClient.post(
         uri,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'refreshToken': refreshToken}),
@@ -194,6 +204,7 @@ class ApiClient {
     final statusCode = decoded['statusCode'] ?? response.statusCode;
     final message = decoded['message']?.toString() ?? 'Operation completed';
     final error = decoded['error']?.toString();
+    final errorCode = decoded['errorCode']?.toString();
     final path = decoded['meta']?['path']?.toString();
 
     if (!success || statusCode >= 400) {
@@ -201,6 +212,7 @@ class ApiClient {
         statusCode: statusCode,
         message: message.isNotEmpty ? message : (error ?? 'Request failed with status $statusCode'),
         error: error,
+        errorCode: errorCode,
         path: path,
       );
     }
@@ -218,9 +230,26 @@ class ApiClient {
     final response = await _executeWithRefresh(() async {
       final uri = _buildUri(path, queryParameters);
       final headers = await _headers(requiresAuth: requiresAuth);
-      return _httpClient.get(uri, headers: headers);
+      return _activeClient.get(uri, headers: headers);
     });
     return _processResponse<T>(response, fromJsonT);
+  }
+
+  // HTTP GET BYTES (Binary Stream)
+  Future<Uint8List?> getBytes(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    bool requiresAuth = true,
+  }) async {
+    final response = await _executeWithRefresh(() async {
+      final uri = _buildUri(path, queryParameters);
+      final headers = await _headers(requiresAuth: requiresAuth);
+      return _activeClient.get(uri, headers: headers);
+    });
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response.bodyBytes;
+    }
+    return null;
   }
 
   // HTTP POST
@@ -234,7 +263,7 @@ class ApiClient {
     final response = await _executeWithRefresh(() async {
       final uri = _buildUri(path, queryParameters);
       final headers = await _headers(requiresAuth: requiresAuth);
-      return _httpClient.post(
+      return _activeClient.post(
         uri,
         headers: headers,
         body: body != null ? jsonEncode(body) : null,
@@ -254,7 +283,7 @@ class ApiClient {
     final response = await _executeWithRefresh(() async {
       final uri = _buildUri(path, queryParameters);
       final headers = await _headers(requiresAuth: requiresAuth);
-      return _httpClient.put(
+      return _activeClient.put(
         uri,
         headers: headers,
         body: body != null ? jsonEncode(body) : null,
@@ -274,7 +303,7 @@ class ApiClient {
     final response = await _executeWithRefresh(() async {
       final uri = _buildUri(path, queryParameters);
       final headers = await _headers(requiresAuth: requiresAuth);
-      return _httpClient.patch(
+      return _activeClient.patch(
         uri,
         headers: headers,
         body: body != null ? jsonEncode(body) : null,
@@ -294,7 +323,7 @@ class ApiClient {
     final response = await _executeWithRefresh(() async {
       final uri = _buildUri(path, queryParameters);
       final headers = await _headers(requiresAuth: requiresAuth);
-      return _httpClient.delete(
+      return _activeClient.delete(
         uri,
         headers: headers,
         body: body != null ? jsonEncode(body) : null,
@@ -330,7 +359,7 @@ class ApiClient {
     final multipartFile = await http.MultipartFile.fromPath(fileFieldName, filePath);
     request.files.add(multipartFile);
 
-    if (isTestEnvironment) {
+    if (isTestEnvironment && testHttpClient == null) {
       throw ApiException(
         statusCode: 0,
         message: 'Network execution disabled in test environment.',
@@ -338,7 +367,7 @@ class ApiClient {
     }
 
     try {
-      final streamedResponse = await request.send().timeout(_timeout);
+      final streamedResponse = await _activeClient.send(request).timeout(_timeout);
       final response = await http.Response.fromStream(streamedResponse);
       return _processResponse<T>(response, fromJsonT);
     } on SocketException {

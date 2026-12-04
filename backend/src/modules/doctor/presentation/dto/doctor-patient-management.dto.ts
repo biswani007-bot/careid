@@ -44,6 +44,18 @@ export class DoctorPatientsQueryDto extends PaginationQueryDto {
   status?: string;
 }
 
+export class DoctorSubjectPaginationQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({ description: 'Clinical subject scope (SELF or FAMILY_MEMBER)' })
+  @IsOptional()
+  @IsString()
+  recipientType?: string;
+
+  @ApiPropertyOptional({ description: 'Target family member UUID (or SELF)' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+}
+
 export class DoctorPatientSummaryDto {
   @ApiProperty({ example: 'patient-profile-uuid' })
   id!: string;
@@ -392,6 +404,16 @@ export class CreateDoctorVitalsDto {
   @IsOptional()
   @IsDateString()
   recordedAt?: string;
+
+  @ApiPropertyOptional({ description: 'Clinical subject scope (SELF or FAMILY_MEMBER)' })
+  @IsOptional()
+  @IsString()
+  recipientType?: string;
+
+  @ApiPropertyOptional({ description: 'Target family member UUID when recipientType is FAMILY_MEMBER' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
 }
 
 export class DoctorVitalSignsResponseDto {
@@ -654,6 +676,16 @@ export class CreateHospitalAdmissionDto {
   @IsOptional()
   @IsString()
   treatmentPlan?: string;
+
+  @ApiPropertyOptional({ description: 'Clinical subject scope (SELF or FAMILY_MEMBER)' })
+  @IsOptional()
+  @IsString()
+  recipientType?: string;
+
+  @ApiPropertyOptional({ description: 'Target family member UUID when recipientType is FAMILY_MEMBER' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
 }
 
 export class HospitalAdmissionResponseDto {

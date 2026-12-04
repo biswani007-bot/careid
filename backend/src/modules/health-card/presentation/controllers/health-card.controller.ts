@@ -106,11 +106,13 @@ export class HealthCardController {
   }
 
   @Get(':id/wallet/google')
+  @Roles('PATIENT')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get Google Wallet pass payload for Health Card' })
   @ApiParam({ name: 'id', description: 'Health Card ID' })
   async getGoogleWalletPass(@Req() req: any, @Param('id') id: string): Promise<any> {
-    return this.healthCardService.getGoogleWalletPass(req.user.userId, id);
+    const userId = req.user?.userId || req.user?.id || req.user?.sub;
+    return this.healthCardService.getGoogleWalletPass(userId, id);
   }
 
   @Post(':id/reminders/monthly')
@@ -221,6 +223,7 @@ export class HealthCardController {
   }
 
   @Post('verify-qr')
+  @Roles('DOCTOR', 'ADMIN', 'SUPER_ADMIN', 'STAFF', 'FACILITY_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Verify digital Health Card QR payload' })
   @SwaggerResponse({ status: 200, type: VerifyQrResponseDto })

@@ -781,7 +781,7 @@ class AppointmentCancelledScreen extends StatelessWidget {
                     ),
                     SizedBox(height: 2),
                     Text(
-                      'Mount Sinai Heart Center',
+                      'Clinic Facility',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,

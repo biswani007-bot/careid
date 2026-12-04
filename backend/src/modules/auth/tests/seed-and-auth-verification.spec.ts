@@ -223,7 +223,9 @@ describe('CareID Seeding & Multi-Role Authentication Verification', () => {
           upsert: jest.fn().mockResolvedValue({ id: 'ec-001' }),
         },
         insurancePolicy: {
-          upsert: jest.fn().mockResolvedValue({ id: 'ins-001' }),
+          findFirst: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockResolvedValue({ id: 'ins-001' }),
+          update: jest.fn().mockResolvedValue({ id: 'ins-001' }),
         },
         healthCard: {
           upsert: jest.fn().mockResolvedValue({ id: 'card-001', cardNumber: 'HC-CAREID-2026-0004' }),

@@ -33,6 +33,11 @@ export interface OcrQueueItem {
   exceptionReason?: string;
   extractedText?: string;
   rawJson?: any;
+  uploaderName?: string;
+  targetPatientName?: string;
+  targetProfileId?: string;
+  documentSubjectName?: string;
+  isIdentityMismatch?: boolean;
 }
 
 export interface OcrQueueStats {
@@ -264,14 +269,6 @@ function mapRawOcrJob(
     patientId = 'PAT-CAREID';
   }
 
-  const patientInitials = patientName
-    .split(' ')
-    .filter(Boolean)
-    .map((w: string) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase() || 'CP';
-
   const uploadDate = raw.createdAt
     ? new Date(raw.createdAt).toLocaleDateString('en-US', {
         month: 'short',
@@ -292,7 +289,20 @@ function mapRawOcrJob(
 
   const resolvedStatus = resolveOcrJobStatus(raw, reviewHistoryMap);
 
-  let reviewer = 'PaddleOCR Engine';
+  // Extract real AI Engine/Model from page metadata or raw attributes
+  let engineName = 'Google Gemini AI';
+  if (raw.pages?.[0]?.processingMetadata?.engine) {
+    engineName = raw.pages[0].processingMetadata.engine;
+    if (raw.pages[0].processingMetadata.model) {
+      engineName += ` (${raw.pages[0].processingMetadata.model})`;
+    }
+  } else if (raw.pages?.[0]?.processingMetadata?.model) {
+    engineName = `Gemini (${raw.pages[0].processingMetadata.model})`;
+  } else if (raw.engine) {
+    engineName = String(raw.engine);
+  }
+
+  let reviewer = engineName;
   if (raw.verifications?.[0]?.reviewedBy) {
     reviewer = raw.verifications[0].reviewedBy;
   } else if (raw.verifications?.[0]?.reviewerId) {
@@ -311,12 +321,38 @@ function mapRawOcrJob(
     exceptionReason = reviewHistoryMap.get(raw.id).reviewNotes;
   }
 
+  let docUrl = raw.pages?.[0]?.imagePath || raw.documentUrl;
+  if (docUrl && typeof docUrl === 'string' && docUrl.startsWith('/')) {
+    docUrl = `http://localhost:3001${docUrl}`;
+  }
+
+  // Parse Identity dimensions
+  const targetPatientName = raw.targetPatientName || raw.pages?.[0]?.processingMetadata?.targetPatientName;
+  const targetProfileId = raw.targetProfileId || raw.pages?.[0]?.processingMetadata?.targetProfileId;
+  const documentSubjectName = raw.documentSubjectName || raw.pages?.[0]?.processingMetadata?.documentSubjectName || extractedFields.patient_name || extractedFields.patientName || extractedFields.memberName;
+  let isIdentityMismatch = raw.isIdentityMismatch ?? raw.pages?.[0]?.processingMetadata?.isIdentityMismatch;
+
+  if (typeof isIdentityMismatch !== 'boolean' && documentSubjectName && (targetPatientName || patientName)) {
+    const compareTo = targetPatientName || patientName;
+    const normDoc = String(documentSubjectName).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const normTarget = String(compareTo).toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (normDoc && normTarget && !normTarget.includes(normDoc) && !normDoc.includes(normTarget)) {
+      isIdentityMismatch = true;
+    }
+  }
+
   return {
     id: raw.id || `ocr-${Date.now()}`,
     ocrId: raw.ocrId || `#OCR-${(raw.id || '').slice(0, 8).toUpperCase() || '0000'}`,
     patientId,
-    patientName,
-    patientInitials,
+    patientName: targetPatientName || patientName,
+    patientInitials: (targetPatientName || patientName)
+      .split(' ')
+      .filter(Boolean)
+      .map((w: string) => w[0])
+      .join('')
+      .slice(0, 2)
+      .toUpperCase() || 'CP',
     documentType: mapDocumentType(raw.documentType),
     confidence,
     confidenceLevel,
@@ -325,10 +361,15 @@ function mapRawOcrJob(
     status: resolvedStatus,
     reviewer,
     extractedFields,
-    documentUrl: raw.pages?.[0]?.imagePath || raw.documentUrl,
+    documentUrl: docUrl,
     exceptionReason,
     extractedText,
     rawJson: raw,
+    uploaderName: patientName,
+    targetPatientName,
+    targetProfileId,
+    documentSubjectName: documentSubjectName ? String(documentSubjectName) : undefined,
+    isIdentityMismatch: Boolean(isIdentityMismatch),
   };
 }
 
@@ -830,11 +871,18 @@ export async function fetchOcrItemById(idOrOcrId: string): Promise<OcrQueueItem 
         try {
           const dlRes = await apiClient.get<any>(`/api/v1/attachments/${jobRes.data.medicalAttachmentId}/download-url`);
           if (dlRes.success && dlRes.data?.downloadUrl) {
-            item.documentUrl = dlRes.data.downloadUrl;
+            let u = String(dlRes.data.downloadUrl);
+            if (u.startsWith('/')) {
+              u = `http://localhost:3001${u}`;
+            }
+            item.documentUrl = u;
           }
         } catch {
           // Keep default documentUrl fallback
         }
+      }
+      if (item.documentUrl && typeof item.documentUrl === 'string' && item.documentUrl.startsWith('/')) {
+        item.documentUrl = `http://localhost:3001${item.documentUrl}`;
       }
 
       if (textRes?.success && textRes.data) {

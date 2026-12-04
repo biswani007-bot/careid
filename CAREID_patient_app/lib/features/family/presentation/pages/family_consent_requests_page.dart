@@ -28,7 +28,6 @@ class _FamilyConsentRequestsPageState extends State<FamilyConsentRequestsPage> {
   }
 
   Future<void> _loadConsents() async {
-    if (DemoPatientProfileStore.instance.isTestMode) return;
     if (mounted) setState(() => _isLoading = true);
     final res = await FamilyService.instance.getConsents();
     if (!mounted) return;
@@ -40,44 +39,7 @@ class _FamilyConsentRequestsPageState extends State<FamilyConsentRequestsPage> {
     });
   }
 
-  final List<Map<String, dynamic>> _pendingRequests = [
-    {
-      'id': 'req-1',
-      'name': 'Dr. Julian Vance',
-      'role': 'Primary Physician',
-      'requestedAccess': 'Full Medical Records & Lab Results',
-      'badgeText': 'Pending',
-      'badgeBg': Color(0xFFDCE9FF),
-      'badgeTextColor': Color(0xFF494552),
-      'avatarBg': Color(0xFF3F1D8B),
-      'icon': Icons.medical_services_outlined,
-      'isExpiringSoon': false,
-    },
-    {
-      'id': 'req-2',
-      'name': 'Sarah Mitchell',
-      'role': 'Sister',
-      'requestedAccess': 'Emergency Contact Info Only',
-      'badgeText': 'Pending',
-      'badgeBg': Color(0xFFDCE9FF),
-      'badgeTextColor': Color(0xFF494552),
-      'avatarBg': Color(0xFF75F2FE),
-      'icon': Icons.family_restroom_rounded,
-      'isExpiringSoon': false,
-    },
-    {
-      'id': 'req-3',
-      'name': 'City General Hospital',
-      'role': 'Radiology Dept.',
-      'requestedAccess': 'Dental Radiology Images & Reports',
-      'badgeText': 'Expiring Soon',
-      'badgeBg': Color(0xFFFFDAD8),
-      'badgeTextColor': Color(0xFF410007),
-      'avatarBg': Color(0xFFD3E4FE),
-      'icon': Icons.local_hospital_outlined,
-      'isExpiringSoon': true,
-    },
-  ];
+  final List<Map<String, dynamic>> _pendingRequests = [];
 
   @override
   Widget build(BuildContext context) {
@@ -164,51 +126,42 @@ class _FamilyConsentRequestsPageState extends State<FamilyConsentRequestsPage> {
             const SizedBox(height: 20),
 
             // Cards Grid
-            if (!DemoPatientProfileStore.instance.isTestMode)
-              _isLoading
-                  ? const Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(vertical: 24),
-                        child: CircularProgressIndicator(color: Color(0xFF28006D)),
+            _isLoading
+                ? const Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                    ),
+                  )
+                : (_selectedTab == 0 && _liveConsents.isNotEmpty)
+                    ? ListView.separated(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: _liveConsents.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 16),
+                        itemBuilder: (context, index) {
+                          final item = _liveConsents[index];
+                          return _buildRequestCard(context, {
+                            'id': item['id']?.toString() ?? 'consent-$index',
+                            'name': item['requesterName']?.toString() ?? 'Family Consent Request',
+                            'role': item['relationship']?.toString() ?? 'Family Member',
+                            'requestedAccess': item['scope']?.toString() ?? 'Shared Medical Records',
+                            'badgeText': item['status']?.toString() ?? 'Pending',
+                            'badgeBg': const Color(0xFFDCE9FF),
+                            'badgeTextColor': const Color(0xFF494552),
+                            'avatarBg': const Color(0xFF3F1D8B),
+                            'icon': Icons.family_restroom_rounded,
+                            'isExpiringSoon': false,
+                          });
+                        },
+                      )
+                    : _buildEmptyState(
+                        _selectedTab == 0
+                            ? 'No pending consent requests.'
+                            : _selectedTab == 1
+                                ? 'No approved requests to display.'
+                                : 'No rejected or expired requests.',
                       ),
-                    )
-                  : (_selectedTab == 0 && _liveConsents.isNotEmpty)
-                      ? ListView.separated(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          itemCount: _liveConsents.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 16),
-                          itemBuilder: (context, index) {
-                            final item = _liveConsents[index];
-                            return _buildRequestCard(context, {
-                              'id': item['id']?.toString() ?? 'consent-$index',
-                              'name': item['requesterName']?.toString() ?? 'Family Consent Request',
-                              'role': item['relationship']?.toString() ?? 'Family Member',
-                              'requestedAccess': item['scope']?.toString() ?? 'Shared Medical Records',
-                              'badgeText': item['status']?.toString() ?? 'Pending',
-                              'badgeBg': const Color(0xFFDCE9FF),
-                              'badgeTextColor': const Color(0xFF494552),
-                              'avatarBg': const Color(0xFF3F1D8B),
-                              'icon': Icons.family_restroom_rounded,
-                              'isExpiringSoon': false,
-                            });
-                          },
-                        )
-                      : _buildEmptyState('No consent requests in this category.')
-            else if (_selectedTab == 0)
-              ListView.separated(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: _pendingRequests.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 16),
-                itemBuilder: (context, index) {
-                  return _buildRequestCard(context, _pendingRequests[index]);
-                },
-              )
-            else if (_selectedTab == 1)
-              _buildEmptyState('No approved requests to display.')
-            else
-              _buildEmptyState('No rejected or expired requests.'),
 
             const SizedBox(height: 32),
           ],

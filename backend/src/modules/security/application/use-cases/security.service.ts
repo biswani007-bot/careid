@@ -68,7 +68,7 @@ export class SecurityService {
     }
 
     // 2. Validate patient exists
-    let patientValid = await this.securityRepository.validatePatientExists(dto.patientId);
+    let patientValid = await this.securityRepository.validatePatientExists(dto.patientId || '');
     if (!patientValid) {
       throw new NotFoundException(`Patient not found for identifier: ${dto.patientId}`);
     }
@@ -78,6 +78,27 @@ export class SecurityService {
       const doctorValid = await this.securityRepository.validateDoctorExists(dto.authorizedDoctorId);
       if (!doctorValid) {
         throw new NotFoundException(`Designated doctor not found for identifier: ${dto.authorizedDoctorId}`);
+      }
+      if (isVerifiedPatientSelfGrant && typeof this.securityRepository.isDoctorVerified === 'function') {
+        const isVerified = await this.securityRepository.isDoctorVerified(dto.authorizedDoctorId);
+        if (!isVerified) {
+          throw new BadRequestException('Selected doctor is not verified and cannot be granted clinical access');
+        }
+        if (typeof this.securityRepository.findActiveConsentForDoctor === 'function') {
+          const existing = await this.securityRepository.findActiveConsentForDoctor(
+            dto.patientId || '',
+            dto.authorizedDoctorId,
+          );
+          if (existing) {
+            const docMap = typeof this.securityRepository.findDoctorSummariesByIds === 'function'
+              ? await this.securityRepository.findDoctorSummariesByIds([dto.authorizedDoctorId])
+              : {};
+            return {
+              ...this.mapConsent(existing),
+              doctor: docMap[dto.authorizedDoctorId] || undefined,
+            } as any;
+          }
+        }
       }
     }
 
@@ -117,7 +138,12 @@ export class SecurityService {
     const patient = await this.securityRepository.findPatientProfileByUserId(callerUserId);
     const patientId = patient ? patient.id : callerUserId;
     const consents = await this.securityRepository.findActiveConsents(patientId);
-    return consents.map((c) => this.mapConsent(c));
+    const docIds = consents.map((c) => c.authorizedDoctorId).filter(Boolean) as string[];
+    const docMap = await this.securityRepository.findDoctorSummariesByIds(docIds);
+    return consents.map((c) => ({
+      ...this.mapConsent(c),
+      doctor: c.authorizedDoctorId ? docMap[c.authorizedDoctorId] || undefined : undefined,
+    })) as any;
   }
 
   async getConsents(
@@ -654,7 +680,7 @@ export class SecurityService {
       name,
       prefix,
       key: secretKey,
-      scopes: ['read', 'write'],
+      scopes: [],
       status: record.status,
       expiresAt: record.expiresAt ? record.expiresAt.toISOString() : undefined,
       createdAt: record.createdAt ? record.createdAt.toISOString() : new Date().toISOString(),

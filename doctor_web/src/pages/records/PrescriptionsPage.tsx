@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useSearchParams, Link } from 'react-router-dom';
+import { useSearchParams, useLocation, Link } from 'react-router-dom';
 import {
   Clock,
   ChevronLeft,
@@ -20,42 +20,148 @@ import {
   User,
   Bell,
   BellOff,
+  Search,
+  ArrowRight,
+  ExternalLink,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePatientList, usePatientProfile, usePatientRecords } from '@/hooks/usePatients';
 import { useAuth } from '@/context/AuthContext';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
+import { NewMedicationOrderModal } from '@/components/shared/NewMedicationOrderModal';
 import {
   prescriptionService,
   PrescriptionItem,
   BackendPrescription,
   HospitalAdmission,
   parseTreatmentPlan,
-  CreatePrescriptionPayload,
   triggerBrowserDownload,
 } from '@/services/prescriptionService';
+import {
+  buildSubjectSearchParams,
+  getSubjectCompositeKey,
+  resolveProfileRoute,
+  resolveSubjectFromSearchParams,
+} from '@/utils/clinicalSubject';
 
 export const PrescriptionsPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
-  const queryPatientId = searchParams.get('patientId') || searchParams.get('id');
+  const location = useLocation();
   const { user } = useAuth();
+  const { selectedSubject, setSelectedSubject, setAvailableSubjects } = useClinicalSubject();
 
-  const { patients: patientList, isLoading: isPatientListLoading } = usePatientList({ limit: 1 });
-  const activePatientId = queryPatientId || (patientList.length > 0 ? patientList[0].id : undefined);
+  const navState = location.state as {
+    patientId?: string;
+    bookingAccountId?: string;
+    familyMemberId?: string | null;
+    recipientType?: string;
+    clinicalSubjectType?: string;
+    clinicalSubjectId?: string;
+    appointmentId?: string | null;
+    encounterId?: string | null;
+    openNewOrder?: boolean;
+  } | null;
+
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    searchParams,
+    undefined,
+    selectedSubject
+  );
+  const activePatientId =
+    resolvedSubject.bookingAccountId ||
+    resolvedSubject.patientProfileId ||
+    navState?.bookingAccountId ||
+    navState?.patientId ||
+    undefined;
+  const activeFamilyMemberId =
+    resolvedSubject.familyMemberId || navState?.familyMemberId || null;
+  const activeProfileLookupId = activeFamilyMemberId
+    ? `family:${activeFamilyMemberId}`
+    : activePatientId;
+  const activeRecipientType: 'SELF' | 'FAMILY_MEMBER' = activeFamilyMemberId
+    ? 'FAMILY_MEMBER'
+    : 'SELF';
+  const activeClinicalSubjectId =
+    resolvedSubject.clinicalSubjectId ||
+    navState?.clinicalSubjectId ||
+    activeFamilyMemberId ||
+    activePatientId ||
+    '';
+  const activeAppointmentId =
+    resolvedSubject.appointmentId || navState?.appointmentId || null;
+  const activeEncounterId =
+    resolvedSubject.encounterId || navState?.encounterId || null;
+  const hasActiveSubject = Boolean(activePatientId || activeFamilyMemberId);
+
+  // Search state for patient directory selection when no patient is specified
+  const [patientSearchTerm, setPatientSearchTerm] = useState('');
+  const {
+    patients: searchablePatients,
+    isLoading: isSearchPatientsLoading,
+    error: searchPatientsError,
+  } = usePatientList({
+    q: patientSearchTerm.trim() || undefined,
+    limit: 25,
+  });
 
   useEffect(() => {
-    if (!queryPatientId && patientList.length > 0) {
-      setSearchParams({ patientId: patientList[0].id }, { replace: true });
+    if (searchablePatients.length > 0) {
+      setAvailableSubjects(
+        searchablePatients.map((p) => ({
+          subjectType: p.subjectType || (p.familyMemberId ? 'FAMILY_MEMBER' : 'PATIENT'),
+          clinicalSubjectType:
+            p.clinicalSubjectType || (p.familyMemberId ? 'FAMILY_MEMBER' : 'SELF'),
+          clinicalSubjectId: p.clinicalSubjectId || p.familyMemberId || p.patientProfileId || p.id,
+          patientProfileId: p.patientProfileId || p.id,
+          bookingAccountId: p.bookingAccountId || p.patientProfileId || p.id,
+          familyMemberId: p.familyMemberId || null,
+          displayName: p.displayName || p.fullName,
+          bookingUserName: p.bookingUserName,
+          relationship: p.relationship || null,
+          consentStatus: p.consentStatus || null,
+        }))
+      );
     }
-  }, [queryPatientId, patientList, setSearchParams]);
+  }, [searchablePatients, setAvailableSubjects]);
 
-  const { patient, isLoading: isProfileLoading, error: profileError } = usePatientProfile(activePatientId);
+  const { patient, isLoading: isProfileLoading, error: profileError } =
+    usePatientProfile(activeProfileLookupId);
   const {
     records,
     timeline,
     isLoading: isRecordsLoading,
     error: recordsError,
     refetch: refetchRecords,
-  } = usePatientRecords(activePatientId);
+  } = usePatientRecords(activePatientId || activeProfileLookupId, activeFamilyMemberId);
+
+  useEffect(() => {
+    if (!patient) return;
+    const guardianId =
+      patient.bookingAccountId || patient.patientProfileId || activePatientId || patient.id;
+    const fmId = activeFamilyMemberId || patient.familyMemberId || null;
+    setSelectedSubject({
+      subjectType: fmId ? 'FAMILY_MEMBER' : 'PATIENT',
+      clinicalSubjectType: fmId ? 'FAMILY_MEMBER' : 'SELF',
+      clinicalSubjectId: fmId || guardianId,
+      patientProfileId: guardianId,
+      bookingAccountId: guardianId,
+      familyMemberId: fmId,
+      displayName: patient.displayName || patient.fullName,
+      bookingUserName: patient.bookingUserName,
+      relationship: patient.relationship || null,
+      consentStatus: patient.consentStatus || null,
+      appointmentId: activeAppointmentId,
+      encounterId: activeEncounterId,
+    });
+  }, [
+    patient,
+    activePatientId,
+    activeFamilyMemberId,
+    activeAppointmentId,
+    activeEncounterId,
+    setSelectedSubject,
+  ]);
 
   // Dedicated Backend Prescriptions State
   const [backendPrescriptions, setBackendPrescriptions] = useState<BackendPrescription[]>([]);
@@ -76,21 +182,15 @@ export const PrescriptionsPage: React.FC = () => {
   // Modals & UI State
   const [selectedRefillItem, setSelectedRefillItem] = useState<PrescriptionItem | null>(null);
   const [refillModalError, setRefillModalError] = useState<string | null>(null);
-  const [showNewEntryModal, setShowNewEntryModal] = useState(false);
+  const [showNewEntryModal, setShowNewEntryModal] = useState(() => Boolean(navState?.openNewOrder));
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // New Prescription Form State
-  const [formMedication, setFormMedication] = useState('');
-  const [formDosage, setFormDosage] = useState('');
-  const [formFrequency, setFormFrequency] = useState('Once daily');
-  const [formDuration, setFormDuration] = useState('30 days');
-  const [formIndication, setFormIndication] = useState('');
-  const [formInstructions, setFormInstructions] = useState('');
-  const [formPickupReminder, setFormPickupReminder] = useState(false);
-  const [formPickupReminderHours, setFormPickupReminderHours] = useState(2);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  useEffect(() => {
+    if (navState?.openNewOrder && hasActiveSubject) {
+      setShowNewEntryModal(true);
+    }
+  }, [navState?.openNewOrder, hasActiveSubject]);
 
   // Refill State
   const [isAuthorizingRefill, setIsAuthorizingRefill] = useState(false);
@@ -132,16 +232,20 @@ export const PrescriptionsPage: React.FC = () => {
     ? (user.fullName.startsWith('Dr.') ? user.fullName : `Dr. ${user.fullName}`)
     : 'Attending Physician';
 
-  // Fetch dedicated prescriptions from GET /api/v1/doctors/patients/:id/prescriptions
+  // Fetch dedicated prescriptions from backend with strict SELF vs FAMILY_MEMBER scoping
   const fetchPrescriptions = useCallback(async () => {
-    if (!activePatientId) {
+    if (!hasActiveSubject) {
       setBackendPrescriptions([]);
       return;
     }
     setIsPrescriptionsLoading(true);
     setPrescriptionsError(null);
     try {
-      const data = await prescriptionService.getPatientPrescriptions(activePatientId);
+      const data = await prescriptionService.getPatientPrescriptions(
+        activePatientId || activeProfileLookupId || '',
+        activeFamilyMemberId,
+        activeRecipientType
+      );
       setBackendPrescriptions(data);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to retrieve patient prescriptions';
@@ -149,7 +253,7 @@ export const PrescriptionsPage: React.FC = () => {
     } finally {
       setIsPrescriptionsLoading(false);
     }
-  }, [activePatientId]);
+  }, [hasActiveSubject, activePatientId, activeProfileLookupId, activeFamilyMemberId, activeRecipientType]);
 
   // Fetch hospital admissions from GET /api/v1/doctors/patients/:id/admissions
   const fetchAdmissions = useCallback(async () => {
@@ -161,14 +265,22 @@ export const PrescriptionsPage: React.FC = () => {
     setAdmissionsError(null);
     try {
       const data = await prescriptionService.getPatientAdmissions(activePatientId);
-      setAdmissions(data);
+      setAdmissions(
+        activeFamilyMemberId
+          ? data.filter(
+              (adm) =>
+                !adm.familyMemberId ||
+                adm.familyMemberId.toLowerCase() === activeFamilyMemberId.toLowerCase()
+            )
+          : data.filter((adm) => !adm.familyMemberId)
+      );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to retrieve hospital admissions';
       setAdmissionsError(msg);
     } finally {
       setIsAdmissionsLoading(false);
     }
-  }, [activePatientId]);
+  }, [activePatientId, activeFamilyMemberId]);
 
   useEffect(() => {
     fetchPrescriptions();
@@ -194,30 +306,50 @@ export const PrescriptionsPage: React.FC = () => {
     }
   }, [refetchRecords, fetchPrescriptions, fetchAdmissions]);
 
-  // Unified Prescription Items for Table Display
+  // Unified Prescription Items for Table Display (Strictly isolated by SELF vs FAMILY_MEMBER)
   const prescriptions: PrescriptionItem[] = useMemo(() => {
     const list: PrescriptionItem[] = [];
     const seenIds = new Set<string>();
+    const expectedFmId = activeFamilyMemberId?.toLowerCase() || null;
 
-    // 1. Map dedicated backend prescriptions from GET /doctors/patients/:id/prescriptions
+    const matchesSubjectScope = (itemFmId?: string | null): boolean => {
+      const cleanItemFm = itemFmId ? itemFmId.trim().toLowerCase() : null;
+      if (expectedFmId) {
+        return !cleanItemFm || cleanItemFm === expectedFmId;
+      }
+      return !cleanItemFm;
+    };
+
+    // 1. Map dedicated backend prescriptions
     if (backendPrescriptions && backendPrescriptions.length > 0) {
       for (let rxIdx = 0; rxIdx < backendPrescriptions.length; rxIdx++) {
         const rx = backendPrescriptions[rxIdx];
+        if (!matchesSubjectScope(rx.familyMemberId)) continue;
+
         const prescriber = rx.prescribedBy || rx.doctorName || rx.providerName || doctorDisplayName;
         const statusType = (rx.status === 'UPLOADED' || rx.status === 'VERIFIED' || rx.status === 'ACTIVE' || rx.status === 'FINAL') ? 'active' : 'completed';
         const displayStatus = rx.status === 'UPLOADED' || rx.status === 'VERIFIED' ? 'Active' : rx.status;
 
         seenIds.add(rx.id);
 
-        const medItems = (rx.medications && rx.medications.length > 0)
-          ? rx.medications
-          : ((rx as any).items && (rx as any).items.length > 0)
-            ? (rx as any).items
-            : null;
+        const normalizedItems: Array<{
+          name?: string;
+          drugName?: string;
+          dosage?: string;
+          frequency?: string;
+          duration?: string;
+          durationDays?: number;
+          instructions?: string;
+        }> =
+          rx.medications && rx.medications.length > 0
+            ? rx.medications
+            : rx.items && rx.items.length > 0
+              ? rx.items
+              : [];
 
-        if (medItems && medItems.length > 0) {
-          for (let i = 0; i < medItems.length; i++) {
-            const med = medItems[i];
+        if (normalizedItems.length > 0) {
+          for (let i = 0; i < normalizedItems.length; i++) {
+            const med = normalizedItems[i];
             const medName = med.name || med.drugName || rx.title || 'Prescription Order';
             const medDose = med.dosage || '—';
             const medFreq = med.frequency || 'Once daily';
@@ -229,6 +361,13 @@ export const PrescriptionsPage: React.FC = () => {
               prescriptionId: rx.id,
               recordId: rx.id,
               patientProfileId: rx.patientProfileId || activePatientId,
+              familyMemberId: rx.familyMemberId || activeFamilyMemberId,
+              recipientType: rx.recipientType || activeRecipientType,
+              clinicalSubjectType: rx.clinicalSubjectType || activeRecipientType,
+              clinicalSubjectId: rx.clinicalSubjectId || activeClinicalSubjectId,
+              bookingAccountId: rx.bookingAccountId || activePatientId,
+              appointmentId: rx.appointmentId || activeAppointmentId,
+              encounterId: rx.encounterId || activeEncounterId,
               patientName: patient?.fullName,
               isElectronicRx: true,
               medicine: medName,
@@ -255,6 +394,13 @@ export const PrescriptionsPage: React.FC = () => {
             prescriptionId: rx.id,
             recordId: rx.id,
             patientProfileId: rx.patientProfileId || activePatientId,
+            familyMemberId: rx.familyMemberId || activeFamilyMemberId,
+            recipientType: rx.recipientType || activeRecipientType,
+            clinicalSubjectType: rx.clinicalSubjectType || activeRecipientType,
+            clinicalSubjectId: rx.clinicalSubjectId || activeClinicalSubjectId,
+            bookingAccountId: rx.bookingAccountId || activePatientId,
+            appointmentId: rx.appointmentId || activeAppointmentId,
+            encounterId: rx.encounterId || activeEncounterId,
             patientName: patient?.fullName,
             isElectronicRx: true,
             medicine: rx.title,
@@ -281,6 +427,7 @@ export const PrescriptionsPage: React.FC = () => {
     if (records && records.length > 0) {
       for (let recIdx = 0; recIdx < records.length; recIdx++) {
         const r = records[recIdx];
+        if (!matchesSubjectScope(r.familyMemberId)) continue;
         if (!seenIds.has(r.id) && r.treatmentPlan && r.treatmentPlan.trim().length > 0) {
           const parsed = parseTreatmentPlan(r.treatmentPlan || '', r.title);
           const encounterDoctor = (r.encounters as Array<{ providerName?: string }>)?.[0]?.providerName;
@@ -293,6 +440,8 @@ export const PrescriptionsPage: React.FC = () => {
             prescriptionId: '', // Explicitly empty: Not a registered e-Rx order in backend prescriptions table
             recordId: r.id,
             patientProfileId: r.patientProfileId || activePatientId,
+            familyMemberId: r.familyMemberId || activeFamilyMemberId,
+            recipientType: r.recipientType || activeRecipientType,
             patientName: patient?.fullName,
             isElectronicRx: false,
             medicine: parsed.medicine,
@@ -311,7 +460,18 @@ export const PrescriptionsPage: React.FC = () => {
     }
 
     return list;
-  }, [backendPrescriptions, records, doctorDisplayName, patient?.fullName, activePatientId]);
+  }, [
+    backendPrescriptions,
+    records,
+    doctorDisplayName,
+    patient?.fullName,
+    activePatientId,
+    activeFamilyMemberId,
+    activeRecipientType,
+    activeClinicalSubjectId,
+    activeAppointmentId,
+    activeEncounterId,
+  ]);
 
   // Derived pagination for Prescription History Table (10 items max per page)
   const totalPrescriptionPages = Math.max(1, Math.ceil(prescriptions.length / PRESCRIPTIONS_PER_PAGE));
@@ -367,70 +527,6 @@ export const PrescriptionsPage: React.FC = () => {
     const startIdx = (safeTimelinePage - 1) * TIMELINE_PER_PAGE;
     return timelineEntries.slice(startIdx, startIdx + TIMELINE_PER_PAGE);
   }, [timelineEntries, safeTimelinePage]);
-
-  // Handle New Prescription Form Submission
-  const handleCreatePrescriptionSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-
-    if (!activePatientId) {
-      setFormError('No active patient selected.');
-      return;
-    }
-
-    if (!formMedication.trim()) {
-      setFormError('Please enter medication name.');
-      return;
-    }
-
-    if (!formDosage.trim()) {
-      setFormError('Please enter dosage (e.g. 20mg, 500mg).');
-      return;
-    }
-
-    if (!formIndication.trim()) {
-      setFormError('Please enter clinical indication or diagnosis for prescription.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const payload: CreatePrescriptionPayload = {
-        title: `Prescription for ${formIndication.trim()}`,
-        medicationName: formMedication.trim(),
-        dosage: formDosage.trim(),
-        frequency: formFrequency.trim(),
-        duration: formDuration.trim() || undefined,
-        indication: formIndication.trim(),
-        instructions: formInstructions.trim() || undefined,
-        facilityName: 'CareID Heart Institute',
-        providerName: doctorDisplayName,
-        pickupReminderEnabled: formPickupReminder,
-        pickupReminderHours: formPickupReminder ? formPickupReminderHours : undefined,
-      };
-
-      await prescriptionService.createPrescription(activePatientId, payload);
-      
-      // Reset form
-      setFormMedication('');
-      setFormDosage('');
-      setFormFrequency('Once daily');
-      setFormDuration('30 days');
-      setFormIndication('');
-      setFormInstructions('');
-      setFormPickupReminder(false);
-      setFormPickupReminderHours(2);
-      setShowNewEntryModal(false);
-
-      await handleRefresh();
-      triggerToast('Prescription order successfully committed to medical record.');
-    } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : 'Failed to create prescription entry.';
-      setFormError(errorMsg);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
 
   // Handle Authorize Refill
   const handleConfirmRefill = async () => {
@@ -532,10 +628,10 @@ export const PrescriptionsPage: React.FC = () => {
     }
   };
 
-  // Handle Export Record: Complete Patient Medical Record CSV Export
+  // Handle Export Record: Complete Patient/Dependent Medical Record CSV Export
   const handleExportRecord = async () => {
-    if (!activePatientId) {
-      triggerToast('No active patient selected for export.');
+    if (!hasActiveSubject) {
+      triggerToast('No active clinical subject selected for export.');
       return;
     }
 
@@ -544,8 +640,12 @@ export const PrescriptionsPage: React.FC = () => {
     setIsExporting(true);
     try {
       const result = await prescriptionService.exportPatientMedicalRecordCsv(
-        activePatientId,
-        patient?.fullName
+        activePatientId || activeProfileLookupId || '',
+        patient?.fullName,
+        {
+          familyMemberId: activeFamilyMemberId,
+          recipientType: activeRecipientType,
+        }
       );
       triggerBrowserDownload(result.blob, result.filename);
       triggerToast(`Medical record CSV downloaded (${result.totalRows} records): ${result.filename}`);
@@ -558,15 +658,33 @@ export const PrescriptionsPage: React.FC = () => {
     }
   };
 
-  const isLoading = isProfileLoading || isRecordsLoading || isPrescriptionsLoading || isPatientListLoading;
+  const isLoading = isProfileLoading || isRecordsLoading || isPrescriptionsLoading;
   const patientDisplayName = patient
-    ? `${patient.fullName} (ID: #${patient.patientNumber})`
-    : activePatientId
-      ? `Patient #${activePatientId.substring(0, 8)}`
-      : 'No Patient Selected';
+    ? `${patient.fullName} (CareID: #${patient.patientNumber})`
+    : activeFamilyMemberId
+      ? `Family Member #${activeFamilyMemberId.substring(0, 8)}`
+      : activePatientId
+        ? `Patient #${activePatientId.substring(0, 8)}`
+        : 'No Patient Selected';
 
   return (
     <div className="w-full space-y-6" data-node-id="1:6396">
+      <ClinicalPatientSelector
+        onSelect={(subj) => {
+          setSearchParams(
+            buildSubjectSearchParams({
+              patientId: subj.bookingAccountId || subj.patientProfileId,
+              bookingAccountId: subj.bookingAccountId || subj.patientProfileId,
+              familyMemberId: subj.familyMemberId,
+              recipientType: subj.clinicalSubjectType,
+              clinicalSubjectType: subj.clinicalSubjectType,
+              clinicalSubjectId: subj.clinicalSubjectId,
+              appointmentId: subj.appointmentId,
+              encounterId: subj.encounterId,
+            })
+          );
+        }}
+      />
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2 border border-slate-700 animate-in fade-in slide-in-from-bottom-2 text-xs">
@@ -595,10 +713,31 @@ export const PrescriptionsPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-3 shrink-0 flex-wrap">
+            {hasActiveSubject && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSearchParams({})}
+                  className="h-10 px-3.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-semibold text-slate-700 transition-colors flex items-center gap-1.5 focus:outline-none cursor-pointer"
+                  title="Switch to another patient"
+                >
+                  <User className="size-3.5" />
+                  <span>Change Patient</span>
+                </button>
+                <Link
+                  to={resolveProfileRoute(activePatientId, activeFamilyMemberId)}
+                  className="h-10 px-3.5 rounded-lg bg-teal-50 hover:bg-teal-100 border border-teal-200 text-xs font-semibold text-[#006971] transition-colors flex items-center gap-1.5 focus:outline-none"
+                >
+                  <span>View Profile</span>
+                  <ExternalLink className="size-3" />
+                </Link>
+              </>
+            )}
+
             <button
               type="button"
-              disabled={isExporting}
+              disabled={isExporting || !hasActiveSubject}
               onClick={handleExportRecord}
               className="h-10 px-4 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors flex items-center gap-2 shadow-sm focus:outline-none cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               aria-label="Export complete patient clinical record"
@@ -619,11 +758,11 @@ export const PrescriptionsPage: React.FC = () => {
             {/* Canonical Primary Action Button (Figma node 1:40) */}
             <button
               type="button"
+              disabled={!hasActiveSubject}
               onClick={() => {
-                setFormError(null);
                 setShowNewEntryModal(true);
               }}
-              className="h-10 px-5 rounded-lg bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-semibold hover:opacity-95 transition-all shadow-sm flex items-center gap-1.5 focus:outline-none cursor-pointer"
+              className="h-10 px-5 rounded-lg bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-semibold hover:opacity-95 transition-all shadow-sm flex items-center gap-1.5 focus:outline-none cursor-pointer disabled:opacity-50"
             >
               <Plus className="size-4 stroke-[2.5]" aria-hidden="true" />
               <span>New Entry</span>
@@ -665,8 +804,150 @@ export const PrescriptionsPage: React.FC = () => {
         </div>
       )}
 
-      {/* 2. Main 2-Column Workspace Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {!hasActiveSubject ? (
+        /* Patient Selection Required View */
+        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-6 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#e1e3e4]">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-[#191c1d] flex items-center gap-2">
+                <User className="size-5 text-[#28006d]" />
+                <span>Select Patient to View Prescriptions</span>
+              </h2>
+              <p className="text-xs text-[#494552]">
+                CareID requires an explicit clinical patient context. Select a patient from your clinical registry to view, author, or manage medication orders.
+              </p>
+            </div>
+          </div>
+
+          {/* Search Bar */}
+          <div className="relative">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#7a7583]" />
+            <input
+              type="text"
+              value={patientSearchTerm}
+              onChange={(e) => setPatientSearchTerm(e.target.value)}
+              placeholder="Search patients by name, CareID (e.g. PT-...), or phone number..."
+              className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-[#cbc4d4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#28006d] transition-all"
+            />
+          </div>
+
+          {/* Patient Selection Table / Cards */}
+          {isSearchPatientsLoading ? (
+            <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
+              <Loader2 className="size-6 animate-spin text-[#28006d]" />
+              <span className="text-xs font-medium">Searching patient directory...</span>
+            </div>
+          ) : searchPatientsError ? (
+            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0" />
+              <span>{searchPatientsError}</span>
+            </div>
+          ) : searchablePatients.length === 0 ? (
+            <div className="py-10 text-center text-slate-500 space-y-2 border border-dashed border-[#cbc4d4] rounded-xl">
+              <User className="size-8 mx-auto text-slate-300" />
+              <p className="text-sm font-semibold text-[#191c1d]">No patients found matching your search</p>
+              <p className="text-xs text-[#7a7583]">Try a different search term or clear the search input.</p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#e1e3e4] border border-[#e1e3e4] rounded-xl overflow-hidden">
+              {searchablePatients.map((p) => {
+                const isFamily =
+                  p.subjectType === 'FAMILY_MEMBER' ||
+                  p.clinicalSubjectType === 'FAMILY_MEMBER' ||
+                  Boolean(p.familyMemberId);
+                const guardianId = p.bookingAccountId || p.patientProfileId || p.id;
+                const fmId = isFamily ? p.familyMemberId || null : null;
+                return (
+                  <div
+                    key={getSubjectCompositeKey(p)}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="size-10 rounded-full bg-[#3f1d8b]/10 text-[#28006d] font-bold text-sm flex items-center justify-center shrink-0">
+                        {p.fullName ? p.fullName.slice(0, 2).toUpperCase() : 'PT'}
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-sm text-[#191c1d]">
+                            {p.displayName || p.fullName}
+                          </span>
+                          <span className="bg-[#3f1d8b]/15 text-[#28006d] text-xs font-semibold px-2 py-0.5 rounded">
+                            #{p.patientNumber}
+                          </span>
+                          {isFamily && (
+                            <span className="bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold px-2 py-0.5 rounded-full">
+                              Family Member{p.relationship ? ` (${p.relationship})` : ''}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-[#494552] flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
+                          {isFamily && p.bookingUserName && (
+                            <>
+                              <span>Booked by: {p.bookingUserName}</span>
+                              <span>•</span>
+                            </>
+                          )}
+                          <span>Phone: {p.phone || 'N/A'}</span>
+                          <span>•</span>
+                          <span>Gender: {p.gender || 'N/A'}</span>
+                          {p.dateOfBirth && (
+                            <>
+                              <span>•</span>
+                              <span>DOB: {String(p.dateOfBirth).substring(0, 10)}</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                      <Link
+                        to={resolveProfileRoute(guardianId, fmId)}
+                        className="px-3 py-1.5 rounded-lg border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors"
+                      >
+                        View Profile
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSubject({
+                            subjectType: isFamily ? 'FAMILY_MEMBER' : 'PATIENT',
+                            clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                            clinicalSubjectId: fmId || guardianId,
+                            patientProfileId: guardianId,
+                            bookingAccountId: guardianId,
+                            familyMemberId: fmId,
+                            displayName: p.displayName || p.fullName,
+                            bookingUserName: p.bookingUserName,
+                            relationship: p.relationship || null,
+                            consentStatus: p.consentStatus || null,
+                          });
+                          setSearchParams(
+                            buildSubjectSearchParams({
+                              patientId: guardianId,
+                              bookingAccountId: guardianId,
+                              familyMemberId: fmId,
+                              recipientType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                              clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                              clinicalSubjectId: fmId || guardianId,
+                            })
+                          );
+                        }}
+                        className="px-3.5 py-1.5 rounded-lg bg-[#28006d] hover:bg-[#3f1d8b] text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                      >
+                        <span>Select Subject</span>
+                        <ArrowRight className="size-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        /* 2. Main 2-Column Workspace Grid */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column (Span 8): Prescriptions Table + Clinical SOAP Notes */}
         <div className="lg:col-span-8 space-y-6">
           {/* Section: Prescription History Table Card (Figma node 1:6435) */}
@@ -1134,7 +1415,7 @@ export const PrescriptionsPage: React.FC = () => {
                     <div className="text-[11px] text-[#7a7583] space-y-1">
                       <div className="flex items-center gap-1.5">
                         <Building2 className="size-3 text-slate-400 shrink-0" />
-                        <span>{adm.facilityName || 'CareID Health Center'}</span>
+                        <span>{adm.facilityName || 'Authorized Facility'}</span>
                       </div>
                       {adm.ward && (
                         <div className="flex items-center gap-1.5">
@@ -1183,6 +1464,7 @@ export const PrescriptionsPage: React.FC = () => {
           </div>
         </aside>
       </div>
+      )}
 
       {/* Electronic Prescription Refill Authorization Modal */}
       {selectedRefillItem && (
@@ -1267,11 +1549,6 @@ export const PrescriptionsPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    setFormMedication(selectedRefillItem.medicine);
-                    setFormDosage(selectedRefillItem.dose !== '—' ? selectedRefillItem.dose : '');
-                    setFormFrequency(selectedRefillItem.frequency !== 'As directed' ? selectedRefillItem.frequency : 'Once daily');
-                    setFormDuration(selectedRefillItem.duration !== '—' ? selectedRefillItem.duration : '30 days');
-                    setFormIndication(`Prescription for ${selectedRefillItem.medicine}`);
                     setSelectedRefillItem(null);
                     setRefillModalError(null);
                     setShowNewEntryModal(true);
@@ -1444,198 +1721,40 @@ export const PrescriptionsPage: React.FC = () => {
         </div>
       )}
 
-      {/* New Prescription Entry Modal */}
-      {showNewEntryModal && (
-        <div
-          data-testid="new-entry-modal"
-          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
-          role="dialog"
-          aria-labelledby="new-entry-title"
-          aria-modal="true"
-        >
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 border border-slate-200 animate-in zoom-in-95">
-            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2.5 text-[#5b14b8]">
-                <Pill className="size-5" />
-                <div>
-                  <h3 id="new-entry-title" className="text-base font-bold text-slate-900">
-                    New Medication Order
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Issue prescription for {patientDisplayName}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowNewEntryModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
-                aria-label="Close dialog"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            {formError && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
-                <AlertCircle className="size-4 text-rose-600 shrink-0 mt-0.5" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleCreatePrescriptionSubmit} className="space-y-3.5 text-xs">
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700 block">
-                  Medication Name <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formMedication}
-                  onChange={(e) => setFormMedication(e.target.value)}
-                  placeholder="e.g. Atorvastatin Calcium, Amoxicillin, Metformin"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-[#5b14b8] focus:ring-1 focus:ring-[#5b14b8]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-700 block">
-                    Dosage <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formDosage}
-                    onChange={(e) => setFormDosage(e.target.value)}
-                    placeholder="e.g. 20mg, 500mg, 10ml"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-[#5b14b8] focus:ring-1 focus:ring-[#5b14b8]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-700 block">
-                    Frequency <span className="text-rose-500">*</span>
-                  </label>
-                  <select
-                    value={formFrequency}
-                    onChange={(e) => setFormFrequency(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white focus:outline-none focus:border-[#5b14b8] focus:ring-1 focus:ring-[#5b14b8]"
-                  >
-                    <option value="Once daily">Once daily</option>
-                    <option value="Once daily at bedtime">Once daily at bedtime</option>
-                    <option value="Twice daily (BID)">Twice daily (BID)</option>
-                    <option value="Three times daily (TID)">Three times daily (TID)</option>
-                    <option value="Four times daily (QID)">Four times daily (QID)</option>
-                    <option value="Every 8 hours">Every 8 hours</option>
-                    <option value="As needed (PRN)">As needed (PRN)</option>
-                    <option value="Weekly">Weekly</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-700 block">
-                    Duration
-                  </label>
-                  <input
-                    type="text"
-                    value={formDuration}
-                    onChange={(e) => setFormDuration(e.target.value)}
-                    placeholder="e.g. 30 days, 90 days, Ongoing"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-[#5b14b8] focus:ring-1 focus:ring-[#5b14b8]"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="font-semibold text-slate-700 block">
-                    Clinical Indication / Diagnosis <span className="text-rose-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formIndication}
-                    onChange={(e) => setFormIndication(e.target.value)}
-                    placeholder="e.g. Hyperlipidemia, Angina"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-[#5b14b8] focus:ring-1 focus:ring-[#5b14b8]"
-                  />
-                </div>
-              </div>
-
-              {/* CR-08: Prescription Pickup Reminder Configuration */}
-              <div className="bg-purple-50/70 p-3 rounded-xl border border-purple-100 space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800 text-xs">
-                    <input
-                      type="checkbox"
-                      checked={formPickupReminder}
-                      onChange={(e) => setFormPickupReminder(e.target.checked)}
-                      className="rounded border-slate-300 text-[#5b14b8] focus:ring-[#5b14b8]"
-                    />
-                    <span>Patient Pharmacy Pickup Reminder (CR-08)</span>
-                  </label>
-                  <span className="text-[10px] text-purple-700 bg-purple-100 px-2 py-0.5 rounded-full font-medium">
-                    Automated Alert
-                  </span>
-                </div>
-                {formPickupReminder && (
-                  <div className="flex items-center gap-2 pt-1 pl-6">
-                    <span className="text-slate-600 text-xs">Reminder Trigger:</span>
-                    <select
-                      value={formPickupReminderHours}
-                      onChange={(e) => setFormPickupReminderHours(Number(e.target.value))}
-                      className="px-2.5 py-1 rounded-lg border border-purple-200 bg-white text-xs text-slate-800 focus:outline-none focus:border-[#5b14b8]"
-                    >
-                      <option value={1}>1 hour post-consultation</option>
-                      <option value={2}>2 hours post-consultation (Standard)</option>
-                      <option value={4}>4 hours post-consultation</option>
-                      <option value={12}>12 hours post-consultation</option>
-                      <option value={24}>24 hours post-consultation</option>
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-1">
-                <label className="font-semibold text-slate-700 block">
-                  Instructions &amp; Follow-up (Optional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={formInstructions}
-                  onChange={(e) => setFormInstructions(e.target.value)}
-                  placeholder="e.g. Take with evening meal. Follow-up blood panel in 8 weeks."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 focus:outline-none focus:border-[#5b14b8] focus:ring-1 focus:ring-[#5b14b8] resize-none"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowNewEntryModal(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-5 py-2 rounded-xl bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-bold hover:opacity-95 transition-all shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="size-3.5 animate-spin" />
-                      <span>Saving Order...</span>
-                    </>
-                  ) : (
-                    <span>Save &amp; Issue Prescription</span>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {/* New Medication Order Modal */}
+      {patient && (
+        <NewMedicationOrderModal
+          isOpen={showNewEntryModal}
+          onClose={() => setShowNewEntryModal(false)}
+          patient={{
+            id: patient.id,
+            patientProfileId:
+              patient.bookingAccountId || patient.patientProfileId || activePatientId || patient.id,
+            bookingAccountId:
+              patient.bookingAccountId || patient.patientProfileId || activePatientId || patient.id,
+            familyMemberId: activeFamilyMemberId || patient.familyMemberId || null,
+            recipientType: activeRecipientType,
+            clinicalSubjectType: activeRecipientType,
+            clinicalSubjectId: activeClinicalSubjectId || patient.id,
+            relationship: patient.relationship || null,
+            bookingUserName: patient.bookingUserName,
+            fullName: patient.fullName,
+            patientNumber: patient.patientNumber,
+            phone: patient.phoneNumber || patient.phone,
+            knownAllergies: patient.knownAllergies,
+            dateOfBirth: patient.dateOfBirth,
+            gender: patient.gender,
+          }}
+          facilityName={user?.organization || undefined}
+          appointmentId={activeAppointmentId}
+          encounterId={activeEncounterId}
+          doctorDisplayName={user?.fullName || 'Dr. Attending'}
+          onSuccess={async (created) => {
+            setShowNewEntryModal(false);
+            await handleRefresh();
+            triggerToast(`Prescription for ${created.title} created and saved successfully.`);
+          }}
+        />
       )}
     </div>
   );

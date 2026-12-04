@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/routes/app_routes.dart';
-import '../../data/mock_data.dart';
 import '../../data/services/careid_api_services.dart';
 
 /// Doctor Notification Center Screen
@@ -69,158 +68,87 @@ class _DoctorNotificationCenterScreenState
     extends State<DoctorNotificationCenterScreen> {
   int _selectedFilterIndex =
       0; // 0: All, 1: Unread, 2: Clinical, 3: Referrals, 4: Prescriptions, 5: System
-  late List<_NotificationItemData> _items;
+  List<_NotificationItemData> _items = [];
+  bool _isLoading = true;
+  String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    _initializeNotifications();
     _fetchLiveNotifications();
   }
 
   Future<void> _fetchLiveNotifications() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
     try {
-      final notifs = await NotificationService().getNotifications();
-      if (notifs.isNotEmpty && mounted) {
-        final liveItems = notifs.map((n) {
-          final typeStr = (n.notificationType ?? '').toLowerCase();
-          final cat = typeStr.contains('referral')
-              ? _NotificationCategory.referrals
-              : (typeStr.contains('rx') || typeStr.contains('prescrip')
-                  ? _NotificationCategory.prescriptions
-                  : (typeStr.contains('system')
-                      ? _NotificationCategory.system
-                      : _NotificationCategory.clinical));
-          final isCritical = typeStr.contains('critical') || typeStr.contains('emergency') || typeStr.contains('urgent');
-          final isRead = n.status.toUpperCase() == 'READ';
-          final created = n.createdAt;
-          final timeStr = (created != null && created.length >= 16)
-              ? created.substring(11, 16)
-              : 'Today';
+      final notifs = await NotificationService().getNotifications(limit: 50);
+      if (!mounted) return;
+      final liveItems = notifs.map((n) {
+        final typeStr = (n.notificationType ?? '').toLowerCase();
+        final cat = typeStr.contains('referral')
+            ? _NotificationCategory.referrals
+            : (typeStr.contains('rx') || typeStr.contains('prescrip')
+                ? _NotificationCategory.prescriptions
+                : (typeStr.contains('system')
+                    ? _NotificationCategory.system
+                    : _NotificationCategory.clinical));
+        final isCritical = typeStr.contains('critical') ||
+            typeStr.contains('emergency') ||
+            typeStr.contains('urgent') ||
+            typeStr.contains('alert');
+        final isRead = n.status.toUpperCase() == 'READ';
+        final created = n.createdAt;
+        final timeStr = (created != null && created.length >= 16)
+            ? created.substring(0, 10)
+            : 'Recent';
 
-          return _NotificationItemData(
-            id: n.id,
-            title: n.title ?? 'Notification',
-            patientOrDoctorName: 'CareID System',
-            messagePrefix: '',
-            messageSuffix: n.message,
-            timestamp: timeStr,
-            badgeText: isCritical ? 'Emergency' : ((n.notificationType != null && n.notificationType!.isNotEmpty) ? n.notificationType! : 'Info'),
-            badgeBgColor: isCritical ? const Color(0xFFBA1A1A) : const Color(0xFFE7E8E9),
-            badgeTextColor: isCritical ? Colors.white : const Color(0xFF191C1D),
-            category: cat,
-            dateGroup: _NotificationDateGroup.today,
-            isCritical: isCritical,
-            icon: isCritical ? Icons.monitor_heart_outlined : Icons.notifications_none_rounded,
-            iconBgColor: isCritical ? const Color(0xFFFFDAD6) : const Color(0xFFEDEEEF),
-            iconColor: isCritical ? const Color(0xFFBA1A1A) : const Color(0xFF28006D),
-            unreadDotColor: const Color(0xFF28006D),
-            isRead: isRead,
-          );
-        }).toList();
+        return _NotificationItemData(
+          id: n.id,
+          title: n.title ?? 'Notification',
+          patientOrDoctorName: '',
+          messagePrefix: '',
+          messageSuffix: n.message,
+          timestamp: timeStr,
+          badgeText: isCritical
+              ? 'Critical'
+              : ((n.notificationType != null && n.notificationType!.isNotEmpty)
+                  ? n.notificationType!
+                  : 'Info'),
+          badgeBgColor:
+              isCritical ? const Color(0xFFBA1A1A) : const Color(0xFFE7E8E9),
+          badgeTextColor: isCritical ? Colors.white : const Color(0xFF191C1D),
+          category: cat,
+          dateGroup: _NotificationDateGroup.today,
+          isCritical: isCritical,
+          icon: isCritical
+              ? Icons.monitor_heart_outlined
+              : Icons.notifications_none_rounded,
+          iconBgColor:
+              isCritical ? const Color(0xFFFFDAD6) : const Color(0xFFEDEEEF),
+          iconColor:
+              isCritical ? const Color(0xFFBA1A1A) : const Color(0xFF28006D),
+          unreadDotColor: const Color(0xFF28006D),
+          isRead: isRead,
+        );
+      }).toList();
 
-        setState(() {
-          final existingIds = liveItems.map((e) => e.id).toSet();
-          _items = [
-            ...liveItems,
-            ..._items.where((item) => !existingIds.contains(item.id)),
-          ];
-        });
-      }
-    } catch (_) {}
-  }
-
-  void _initializeNotifications() {
-    // Preserve existing MockData.alerts as baseline while mirroring Figma Node 10:2846
-    _items = [
-      // 1. Critical Lab Value (Robert J. Sterling / Arthur Miller - Critical Alert)
-      _NotificationItemData(
-        id: MockData.alerts.isNotEmpty ? MockData.alerts[0].id : 'alt-1',
-        title: 'Critical lab value detected',
-        patientOrDoctorName: 'Robert J. Sterling',
-        messagePrefix: 'Patient ',
-        messageSuffix:
-            ' requires immediate attention regarding recent lab results.',
-        timestamp: 'Just now',
-        badgeText: 'Emergency',
-        badgeBgColor: const Color(0xFFBA1A1A),
-        badgeTextColor: Colors.white,
-        badgeBorderColor: const Color(0x33BA1A1A),
-        category: _NotificationCategory.clinical,
-        dateGroup: _NotificationDateGroup.today,
-        isCritical: true,
-        icon: Icons.monitor_heart_outlined,
-        iconBgColor: const Color(0xFFFFDAD6),
-        iconColor: const Color(0xFFBA1A1A),
-        unreadDotColor: const Color(0xFFBA1A1A),
-        isRead: false,
-      ),
-
-      // 2. New Referral Received (Dr. Sarah Jenkins / Dr. Ross - Referral Update)
-      _NotificationItemData(
-        id: MockData.alerts.length > 1 ? MockData.alerts[1].id : 'alt-2',
-        title: 'New referral received',
-        patientOrDoctorName: 'Dr. Sarah Jenkins',
-        messagePrefix: 'Referral received for ',
-        messageSuffix: '.',
-        timestamp: '10:45 AM',
-        badgeText: 'Action Required',
-        badgeBgColor: const Color(0xFFE7E8E9),
-        badgeTextColor: const Color(0xFF191C1D),
-        hasBadgeDot: true,
-        badgeDotColor: const Color(0xFF006971),
-        category: _NotificationCategory.referrals,
-        dateGroup: _NotificationDateGroup.today,
-        isCritical: false,
-        icon: Icons.people_outline_rounded,
-        iconBgColor: const Color(0xFF76F1FF),
-        iconColor: const Color(0xFF006971),
-        unreadDotColor: const Color(0xFF28006D),
-        isRead: false,
-      ),
-
-      // 3. Radiology Report Uploaded (Jane Doe - Medical Record / Prescriptions)
-      _NotificationItemData(
-        id: 'alt-3',
-        title: 'Radiology report uploaded',
-        patientOrDoctorName: 'Jane Doe',
-        messagePrefix: 'Report available for patient ',
-        messageSuffix: '.',
-        timestamp: 'Yesterday',
-        badgeText: 'New',
-        badgeBgColor: const Color(0x333F1D8B),
-        badgeTextColor: const Color(0xFF28006D),
-        category: _NotificationCategory.prescriptions,
-        dateGroup: _NotificationDateGroup.yesterday,
-        isCritical: false,
-        icon: Icons.description_outlined,
-        iconBgColor: const Color(0xFFE7E8E9),
-        iconColor: const Color(0xFF494552),
-        unreadDotColor: const Color(0xFF28006D),
-        isRead: false,
-      ),
-
-      // 4. Consultation Completed (Eleanor Pena - Appointment / System - Read state)
-      _NotificationItemData(
-        id: 'alt-4',
-        title: 'Consultation completed',
-        patientOrDoctorName: 'Eleanor Pena',
-        messagePrefix: 'Consultation for ',
-        messageSuffix: ' has been marked as complete.',
-        timestamp: 'Mon, 12 Oct',
-        badgeText: 'Completed',
-        badgeBgColor: const Color(0xFFE7E8E9),
-        badgeTextColor: const Color(0xFF7A7583),
-        category: _NotificationCategory.system,
-        dateGroup: _NotificationDateGroup.earlier,
-        isCritical: false,
-        icon: Icons.event_available_outlined,
-        iconBgColor: const Color(0xFFEDEEEF),
-        iconColor: const Color(0xFF7A7583),
-        unreadDotColor: const Color(0xFF28006D),
-        isRead: true, // Rendered with 0.8 opacity and no unread dot in Figma
-      ),
-    ];
+      setState(() {
+        _items = liveItems;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _items = [];
+        _isLoading = false;
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   int get _unreadCount => _items.where((item) => !item.isRead).length;

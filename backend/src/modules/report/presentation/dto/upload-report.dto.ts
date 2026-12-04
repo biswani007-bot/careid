@@ -23,6 +23,21 @@ export enum ReportCategory {
 }
 
 export class UploadReportDto {
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'], required: false, description: 'Clinical subject scope' })
+  @IsOptional()
+  @IsString()
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiProperty({ example: 'family-member-uuid', required: false, description: 'Target family member UUID when recipientType=FAMILY_MEMBER' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
+  @ApiProperty({ example: 'appointment-uuid', required: false, description: 'Optional associated appointment UUID' })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
+
   @ApiProperty({ example: 'Complete Blood Count (CBC) Lab Report' })
   @IsNotEmpty()
   @IsString()
@@ -211,4 +226,31 @@ export class VerifyReportDto {
   @IsOptional()
   @IsString()
   notes?: string;
+}
+
+export class ReportQueryDto {
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  category?: string;
+
+  @ApiProperty({ required: false, enum: ['SELF', 'FAMILY_MEMBER'] })
+  @IsOptional()
+  @IsString()
+  recipientType?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  q?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  format?: string;
 }

@@ -32,7 +32,8 @@ export class MedicalRecordController {
   @SwaggerResponse({ status: 201, type: MedicalRecordResponseDto })
   async createRecord(@Req() req: any, @Body() dto: CreateMedicalRecordDto): Promise<MedicalRecordResponseDto> {
     const userId = req.user?.id || req.user?.userId;
-    return this.service.createRecord(userId, dto);
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.service.createRecord(userId, dto, roles);
   }
 
   @Post('upload')
@@ -54,14 +55,23 @@ export class MedicalRecordController {
   @Get()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get all medical records for the authenticated patient' })
-  @ApiQuery({ name: 'category', enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION'], required: false, description: 'Filter records by category (Medical, Dental, Vision)' })
+  @ApiQuery({
+    name: 'category',
+    enum: ['ALL', 'GENERAL_MEDICAL', 'MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'LAB_REPORT'],
+    required: false,
+    description: 'Filter records by category',
+  })
+  @ApiQuery({ name: 'familyMemberId', required: false, description: 'Scope records to specific family member UUID (or omit for SELF)' })
+  @ApiQuery({ name: 'recipientType', required: false, enum: ['SELF', 'FAMILY_MEMBER'], description: 'Clinical subject scope' })
   @SwaggerResponse({ status: 200, type: [MedicalRecordResponseDto] })
   async getRecords(
     @Req() req: any,
     @Query('category') category?: string,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
   ): Promise<MedicalRecordResponseDto[]> {
     const userId = req.user?.id || req.user?.userId;
-    return this.service.getRecords(userId, category);
+    return this.service.getRecords(userId, category, false, { familyMemberId, recipientType });
   }
 
   @Get('export')
@@ -69,17 +79,22 @@ export class MedicalRecordController {
   @ApiOperation({ summary: 'Export patient medical records as unified PDF' })
   @ApiQuery({ name: 'format', required: false, enum: ['PDF', 'JSON'], example: 'PDF' })
   @ApiQuery({ name: 'recordIds', required: false, type: String, description: 'Optional comma-separated record IDs to include' })
+  @ApiQuery({ name: 'familyMemberId', required: false })
+  @ApiQuery({ name: 'recipientType', required: false })
   async exportRecords(
     @Req() req: any,
     @Res() res: any,
     @Query('format') format = 'PDF',
     @Query('recordIds') recordIds?: string,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
   ): Promise<void> {
     const userId = req.user?.id || req.user?.userId;
     const ids = recordIds ? recordIds.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    const subject = { familyMemberId, recipientType };
 
     if (format.toUpperCase() === 'PDF') {
-      const buffer = await this.service.exportRecordsPdf(userId, ids);
+      const buffer = await this.service.exportRecordsPdf(userId, ids, subject);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'attachment; filename="careid-medical-records.pdf"');
       res.setHeader('Content-Length', buffer.length);
@@ -87,7 +102,7 @@ export class MedicalRecordController {
       return;
     }
 
-    const records = await this.service.getRecords(userId);
+    const records = await this.service.getRecords(userId, undefined, false, subject);
     res.json({ format: 'JSON', records });
   }
 
@@ -95,9 +110,13 @@ export class MedicalRecordController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get unified medical timeline combining records and attachments' })
   @SwaggerResponse({ status: 200, type: [MedicalTimelineItemDto] })
-  async getTimeline(@Req() req: any): Promise<MedicalTimelineItemDto[]> {
+  async getTimeline(
+    @Req() req: any,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<MedicalTimelineItemDto[]> {
     const userId = req.user?.id || req.user?.userId;
-    return this.service.getTimeline(userId);
+    return this.service.getTimeline(userId, { familyMemberId, recipientType });
   }
 
   @Get('search')
@@ -105,35 +124,52 @@ export class MedicalRecordController {
   @ApiOperation({ summary: 'Search medical records by title, complaints, notes, diagnosis, or plan' })
   @ApiQuery({ name: 'q', description: 'Search term', required: true })
   @SwaggerResponse({ status: 200, type: [MedicalRecordResponseDto] })
-  async searchRecords(@Req() req: any, @Query('q') query: string): Promise<MedicalRecordResponseDto[]> {
-    return this.service.searchRecords(req.user.userId, query);
+  async searchRecords(
+    @Req() req: any,
+    @Query('q') query: string,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<MedicalRecordResponseDto[]> {
+    return this.service.searchRecords(req.user.userId, query, { familyMemberId, recipientType });
   }
 
   @Get('favorites')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List all favorited health records for authenticated patient' })
   @SwaggerResponse({ status: 200, type: [MedicalRecordResponseDto] })
-  async getFavoriteRecords(@Req() req: any): Promise<MedicalRecordResponseDto[]> {
+  async getFavoriteRecords(
+    @Req() req: any,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<MedicalRecordResponseDto[]> {
     const userId = req.user?.id || req.user?.userId;
-    return this.service.getFavoriteRecords(userId);
+    return this.service.getFavoriteRecords(userId, { familyMemberId, recipientType });
   }
 
   @Get('dental')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get dental records for authenticated patient' })
   @SwaggerResponse({ status: 200, type: [MedicalRecordResponseDto] })
-  async getDentalRecords(@Req() req: any): Promise<MedicalRecordResponseDto[]> {
+  async getDentalRecords(
+    @Req() req: any,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<MedicalRecordResponseDto[]> {
     const userId = req.user?.id || req.user?.userId;
-    return this.service.getRecords(userId, 'DENTAL');
+    return this.service.getRecords(userId, 'DENTAL', false, { familyMemberId, recipientType });
   }
 
   @Get('vision')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get vision records for authenticated patient' })
   @SwaggerResponse({ status: 200, type: [MedicalRecordResponseDto] })
-  async getVisionRecords(@Req() req: any): Promise<MedicalRecordResponseDto[]> {
+  async getVisionRecords(
+    @Req() req: any,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<MedicalRecordResponseDto[]> {
     const userId = req.user?.id || req.user?.userId;
-    return this.service.getRecords(userId, 'VISION');
+    return this.service.getRecords(userId, 'VISION', false, { familyMemberId, recipientType });
   }
 
   @Get(':id')
@@ -142,7 +178,9 @@ export class MedicalRecordController {
   @ApiParam({ name: 'id', description: 'Medical Record ID' })
   @SwaggerResponse({ status: 200, type: MedicalRecordResponseDto })
   async getRecordById(@Req() req: any, @Param('id') id: string): Promise<MedicalRecordResponseDto> {
-    return this.service.getRecordById(req.user.userId, id);
+    const userId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.service.getRecordById(userId, id, roles);
   }
 
   @Put(':id')
@@ -228,7 +266,9 @@ export class MedicalRecordController {
   @ApiParam({ name: 'id', description: 'Medical Record ID' })
   @SwaggerResponse({ status: 200, type: [MedicalAttachmentResponseDto] })
   async getRecordAttachments(@Req() req: any, @Param('id') id: string): Promise<MedicalAttachmentResponseDto[]> {
-    return this.service.getRecordAttachments(req.user.userId, id);
+    const userId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.service.getRecordAttachments(userId, id, roles);
   }
 
   // ─── Addenda Endpoints (Priority 2) ────────────────────────────────────────
@@ -368,7 +408,9 @@ export class AttachmentController {
   @ApiParam({ name: 'id', description: 'Attachment ID' })
   @SwaggerResponse({ status: 200, type: MedicalAttachmentResponseDto })
   async getAttachmentById(@Req() req: any, @Param('id') id: string): Promise<MedicalAttachmentResponseDto> {
-    return this.service.getAttachmentById(req.user.userId, id);
+    const userId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.service.getAttachmentById(userId, id, roles);
   }
 
   @Get(':id/download-url')

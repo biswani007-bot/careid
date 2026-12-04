@@ -117,25 +117,6 @@ export class PrescriptionController {
     return this.doctorService.discontinuePrescription(req.user.userId, prescriptionId, dto, roles, req.ip);
   }
 
-  @Patch(':prescriptionId/collect')
-  @Post(':prescriptionId/collect')
-  @Roles('DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Mark prescription as collected by patient/pharmacy and terminate further pickup reminders (CR-08)' })
-  @ApiParam({ name: 'prescriptionId', description: 'Prescription UUID' })
-  @SwaggerResponse({ status: 200, type: PrescriptionDetailDto })
-  @SwaggerResponse({ status: 400, description: 'Bad Request - Invalid UUID' })
-  @SwaggerResponse({ status: 401, description: 'Unauthorized' })
-  @SwaggerResponse({ status: 403, description: 'Forbidden' })
-  @SwaggerResponse({ status: 404, description: 'Prescription not found' })
-  async collectPrescription(
-    @Req() req: any,
-    @Param('prescriptionId') prescriptionId: string,
-  ): Promise<PrescriptionDetailDto> {
-    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
-    return this.doctorService.markPrescriptionCollected(req.user.userId, prescriptionId, roles, req.ip);
-  }
-
   @Get(':prescriptionId/export')
   @Roles('DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'PATIENT')
   @HttpCode(HttpStatus.OK)
@@ -186,6 +167,46 @@ export class PrescriptionController {
   ): Promise<{ prescriptionId: string; refillCount: number; maxRefills?: number | null; refills: PrescriptionRefillItemDto[] }> {
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
     return this.doctorService.getPrescriptionRefills(req.user.userId, prescriptionId, roles, req.ip);
+  }
+
+  @Post(':prescriptionId/send-to-patient')
+  @Roles('DOCTOR', 'PRACTITIONER')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send prescription notification to the authorized patient (idempotent)' })
+  @ApiParam({ name: 'prescriptionId', description: 'Prescription UUID' })
+  async sendToPatient(
+    @Req() req: any,
+    @Param('prescriptionId') prescriptionId: string,
+  ) {
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.doctorService.sendPrescriptionToPatient(req.user.userId, prescriptionId, roles, req.ip);
+  }
+
+  @Post(':prescriptionId/save-to-records')
+  @Roles('DOCTOR', 'PRACTITIONER')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Save prescription into the patient medical records (idempotent)' })
+  @ApiParam({ name: 'prescriptionId', description: 'Prescription UUID' })
+  async saveToRecords(
+    @Req() req: any,
+    @Param('prescriptionId') prescriptionId: string,
+  ) {
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.doctorService.savePrescriptionToRecords(req.user.userId, prescriptionId, roles, req.ip);
+  }
+
+  @Post(':prescriptionId/finalize')
+  @Roles('DOCTOR', 'PRACTITIONER')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Finalize and verify a prescription' })
+  @ApiParam({ name: 'prescriptionId', description: 'Prescription UUID' })
+  @SwaggerResponse({ status: 200, type: PrescriptionDetailDto })
+  async finalizePrescription(
+    @Req() req: any,
+    @Param('prescriptionId') prescriptionId: string,
+  ): Promise<PrescriptionDetailDto> {
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.doctorService.finalizePrescription(req.user.userId, prescriptionId, roles, req.ip);
   }
 }
 

@@ -86,8 +86,8 @@ class PatientProfileService {
     String? phone,
   }) async {
     final Map<String, dynamic> body = {};
-    if (email != null) body['email'] = email;
-    if (phone != null) body['phone'] = phone;
+    if (email != null && email.trim().isNotEmpty) body['email'] = email.trim();
+    if (phone != null && phone.trim().isNotEmpty) body['phone'] = phone.trim();
 
     return await _client.patch('/patients/me/contact', body: body);
   }
@@ -101,26 +101,43 @@ class PatientProfileService {
     String? postalCode,
     String? country,
   }) async {
+    final currentAddress = <String, dynamic>{
+      'line1': line1,
+      if (line2 != null && line2.isNotEmpty) 'line2': line2,
+      if (city != null && city.isNotEmpty) 'city': city,
+      if (state != null && state.isNotEmpty) 'state': state,
+      if (postalCode != null && postalCode.isNotEmpty) 'postalCode': postalCode,
+      if (country != null && country.isNotEmpty) 'country': country,
+    };
+
     final body = {
-      'currentAddress': {
-        'line1': line1,
-        if (line2 != null) 'line2': line2,
-        'city': city ?? 'City',
-        'state': state ?? 'State',
-        'postalCode': postalCode ?? '00000',
-        'country': country ?? 'US',
-      },
+      'currentAddress': currentAddress,
     };
 
     return await _client.patch('/patients/me/address', body: body);
   }
 
-  /// Uploads or replaces patient profile photo via POST /patients/me/photo
+  /// Uploads or replaces patient profile photo via POST /patients/me/photo (JSON URL)
   Future<ApiResponse<dynamic>> uploadPhoto({String? photoUrl}) async {
     final body = {
       if (photoUrl != null) 'photoUrl': photoUrl,
     };
     return await _client.post('/patients/me/photo', body: body);
+  }
+
+  /// Uploads profile photo file bytes via multipart form data to POST /patients/me/photo
+  Future<ApiResponse<dynamic>> uploadPhotoFile({
+    required List<int> fileBytes,
+    required String filename,
+    String mimeType = 'image/png',
+  }) async {
+    return await _client.uploadMultipart(
+      '/patients/me/photo',
+      fileField: 'file',
+      fileBytes: fileBytes,
+      filename: filename,
+      mimeType: mimeType,
+    );
   }
 
   /// Updates notification/privacy preferences via PATCH /patients/me/preferences
@@ -144,6 +161,11 @@ class PatientProfileService {
   /// Deletes patient profile photo via DELETE /patients/me/photo
   Future<ApiResponse<dynamic>> deletePhoto() async {
     return await _client.delete('/patients/me/photo');
+  }
+
+  /// Self-service patient account deletion via DELETE /patients/me
+  Future<ApiResponse<dynamic>> deleteAccount() async {
+    return await _client.delete('/patients/me');
   }
 }
 

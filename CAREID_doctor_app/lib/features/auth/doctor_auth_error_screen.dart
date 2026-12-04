@@ -10,6 +10,11 @@ class DoctorAuthErrorScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final routeArgs = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
+    final displayMessage = routeArgs?['errorMessage'] as String? ??
+        errorMessage ??
+        'Doctor ID provided is not recognized by\nthe system.';
+    final displayTitle = routeArgs?['title'] as String? ?? 'Account Access Notice';
     return Scaffold(
       body: Stack(
         children: [
@@ -450,8 +455,7 @@ class DoctorAuthErrorScreen extends StatelessWidget {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      errorMessage ??
-                                          'Doctor ID provided is not recognized by\nthe system.',
+                                      displayMessage,
                                       style: GoogleFonts.plusJakartaSans(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w400,

@@ -206,8 +206,14 @@ describe('Referral Export Functionality (B2-03: CSV, JSON & PDF Stream)', () => 
         'Content-Disposition',
         'attachment; filename="careid-referrals-export.csv"',
       );
-      expect(typeof result).toBe('string');
-      expect(result).toContain('ID,Patient ID,Patient Name');
+      expect(result).toBeInstanceOf(StreamableFile);
+      const stream = (result as StreamableFile).getStream();
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      const csvString = Buffer.concat(chunks).toString('utf-8');
+      expect(csvString).toContain('ID,Patient ID,Patient Name');
     });
   });
 });

@@ -5,7 +5,7 @@ import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, A
 import { AuthGuard } from '@nestjs/passport';
 import { RolesGuard } from '@modules/auth/infrastructure/guards/roles.guard';
 import { InsuranceService } from '../../application/use-cases/insurance.service';
-import { CreateFullPolicyDto } from '../dto/create-provider.dto';
+import { CreateFullPolicyDto, UpdateInsurancePolicyDto } from '../dto/create-provider.dto';
 import { InsurancePolicyResponseDto } from '../dto/insurance-response.dto';
 
 @ApiTags('Patient Insurance Cards')
@@ -24,9 +24,9 @@ export class InsuranceCardController {
     @Req() req: any,
     @Param('patientId') patientId: string,
   ): Promise<InsurancePolicyResponseDto[]> {
-    const callerId = req.user?.id || req.user?.userId;
-    const targetId = patientId === 'me' ? callerId : patientId;
-    return this.insuranceService.getPatientInsuranceCards(targetId);
+    const callerId = req.user?.userId || req.user?.id;
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.insuranceService.getPatientInsuranceCards(callerId, roles, patientId);
   }
 
   @Post('patients/:patientId/insurance-cards')
@@ -39,9 +39,9 @@ export class InsuranceCardController {
     @Param('patientId') patientId: string,
     @Body() dto: CreateFullPolicyDto,
   ): Promise<InsurancePolicyResponseDto> {
-    const callerId = req.user?.id || req.user?.userId;
-    const targetId = patientId === 'me' ? callerId : patientId;
-    return this.insuranceService.createPatientInsuranceCard(targetId, req.user, dto);
+    const callerId = req.user?.userId || req.user?.id;
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.insuranceService.createPatientInsuranceCard(callerId, roles, patientId, dto);
   }
 
   @Get('insurance-cards/:id')
@@ -50,9 +50,12 @@ export class InsuranceCardController {
   @ApiParam({ name: 'id', description: 'Insurance Card ID' })
   @SwaggerResponse({ status: 200, type: InsurancePolicyResponseDto })
   async getInsuranceCardById(
+    @Req() req: any,
     @Param('id') id: string,
   ): Promise<InsurancePolicyResponseDto> {
-    return this.insuranceService.getInsuranceCardById(id);
+    const callerId = req.user?.userId || req.user?.id;
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.insuranceService.getInsuranceCardById(callerId, roles, id);
   }
 
   @Put('insurance-cards/:id')
@@ -61,10 +64,13 @@ export class InsuranceCardController {
   @ApiParam({ name: 'id', description: 'Insurance Card ID' })
   @SwaggerResponse({ status: 200, type: InsurancePolicyResponseDto })
   async updateInsuranceCard(
+    @Req() req: any,
     @Param('id') id: string,
-    @Body() dto: Partial<CreateFullPolicyDto>,
+    @Body() dto: UpdateInsurancePolicyDto,
   ): Promise<InsurancePolicyResponseDto> {
-    return this.insuranceService.updateInsuranceCard(id, dto);
+    const callerId = req.user?.userId || req.user?.id;
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.insuranceService.updateInsuranceCard(callerId, roles, id, dto);
   }
 
   @Delete('insurance-cards/:id')
@@ -73,9 +79,12 @@ export class InsuranceCardController {
   @ApiParam({ name: 'id', description: 'Insurance Card ID' })
   @SwaggerResponse({ status: 200, description: 'Insurance card removed' })
   async deleteInsuranceCard(
+    @Req() req: any,
     @Param('id') id: string,
   ): Promise<{ message: string }> {
-    return this.insuranceService.deleteInsuranceCard(id);
+    const callerId = req.user?.userId || req.user?.id;
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.insuranceService.deleteInsuranceCard(callerId, roles, id);
   }
 }
 

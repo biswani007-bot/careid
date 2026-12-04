@@ -1,5 +1,14 @@
 import { PetRecord, PetVaccination, PetClinicalRecord } from '../entities/pet.entity';
 
+export interface PetSpeciesRecord {
+  id: string;
+  name: string;
+  label: string;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface PetFilterOptions {
   ownerUserId?: string;
   veterinarianId?: string;
@@ -25,5 +34,11 @@ export interface IPetRepository {
   getVaccinations(petId: string): Promise<PetVaccination[]>;
   addClinicalRecord(petId: string, record: Omit<PetClinicalRecord, 'id' | 'createdAt'>): Promise<PetClinicalRecord | null>;
   getClinicalRecords(petId: string): Promise<PetClinicalRecord[]>;
+
+  // Dynamic Species methods
+  findSpecies(activeOnly?: boolean): Promise<PetSpeciesRecord[]>;
+  findSpeciesByName(name: string): Promise<PetSpeciesRecord | null>;
+  createSpecies(data: { name: string; label: string; isActive?: boolean }): Promise<PetSpeciesRecord>;
+  updateSpecies(id: string, updates: { label?: string; isActive?: boolean }): Promise<PetSpeciesRecord | null>;
 }
 

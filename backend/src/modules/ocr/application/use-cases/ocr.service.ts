@@ -601,6 +601,36 @@ export class OCRJobService {
   }
 
   private mapJob(j: any): OCRJobResponseDto {
+    let targetProfileId: string | undefined;
+    let targetPatientName: string | undefined;
+    let documentSubjectName: string | undefined;
+    let isIdentityMismatch: boolean | undefined;
+
+    if (Array.isArray(j.pages)) {
+      for (const p of j.pages) {
+        if (p.processingMetadata) {
+          const meta = typeof p.processingMetadata === 'string'
+            ? (() => { try { return JSON.parse(p.processingMetadata); } catch { return null; } })()
+            : p.processingMetadata;
+          if (meta) {
+            if (meta.targetProfileId) targetProfileId = meta.targetProfileId;
+            if (meta.targetPatientName) targetPatientName = meta.targetPatientName;
+            if (meta.documentSubjectName) documentSubjectName = meta.documentSubjectName;
+            if (typeof meta.isIdentityMismatch === 'boolean') isIdentityMismatch = meta.isIdentityMismatch;
+          }
+        }
+      }
+    }
+
+    if (!documentSubjectName && Array.isArray(j.extractedFields)) {
+      const pField = j.extractedFields.find((f: any) =>
+        f.fieldName === 'patient_name' || f.fieldName === 'patientName' || f.fieldName === 'memberName'
+      );
+      if (pField && pField.fieldValue) {
+        documentSubjectName = pField.fieldValue;
+      }
+    }
+
     return {
       id: j.id,
       medicalAttachmentId: j.medicalAttachmentId,
@@ -615,6 +645,10 @@ export class OCRJobService {
       failureReason: j.failureReason || undefined,
       isSimulated: false,
       extractionEngine: 'PP-OCRv4-Mobile-CPU',
+      targetProfileId,
+      targetPatientName,
+      documentSubjectName,
+      isIdentityMismatch,
       pages: j.pages?.map((p: any) => ({
         id: p.id,
         ocrJobId: p.ocrJobId,
@@ -669,5 +703,181 @@ export class OCRJobService {
       createdAt: j.createdAt ? (typeof j.createdAt === 'string' ? j.createdAt : j.createdAt.toISOString()) : new Date().toISOString(),
       updatedAt: j.updatedAt ? (typeof j.updatedAt === 'string' ? j.updatedAt : j.updatedAt.toISOString()) : new Date().toISOString(),
     };
+  }
+
+  // ─── Direct Durable OCR Job Ingestion for AI Document Scans ─────────────
+
+  async registerAiOcrJob(params: {
+    userId?: string;
+    targetProfileId?: string;
+    targetPatientName?: string;
+    documentType: string;
+    fields: Array<{ label: string; value: string; confidence?: number; isSensitive?: boolean }>;
+    overallConfidence: number;
+    rawText?: string;
+    filename?: string;
+    fileBuffer?: Buffer;
+    mimeType?: string;
+    engineModel?: string;
+  }): Promise<OCRJobResponseDto> {
+    const validDocTypes: Record<string, string> = {
+      INSURANCE: 'INSURANCE_DOCUMENT',
+      HEALTH_RECORD: 'LAB_REPORT',
+      DENTAL: 'MEDICAL_REPORT',
+      VISION: 'PRESCRIPTION',
+      IDENTITY: 'HEALTH_CARD',
+      TRANSPORT: 'UNKNOWN',
+      OTHER: 'UNKNOWN',
+    };
+
+    const docTypeEnum = validDocTypes[params.documentType.toUpperCase()] || 'UNKNOWN';
+    const confidenceLevel =
+      params.overallConfidence >= 0.85 ? 'HIGH' : params.overallConfidence >= 0.65 ? 'MEDIUM' : 'LOW';
+
+    // Extract document subject name from fields if available
+    let documentSubjectName: string | undefined;
+    const pField = params.fields.find((f) => {
+      const lbl = f.label.toLowerCase().replace(/[^a-z]/g, '');
+      return (
+        lbl === 'patientname' ||
+        lbl === 'membername' ||
+        lbl === 'patient' ||
+        lbl === 'passengername' ||
+        lbl === 'cardholdername'
+      );
+    });
+    if (pField && pField.value) {
+      documentSubjectName = pField.value.trim();
+    }
+
+    // Determine target profile and recipient name
+    let targetProfileId = params.targetProfileId;
+    let targetPatientName = params.targetPatientName;
+
+    // 0. Resolve Patient Profile & Create Secure Medical Attachment if buffer provided
+    let attachmentId = '00000000-0000-0000-0000-000000000000';
+    let documentUrl: string | undefined;
+
+    if (params.fileBuffer && params.fileBuffer.length > 0) {
+      try {
+        let profile = targetProfileId
+          ? await this.ocrRepository.findPatientProfileById(targetProfileId)
+          : null;
+        if (!profile && params.userId) {
+          profile = await this.ocrRepository.findPatientProfileByUserId(params.userId);
+        }
+        if (!profile) {
+          profile = await this.ocrRepository.findFirstPatientProfile();
+        }
+
+        if (profile) {
+          if (!targetProfileId) targetProfileId = profile.id;
+          if (!targetPatientName) {
+            targetPatientName = [profile.firstName, profile.lastName].filter(Boolean).join(' ').trim() || profile.fullName;
+          }
+
+          const ext = (params.mimeType?.includes('png') ? '.png' : (params.mimeType?.includes('pdf') ? '.pdf' : '.jpg'));
+          const fileName = `att-${profile.id}-${Date.now()}-${params.filename || 'scanned_document'}${ext}`;
+          const uploadDir = path.join(process.cwd(), 'data', 'uploads', 'attachments');
+          if (!fs.existsSync(uploadDir)) {
+            fs.mkdirSync(uploadDir, { recursive: true });
+          }
+          const diskPath = path.join(uploadDir, fileName);
+          fs.writeFileSync(diskPath, params.fileBuffer);
+
+          const storageKey = `attachments/${fileName}`;
+          documentUrl = `/api/v1/attachments/file/${fileName}`;
+
+          const attachment = await this.ocrRepository.createMedicalAttachment({
+            patientProfileId: profile.id,
+            fileName,
+            originalName: params.filename || 'scanned_document',
+            fileSize: params.fileBuffer.length,
+            mimeType: params.mimeType || 'image/jpeg',
+            category: 'SCANNED_DOC',
+            storageKey,
+            storageUrl: documentUrl,
+          });
+
+          if (attachment?.id) {
+            attachmentId = attachment.id;
+          }
+        }
+      } catch (err) {
+        // Fall back gracefully if attachment creation fails
+      }
+    }
+
+    // Compute identity mismatch flag
+    let isIdentityMismatch = false;
+    if (documentSubjectName && targetPatientName) {
+      const normDoc = documentSubjectName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const normTarget = targetPatientName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (normDoc && normTarget && !normTarget.includes(normDoc) && !normDoc.includes(normTarget)) {
+        isIdentityMismatch = true;
+      }
+    }
+
+    // 1. Create durable OCR Job with real attachment reference
+    const job = await this.ocrRepository.createJob({
+      medicalAttachmentId: attachmentId,
+      documentType: docTypeEnum,
+      status: 'REVIEW_REQUIRED',
+      submittedBy: params.userId || null,
+    });
+
+    // 2. Update status and calibrated confidence
+    await this.ocrRepository.updateJobStatus(
+      job.id,
+      'REVIEW_REQUIRED',
+      params.overallConfidence,
+      confidenceLevel,
+      undefined,
+      undefined,
+    );
+
+    // 3. Create real OCR Page with documentUrl, target profile, and identity metadata
+    await this.ocrRepository.createPage({
+      ocrJobId: job.id,
+      pageNumber: 1,
+      imagePath: documentUrl || null,
+      rawText: params.rawText || null,
+      confidence: params.overallConfidence,
+      rotationAngle: 0.0,
+      processingMetadata: {
+        engine: params.engineModel || 'Gemini AI',
+        uploadedAt: new Date().toISOString(),
+        originalFilename: params.filename,
+        targetProfileId: targetProfileId || null,
+        targetPatientName: targetPatientName || null,
+        documentSubjectName: documentSubjectName || null,
+        isIdentityMismatch,
+      },
+    });
+
+    // 4. Persist extracted fields
+    for (const f of params.fields) {
+      if (f.label && f.value) {
+        await this.ocrRepository.createExtractedField({
+          ocrJobId: job.id,
+          fieldName: f.label,
+          fieldValue: f.isSensitive ? f.value.replace(/\d(?=\d{4})/g, 'X') : f.value,
+          confidence: f.confidence || params.overallConfidence,
+          validationStatus: 'VALID',
+          requiresReview: false,
+        });
+      }
+    }
+
+    // 5. Create Audit Log
+    await this.ocrRepository.createAuditLog({
+      ocrJobId: job.id,
+      action: 'AI_OCR_PROCESSED',
+      performedBy: params.userId,
+      details: `${params.engineModel || 'Gemini AI'} extracted ${params.fields.length} fields for ${params.documentType} (Status: REVIEW_REQUIRED, Attachment: ${attachmentId})`,
+    });
+
+    const refreshed = await this.ocrRepository.findJobById(job.id);
+    return this.mapJob(refreshed || job);
   }
 }

@@ -2,25 +2,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../data/appointments_repository.dart';
+import '../../data/appointments_service.dart';
 import '../../domain/models/appointment_models.dart';
+import '../../../pet/data/pet_service.dart';
 
 /// Screen 1: Doctors & Providers Directory (`20:28020`)
 class DoctorsPage extends StatefulWidget {
-  const DoctorsPage({super.key});
+  final Map<String, dynamic>? petContext;
+  const DoctorsPage({super.key, this.petContext});
 
   @override
   State<DoctorsPage> createState() => _DoctorsPageState();
 }
 
 class _DoctorsPageState extends State<DoctorsPage> {
-  String _selectedCategory = 'All';
+  String _selectedCategory = 'All Providers';
   final TextEditingController _searchController = TextEditingController();
   final repo = AppointmentsRepository.instance;
   bool _isLoading = false;
+  int _syncGeneration = 0;
+  Map<String, int> _categoryCounts = {};
+  Map<String, dynamic>? _petContext;
+  bool _initializedFromArgs = false;
 
   final List<String> _categories = [
     'All Providers',
@@ -28,19 +36,370 @@ class _DoctorsPageState extends State<DoctorsPage> {
     'Dental',
     'Vision',
     'General Medicine',
+    'Veterinary',
   ];
 
   @override
   void initState() {
     super.initState();
+    if (widget.petContext != null) {
+      _petContext = widget.petContext;
+      _selectedCategory = 'Veterinary';
+    }
     _syncDoctors();
   }
 
-  void _syncDoctors() async {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initializedFromArgs) {
+      if (_petContext == null) {
+        final args = ModalRoute.of(context)?.settings.arguments;
+        if (args is Map && args['petContext'] is Map) {
+          _petContext = Map<String, dynamic>.from(args['petContext'] as Map);
+          _selectedCategory = 'Veterinary';
+        }
+      }
+      _initializedFromArgs = true;
+    }
+  }
+
+  void _clearPetContext() {
+    setState(() {
+      _petContext = null;
+      _selectedCategory = 'All Providers';
+    });
+  }
+
+  Future<void> _openPetSelectorForDoctor(Doctor doc) async {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return FutureBuilder<ApiResponse<List<Map<String, dynamic>>>>(
+          future: PetService.instance.getPets(),
+          builder: (context, snapshot) {
+            final isLoading = snapshot.connectionState == ConnectionState.waiting;
+            final pets = snapshot.data?.data ?? [];
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 28,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE0E2EC),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Select Companion Animal',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF0B1C30),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Choose which registered pet you are scheduling with ${doc.name}.',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      color: const Color(0xFF494552),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  if (isLoading)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                      ),
+                    )
+                  else if (pets.isEmpty)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF4FF),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        children: [
+                          const Icon(Icons.pets_rounded, size: 36, color: Color(0xFF28006D)),
+                          const SizedBox(height: 10),
+                          Text(
+                            'No Registered Pets Found',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0B1C30),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'You must register your companion animal before booking veterinary care.',
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              color: const Color(0xFF494552),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              Navigator.of(context).pushNamed(AppRoutes.addPet);
+                            },
+                            icon: const Icon(Icons.add, size: 16),
+                            label: const Text('Register Pet'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF28006D),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    ...pets.map((p) {
+                      final pName = p['name'] ?? 'Pet';
+                      final pSpecies = p['species'] ?? 'PET';
+                      final pBreed = p['breed'] ?? '';
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8F9FF),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFE0E2EC)),
+                        ),
+                        child: ListTile(
+                          leading: const CircleAvatar(
+                            backgroundColor: Color(0xFFD3E4FE),
+                            child: Icon(Icons.pets, color: Color(0xFF28006D), size: 18),
+                          ),
+                          title: Text(
+                            pName,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              color: const Color(0xFF0B1C30),
+                            ),
+                          ),
+                          subtitle: Text(
+                            '$pSpecies ${pBreed.isNotEmpty ? "• $pBreed" : ""}',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              color: const Color(0xFF494552),
+                            ),
+                          ),
+                          trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Color(0xFF28006D)),
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            setState(() {
+                              _petContext = p;
+                              _selectedCategory = 'Veterinary';
+                            });
+                            Navigator.of(context).pushNamed(
+                              AppRoutes.bookAppointmentRecipient,
+                              arguments: {
+                                'doctor': doc,
+                                'pet': p,
+                              },
+                            );
+                          },
+                        ),
+                      );
+                    }),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildPetBanner() {
+    if (_petContext == null) return const SizedBox.shrink();
+    final pName = _petContext!['name'] ?? 'Pet';
+    final pSpecies = _petContext!['species'] ?? 'PET';
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF4FF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFCFDCFF)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: const BoxDecoration(
+              color: Color(0xFF28006D),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.pets, color: Colors.white, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Book Veterinary Consultation',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF00696B),
+                    letterSpacing: 0.5,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Selected Pet: $pName ($pSpecies)',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () {
+              // Open pet selector or switch to another pet
+              showModalBottomSheet(
+                context: context,
+                isScrollControlled: true,
+                backgroundColor: Colors.white,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                ),
+                builder: (ctx) {
+                  return FutureBuilder<ApiResponse<List<Map<String, dynamic>>>>(
+                    future: PetService.instance.getPets(),
+                    builder: (context, snapshot) {
+                      final pets = snapshot.data?.data ?? [];
+                      return Padding(
+                        padding: EdgeInsets.only(
+                          left: 20,
+                          right: 20,
+                          top: 20,
+                          bottom: MediaQuery.of(ctx).viewInsets.bottom + 28,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Center(
+                              child: Container(
+                                width: 40,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE0E2EC),
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              'Change Selected Companion',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF0B1C30),
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            ...pets.map((p) => ListTile(
+                                  leading: const Icon(Icons.pets, color: Color(0xFF28006D)),
+                                  title: Text(p['name'] ?? 'Pet', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700)),
+                                  subtitle: Text('${p['species'] ?? ""} • ${p['breed'] ?? ""}'),
+                                  onTap: () {
+                                    Navigator.of(ctx).pop();
+                                    setState(() => _petContext = p);
+                                  },
+                                )),
+                            ListTile(
+                              leading: const Icon(Icons.clear, color: Color(0xFFBA1A1A)),
+                              title: Text('Clear Pet Context (Switch to Human Doctors)', style: GoogleFonts.plusJakartaSans(color: const Color(0xFFBA1A1A), fontWeight: FontWeight.w600)),
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                _clearPetContext();
+                              },
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              );
+            },
+            child: Text(
+              'Change Pet',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF28006D),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _syncDoctors() async {
     if (AppointmentsRepository.isTestMode) return;
-    setState(() => _isLoading = true);
-    await repo.syncWithBackend();
-    if (mounted) setState(() => _isLoading = false);
+    final gen = ++_syncGeneration;
+    if (mounted) setState(() => _isLoading = true);
+    try {
+      final results = await Future.wait([
+        repo.syncDoctorsOnly(),
+        AppointmentsService.instance.getDoctorCategories(),
+      ]);
+      if (!mounted || gen != _syncGeneration) return;
+      final catRes = results[1] as ApiResponse<Map<String, dynamic>>;
+      if (catRes.isSuccess && catRes.data != null) {
+        final d = catRes.data!;
+        _categoryCounts = {
+          'All Providers': (d['all'] as num?)?.toInt() ?? 0,
+          'Medical': (d['medical'] as num?)?.toInt() ?? 0,
+          'Veterinary': (d['veterinary'] as num?)?.toInt() ?? 0,
+          'Dental': (d['dental'] as num?)?.toInt() ?? 0,
+          'Vision': (d['vision'] as num?)?.toInt() ?? 0,
+        };
+      }
+    } catch (_) {
+      // Error surfaced via repo.lastDoctorsError or fallback UI
+    } finally {
+      if (mounted && gen == _syncGeneration) {
+        setState(() => _isLoading = false);
+      }
+    }
   }
 
   @override
@@ -52,10 +411,13 @@ class _DoctorsPageState extends State<DoctorsPage> {
   @override
   Widget build(BuildContext context) {
     final queryCategory = _selectedCategory == 'All Providers' ? 'All' : _selectedCategory;
-    final doctors = repo.getDoctors(
+    var doctors = repo.getDoctors(
       category: queryCategory,
       query: _searchController.text.trim(),
     );
+    if (_petContext != null) {
+      doctors = doctors.where((d) => d.isVeterinary).toList();
+    }
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
@@ -67,13 +429,18 @@ class _DoctorsPageState extends State<DoctorsPage> {
             _buildTopAppBar(),
 
             Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.only(bottom: 110),
+              child: RefreshIndicator(
+                onRefresh: _syncDoctors,
+                color: const Color(0xFF28006D),
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(bottom: 110),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     // Top Greeting & Search Header Area
                     _buildHeader(),
+                    if (_petContext != null) _buildPetBanner(),
                     const SizedBox(height: 12),
 
                     // Search Bar
@@ -84,32 +451,71 @@ class _DoctorsPageState extends State<DoctorsPage> {
                     _buildCategoryFilter(),
                     const SizedBox(height: 24),
 
-                    // Connected Clinicians Section Header
-                    _buildSectionHeader(doctors.length),
-                    const SizedBox(height: 16),
+                    // Section Header (only show authoritative count when not in loading/error empty state)
+                    if (!_isLoading && !(repo.lastDoctorsError != null && doctors.isEmpty)) ...[
+                      _buildSectionHeader(doctors.length),
+                      const SizedBox(height: 16),
+                    ],
 
-                    if (_isLoading)
+                    if (_isLoading && doctors.isEmpty)
                       const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                        child: LinearProgressIndicator(
-                          color: Color(0xFF28006D),
-                          backgroundColor: Color(0xFFE8DDFF),
+                        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+                        child: Column(
+                          children: [
+                            LinearProgressIndicator(
+                              color: Color(0xFF28006D),
+                              backgroundColor: Color(0xFFE8DDFF),
+                            ),
+                            SizedBox(height: 12),
+                            Text('Loading verified providers...'),
+                          ],
                         ),
-                      ),
-                    if (!_isLoading && repo.lastDoctorsError != null && doctors.isEmpty)
+                      )
+                    else if (!_isLoading && repo.lastDoctorsError != null && doctors.isEmpty)
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                        child: Text(
-                          'Unable to refresh clinicians: ${repo.lastDoctorsError}',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            color: const Color(0xFFBA1A1A),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: const Color(0xFFBA1A1A).withValues(alpha: 0.35)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _classifyErrorTitle(repo.lastDoctorsError!),
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFFBA1A1A),
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                repo.lastDoctorsError!,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  color: const Color(0xFF494552),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              ElevatedButton.icon(
+                                onPressed: _syncDoctors,
+                                icon: const Icon(Icons.refresh, size: 18),
+                                label: const Text('Retry'),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF28006D),
+                                  foregroundColor: Colors.white,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-
-                    // Doctor Cards List
-                    if (doctors.isEmpty)
+                      )
+                    else if (doctors.isEmpty)
                       _buildEmptyState()
                     else
                       Padding(
@@ -122,6 +528,7 @@ class _DoctorsPageState extends State<DoctorsPage> {
                 ),
               ),
             ),
+            ),
           ],
         ),
       ),
@@ -129,6 +536,20 @@ class _DoctorsPageState extends State<DoctorsPage> {
         currentIndex: 2, // Highlight clinician / services tab
       ),
     );
+  }
+
+  String _classifyErrorTitle(String error) {
+    final lower = error.toLowerCase();
+    if (lower.contains('401') || lower.contains('403') || lower.contains('unauthorized') || lower.contains('forbidden')) {
+      return 'Authentication required to load providers';
+    }
+    if (lower.contains('408') || lower.contains('timed out') || lower.contains('timeout')) {
+      return 'Connection timed out while loading providers';
+    }
+    if (lower.contains('500') || lower.contains('502') || lower.contains('503') || lower.contains('server error')) {
+      return 'Server error while loading providers';
+    }
+    return 'Unable to connect to CareID server';
   }
 
   Widget _buildTopAppBar() {
@@ -351,7 +772,7 @@ class _DoctorsPageState extends State<DoctorsPage> {
               ),
               child: Center(
                 child: Text(
-                  cat,
+                  _categoryCounts.containsKey(cat) ? '$cat (${_categoryCounts[cat]})' : cat,
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -372,13 +793,15 @@ class _DoctorsPageState extends State<DoctorsPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            'CONNECTED CLINICIANS ($count)',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: const Color(0xFF494552),
-              letterSpacing: 0.7,
+          Expanded(
+            child: Text(
+              'VERIFIED DOCTORS ($count)',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF494552),
+                letterSpacing: 0.7,
+              ),
             ),
           ),
           Row(
@@ -441,17 +864,35 @@ class _DoctorsPageState extends State<DoctorsPage> {
                       color: Color(0xFFE5EEFF),
                     ),
                     child: ClipOval(
-                      child: Image.asset(
-                        doc.avatarAsset,
-                        width: 64,
-                        height: 64,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const Icon(
-                          Icons.person,
-                          size: 36,
-                          color: Color(0xFF28006D),
-                        ),
-                      ),
+                      child: doc.avatarAsset.startsWith('http')
+                          ? Image.network(
+                              doc.avatarAsset,
+                              width: 64,
+                              height: 64,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => const Icon(
+                                Icons.person,
+                                size: 36,
+                                color: Color(0xFF28006D),
+                              ),
+                            )
+                          : (doc.avatarAsset.isNotEmpty
+                              ? Image.asset(
+                                  doc.avatarAsset,
+                                  width: 64,
+                                  height: 64,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) => const Icon(
+                                    Icons.person,
+                                    size: 36,
+                                    color: Color(0xFF28006D),
+                                  ),
+                                )
+                              : const Icon(
+                                  Icons.person,
+                                  size: 36,
+                                  color: Color(0xFF28006D),
+                                )),
                     ),
                   ),
                   Positioned(
@@ -603,9 +1044,11 @@ class _DoctorsPageState extends State<DoctorsPage> {
                 ),
                 const SizedBox(width: 5),
                 Text(
-                  doc.isPrimary
-                      ? 'Care ID Verified • Primary Physician'
-                      : 'Care ID Verified • Connected Doctor',
+                  doc.isVeterinary
+                      ? 'Care ID Verified • Veterinary Specialist'
+                      : (doc.isPrimary
+                          ? 'Care ID Verified • Primary Physician'
+                          : 'Care ID Verified • Medical Clinician'),
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -628,7 +1071,9 @@ class _DoctorsPageState extends State<DoctorsPage> {
                     onPressed: () {
                       Navigator.of(context).pushNamed(
                         AppRoutes.doctorProfile,
-                        arguments: doc,
+                        arguments: _petContext != null
+                            ? {'doctor': doc, 'pet': _petContext}
+                            : doc,
                       );
                     },
                     style: OutlinedButton.styleFrom(
@@ -637,19 +1082,24 @@ class _DoctorsPageState extends State<DoctorsPage> {
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(9999),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         const Icon(Icons.person_outline, size: 16, color: Color(0xFF28006D)),
                         const SizedBox(width: 6),
-                        Text(
-                          'View Profile',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF28006D),
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'View Profile',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF28006D),
+                              ),
+                            ),
                           ),
                         ),
                       ],
@@ -664,32 +1114,66 @@ class _DoctorsPageState extends State<DoctorsPage> {
                 child: SizedBox(
                   height: 44,
                   child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.of(context).pushNamed(
-                        AppRoutes.bookAppointmentType,
-                        arguments: doc,
-                      );
-                    },
+                    onPressed: doc.isVeterinary
+                        ? () {
+                            if (_petContext != null) {
+                              Navigator.of(context).pushNamed(
+                                AppRoutes.bookAppointmentRecipient,
+                                arguments: {
+                                  'doctor': doc,
+                                  'pet': _petContext,
+                                },
+                              );
+                            } else {
+                              _openPetSelectorForDoctor(doc);
+                            }
+                          }
+                        : (_petContext != null
+                            ? null // Disabled for human doctor in veterinary booking mode
+                            : () {
+                                Navigator.of(context).pushNamed(
+                                  AppRoutes.bookAppointmentRecipient,
+                                  arguments: doc,
+                                );
+                              }),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF28006D),
-                      elevation: 2,
+                      backgroundColor: (doc.isVeterinary || _petContext == null)
+                          ? const Color(0xFF28006D)
+                          : const Color(0xFFE0E2EC),
+                      disabledBackgroundColor: const Color(0xFFE0E2EC),
+                      elevation: (doc.isVeterinary || _petContext == null) ? 2 : 0,
                       shadowColor: const Color(0xFF28006D).withValues(alpha: 0.25),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(9999),
                       ),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.calendar_month, size: 16, color: Colors.white),
+                        Icon(
+                          doc.isVeterinary ? Icons.pets : Icons.calendar_month,
+                          size: 16,
+                          color: (doc.isVeterinary || _petContext == null)
+                              ? Colors.white
+                              : const Color(0xFF5F5A6A),
+                        ),
                         const SizedBox(width: 6),
-                        Text(
-                          'Book Appointment',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              doc.isVeterinary
+                                  ? 'Book Pet Appointment'
+                                  : 'Book Appointment',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: (doc.isVeterinary || _petContext == null)
+                                    ? Colors.white
+                                    : const Color(0xFF5F5A6A),
+                              ),
+                            ),
                           ),
                         ),
                       ],

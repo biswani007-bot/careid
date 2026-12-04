@@ -116,38 +116,41 @@ describe('ReferralController', () => {
   });
 
   describe('GET /referrals/dashboard/stats', () => {
-    it('should call referralService.getDashboardStats with facilityId', async () => {
+    it('should call referralService.getDashboardStats with facilityId and caller', async () => {
       const mockStats = { totalReferrals: 10, pendingTriage: 2 };
       mockService.getDashboardStats.mockResolvedValue(mockStats);
 
-      const res = await controller.getDashboardStats('fac-1');
-      expect(mockService.getDashboardStats).toHaveBeenCalledWith('fac-1');
+      const req = { user: { userId: 'u-doc-1', roles: ['DOCTOR'] } };
+      const res = await controller.getDashboardStats(req, 'fac-1');
+      expect(mockService.getDashboardStats).toHaveBeenCalledWith('fac-1', req.user);
       expect(res).toEqual(mockStats);
     });
   });
 
   describe('Notes, attachments, and status', () => {
-    it('should handle addNote with role fallback', async () => {
+    it('should handle addNote with caller context', async () => {
       mockService.addNote.mockResolvedValue({ id: 'note-1' });
       const req = { user: { userId: 'u-1', roles: ['DOCTOR'] } };
       const dto = { noteText: 'Patient vitals stable', isPrivate: false };
 
       const res = await controller.addNote(req, 'ref-1', dto as any);
-      expect(mockService.addNote).toHaveBeenCalledWith('ref-1', 'u-1', 'DOCTOR', dto);
+      expect(mockService.addNote).toHaveBeenCalledWith('ref-1', req.user, dto);
       expect(res).toEqual({ id: 'note-1' });
     });
 
     it('should handle getNotes', async () => {
       mockService.getNotes.mockResolvedValue([{ id: 'n-1' }]);
-      const res = await controller.getNotes('ref-1');
-      expect(mockService.getNotes).toHaveBeenCalledWith('ref-1');
+      const req = { user: { userId: 'u-1', roles: ['DOCTOR'] } };
+      const res = await controller.getNotes(req, 'ref-1');
+      expect(mockService.getNotes).toHaveBeenCalledWith('ref-1', req.user);
       expect(res).toEqual([{ id: 'n-1' }]);
     });
 
     it('should handle getHistory', async () => {
       mockService.getHistory.mockResolvedValue([{ id: 'h-1', toStatus: 'SUBMITTED' }]);
-      const res = await controller.getHistory('ref-1');
-      expect(mockService.getHistory).toHaveBeenCalledWith('ref-1');
+      const req = { user: { userId: 'u-1', roles: ['DOCTOR'] } };
+      const res = await controller.getHistory(req, 'ref-1');
+      expect(mockService.getHistory).toHaveBeenCalledWith('ref-1', req.user);
       expect(res).toEqual([{ id: 'h-1', toStatus: 'SUBMITTED' }]);
     });
   });

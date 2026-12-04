@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/routes/app_routes.dart';
-import '../../data/mock_data.dart';
+import '../../core/services/session_service.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/models/clinical_models.dart';
+import '../../data/services/careid_api_services.dart';
 
 /// Exact implementation of Figma Node 10:1511
 /// "Patient Search - Results & Empty States"
@@ -30,56 +32,8 @@ class _PatientSearchScreenState extends State<PatientSearchScreen> {
   String _selectedSort = 'Recently Visited';
   bool _sortAscending = true;
 
-  late final List<Patient> _basePatients;
-
-  // Figma reference mock patients for node 10:1511
-  static const List<Patient> _figmaReferencePatients = [
-    Patient(
-      id: 'p-figma-elena-1',
-      name: 'Elena Rodriguez Garcia',
-      age: 34,
-      gender: 'Female',
-      bloodGroup: 'O+',
-      careId: 'HV-9021',
-      isCritical: true,
-      queueStatus: 'waiting',
-      scheduledTime: '10:00 AM',
-      primaryComplaint: 'Critical Cardiovascular Monitoring',
-      allergies: ['Penicillin'],
-      chronicConditions: ['Acute Heart Failure'],
-      avatarUrl: 'assets/images/patient_elena_rodriguez.png',
-    ),
-    Patient(
-      id: 'p-figma-elena-2',
-      name: 'Elena M. Thompson',
-      age: 28,
-      gender: 'Female',
-      bloodGroup: 'A+',
-      careId: 'HV-7732',
-      isCritical: false,
-      queueStatus: 'in_progress',
-      scheduledTime: '11:15 AM',
-      primaryComplaint: 'Post-operative observation (Admitted)',
-      allergies: ['Latex'],
-      chronicConditions: ['Asthma'],
-      avatarUrl: 'assets/images/patient_elena_thompson.png',
-    ),
-    Patient(
-      id: 'p-figma-elena-3',
-      name: 'Elena Petrova',
-      age: 45,
-      gender: 'Female',
-      bloodGroup: 'B-',
-      careId: 'HV-1149',
-      isCritical: false,
-      queueStatus: 'done',
-      scheduledTime: '02:30 PM',
-      primaryComplaint: 'Outpatient Routine Checkup',
-      allergies: [],
-      chronicConditions: ['Hypertension'],
-      avatarUrl: 'assets/images/patient_elena_petrova.png',
-    ),
-  ];
+  List<Patient> _basePatients = [];
+  bool _isLoading = false;
 
   static const List<String> _filterChips = [
     'All Results',
@@ -93,22 +47,117 @@ class _PatientSearchScreenState extends State<PatientSearchScreen> {
   @override
   void initState() {
     super.initState();
-    final defaultQuery = widget.initialQuery ?? 'Elena';
+    final defaultQuery = widget.initialQuery ?? '';
     _searchController = TextEditingController(text: defaultQuery);
     _searchFocusNode = FocusNode();
 
     if (widget.customPatients != null) {
       _basePatients = widget.customPatients!;
+      _isLoading = false;
     } else {
-      // Merge Figma reference patients with MockData.patients
-      final existingIds = _figmaReferencePatients.map((e) => e.careId).toSet();
-      _basePatients = [
-        ..._figmaReferencePatients,
-        ...MockData.patients.where((p) => !existingIds.contains(p.careId)),
-      ];
+      _basePatients = [];
+      _isLoading = true;
+      _loadLiveSearchPatients();
     }
 
     _searchController.addListener(_onSearchChanged);
+  }
+
+  Future<void> _loadLiveSearchPatients() async {
+    try {
+      final session = SessionService();
+      final practiceType = await session.getDoctorPracticeType();
+      final isVet = practiceType.toUpperCase().contains('VET');
+
+      if (isVet) {
+        try {
+          final pets = await PetService().getPets();
+          if (mounted) {
+            final mapped = pets.map((p) {
+              final petId = p.id;
+              return Patient(
+                id: petId,
+                name: '${p.name} (${p.species})',
+                age: p.age ?? 3,
+                gender: p.gender ?? 'Unknown',
+                bloodGroup: p.breed ?? 'Standard',
+                careId: 'PET-${petId.length >= 4 ? petId.substring(0, 4).toUpperCase() : '0000'}',
+                queueStatus: 'waiting',
+                scheduledTime: '10:00 AM',
+                primaryComplaint: 'Veterinary Checkup • Owner: ${p.ownerName ?? "Owner"}',
+              );
+            }).toList();
+            setState(() {
+              _basePatients = mapped;
+              _isLoading = false;
+            });
+            return;
+          }
+        } catch (err) {
+          debugPrint('Error loading pet search: $err');
+        }
+      } else {
+        try {
+          final patients = await DoctorService().getMyPatients();
+          if (mounted) {
+            final mapped = patients.map((p) {
+              final firstName = p['firstName']?.toString() ?? '';
+              final lastName = p['lastName']?.toString() ?? '';
+              final fullName = '$firstName $lastName'.trim().isNotEmpty
+                  ? '$firstName $lastName'.trim()
+                  : (p['fullName']?.toString() ?? p['name']?.toString() ?? 'Patient');
+              final age = int.tryParse(p['age']?.toString() ?? '0') ?? 35;
+              final rawGender = p['gender']?.toString() ?? 'Unknown';
+              final rawBloodGroup = p['bloodGroup']?.toString() ?? p['bloodType']?.toString() ?? 'O+';
+              final pid = p['id']?.toString() ?? '';
+              final mrn = p['mrn']?.toString() ?? p['patientNumber']?.toString() ??
+                  'CID-${pid.length >= 4 ? pid.substring(0, 4).toUpperCase() : '0000'}';
+              final photoUrl = p['photoUrl']?.toString() ?? p['avatarUrl']?.toString();
+              final fmId = p['familyMemberId']?.toString();
+              final rawSubjType = p['clinicalSubjectType']?.toString() ??
+                  p['recipientType']?.toString() ??
+                  ((fmId != null && fmId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF');
+              final isFam = rawSubjType.toUpperCase() == 'FAMILY_MEMBER' ||
+                  (fmId != null && fmId.isNotEmpty);
+              final bookingId = p['bookingAccountId']?.toString() ??
+                  p['patientProfileId']?.toString() ??
+                  (!isFam ? pid : null);
+              final subjId = p['clinicalSubjectId']?.toString() ??
+                  (isFam ? fmId : (bookingId ?? pid));
+
+              return Patient(
+                id: subjId ?? pid,
+                name: fullName,
+                age: age,
+                gender: PatientAvatarHelper.formatGender(rawGender),
+                bloodGroup: PatientAvatarHelper.formatBloodGroup(rawBloodGroup),
+                careId: mrn,
+                queueStatus: p['queueStatus']?.toString() ?? 'waiting',
+                scheduledTime: p['scheduledTime']?.toString() ?? '10:00 AM',
+                primaryComplaint: p['complaint']?.toString() ?? p['primaryComplaint']?.toString() ?? 'General Consultation',
+                avatarUrl: photoUrl,
+                clinicalSubjectType: isFam ? 'FAMILY_MEMBER' : 'SELF',
+                clinicalSubjectId: subjId ?? pid,
+                familyMemberId: isFam ? fmId : null,
+                bookingAccountId: bookingId,
+                guardianName: p['guardianName']?.toString(),
+                relationship: p['relationship']?.toString(),
+              );
+            }).toList();
+            setState(() {
+              _basePatients = mapped;
+              _isLoading = false;
+            });
+            return;
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
   }
 
   void _onSearchChanged() {
@@ -275,25 +324,7 @@ class _PatientSearchScreenState extends State<PatientSearchScreen> {
     );
   }
 
-  String _getPatientAvatar(Patient patient) {
-    if (patient.avatarUrl != null && patient.avatarUrl!.isNotEmpty) {
-      return patient.avatarUrl!;
-    }
-    final lower = patient.name.toLowerCase();
-    if (lower.contains('rodriguez') ||
-        (lower.contains('elena') && patient.isCritical)) {
-      return 'assets/images/patient_elena_rodriguez.png';
-    } else if (lower.contains('thompson')) {
-      return 'assets/images/patient_elena_thompson.png';
-    } else if (lower.contains('petrova')) {
-      return 'assets/images/patient_elena_petrova.png';
-    } else if (lower.contains('aditi') || lower.contains('sharma')) {
-      return 'assets/images/patient_aditi_sharma.png';
-    } else if (lower.contains('benjamin') || lower.contains('wright')) {
-      return 'assets/images/patient_benjamin_wright.png';
-    }
-    return 'assets/images/patient_elena_rodriguez.png';
-  }
+
 
   String _getStatusLabel(Patient p) {
     if (p.isCritical) return 'Critical';
@@ -396,33 +427,35 @@ class _PatientSearchScreenState extends State<PatientSearchScreen> {
 
                     // Body
                     Expanded(
-                      child: results.isEmpty
-                          ? _buildEmptyState()
-                          : SingleChildScrollView(
-                              padding: const EdgeInsets.fromLTRB(
-                                24,
-                                24,
-                                24,
-                                110,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  // Section - Header Info & Sort (node 10:1546)
-                                  _buildHeaderInfoAndSort(results.length),
+                      child: _isLoading
+                          ? _buildLoadingSkeleton()
+                          : (results.isEmpty
+                              ? _buildEmptyState()
+                              : SingleChildScrollView(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    24,
+                                    24,
+                                    24,
+                                    110,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      // Section - Header Info & Sort (node 10:1546)
+                                      _buildHeaderInfoAndSort(results.length),
 
-                                  const SizedBox(height: 24),
+                                      const SizedBox(height: 24),
 
-                                  // Section - Filter Chips (node 10:1561)
-                                  _buildFilterChips(),
+                                      // Section - Filter Chips (node 10:1561)
+                                      _buildFilterChips(),
 
-                                  const SizedBox(height: 24),
+                                      const SizedBox(height: 24),
 
-                                  // Section - Search Results Grid/List (node 10:1574)
-                                  _buildResultsList(results),
-                                ],
-                              ),
-                            ),
+                                      // Section - Search Results Grid/List (node 10:1574)
+                                      _buildResultsList(results),
+                                    ],
+                                  ),
+                                )),
                     ),
                   ],
                 ),
@@ -846,17 +879,16 @@ class _PatientSearchScreenState extends State<PatientSearchScreen> {
                     child: Stack(
                       clipBehavior: Clip.none,
                       children: [
-                        // Avatar image circle
-                        Container(
+                        // Avatar circle (dynamic photo or initials)
+                        SizedBox(
                           width: 56,
                           height: 56,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: const Color(0xFFE8DDFF),
-                            image: DecorationImage(
-                              image: AssetImage(_getPatientAvatar(patient)),
-                              fit: BoxFit.cover,
-                            ),
+                          child: PatientAvatarHelper.buildAvatar(
+                            name: patient.name,
+                            photoUrl: patient.avatarUrl,
+                            radius: 28,
+                            backgroundColor: const Color(0xFFE8DDFF),
+                            textColor: const Color(0xFF5B14B8),
                           ),
                         ),
 
@@ -1064,6 +1096,63 @@ class _PatientSearchScreenState extends State<PatientSearchScreen> {
       right: 0,
       bottom: 0,
       child: AppBottomNav(currentIndex: 1),
+    );
+  }
+
+  Widget _buildLoadingSkeleton() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 110),
+      child: Column(
+        children: List.generate(
+          3,
+          (index) => Container(
+            margin: const EdgeInsets.only(bottom: 16),
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0x4DCBC4D4)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFEDEEEF),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 140,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEDEEEF),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        width: 100,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEDEEEF),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 

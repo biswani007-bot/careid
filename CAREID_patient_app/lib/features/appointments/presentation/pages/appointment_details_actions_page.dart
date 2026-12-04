@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../data/appointments_repository.dart';
+import '../../data/appointments_service.dart';
+import '../../data/calendar_service.dart';
 import '../../domain/models/appointment_models.dart';
 import '../widgets/cancel_appointment_dialog.dart';
 
@@ -22,12 +28,15 @@ class AppointmentDetailsActionsPage extends StatefulWidget {
 class _AppointmentDetailsActionsPageState
     extends State<AppointmentDetailsActionsPage> {
   late PatientAppointment _appointment;
+  AppointmentQrPass? _qrPass;
+  bool _isLoadingQr = false;
 
   @override
   void initState() {
     super.initState();
     _appointment = widget.appointment ??
         AppointmentsRepository.instance.getAppointments()[0];
+    _loadQrPass();
   }
 
   @override
@@ -36,7 +45,87 @@ class _AppointmentDetailsActionsPageState
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is PatientAppointment) {
       _appointment = args;
+      _loadQrPass();
     }
+  }
+
+  Future<void> _loadQrPass() async {
+    if (_appointment.id.isEmpty) return;
+    setState(() => _isLoadingQr = true);
+    try {
+      final res = await AppointmentsService.instance.getAppointmentQrPass(_appointment.id);
+      if (mounted && res.isSuccess && res.data != null) {
+        setState(() => _qrPass = res.data);
+      }
+    } catch (_) {
+      // Best effort load
+    } finally {
+      if (mounted) setState(() => _isLoadingQr = false);
+    }
+  }
+
+  String _formatRelativeDays(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(date.year, date.month, date.day);
+    final diff = target.difference(today).inDays;
+    if (diff == 0) return 'TODAY';
+    if (diff == 1) return 'TOMORROW';
+    if (diff > 1) return 'IN $diff DAYS';
+    return 'PAST';
+  }
+
+  Future<void> _launchDirections() async {
+    final address = _appointment.doctor.clinic.isNotEmpty
+        ? '${_appointment.doctor.clinic}, ${_appointment.doctor.address}'
+        : _appointment.doctor.address;
+    final encoded = Uri.encodeComponent(address.isNotEmpty ? address : 'Hospital');
+    final geoUri = Uri.parse('geo:0,0?q=$encoded');
+    try {
+      if (await canLaunchUrl(geoUri)) {
+        await launchUrl(geoUri, mode: LaunchMode.externalApplication);
+      } else {
+        final webUri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$encoded');
+        await launchUrl(webUri, mode: LaunchMode.externalApplication);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open map: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _launchCallClinic() async {
+    const phone = '18005550199';
+    final uri = Uri.parse('tel:$phone');
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+      }
+    } catch (_) {}
+  }
+
+  void _sharePass() {
+    Share.share(
+      'CareID Appointment Pass: ${_appointment.doctor.name} at ${_appointment.doctor.clinic} on ${DateFormat("EEE, MMM d, yyyy").format(_appointment.appointmentDate)} at ${_appointment.timeSlot}. Ref: ${_appointment.id}',
+    );
+  }
+
+  void _addToCalendar() async {
+    final success = await CalendarService.addAppointmentToCalendar(_appointment);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          success
+              ? 'Opening calendar for ${DateFormat('EEE, MMM d').format(_appointment.appointmentDate)}...'
+              : 'Could not launch calendar. Please check calendar permissions.',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
   }
 
   void _showCancelConfirmationDialog() {
@@ -130,41 +219,47 @@ class _AppointmentDetailsActionsPageState
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onTap: () => Navigator.of(context).pop(),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+          Expanded(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  onTap: () => Navigator.of(context).pop(),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Center(
+                      child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'Appointment Details',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF28006D),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Appointment Details',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF28006D),
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Image.asset(
-                'assets/images/card_id_badge.png',
-                height: 20,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const SizedBox(),
-              ),
-            ],
+                const SizedBox(width: 6),
+                Image.asset(
+                  'assets/images/card_id_badge.png',
+                  height: 18,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox(),
+                ),
+              ],
+            ),
           ),
           const CareIDNotificationButton(),
         ],
@@ -201,14 +296,7 @@ class _AppointmentDetailsActionsPageState
         Row(
           children: [
             GestureDetector(
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Appointment Pass details copied.'),
-                    duration: Duration(seconds: 2),
-                  ),
-                );
-              },
+              onTap: _sharePass,
               behavior: HitTestBehavior.opaque,
               child: Container(
                 width: 36,
@@ -238,6 +326,9 @@ class _AppointmentDetailsActionsPageState
 
   /// Section - Status & Countdown Hero Card
   Widget _buildHeroCountdownCard() {
+    final relDays = _formatRelativeDays(_appointment.appointmentDate);
+    final formattedDate = DateFormat('EEEE, MMM d').format(_appointment.appointmentDate);
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -257,34 +348,46 @@ class _AppointmentDetailsActionsPageState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF56F5F8),
-                  borderRadius: BorderRadius.circular(9999),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF00696B),
-                        shape: BoxShape.circle,
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF56F5F8),
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF00696B),
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Confirmed • Upcoming',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF006E70),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          _appointment.status == AppointmentStatus.cancelled
+                              ? 'Cancelled'
+                              : (_appointment.status == AppointmentStatus.completed
+                                  ? 'Completed'
+                                  : 'Confirmed • Upcoming'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF006E70),
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
+              const SizedBox(width: 6),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
@@ -292,18 +395,19 @@ class _AppointmentDetailsActionsPageState
                   borderRadius: BorderRadius.circular(9999),
                 ),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       'Ref: ',
                       style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
+                        fontSize: 11,
                         color: const Color(0xFF494552),
                       ),
                     ),
                     Text(
                       _appointment.id,
                       style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: FontWeight.w700,
                         color: const Color(0xFF28006D),
                       ),
@@ -339,7 +443,7 @@ class _AppointmentDetailsActionsPageState
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'IN 3 DAYS',
+                        relDays,
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 12,
                           fontWeight: FontWeight.w700,
@@ -349,7 +453,7 @@ class _AppointmentDetailsActionsPageState
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Thursday, Nov ${_appointment.appointmentDate.day} • ${_appointment.timeSlot}',
+                        '$formattedDate • ${_appointment.timeSlot}',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
@@ -369,6 +473,13 @@ class _AppointmentDetailsActionsPageState
 
   /// Section - Doctor & Facility Card
   Widget _buildDoctorFacilityCard() {
+    final clinicName = _appointment.doctor.clinic.isNotEmpty
+        ? _appointment.doctor.clinic
+        : 'CareID Health Center';
+    final clinicAddress = _appointment.doctor.address.isNotEmpty
+        ? _appointment.doctor.address
+        : 'Address on file';
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -432,7 +543,7 @@ class _AppointmentDetailsActionsPageState
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _appointment.doctor.clinic,
+                      clinicName,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         color: const Color(0xFF494552),
@@ -459,7 +570,7 @@ class _AppointmentDetailsActionsPageState
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '1190 5th Ave, Suite 400, New York, NY 10029',
+                        clinicAddress,
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 13,
                           color: const Color(0xFF0B1C30),
@@ -472,53 +583,69 @@ class _AppointmentDetailsActionsPageState
                 Row(
                   children: [
                     Expanded(
-                      child: Container(
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD3E4FE),
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.directions_outlined,
-                                size: 14, color: Color(0xFF28006D)),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Get Directions',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF28006D),
+                      child: GestureDetector(
+                        onTap: _launchDirections,
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD3E4FE),
+                            borderRadius: BorderRadius.circular(9999),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.directions_outlined,
+                                  size: 14, color: Color(0xFF28006D)),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Directions',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF28006D),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Container(
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD3E4FE),
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.call_outlined,
-                                size: 14, color: Color(0xFF28006D)),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Call Clinic',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF28006D),
+                      child: GestureDetector(
+                        onTap: _launchCallClinic,
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD3E4FE),
+                            borderRadius: BorderRadius.circular(9999),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.call_outlined,
+                                  size: 14, color: Color(0xFF28006D)),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Call Clinic',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF28006D),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -534,6 +661,10 @@ class _AppointmentDetailsActionsPageState
 
   /// Section - Fast Check-In Arrival Pass (QR Card)
   Widget _buildArrivalPassQrCard() {
+    final qrData = _qrPass?.verificationUrl ??
+        _qrPass?.token ??
+        'CAREID:${_appointment.id}';
+
     return GestureDetector(
       onTap: () {
         Navigator.of(context).pushNamed(
@@ -594,10 +725,17 @@ class _AppointmentDetailsActionsPageState
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Icon(
-                Icons.qr_code_2,
-                size: 120,
-                color: Color(0xFF28006D),
+              child: QrImageView(
+                data: qrData,
+                version: QrVersions.auto,
+                eyeStyle: const QrEyeStyle(
+                  eyeShape: QrEyeShape.square,
+                  color: Color(0xFF28006D),
+                ),
+                dataModuleStyle: const QrDataModuleStyle(
+                  dataModuleShape: QrDataModuleShape.square,
+                  color: Color(0xFF28006D),
+                ),
               ),
             ),
             const SizedBox(height: 12),
@@ -611,7 +749,9 @@ class _AppointmentDetailsActionsPageState
             ),
             const SizedBox(height: 4),
             Text(
-              'Pre-authorized with 5 Care ID Vault records',
+              _appointment.isVeterinary
+                  ? 'Pre-authorized for ${_appointment.pet?.name ?? "Pet"} (${_appointment.pet?.species ?? "Veterinary"})'
+                  : 'Pre-authorized with verified Care ID records',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 12,
                 color: Colors.white.withValues(alpha: 0.8),
@@ -629,14 +769,7 @@ class _AppointmentDetailsActionsPageState
       children: [
         // Primary: Add to Calendar
         GestureDetector(
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Appointment synced to your device calendar.'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-          },
+          onTap: _addToCalendar,
           behavior: HitTestBehavior.opaque,
           child: Container(
             width: double.infinity,
@@ -726,13 +859,17 @@ class _AppointmentDetailsActionsPageState
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const Icon(Icons.cancel_outlined, size: 15, color: Color(0xFF93000A)),
-                      const SizedBox(width: 6),
-                      Text(
-                        'Cancel Visit',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF93000A),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          'Cancel Visit',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF93000A),
+                          ),
                         ),
                       ),
                     ],

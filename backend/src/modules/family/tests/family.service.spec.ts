@@ -193,6 +193,52 @@ describe('FamilyService', () => {
     });
   });
 
+  describe('createFamilyMember', () => {
+    it('should create a direct family member and prevent duplicate active member by phone', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findFamilyMembersByProfile.mockResolvedValue([
+        { id: 'existing-1', phone: '+16505550001', status: 'ACTIVE' },
+      ]);
+
+      // Duplicate phone should throw BadRequestException
+      await expect(
+        service.createFamilyMember(mockUserId, {
+          fullName: 'Duplicate Maya',
+          phone: '+16505550001',
+          relationship: 'Sister',
+          relationshipType: 'SIBLING' as any,
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      // Unique phone should succeed
+      const mockMember = {
+        id: mockMemberId, fullName: 'Maya Thompson', relationship: 'Sister', relationshipType: 'SIBLING',
+        phone: '+16505550005', status: 'ACTIVE', isPrimary: false, isGuardian: false,
+        isDependent: false, isCaregiver: false, verificationStatus: 'UNVERIFIED',
+        notes: 'Attached supporting doc', createdAt: new Date(), updatedAt: new Date(),
+      };
+      mockRepo.createFamilyMember.mockResolvedValue(mockMember);
+
+      const result = await service.createFamilyMember(mockUserId, {
+        fullName: 'Maya Thompson',
+        phone: '+16505550005',
+        relationship: 'Sister',
+        relationshipType: 'SIBLING' as any,
+        notes: 'Attached supporting doc',
+      });
+
+      expect(result.id).toBe(mockMemberId);
+      expect(result.fullName).toBe('Maya Thompson');
+      expect(result.relationship).toBe('Sister');
+      expect(result.notes).toBe('Attached supporting doc');
+      expect(mockRepo.createFamilyMember).toHaveBeenCalledWith(mockProfileId, expect.objectContaining({
+        fullName: 'Maya Thompson',
+        phone: '+16505550005',
+        relationship: 'Sister',
+      }));
+    });
+  });
+
   describe('createGuardian', () => {
     it('should create guardian with isGuardian flag set to true', async () => {
       mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });

@@ -13,11 +13,13 @@ import '../../domain/models/appointment_models.dart';
 class BookAppointmentDateTimePage extends StatefulWidget {
   final Doctor? doctor;
   final ConsultationOption? consultationType;
+  final Map<String, dynamic>? pet;
 
   const BookAppointmentDateTimePage({
     super.key,
     this.doctor,
     this.consultationType,
+    this.pet,
   });
 
   @override
@@ -29,10 +31,14 @@ class _BookAppointmentDateTimePageState
     extends State<BookAppointmentDateTimePage> {
   late Doctor _doctor;
   late ConsultationOption _consultationType;
+  Map<String, dynamic>? _pet;
 
   late DateTime _currentMonth;
   late DateTime _selectedDate;
   String _selectedTime = '09:45 AM';
+  String _doctorTimezone = 'UTC';
+  AvailableSlot? _selectedSlot;
+  final Map<String, AvailableSlot> _slotsByLabel = {};
   bool _isLoadingSlots = false;
   String? _slotsError;
 
@@ -80,6 +86,7 @@ class _BookAppointmentDateTimePageState
     _doctor = widget.doctor ?? AppointmentsRepository.instance.getDoctors()[0];
     _consultationType = widget.consultationType ??
         AppointmentsRepository.instance.getConsultationOptions()[0];
+    _pet = widget.pet;
     if (AppointmentsRepository.isTestMode) {
       _currentMonth = DateTime(2023, 11, 1);
       _selectedDate = DateTime(2023, 11, 16);
@@ -97,17 +104,36 @@ class _BookAppointmentDateTimePageState
     }
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map) {
+      if (args['doctor'] is Doctor) _doctor = args['doctor'] as Doctor;
+      if (args['consultationType'] is ConsultationOption) {
+        _consultationType = args['consultationType'] as ConsultationOption;
+      }
+      if (args['pet'] is Map) {
+        _pet = Map<String, dynamic>.from(args['pet'] as Map);
+      }
+      if (args['petContext'] is Map) {
+        _pet = Map<String, dynamic>.from(args['petContext'] as Map);
+      }
+    }
+  }
+
   String _toIsoDate(DateTime dt) {
     return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
   }
 
-  String _formatSlotIsoTime(String rawIso) {
-    final dt = DateTime.tryParse(rawIso)?.toLocal();
-    if (dt == null) return rawIso;
-    final h24 = dt.hour;
+  String _format24To12(String hhmm) {
+    final parts = hhmm.split(':');
+    if (parts.length < 2) return hhmm;
+    final h24 = int.tryParse(parts[0]) ?? 0;
+    final m = parts[1].padLeft(2, '0');
     final h12 = h24 == 0 ? 12 : (h24 > 12 ? h24 - 12 : h24);
     final period = h24 >= 12 ? 'PM' : 'AM';
-    return '${h12.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')} $period';
+    return '${h12.toString().padLeft(2, '0')}:$m $period';
   }
 
   Future<void> _loadAvailableSlots() async {
@@ -118,81 +144,62 @@ class _BookAppointmentDateTimePageState
       _morningSlots = [];
       _afternoonSlots = [];
       _eveningSlots = [];
+      _slotsByLabel.clear();
       _selectedTime = '';
+      _selectedSlot = null;
     });
 
     try {
       final dateStr = _toIsoDate(_selectedDate);
-      final schedRes = await AppointmentsService.instance.getSchedules(
+      final availRes = await AppointmentsService.instance.getDoctorAvailability(
         doctorProfileId: _doctor.id,
+        fromDate: dateStr,
+        toDate: dateStr,
+        serviceId: _consultationType.id.isNotEmpty ? _consultationType.id : null,
       );
       if (!mounted) return;
-      if (!schedRes.isSuccess || schedRes.data == null || schedRes.data!.isEmpty) {
-        setState(() => _isLoadingSlots = false);
+      if (!availRes.isSuccess || availRes.data == null) {
+        setState(() {
+          _isLoadingSlots = false;
+          _slotsError = availRes.errorMessage ?? 'Unable to load available slots from server.';
+        });
         return;
       }
 
+      final avail = availRes.data!;
       final morning = <String>[];
       final afternoon = <String>[];
       final evening = <String>[];
-      final now = DateTime.now();
 
-      for (final sched in schedRes.data!.take(3)) {
-        final sid = sched['id']?.toString();
-        if (sid == null || sid.isEmpty) continue;
-        // DEF-02: Always pass both fromDate and toDate YYYY-MM-DD params
-        final slotsRes = await AppointmentsService.instance.getScheduleSlots(
-          sid,
-          fromDate: dateStr,
-          toDate: dateStr,
-        );
-        if (slotsRes.isSuccess && slotsRes.data != null) {
-          for (final slot in slotsRes.data!) {
-            if (slot['isBooked'] == true) continue;
-            final startStr = slot['startTime']?.toString() ?? '';
-            final dt = DateTime.tryParse(startStr)?.toLocal();
-            if (dt == null || dt.isBefore(now)) continue;
-            final label = _formatSlotIsoTime(startStr);
-            if (dt.hour < 12) {
-              if (!morning.contains(label)) morning.add(label);
-            } else if (dt.hour < 17) {
-              if (!afternoon.contains(label)) afternoon.add(label);
-            } else {
-              if (!evening.contains(label)) evening.add(label);
-            }
-          }
+      for (final slot in avail.slots) {
+        if (slot.slotDate != dateStr) continue;
+        final label = _format24To12(slot.startTime);
+        _slotsByLabel[label] = slot;
+        final hour = int.tryParse(slot.startTime.split(':').first) ?? 0;
+        if (hour < 12) {
+          if (!morning.contains(label)) morning.add(label);
+        } else if (hour < 17) {
+          if (!afternoon.contains(label)) afternoon.add(label);
+        } else {
+          if (!evening.contains(label)) evening.add(label);
         }
       }
 
-      if (!mounted) return;
-      final firstOpen = morning.isNotEmpty
-          ? morning.first
-          : (afternoon.isNotEmpty ? afternoon.first : (evening.isNotEmpty ? evening.first : ''));
       setState(() {
+        _doctorTimezone = avail.timezone;
         _morningSlots = morning;
         _afternoonSlots = afternoon;
         _eveningSlots = evening;
-        _selectedTime = firstOpen;
+        _selectedTime = '';
+        _selectedSlot = null;
         _isLoadingSlots = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _isLoadingSlots = false;
-        _slotsError = 'No available slots could be retrieved.';
+        _slotsError = 'Network error while loading available slots. Please retry.';
       });
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final args = ModalRoute.of(context)?.settings.arguments;
-    if (args is Map<String, dynamic>) {
-      if (args['doctor'] is Doctor) _doctor = args['doctor'];
-      if (args['consultationType'] is ConsultationOption) {
-        _consultationType = args['consultationType'];
-      }
     }
   }
 
@@ -231,6 +238,12 @@ class _BookAppointmentDateTimePageState
                     _buildStepIndicator(),
                     const SizedBox(height: 14),
 
+                    // Pet Context Banner (Veterinary Flow)
+                    if (_pet != null) ...[
+                      _buildPetBanner(),
+                      const SizedBox(height: 12),
+                    ],
+
                     // Doctor Context Banner
                     _buildDoctorBanner(),
                     const SizedBox(height: 20),
@@ -248,6 +261,48 @@ class _BookAppointmentDateTimePageState
                         padding: EdgeInsets.symmetric(vertical: 20),
                         child: Center(
                           child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                        ),
+                      )
+                    else if (_slotsError != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFDAD6).withValues(alpha: 0.4),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Column(
+                          children: [
+                            const Icon(
+                              Icons.cloud_off_rounded,
+                              size: 36,
+                              color: Color(0xFFBA1A1A),
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              'Could not load availability',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF93000A),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _slotsError!,
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                color: const Color(0xFF494552),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: _loadAvailableSlots,
+                              icon: const Icon(Icons.refresh, size: 16),
+                              label: const Text('Retry'),
+                            ),
+                          ],
                         ),
                       )
                     else if (_morningSlots.isEmpty &&
@@ -279,8 +334,7 @@ class _BookAppointmentDateTimePageState
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              _slotsError ??
-                                  'All provider slots for this date are booked or expired. Please try another date.',
+                              'No available appointment slots for this date. Please choose another date.',
                               textAlign: TextAlign.center,
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 13,
@@ -330,69 +384,79 @@ class _BookAppointmentDateTimePageState
                 ),
               ),
             ),
-            child: GestureDetector(
-              onTap: () {
-                if (_selectedTime.isEmpty ||
-                    (_morningSlots.isEmpty &&
-                        _afternoonSlots.isEmpty &&
-                        _eveningSlots.isEmpty)) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'No available slots for the selected date.',
-                        style: GoogleFonts.plusJakartaSans(fontSize: 13),
-                      ),
-                      backgroundColor: const Color(0xFFBA1A1A),
-                      behavior: SnackBarBehavior.floating,
+            child: Builder(
+              builder: (context) {
+                final hasSlot = (AppointmentsRepository.isTestMode
+                        ? _selectedTime.isNotEmpty
+                        : _selectedSlot != null) &&
+                    (_morningSlots.isNotEmpty ||
+                        _afternoonSlots.isNotEmpty ||
+                        _eveningSlots.isNotEmpty) &&
+                    !_isLoadingSlots &&
+                    _slotsError == null;
+                return GestureDetector(
+                  onTap: hasSlot
+                      ? () {
+                          Navigator.of(context).pushNamed(
+                            AppRoutes.reviewAppointment,
+                            arguments: {
+                              'doctor': _doctor,
+                              'consultationType': _consultationType,
+                              'selectedDate': _selectedDate,
+                              'selectedTime': _selectedTime,
+                              'selectedSlot': _selectedSlot,
+                              'timezone': _doctorTimezone,
+                              if (_pet != null) 'pet': _pet,
+                            },
+                          );
+                        }
+                      : null,
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: double.infinity,
+                    height: 52,
+                    decoration: BoxDecoration(
+                      gradient: hasSlot
+                          ? const LinearGradient(
+                              colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                            )
+                          : null,
+                      color: hasSlot ? null : const Color(0xFFE0E2EC),
+                      borderRadius: BorderRadius.circular(9999),
+                      boxShadow: hasSlot
+                          ? const [
+                              BoxShadow(
+                                color: Color(0x3328006D),
+                                blurRadius: 10,
+                                offset: Offset(0, 4),
+                              ),
+                            ]
+                          : null,
                     ),
-                  );
-                  return;
-                }
-                Navigator.of(context).pushNamed(
-                  AppRoutes.reviewAppointment,
-                  arguments: {
-                    'doctor': _doctor,
-                    'consultationType': _consultationType,
-                    'selectedDate': _selectedDate,
-                    'selectedTime': _selectedTime,
-                  },
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          'Continue to Review',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: hasSlot ? Colors.white : const Color(0xFF7A7583),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          Icons.arrow_forward_rounded,
+                          size: 16,
+                          color: hasSlot ? Colors.white : const Color(0xFF7A7583),
+                        ),
+                      ],
+                    ),
+                  ),
                 );
               },
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                width: double.infinity,
-                height: 52,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
-                  borderRadius: BorderRadius.circular(9999),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x3328006D),
-                      blurRadius: 10,
-                      offset: Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      'Continue to Review',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Icon(Icons.arrow_forward_rounded, size: 16, color: Colors.white),
-                  ],
-                ),
-              ),
             ),
           ),
 
@@ -507,6 +571,79 @@ class _BookAppointmentDateTimePageState
     );
   }
 
+  Widget _buildPetBanner() {
+    final petName = _pet?['name']?.toString() ?? 'Pet';
+    final species = _pet?['species']?.toString() ?? 'Companion';
+    final breed = _pet?['breed']?.toString() ?? '';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF4FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF90CAF9)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFF28006D).withValues(alpha: 0.1),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.pets, size: 20, color: Color(0xFF28006D)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'BOOKING FOR COMPANION',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF28006D),
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF28006D),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        species.toUpperCase(),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  breed.isNotEmpty ? '$petName ($breed)' : petName,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Doctor Context Banner
   Widget _buildDoctorBanner() {
     return Container(
@@ -588,12 +725,15 @@ class _BookAppointmentDateTimePageState
                 const SizedBox(height: 2),
                 Row(
                   children: [
-                    Text(
-                      _consultationType.title,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: const Color(0xFF494552),
+                    Flexible(
+                      child: Text(
+                        _consultationType.title,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: const Color(0xFF494552),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -612,21 +752,22 @@ class _BookAppointmentDateTimePageState
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: const Color(0xFF56F5F8),
-              borderRadius: BorderRadius.circular(9999),
-            ),
-            child: Text(
-              _doctor.copayAmount,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF006E70),
+          if (_consultationType.price.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFF56F5F8),
+                borderRadius: BorderRadius.circular(9999),
+              ),
+              child: Text(
+                _consultationType.price,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF006E70),
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -998,6 +1139,7 @@ class _BookAppointmentDateTimePageState
               onTap: () {
                 setState(() {
                   _selectedTime = slot;
+                  _selectedSlot = _slotsByLabel[slot];
                 });
               },
               behavior: HitTestBehavior.opaque,
@@ -1096,15 +1238,15 @@ class _BookAppointmentDateTimePageState
                       color: const Color(0xFF494552),
                       height: 1.45,
                     ),
-                    children: const [
-                      TextSpan(text: 'All times are in '),
+                    children: [
+                      const TextSpan(text: 'All times are in '),
                       TextSpan(
-                        text: 'Eastern Standard Time (EST)',
-                        style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF0B1C30)),
+                        text: _doctorTimezone,
+                        style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF0B1C30)),
                       ),
                       TextSpan(
                         text:
-                            '. Please arrive 10 minutes prior for seamless digital Care ID contactless check-in.',
+                            ' (device local: ${DateTime.now().timeZoneName}). Please arrive 10 minutes prior for seamless digital Care ID contactless check-in.',
                       ),
                     ],
                   ),

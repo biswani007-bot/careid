@@ -61,6 +61,10 @@ export class OCRJobResponseDto {
   @ApiProperty({ nullable: true }) failureReason?: string;
   @ApiPropertyOptional() isSimulated?: boolean;
   @ApiPropertyOptional() extractionEngine?: string;
+  @ApiPropertyOptional({ nullable: true }) targetProfileId?: string;
+  @ApiPropertyOptional({ nullable: true }) targetPatientName?: string;
+  @ApiPropertyOptional({ nullable: true }) documentSubjectName?: string;
+  @ApiPropertyOptional() isIdentityMismatch?: boolean;
   @ApiProperty({ type: [OCRPageResponseDto] }) pages!: OCRPageResponseDto[];
   @ApiProperty({ type: [ExtractedFieldResponseDto] }) extractedFields!: ExtractedFieldResponseDto[];
   @ApiProperty({ type: [OCRVerificationResponseDto] }) verifications!: OCRVerificationResponseDto[];

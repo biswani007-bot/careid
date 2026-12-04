@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/session/session_manager.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../../family/data/family_service.dart';
@@ -46,14 +48,14 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text(
-          'Log Out',
+          context.tr('logout_title'),
           style: GoogleFonts.plusJakartaSans(
             fontWeight: FontWeight.bold,
             color: const Color(0xFF0B1C30),
           ),
         ),
         content: Text(
-          'Are you sure you want to log out of your CareID account?',
+          context.tr('logout_confirm'),
           style: GoogleFonts.plusJakartaSans(
             color: const Color(0xFF494552),
           ),
@@ -62,7 +64,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: Text(
-              'Cancel',
+              context.tr('cancel'),
               style: GoogleFonts.plusJakartaSans(
                 fontWeight: FontWeight.w600,
                 color: const Color(0xFF494552),
@@ -78,7 +80,6 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
             ),
             onPressed: () async {
               await SessionManager.instance.clearSession();
-              DemoPatientProfileStore.instance.resetToDefault();
               if (!mounted) return;
               Navigator.of(ctx).pop();
               Navigator.of(context).pushNamedAndRemoveUntil(
@@ -87,7 +88,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
               );
             },
             child: Text(
-              'Logout',
+              context.tr('logout'),
               style: GoogleFonts.plusJakartaSans(
                 fontWeight: FontWeight.bold,
                 color: Colors.white,
@@ -166,76 +167,44 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
       backgroundColor: const Color(0xFFF8F9FF),
       body: Stack(
         children: [
-          // Background Gradient
           Positioned.fill(
             child: Container(
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0xFFF8F9FF),
-                    Color(0xFFFFFFFF),
-                  ],
+                  colors: [Color(0xFFF8F9FF), Color(0xFFFFFFFF)],
                 ),
               ),
             ),
           ),
-
-          // Main Scrollable Content
           SafeArea(
             bottom: false,
             child: ListView(
-              padding: const EdgeInsets.only(
-                top: 72,
-                left: 16,
-                right: 16,
-                bottom: 110,
-              ),
+              padding: const EdgeInsets.only(top: 72, left: 16, right: 16, bottom: 110),
               children: [
-                // Profile Header Card
                 _buildProfileHeaderCard(),
                 const SizedBox(height: 24),
-
-                // Quick Health Summary Row (Horizontal scroll)
                 _buildQuickHealthSummaryRow(),
                 const SizedBox(height: 24),
-
-                // Settings Groups
                 _buildAccountSettingsGroup(),
                 const SizedBox(height: 24),
-
                 _buildMedicalInformationGroup(),
                 const SizedBox(height: 24),
-
                 _buildSecurityGroup(),
                 const SizedBox(height: 24),
-
                 _buildPrivacyGroup(),
                 const SizedBox(height: 24),
-
                 _buildApplicationGroup(),
                 const SizedBox(height: 24),
-
                 _buildAccountActionsGroup(),
                 const SizedBox(height: 24),
               ],
             ),
           ),
-
-          // Header - Top AppBar
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: _buildTopAppBar(context),
-          ),
-
-          // Bottom Navigation Bar
+          Positioned(top: 0, left: 0, right: 0, child: _buildTopAppBar(context)),
           const Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
+            left: 0, right: 0, bottom: 0,
             child: CareIDBottomNavBar(currentIndex: 3),
           ),
         ],
@@ -297,7 +266,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'Profile',
+                    context.tr('profile'),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
@@ -313,8 +282,56 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                 ],
               ),
 
+              // Language Toggle Pill
+              Container(
+                height: 32,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F3FE),
+                  borderRadius: BorderRadius.circular(9999),
+                  border: Border.all(color: const Color(0xFFC0C6D6)),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x0D000000),
+                      blurRadius: 1,
+                      offset: Offset(0, 1),
+                    ),
+                  ],
+                ),
+                padding: const EdgeInsets.all(3),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildLanguageButton('EN'),
+                    _buildLanguageButton('ESP'),
+                  ],
+                ),
+              ),
+
               const CareIDNotificationButton(),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLanguageButton(String lang) {
+    final bool isSelected = AppLocaleManager.instance.currentLanguage == lang;
+    return GestureDetector(
+      onTap: () => AppLocaleManager.instance.setLanguage(lang),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFF5B14B8) : Colors.transparent,
+          borderRadius: BorderRadius.circular(9999),
+        ),
+        child: Text(
+          lang,
+          style: GoogleFonts.inter(
+            fontSize: 11,
+            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+            color: isSelected ? Colors.white : const Color(0xFF414754),
+            letterSpacing: 0.5,
           ),
         ),
       ),
@@ -362,67 +379,58 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                       ),
                     ),
                     child: ClipOval(
-                      child: Image.asset(
-                        profile.avatarAsset,
+                      child: CareIDAvatarImage(
+                        avatarUrl: profile.avatarAsset,
+                        width: 104,
+                        height: 104,
                         fit: BoxFit.cover,
-                        errorBuilder: (ctx, err, stack) => Image.asset(
-                          'assets/images/patient_avatar.png',
-                          fit: BoxFit.cover,
-                          errorBuilder: (ctx, err, stack) => Container(
-                            color: const Color(0xFFEFF4FF),
-                            child: const Icon(
-                              Icons.person,
-                              size: 64,
-                              color: Color(0xFF28006D),
-                            ),
-                          ),
-                        ),
                       ),
                     ),
                   ),
 
                   // Verified Badge
-                  Positioned(
-                    bottom: 4,
-                    right: 4,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF006971),
-                        borderRadius: BorderRadius.circular(9999),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withOpacity(0.1),
-                            blurRadius: 4,
-                            offset: const Offset(0, 2),
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.verified,
-                            size: 13,
-                            color: Colors.white,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'VERIFIED',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                              letterSpacing: 0.5,
+                  if (profile.isVerified)
+                    Positioned(
+                      bottom: 4,
+                      right: 4,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF006971),
+                          borderRadius: BorderRadius.circular(9999),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.1),
+                              blurRadius: 4,
+                              offset: const Offset(0, 2),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.verified,
+                              size: 13,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'VERIFIED',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
 
@@ -430,7 +438,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
 
               // Name
               Text(
-                profile.fullName,
+                profile.fullName.trim().isNotEmpty ? profile.fullName : 'Not provided',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 28,
                   fontWeight: FontWeight.bold,
@@ -453,7 +461,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                     child: Text(
                       profile.patientId.isNotEmpty
                           ? profile.patientId
-                          : (DemoPatientProfileStore.instance.isTestMode ? 'HV-360-9928' : 'CareID'),
+                          : 'CareID',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -678,12 +686,12 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         ? '${store.insurancePolicyNumber} • ${store.insuranceProvider}'
         : (store.isTestMode ? 'Policy 44829 - Primary Health' : 'View active policy & coverage');
     return _SettingsGroupContainer(
-      title: 'Medical Information',
+      title: context.tr('medical_information'),
       children: [
         _SettingsRowItem(
           icon: Icons.health_and_safety_outlined,
-          title: 'Health Profiles',
-          subtitle: 'Conditions, Allergies, Medications',
+          title: context.isSpanish ? 'Perfiles de salud' : 'Health Profiles',
+          subtitle: context.isSpanish ? 'Condiciones, Alergias, Medicamentos' : 'Conditions, Allergies, Medications',
           onTap: () {
             Navigator.of(context).pushNamed(AppRoutes.profileMedicalSummary);
           },
@@ -691,7 +699,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         const _DividerLine(),
         _SettingsRowItem(
           icon: Icons.credit_card_outlined,
-          title: 'Insurance Details',
+          title: context.tr('insurance_details'),
           subtitle: insSubtitle,
           onTap: () {
             Navigator.of(context).pushNamed(AppRoutes.insuranceCardDetails);
@@ -703,7 +711,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
 
   Widget _buildSecurityGroup() {
     return _SettingsGroupContainer(
-      title: 'Security',
+      title: context.isSpanish ? 'Seguridad' : 'Security',
       children: [
         // Biometric Login Switch Row
         Padding(
@@ -721,7 +729,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Biometric Login',
+                      context.tr('biometric_login'),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
@@ -729,7 +737,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                       ),
                     ),
                     Text(
-                      'Use FaceID or Fingerprint',
+                      context.isSpanish ? 'Usar FaceID o huella dactilar' : 'Use FaceID or Fingerprint',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 14,
                         color: const Color(0xFF494552),
@@ -779,12 +787,12 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
 
   Widget _buildPrivacyGroup() {
     return _SettingsGroupContainer(
-      title: 'Privacy',
+      title: context.isSpanish ? 'Privacidad' : 'Privacy',
       children: [
         _SettingsRowItem(
           icon: Icons.shield_outlined,
-          title: 'Consent & Permissions',
-          subtitle: 'Who can view your data',
+          title: context.tr('consent_management'),
+          subtitle: context.isSpanish ? 'Quién puede ver tus datos' : 'Who can view your data',
           onTap: () {
             Navigator.of(context).pushNamed(AppRoutes.profileSecurityPrivacy);
           },
@@ -792,8 +800,8 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         const _DividerLine(),
         _SettingsRowItem(
           icon: Icons.share_outlined,
-          title: 'Data Sharing',
-          subtitle: 'External app connections',
+          title: context.isSpanish ? 'Compartir datos' : 'Data Sharing',
+          subtitle: context.isSpanish ? 'Conexiones externas' : 'External app connections',
           onTap: () {
             Navigator.of(context).pushNamed(AppRoutes.profileSecurityPrivacy);
           },
@@ -804,7 +812,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
 
   Widget _buildApplicationGroup() {
     return _SettingsGroupContainer(
-      title: 'Application',
+      title: context.isSpanish ? 'Aplicación' : 'Application',
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -821,7 +829,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Version',
+                      context.tr('version'),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
@@ -844,7 +852,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         const _DividerLine(),
         _SettingsRowItem(
           icon: Icons.description_outlined,
-          title: 'Terms & Privacy Policy',
+          title: context.tr('terms_privacy'),
           onTap: () {
             Navigator.of(context).pushNamed(AppRoutes.privacyConsents);
           },
@@ -852,8 +860,8 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         const _DividerLine(),
         _SettingsRowItem(
           icon: Icons.headset_mic_outlined,
-          title: 'Support Center',
-          subtitle: '24/7 dedicated medical help',
+          title: context.tr('support_center'),
+          subtitle: context.tr('support_subtitle'),
           onTap: () {
             Navigator.of(context).pushNamed(AppRoutes.liveChat);
           },
@@ -864,7 +872,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
 
   Widget _buildAccountActionsGroup() {
     return _SettingsGroupContainer(
-      title: 'Account Actions',
+      title: context.tr('account_actions'),
       children: [
         InkWell(
           onTap: _showLogoutDialog,
@@ -879,7 +887,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                 ),
                 const SizedBox(width: 16),
                 Text(
-                  'Logout',
+                  context.tr('logout'),
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,

@@ -46,7 +46,7 @@ export const PostProcedureSummaryPage: React.FC = () => {
     searchParams.get('encounterId') || locationState.encounterId || ''
   );
   const [patientId, setPatientId] = useState<string>(locationState.patientId || '');
-  const [facilityLabel, setFacilityLabel] = useState<string>('Cath Lab Suite');
+  const [facilityLabel, setFacilityLabel] = useState<string>(user?.organization || 'Clinical Facility');
   const [procedureTimeLabel, setProcedureTimeLabel] = useState<string>(
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );

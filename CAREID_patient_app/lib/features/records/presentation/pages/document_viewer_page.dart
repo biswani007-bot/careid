@@ -1,8 +1,15 @@
 import 'dart:ui';
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 
+import '../../../../core/network/api_client.dart';
+import '../../../../core/network/api_constants.dart';
+import '../../../../core/session/session_manager.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
 
@@ -90,7 +97,40 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
     });
   }
 
-  void _downloadDocument(String title) async {
+  Future<void> _openPdf(Uint8List? bytes, String title, [String? fileUrl]) async {
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final safeName = title.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final file = File('${tempDir.path}/$safeName');
+      if (bytes != null && bytes.isNotEmpty) {
+        await file.writeAsBytes(bytes);
+      } else if (fileUrl != null && fileUrl.isNotEmpty) {
+        final res = await HealthRecordsService.instance.downloadAttachmentBytes(fileUrl);
+        if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+          await file.writeAsBytes(res.data!);
+        }
+      } else {
+        final res = await HealthRecordsService.instance.exportRecordsPdf();
+        if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+          await file.writeAsBytes(res.data!);
+        }
+      }
+      if (await file.exists()) {
+        await OpenFilex.open(file.path);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not open document: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    }
+  }
+
+  void _downloadDocument(String title, [String? fileUrl, Uint8List? existingBytes]) async {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -121,10 +161,29 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
     );
 
     try {
-      final res = await HealthRecordsService.instance.exportRecordsPdf();
+      List<int>? bytes = existingBytes;
+      if ((bytes == null || bytes.isEmpty) && fileUrl != null && fileUrl.isNotEmpty) {
+        final res = await HealthRecordsService.instance.downloadAttachmentBytes(fileUrl);
+        if (res.isSuccess && res.data != null) {
+          bytes = res.data;
+        }
+      }
+      if (bytes == null || bytes.isEmpty) {
+        final res = await HealthRecordsService.instance.exportRecordsPdf();
+        if (res.isSuccess && res.data != null) {
+          bytes = res.data;
+        }
+      }
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      if (res.isSuccess && res.data != null) {
+
+      if (bytes != null && bytes.isNotEmpty) {
+        final dir = await getApplicationDocumentsDirectory();
+        final safeName = title.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+        final file = File('${dir.path}/$safeName');
+        await file.writeAsBytes(bytes);
+
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Row(
@@ -133,7 +192,7 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Downloaded $title (${res.data!.length} bytes) to device storage',
+                    'Downloaded $safeName (${(bytes.length / 1024).toStringAsFixed(1)} KB) to device storage',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
@@ -148,11 +207,12 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
             duration: const Duration(seconds: 3),
           ),
         );
+        await OpenFilex.open(file.path);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Downloaded $title to local cache',
+              'Unable to download $title from vault',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
@@ -165,22 +225,44 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
           ),
         );
       }
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Download failed: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final routeArgs = ModalRoute.of(context)?.settings.arguments;
-    final title = widget.documentTitle ??
-        (routeArgs is String ? routeArgs : 'Dental X-Ray Observations.pdf');
+    String title = widget.documentTitle ?? 'Clinical Document.pdf';
+    Uint8List? fileBytes;
+    String? fileUrl;
+    String? filePath;
+    String? mimeType;
 
-    final bool isRetinal = title.toLowerCase().contains('retinal') ||
-        title.toLowerCase().contains('oct') ||
-        title.toLowerCase().contains('fundus');
+    if (routeArgs is String) {
+      title = routeArgs;
+    } else if (routeArgs is Map) {
+      if (routeArgs['title'] is String) title = routeArgs['title'] as String;
+      if (routeArgs['filename'] is String) title = routeArgs['filename'] as String;
+      if (routeArgs['fileBytes'] is Uint8List) {
+        fileBytes = routeArgs['fileBytes'] as Uint8List;
+      } else if (routeArgs['fileBytes'] is List<int>) {
+        fileBytes = Uint8List.fromList(routeArgs['fileBytes'] as List<int>);
+      }
+      if (routeArgs['fileUrl'] is String) fileUrl = routeArgs['fileUrl'] as String;
+      if (routeArgs['filePath'] is String) filePath = routeArgs['filePath'] as String;
+      if (routeArgs['mimeType'] is String) mimeType = routeArgs['mimeType'] as String;
+    }
 
-    final String imageAsset = isRetinal
-        ? 'assets/images/retinal_oct_scan.png'
-        : 'assets/images/dental_panoramic_xray.png';
+    final bool isPdf = (mimeType?.toLowerCase().contains('pdf') ?? false) ||
+        title.toLowerCase().endsWith('.pdf');
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -215,17 +297,100 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
-                        child: Image.asset(
-                          imageAsset,
-                          fit: BoxFit.contain,
-                          errorBuilder: (context, error, stackTrace) => Container(
-                            height: 280,
-                            color: const Color(0xFF213145),
-                            child: const Center(
-                              child: Icon(Icons.picture_as_pdf_rounded, color: Colors.white70, size: 64),
-                            ),
-                          ),
-                        ),
+                        child: isPdf
+                            ? Container(
+                                width: 340,
+                                padding: const EdgeInsets.all(24),
+                                color: const Color(0xFF0F172A),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 64,
+                                      height: 64,
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEF4444).withValues(alpha: 0.2),
+                                        shape: BoxShape.circle,
+                                      ),
+                                      child: const Center(
+                                        child: Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFEF4444), size: 36),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 16),
+                                    Text(
+                                      title,
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      fileBytes != null
+                                          ? 'Encrypted PDF Document • ${(fileBytes.length / 1024).toStringAsFixed(1)} KB'
+                                          : 'Encrypted CareID Vault PDF Document',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 12,
+                                        color: const Color(0xFF94A3B8),
+                                      ),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 20),
+                                    ElevatedButton.icon(
+                                      onPressed: () => _openPdf(fileBytes, title, fileUrl),
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: const Color(0xFF006971),
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                      ),
+                                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                                      label: Text(
+                                        'Open in Document Viewer',
+                                        style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600, fontSize: 13),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            : (fileBytes != null && fileBytes.isNotEmpty)
+                                ? Image.memory(
+                                    fileBytes,
+                                    fit: BoxFit.contain,
+                                    errorBuilder: (ctx, err, st) => _buildDocumentUnavailable(),
+                                  )
+                                : (filePath != null && File(filePath).existsSync())
+                                    ? Image.file(
+                                        File(filePath),
+                                        fit: BoxFit.contain,
+                                        errorBuilder: (ctx, err, st) => _buildDocumentUnavailable(),
+                                      )
+                                    : (fileUrl != null && fileUrl.isNotEmpty)
+                                        ? Builder(
+                                            builder: (ctx) {
+                                              String resolved = fileUrl!;
+                                              if (resolved.startsWith('/')) {
+                                                String base = ApiConstants.baseUrl;
+                                                if (base.endsWith('/api/v1') && resolved.startsWith('/api/v1/')) {
+                                                  base = base.substring(0, base.length - '/api/v1'.length);
+                                                }
+                                                resolved = '$base$resolved';
+                                              }
+                                              final tok = SessionManager.instance.accessToken ?? '';
+                                              if (tok.isNotEmpty) {
+                                                resolved = '$resolved${resolved.contains('?') ? '&' : '?'}token=$tok';
+                                              }
+                                              return Image.network(
+                                                resolved,
+                                                fit: BoxFit.contain,
+                                                headers: tok.isNotEmpty ? {'Authorization': 'Bearer $tok'} : null,
+                                                errorBuilder: (ctx, err, st) => _buildDocumentUnavailable(),
+                                              );
+                                            },
+                                          )
+                                        : _buildDocumentUnavailable(),
                       ),
                     ),
                   ),
@@ -317,7 +482,7 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
             bottom: 24,
             child: GestureDetector(
               key: const Key('document_viewer_download_fab'),
-              onTap: () => _downloadDocument(title),
+              onTap: () => _downloadDocument(title, fileUrl, fileBytes),
               behavior: HitTestBehavior.opaque,
               child: Container(
                 width: 56,
@@ -579,5 +744,33 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
       color: const Color(0xFFE5E7EB),
     );
   }
+
+  Widget _buildDocumentUnavailable() {
+    return Container(
+      height: 280,
+      alignment: Alignment.center,
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.description_outlined,
+            size: 48,
+            color: Color(0xFF7A7583),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Document unavailable',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: const Color(0xFF494552),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
+
 

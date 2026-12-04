@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/utils/document_picker_helper.dart';
+import '../../../../core/utils/document_capture_session_manager.dart';
 import '../widgets/insurance_assets.dart';
 
 /// Screen 3: Insurance Card - Camera Capture (`20:20258`)
@@ -31,6 +32,26 @@ class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
     _scanAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(parent: _scanController, curve: Curves.easeInOut),
     );
+
+    // Check for recovered camera data if MainActivity was killed while camera was open
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final lostData = await DocumentPickerHelper.instance.retrieveLostData();
+      if (!mounted) return;
+      if (lostData != null && lostData.document != null) {
+        final doc = lostData.document!;
+        Navigator.of(context).pushReplacementNamed(
+          AppRoutes.capturedDocumentPreview,
+          arguments: {
+            'imageBytes': doc.bytes,
+            'filename': doc.name,
+            'mimeType': doc.mimeType,
+            'category': 'INSURANCE',
+            'isDirectScan': true,
+          },
+        );
+      }
+    });
   }
 
   @override
@@ -40,12 +61,20 @@ class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
   }
 
   Future<void> _onCapture() async {
+    await DocumentCaptureSessionManager.instance.savePendingSession(
+      category: 'INSURANCE',
+    );
+
     final result = await DocumentPickerHelper.instance.captureFromCamera(
       maxSizeBytes: DocumentPickerHelper.maxInsuranceFileSizeBytes,
     );
     if (!mounted) return;
-    if (result.isCancelled) return;
+    if (result.isCancelled) {
+      await DocumentCaptureSessionManager.instance.clearSession();
+      return;
+    }
     if (result.errorMessage != null) {
+      await DocumentCaptureSessionManager.instance.clearSession();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(result.errorMessage!),
@@ -56,12 +85,18 @@ class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
     }
     if (result.document != null) {
       final doc = result.document!;
+      await DocumentCaptureSessionManager.instance.savePendingSession(
+        category: 'INSURANCE',
+        imageBytes: doc.bytes,
+      );
+
       Navigator.of(context).pushNamed(
-        AppRoutes.insuranceOcrProcessing,
+        AppRoutes.capturedDocumentPreview,
         arguments: {
-          'fileBytes': doc.bytes,
+          'imageBytes': doc.bytes,
           'filename': doc.name,
           'mimeType': doc.mimeType,
+          'category': 'INSURANCE',
           'isDirectScan': true,
         },
       );
@@ -86,11 +121,12 @@ class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
     if (result.document != null) {
       final doc = result.document!;
       Navigator.of(context).pushNamed(
-        AppRoutes.insuranceOcrProcessing,
+        AppRoutes.capturedDocumentPreview,
         arguments: {
-          'fileBytes': doc.bytes,
+          'imageBytes': doc.bytes,
           'filename': doc.name,
           'mimeType': doc.mimeType,
+          'category': 'INSURANCE',
           'isDirectScan': true,
         },
       );

@@ -2,9 +2,13 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
+import '../../data/qr_service.dart';
 import 'qr_preview_page.dart';
 
 /// Page 16: Share Options (Figma node 20:23195)
@@ -37,6 +41,7 @@ class _ShareOptionsPageState extends State<ShareOptionsPage> {
   // Selected module keys
   final Set<String> _selectedModules = {'entire_card'};
   AccessDuration _selectedDuration = AccessDuration.temporary24h;
+  bool _isGenerating = false;
 
   void _toggleModule(String key) {
     setState(() {
@@ -48,7 +53,8 @@ class _ShareOptionsPageState extends State<ShareOptionsPage> {
     });
   }
 
-  void _onGenerateSecureQr() {
+  Future<void> _onGenerateSecureQr() async {
+    if (_isGenerating) return;
     if (_selectedModules.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -67,26 +73,27 @@ class _ShareOptionsPageState extends State<ShareOptionsPage> {
       return;
     }
 
-    // Compute sharing summary title
+    // Compute sharing summary title using exact module keys registered in _buildSelectionList
     String sharingTypeSummary;
-    if (_selectedModules.contains('entire_card') || _selectedModules.contains('medical_records')) {
+    if (_selectedModules.contains('entire_card') ||
+        _selectedModules.contains('medical')) {
       sharingTypeSummary = 'Full Medical Record';
     } else if (_selectedModules.length == 1) {
       final single = _selectedModules.first;
       switch (single) {
-        case 'dental_records':
+        case 'dental':
           sharingTypeSummary = 'Dental Records';
           break;
-        case 'vision_records':
+        case 'vision':
           sharingTypeSummary = 'Vision Records';
           break;
-        case 'insurance_info':
+        case 'insurance':
           sharingTypeSummary = 'Insurance Information';
           break;
-        case 'family_access':
+        case 'family':
           sharingTypeSummary = 'Family Member Access';
           break;
-        case 'pet_records':
+        case 'pet':
           sharingTypeSummary = 'Pet Records';
           break;
         default:
@@ -96,15 +103,54 @@ class _ShareOptionsPageState extends State<ShareOptionsPage> {
       sharingTypeSummary = '${_selectedModules.length} Selected Records';
     }
 
-    final expirySummary = _selectedDuration == AccessDuration.temporary24h
-        ? 'Expires in 23h 58m 58s'
-        : 'Permanent Access';
+    setState(() => _isGenerating = true);
+    final qrRes = await QrService.instance.ensureMyQr();
+    if (!mounted) return;
+    setState(() => _isGenerating = false);
+
+    if (!qrRes.isSuccess || qrRes.data == null || !qrRes.data!.isActiveAndUsable) {
+      final code = QrService.instance.extractErrorCode(qrRes);
+      final msg = (qrRes.statusCode == 409 || code == 'QR_SHARING_DISABLED')
+          ? 'Public QR sharing is disabled. Enable it in QR Sharing settings first.'
+          : (qrRes.errorMessage ?? 'Unable to generate secure QR code.');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            msg,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final qrData = qrRes.data!;
+    final String expirySummary;
+    if (qrData.expiresAt != null) {
+      expirySummary =
+          'Expires ${DateFormat('dd MMM yyyy, hh:mm a').format(qrData.expiresAt!.toLocal())}';
+    } else if (_selectedDuration == AccessDuration.temporary24h) {
+      expirySummary = 'Expires in 24h';
+    } else {
+      expirySummary = '24-hour rotating encrypted pass';
+    }
 
     Navigator.of(context).pushNamed(
       AppRoutes.qrPreview,
       arguments: QrPreviewArguments(
         sharingType: sharingTypeSummary,
         expiryText: expirySummary,
+        qrPayload: qrData.effectivePayload,
+        issuedAt: qrData.issuedAt,
+        expiresAt: qrData.expiresAt,
+        patientName: qrData.patientName,
+        careIdNumber: qrData.careIdNumber,
       ),
     );
   }
@@ -245,7 +291,7 @@ class _ShareOptionsPageState extends State<ShareOptionsPage> {
                     'assets/images/card_id_badge.png',
                     height: 20,
                     fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => const SizedBox(),
+                    errorBuilder: (_, _, _) => const SizedBox(),
                   ),
                 ],
               ),
@@ -259,9 +305,14 @@ class _ShareOptionsPageState extends State<ShareOptionsPage> {
                   shape: BoxShape.circle,
                 ),
                 child: ClipOval(
-                  child: Image.asset(
-                    'assets/images/patient_avatar.png',
-                    fit: BoxFit.cover,
+                  child: ListenableBuilder(
+                    listenable: DemoPatientProfileStore.instance,
+                    builder: (context, _) => CareIDAvatarImage(
+                      avatarUrl: DemoPatientProfileStore.instance.currentProfile.avatarAsset,
+                      width: 40,
+                      height: 40,
+                      fit: BoxFit.cover,
+                    ),
                   ),
                 ),
               ),

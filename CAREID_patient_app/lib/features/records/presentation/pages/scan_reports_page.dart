@@ -32,12 +32,45 @@ class _ScanReportsPageState extends State<ScanReportsPage> with SingleTickerProv
         curve: Curves.easeInOut,
       ),
     );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _onCapture();
+      }
+    });
   }
 
   @override
   void dispose() {
     _scanAnimationController.dispose();
     super.dispose();
+  }
+
+  String get _originatingCategory {
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map && args['category'] != null) {
+      return args['category'].toString();
+    }
+    return 'GENERAL_MEDICAL';
+  }
+
+  String _defaultSubCategoryFor(String category) {
+    final upper = category.trim().toUpperCase();
+    if (upper == 'DENTAL' || upper.startsWith('DENTAL')) return 'Dental X-Ray';
+    if (upper == 'VISION' ||
+        upper.startsWith('VISION') ||
+        upper.startsWith('OPHTHAL') ||
+        upper.startsWith('RETINAL') ||
+        upper.startsWith('OPTICAL')) {
+      return 'Retinal Scan';
+    }
+    if (upper == 'PET' || upper.startsWith('PET_') || upper.contains('VETERINAR')) {
+      return 'Vaccination';
+    }
+    if (upper == 'CLINICAL_NOTE' || upper == 'CLINICAL') {
+      return 'Clinical Note';
+    }
+    return 'Lab Report';
   }
 
   Future<void> _onCapture() async {
@@ -57,13 +90,15 @@ class _ScanReportsPageState extends State<ScanReportsPage> with SingleTickerProv
     }
     if (result.document != null) {
       final doc = result.document!;
-      Navigator.of(context).pushNamed(
-        AppRoutes.ocrProcessingReport,
+      final cat = _originatingCategory;
+      Navigator.of(context).pushReplacementNamed(
+        AppRoutes.uploadMedicalRecord,
         arguments: {
           'fileBytes': doc.bytes,
           'filename': doc.name,
           'mimeType': doc.mimeType,
-          'documentType': 'LAB_REPORT',
+          'category': cat,
+          'subCategory': _defaultSubCategoryFor(cat),
         },
       );
     }
@@ -86,13 +121,15 @@ class _ScanReportsPageState extends State<ScanReportsPage> with SingleTickerProv
     }
     if (result.document != null) {
       final doc = result.document!;
-      Navigator.of(context).pushNamed(
-        AppRoutes.ocrProcessingReport,
+      final cat = _originatingCategory;
+      Navigator.of(context).pushReplacementNamed(
+        AppRoutes.uploadMedicalRecord,
         arguments: {
           'fileBytes': doc.bytes,
           'filename': doc.name,
           'mimeType': doc.mimeType,
-          'documentType': 'LAB_REPORT',
+          'category': cat,
+          'subCategory': _defaultSubCategoryFor(cat),
         },
       );
     }

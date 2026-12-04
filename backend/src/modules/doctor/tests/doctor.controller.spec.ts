@@ -94,10 +94,10 @@ describe('DoctorController — Authenticated Doctor Profile (GET /api/v1/doctors
   });
 
   describe('2. Role-Based Access Control (RBAC)', () => {
-    it('should strictly require the DOCTOR role via @Roles decorator', () => {
+    it('should require DOCTOR, VETERINARIAN, or DOCTOR_VET role via @Roles decorator', () => {
       const requiredRoles = reflector.get<string[]>(ROLES_KEY, controller.getMyProfile);
       expect(requiredRoles).toBeDefined();
-      expect(requiredRoles).toEqual(['DOCTOR']);
+      expect(requiredRoles).toEqual(['DOCTOR', 'VETERINARIAN', 'DOCTOR_VET']);
     });
 
     it('should permit access when user has DOCTOR role', () => {
@@ -341,6 +341,58 @@ describe('DoctorController — Authenticated Doctor Profile (GET /api/v1/doctors
         '127.0.0.1',
       );
       expect(res).toEqual(mockResult);
+    });
+  });
+
+  describe('6. Patient Discovery & Statistics Security Enforcement', () => {
+    it('should ignore status=PENDING query param for PATIENT callers in getDoctors', async () => {
+      mockDoctorService.getDoctors.mockResolvedValue([]);
+      const req = { user: { userId: 'pat-1', roles: ['PATIENT'] } };
+
+      await controller.getDoctors(req, 1, 50, undefined, undefined, 'PENDING');
+
+      expect(mockDoctorService.getDoctors).toHaveBeenCalledWith(1, 50, undefined, undefined, 'VERIFIED', undefined);
+    });
+
+    it('should allow ADMIN callers to filter by status=PENDING in getDoctors', async () => {
+      mockDoctorService.getDoctors.mockResolvedValue([]);
+      const req = { user: { userId: 'admin-1', roles: ['ADMIN'] } };
+
+      await controller.getDoctors(req, 1, 50, undefined, undefined, 'PENDING');
+
+      expect(mockDoctorService.getDoctors).toHaveBeenCalledWith(1, 50, undefined, undefined, 'PENDING', undefined);
+    });
+
+    it('should forward practiceType filter in getDoctors for PATIENT callers', async () => {
+      mockDoctorService.getDoctors.mockResolvedValue([]);
+      const req = { user: { userId: 'pat-1', roles: ['PATIENT'] } };
+
+      await controller.getDoctors(req, 1, 50, undefined, undefined, undefined, 'VETERINARY_MEDICINE');
+
+      expect(mockDoctorService.getDoctors).toHaveBeenCalledWith(1, 50, undefined, undefined, 'VERIFIED', 'VETERINARY_MEDICINE');
+    });
+
+    it('should forward caller context to getDoctorById when req.user is present', async () => {
+      mockDoctorService.getDoctorById.mockResolvedValue(mockDoctorProfile);
+      const req = { user: { userId: 'pat-1', roles: ['PATIENT'] } };
+
+      await controller.getDoctorById('doc-1', req);
+
+      expect(mockDoctorService.getDoctorById).toHaveBeenCalledWith('doc-1', req.user);
+    });
+
+    it('should restrict getStatistics to ADMIN, SUPER_ADMIN, and FACILITY_ADMIN', () => {
+      const requiredRoles = reflector.get<string[]>(ROLES_KEY, controller.getStatistics);
+      expect(requiredRoles).toEqual(['ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN']);
+
+      const patientCtx: any = {
+        getHandler: () => controller.getStatistics,
+        getClass: () => DoctorController,
+        switchToHttp: () => ({
+          getRequest: () => ({ user: { userId: 'pat-1', roles: ['PATIENT'] } }),
+        }),
+      };
+      expect(rolesGuard.canActivate(patientCtx)).toBe(false);
     });
   });
 });

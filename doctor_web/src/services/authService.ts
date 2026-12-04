@@ -346,9 +346,19 @@ export const authService = {
   saveTokens(tokens: { accessToken: string; refreshToken: string; expiresIn?: string }): void {
     if (tokens.accessToken) {
       sessionStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, tokens.accessToken);
+      try {
+        localStorage.setItem(STORAGE_KEYS.ACCESS_TOKEN, tokens.accessToken);
+      } catch {
+        // Ignore localStorage quota errors
+      }
     }
     if (tokens.refreshToken) {
       sessionStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, tokens.refreshToken);
+      try {
+        localStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, tokens.refreshToken);
+      } catch {
+        // Ignore localStorage quota errors
+      }
     }
   },
 
@@ -384,16 +394,21 @@ export const authService = {
   },
 
   getAccessToken(): string | null {
-    return sessionStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
+    return sessionStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN) || localStorage.getItem(STORAGE_KEYS.ACCESS_TOKEN);
   },
 
   getRefreshToken(): string | null {
-    return sessionStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
+    return sessionStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN) || localStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN);
   },
 
   saveChallengeData(data: ChallengeSessionData): void {
     sessionStorage.setItem(STORAGE_KEYS.CHALLENGE, JSON.stringify(data));
     sessionStorage.setItem(STORAGE_KEYS.USER_PHONE, data.phone);
+    try {
+      localStorage.setItem(STORAGE_KEYS.USER_PHONE, data.phone);
+    } catch {
+      // Ignore
+    }
   },
 
   getChallengeData(): ChallengeSessionData | null {
@@ -406,6 +421,10 @@ export const authService = {
     }
   },
 
+  getSavedUserPhone(): string | null {
+    return sessionStorage.getItem(STORAGE_KEYS.USER_PHONE) || localStorage.getItem(STORAGE_KEYS.USER_PHONE);
+  },
+
   clearChallengeData(): void {
     sessionStorage.removeItem(STORAGE_KEYS.CHALLENGE);
   },
@@ -413,13 +432,14 @@ export const authService = {
   saveUserCache(data: unknown): void {
     try {
       sessionStorage.setItem(STORAGE_KEYS.USER_CACHE, JSON.stringify(data));
+      localStorage.setItem(STORAGE_KEYS.USER_CACHE, JSON.stringify(data));
     } catch {
       // Ignore storage quota errors
     }
   },
 
   getUserCache<T>(): T | null {
-    const raw = sessionStorage.getItem(STORAGE_KEYS.USER_CACHE);
+    const raw = sessionStorage.getItem(STORAGE_KEYS.USER_CACHE) || localStorage.getItem(STORAGE_KEYS.USER_CACHE);
     if (!raw) return null;
     try {
       return JSON.parse(raw) as T;
@@ -434,6 +454,15 @@ export const authService = {
     sessionStorage.removeItem(STORAGE_KEYS.CHALLENGE);
     sessionStorage.removeItem(STORAGE_KEYS.USER_PHONE);
     sessionStorage.removeItem(STORAGE_KEYS.USER_CACHE);
+    try {
+      localStorage.removeItem(STORAGE_KEYS.ACCESS_TOKEN);
+      localStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN);
+      localStorage.removeItem(STORAGE_KEYS.CHALLENGE);
+      localStorage.removeItem(STORAGE_KEYS.USER_PHONE);
+      localStorage.removeItem(STORAGE_KEYS.USER_CACHE);
+    } catch {
+      // Ignore
+    }
   },
 
   // --- Formatting & Validation Utilities ---
@@ -444,7 +473,11 @@ export const authService = {
    */
   formatToE164(countryCode: string, nationalNumber: string): string {
     const cleanCode = countryCode.startsWith('+') ? countryCode : `+${countryCode}`;
-    const cleanDigits = nationalNumber.replace(/\D/g, '');
+    const countryDigits = cleanCode.replace(/\D/g, '');
+    let cleanDigits = nationalNumber.replace(/\D/g, '');
+    if (countryDigits && cleanDigits.startsWith(countryDigits) && cleanDigits.length > countryDigits.length + 6) {
+      cleanDigits = cleanDigits.slice(countryDigits.length);
+    }
     return `${cleanCode}${cleanDigits}`;
   },
 

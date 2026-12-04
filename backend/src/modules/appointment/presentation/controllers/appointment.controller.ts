@@ -36,6 +36,9 @@ import {
   UpdateReadinessDto,
   AppointmentCheckInDto,
   UpdateCathLabChecklistDto,
+  AppointmentQrPassDto,
+  VerifyAppointmentQrDto,
+  CheckInAppointmentQrDto,
 } from '../dto/appointment.dto';
 import { PaginatedResponseDto } from '@common/dto/pagination.dto';
 
@@ -55,6 +58,7 @@ export class AppointmentController {
   }
 
   @Get()
+  @Roles('PATIENT', 'USER', 'DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'List appointments with filtering and pagination' })
   @SwaggerResponse({ status: 200, type: PaginatedResponseDto })
@@ -65,8 +69,8 @@ export class AppointmentController {
     return this.appointmentService.getAppointments(req.user.userId, req.user.roles || [], query);
   }
 
-  @Get(['doctor/my-appointments', 'doctor/me'])
-  @Roles('DOCTOR')
+  @Get(['doctor/my-appointments', 'doctor/me', 'my/doctor'])
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get appointments scheduled for authenticated doctor' })
   @SwaggerResponse({ status: 200, type: PaginatedResponseDto })
@@ -74,10 +78,10 @@ export class AppointmentController {
     @Req() req: any,
     @Query() query: AppointmentQueryDto,
   ): Promise<PaginatedResponseDto<AppointmentResponseDto>> {
-    return this.appointmentService.getMyAppointmentsForDoctor(req.user.userId, query);
+    return this.appointmentService.getMyAppointmentsForDoctor(req.user.userId, query, req.user.roles || []);
   }
 
-  @Get(['patient/my-appointments', 'patient/me'])
+  @Get(['patient/my-appointments', 'patient/me', 'my/patient'])
   @Roles('PATIENT', 'USER')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get appointments scheduled for authenticated patient' })
@@ -105,6 +109,7 @@ export class AppointmentController {
   }
 
   @Get(':id')
+  @Roles('PATIENT', 'USER', 'DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get appointment details by ID' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
@@ -115,6 +120,7 @@ export class AppointmentController {
 
   @Put(':id/reschedule')
   @Patch(':id/reschedule')
+  @Roles('PATIENT', 'USER', 'DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reschedule an existing appointment' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
@@ -129,21 +135,22 @@ export class AppointmentController {
 
   @Put(':id/cancel')
   @Patch(':id/cancel')
+  @Roles('PATIENT', 'USER', 'DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cancel an appointment' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
-  @SwaggerResponse({ status: 200, type: AppointmentResponseDto })
+  @SwaggerResponse({ status: 200, description: 'Cancelled appointment and dispatch status' })
   async cancelAppointment(
     @Req() req: any,
     @Param('id') id: string,
     @Body() dto: CancelAppointmentDto,
-  ): Promise<AppointmentResponseDto> {
+  ): Promise<any> {
     return this.appointmentService.cancelAppointment(req.user.userId, req.user.roles || [], id, dto);
   }
 
   @Put(':id/status')
   @Patch(':id/status')
-  @Roles('DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Update appointment status (clinical & operational staff)' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
@@ -154,6 +161,44 @@ export class AppointmentController {
     @Body() dto: UpdateAppointmentStatusDto,
   ): Promise<AppointmentResponseDto> {
     return this.appointmentService.updateAppointmentStatus(req.user.userId, req.user.roles || [], id, dto);
+  }
+
+  // ─── Digital Care QR Pass Endpoints ─────────────────────────────────────────
+
+  @Get(':id/qr-pass')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Generate or retrieve appointment digital QR pass' })
+  @ApiParam({ name: 'id', description: 'Appointment UUID' })
+  @SwaggerResponse({ status: 200, type: AppointmentQrPassDto })
+  async getAppointmentQrPass(
+    @Req() req: any,
+    @Param('id') id: string,
+  ): Promise<AppointmentQrPassDto> {
+    return this.appointmentService.getAppointmentQrPass(id, req.user.userId, req.user.roles || []);
+  }
+
+  @Post('qr/verify')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'RECEPTIONIST')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify appointment QR pass token (clinical/reception staff)' })
+  @SwaggerResponse({ status: 200, type: AppointmentResponseDto })
+  async verifyAppointmentQr(
+    @Req() req: any,
+    @Body() dto: VerifyAppointmentQrDto,
+  ): Promise<AppointmentResponseDto> {
+    return this.appointmentService.verifyAppointmentQr(dto.token, req.user.userId, req.user.roles || []);
+  }
+
+  @Post('qr/check-in')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN', 'RECEPTIONIST')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Check in patient via QR pass token at clinic kiosk or reception' })
+  @SwaggerResponse({ status: 200, type: AppointmentResponseDto })
+  async checkInViaQr(
+    @Req() req: any,
+    @Body() dto: CheckInAppointmentQrDto,
+  ): Promise<AppointmentResponseDto> {
+    return this.appointmentService.checkInViaQr(dto.token, req.user.userId, req.user.roles || [], dto.kioskIdentifier);
   }
 
   // ─── Stage 11: Procedure Suite Temporary Slot Hold ───────────────────────────
@@ -176,8 +221,9 @@ export class AppointmentController {
   @ApiOperation({ summary: 'Inspect temporary procedure slot hold status (Stage 11)' })
   @ApiParam({ name: 'id', description: 'Hold UUID' })
   @SwaggerResponse({ status: 200, type: SlotHoldResponseDto })
-  async getHold(@Param('id') id: string): Promise<SlotHoldResponseDto> {
-    return this.appointmentService.getHold(id);
+  async getHold(@Req() req: any, @Param('id') id: string): Promise<SlotHoldResponseDto> {
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.appointmentService.getHold(id, req.user?.userId, roles);
   }
 
   @Delete('holds/:id')
@@ -202,8 +248,9 @@ export class AppointmentController {
   @ApiOperation({ summary: 'Get pre-op Day -1 readiness checklist and decision (Stage 14)' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   @SwaggerResponse({ status: 200, description: 'Readiness checklist and clinical decision' })
-  async getReadiness(@Param('id') id: string) {
-    return this.appointmentService.getReadiness(id);
+  async getReadiness(@Req() req: any, @Param('id') id: string) {
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.appointmentService.getReadiness(id, req.user?.userId, roles);
   }
 
   @Patch(':id/readiness')
@@ -218,7 +265,8 @@ export class AppointmentController {
     @Param('id') id: string,
     @Body() dto: UpdateReadinessDto,
   ) {
-    return this.appointmentService.updateReadiness(req.user.userId, id, dto);
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.appointmentService.updateReadiness(req.user.userId, id, dto, roles);
   }
 
   // ─── Stage 15: Day of Procedure Patient Check-In ─────────────────────────────
@@ -234,7 +282,8 @@ export class AppointmentController {
     @Param('id') id: string,
     @Body() dto: AppointmentCheckInDto,
   ) {
-    return this.appointmentService.checkIn(req.user.userId, id, dto);
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.appointmentService.checkIn(req.user.userId, id, dto, roles);
   }
 
   @Get(':id/check-in')
@@ -256,8 +305,9 @@ export class AppointmentController {
   @ApiOperation({ summary: 'Get Cath Lab / Intra-Op WHO Surgical Safety Checklist (Stage 16)' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
   @SwaggerResponse({ status: 200, description: 'Safety checklist status' })
-  async getCathLabChecklist(@Param('id') id: string) {
-    return this.appointmentService.getCathLabChecklist(id);
+  async getCathLabChecklist(@Req() req: any, @Param('id') id: string) {
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.appointmentService.getCathLabChecklist(id, req.user?.userId, roles);
   }
 
   @Post(':id/cath-lab-checklist')
@@ -272,6 +322,18 @@ export class AppointmentController {
     @Param('id') id: string,
     @Body() dto: UpdateCathLabChecklistDto,
   ) {
-    return this.appointmentService.updateCathLabChecklist(req.user.userId, id, dto);
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.appointmentService.updateCathLabChecklist(req.user.userId, id, dto, roles);
+  }
+
+  @Post(':id/start-visit')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'ADMIN', 'SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Start or resume a clinical visit/encounter for an appointment' })
+  @ApiParam({ name: 'id', description: 'Appointment UUID' })
+  @SwaggerResponse({ status: 200, description: 'Visit started or resumed with encounter details' })
+  async startVisit(@Req() req: any, @Param('id') id: string) {
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.appointmentService.startVisit(req.user.userId, id, roles);
   }
 }

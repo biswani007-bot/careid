@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiClient } from './apiClient';
+import { apiClient, getApiBaseUrl, getStoredAccessToken } from './apiClient';
 
 export type PatientStatus = 'ACTIVE' | 'INACTIVE';
 export type VerificationStatus = 'Verified' | 'Pending';
@@ -10,6 +10,36 @@ export interface PatientEmergencyContact {
   relation: string;
   phone: string;
   authFormUrl?: string;
+}
+
+export interface PatientFamilyMember {
+  id: string;
+  fullName: string;
+  relationship: string;
+  relationshipType: string;
+  phone: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface PatientFamilyInvitation {
+  id: string;
+  inviteePhone: string;
+  inviteeName?: string;
+  relationship: string;
+  relationshipType: string;
+  status: string;
+  createdAt: string;
+  expiresAt?: string;
+}
+
+export interface PatientFamilySummary {
+  total: number;
+  active: number;
+  pending: number;
+  rejectedOrExpired: number;
+  members: PatientFamilyMember[];
+  invitations: PatientFamilyInvitation[];
 }
 
 export interface PatientDependent {
@@ -262,7 +292,19 @@ function mapBackendPatientToItem(raw: any, recordsCount: number = 0, profileData
       family: familyCount,
       records: recordsCount,
     },
-    avatarUrl: profileData?.photoUrl || raw.photoUrl || undefined,
+    avatarUrl: (() => {
+      const rawPhoto = profileData?.photoUrl || raw.photoUrl;
+      if (!rawPhoto) return undefined;
+      const base = rawPhoto.startsWith('http')
+        ? rawPhoto
+        : `${getApiBaseUrl()}${rawPhoto.startsWith('/') ? '' : '/'}${rawPhoto}`;
+      const token = getStoredAccessToken();
+      if (token && base.includes('/photo/file/')) {
+        const delimiter = base.includes('?') ? '&' : '?';
+        return `${base}${delimiter}token=${encodeURIComponent(token)}`;
+      }
+      return base;
+    })(),
     initials,
     avatarBg: gender === 'Female' ? 'rgba(0,106,96,0.12)' : 'rgba(40,0,109,0.12)',
     avatarColor: gender === 'Female' ? '#006a60' : '#28006d',
@@ -329,6 +371,48 @@ export function buildPatientProfileDetails(raw: any, recordsCount: number = 0): 
   };
 }
 
+async function fetchAllAdminUsers(basePath: string = '/api/v1/admin/users'): Promise<any[]> {
+  const pageSize = 100;
+  const separator = basePath.includes('?') ? '&' : '?';
+  const collected: any[] = [];
+  const seenIds = new Set<string>();
+  let page = 1;
+  let total = Infinity;
+
+  while (collected.length < total && page <= 50) {
+    const res = await apiClient.get<any>(`${basePath}${separator}page=${page}&limit=${pageSize}`);
+    if (!res.success || !res.data) {
+      if (page === 1) throw new Error(res.message || res.error || 'Failed to fetch users from live backend.');
+      break;
+    }
+
+    const items: any[] = Array.isArray(res.data)
+      ? res.data
+      : Array.isArray((res.data as any)?.items)
+      ? (res.data as any).items
+      : Array.isArray((res.data as any)?.data)
+      ? (res.data as any).data
+      : [];
+
+    if (typeof (res.data as any)?.total === 'number') {
+      total = (res.data as any).total;
+    }
+
+    for (const item of items) {
+      const key = item?.id ? String(item.id) : `${page}-${collected.length}`;
+      if (!seenIds.has(key)) {
+        seenIds.add(key);
+        collected.push(item);
+      }
+    }
+
+    if (items.length < pageSize) break;
+    page += 1;
+  }
+
+  return collected;
+}
+
 /**
  * Fetch and map real patients from the live CareID API using the confirmed endpoint
  * GET /api/v1/admin/users and authoritative statistics from GET /api/v1/admin/dashboard/stats & /summary
@@ -344,23 +428,11 @@ export async function fetchPatients(params: FetchPatientsParams = {}): Promise<F
     limit = 10,
   } = params;
 
-  // Query live supported admin users endpoint and growth summary metrics in parallel
-  const [usersRes, summaryRes] = await Promise.all([
-    apiClient.get<any>('/api/v1/admin/users?limit=100'),
+  // Query live supported admin users endpoint (all pages) and growth summary metrics in parallel
+  const [rawUsers, summaryRes] = await Promise.all([
+    fetchAllAdminUsers('/api/v1/admin/users'),
     apiClient.get<any>('/api/v1/admin/dashboard/summary').catch(() => null),
   ]);
-
-  if (!usersRes.success || !usersRes.data) {
-    throw new Error(usersRes.message || usersRes.error || 'Failed to fetch patients from live backend.');
-  }
-
-  const rawUsers: any[] = Array.isArray(usersRes.data)
-    ? usersRes.data
-    : Array.isArray((usersRes.data as any)?.items)
-    ? (usersRes.data as any).items
-    : Array.isArray((usersRes.data as any)?.data)
-    ? (usersRes.data as any).data
-    : [];
 
   // Filter to patient users (roles includes PATIENT or has patientProfileId)
   const patientUsers = rawUsers.filter(
@@ -538,12 +610,7 @@ export async function fetchPatientById(id: string): Promise<PatientItem> {
   let matchedUser: any = null;
   if (!profileData) {
     try {
-      const usersRes = await apiClient.get<any>('/api/v1/admin/users?limit=100');
-      const list: any[] = Array.isArray(usersRes?.data)
-        ? usersRes.data
-        : Array.isArray((usersRes?.data as any)?.data)
-        ? (usersRes?.data as any).data
-        : [];
+      const list = await fetchAllAdminUsers('/api/v1/admin/users');
       matchedUser = list.find(
         (p) =>
           p.id === id ||
@@ -641,16 +708,11 @@ export async function searchVerifiedPatients(query: string = ''): Promise<Patien
   const cleanQ = query.trim().toLowerCase();
   const candidateMap = new Map<string, any>();
 
-  // 1. Query live supported admin users endpoint
+  // 1. Query live supported admin users endpoint (all pages)
   try {
-    const usersRes = await apiClient.get<any>(
-      cleanQ.length >= 2 ? `/api/v1/admin/users?q=${encodeURIComponent(query.trim())}&limit=100` : '/api/v1/admin/users?limit=100'
+    const list = await fetchAllAdminUsers(
+      cleanQ.length >= 2 ? `/api/v1/admin/users?q=${encodeURIComponent(query.trim())}` : '/api/v1/admin/users'
     );
-    const list = Array.isArray(usersRes.data)
-      ? usersRes.data
-      : Array.isArray((usersRes.data as any)?.data)
-      ? (usersRes.data as any).data
-      : [];
     for (const u of list) {
       if (u.roles?.includes('PATIENT') || u.patientProfileId) {
         candidateMap.set(u.id, u);
@@ -788,8 +850,7 @@ export function useTogglePatientStatusMutation() {
         if (patRes?.data?.userId) {
           resolvedUserId = patRes.data.userId;
         } else {
-          const usersRes = await apiClient.get<any>('/api/v1/admin/users?limit=100').catch(() => null);
-          const users = Array.isArray(usersRes?.data) ? usersRes.data : usersRes?.data?.data || [];
+          const users = await fetchAllAdminUsers('/api/v1/admin/users').catch(() => []);
           const matched = users.find((u: any) => u.patientProfileId === patientId || u.id === patientId);
           if (matched?.id) {
             resolvedUserId = matched.id;
@@ -984,3 +1045,28 @@ export function useCreatePatientMutation() {
     },
   });
 }
+
+export async function fetchPatientFamily(patientId: string): Promise<PatientFamilySummary> {
+  const res = await apiClient.get<PatientFamilySummary | { data: PatientFamilySummary }>(
+    `/api/v1/family/admin/patient/${patientId}`
+  );
+  const payload = res.data;
+  if (payload && 'total' in payload) return payload as PatientFamilySummary;
+  if (payload && 'data' in payload) return (payload as any).data as PatientFamilySummary;
+  return {
+    total: 0,
+    active: 0,
+    pending: 0,
+    rejectedOrExpired: 0,
+    members: [],
+    invitations: [],
+  };
+}
+
+export const usePatientFamilyQuery = (patientId: string) => {
+  return useQuery({
+    queryKey: ['patient', patientId, 'family'],
+    queryFn: () => fetchPatientFamily(patientId),
+    enabled: Boolean(patientId),
+  });
+};

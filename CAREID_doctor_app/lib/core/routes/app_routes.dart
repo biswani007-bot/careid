@@ -11,6 +11,8 @@ class AppRoutes {
   static const String biometricSetup = '/biometric-setup';
   static const String authSuccess = '/auth-success';
   static const String authError = '/auth-error';
+  static const String register = '/register';
+  static const String pendingApproval = '/pending-approval';
 
   // Dashboard & Root
   static const String dashboard = '/dashboard';
@@ -48,6 +50,7 @@ class AppRoutes {
 
   // Referrals
   static const String referralDashboard = '/referrals';
+  static const String referralsIncoming = '/referrals/incoming';
   static const String createReferral = '/create-referral';
   static const String referralDetails = '/referral-details';
   static const String referralSuccess = '/referral-success';
@@ -77,6 +80,8 @@ class AppRoutes {
   // Doctor Profile & Settings
   static const String doctorProfile = '/doctor-profile';
   static const String settingsHub = '/settings-hub';
+  static const String consultationServices = '/consultation-services';
+  static const String scheduleSlots = '/schedule-slots';
   static const String notificationPreferences = '/notification-preferences';
   static const String supportInfo = '/support-info';
   static const String securityPrivacy = '/security-privacy';

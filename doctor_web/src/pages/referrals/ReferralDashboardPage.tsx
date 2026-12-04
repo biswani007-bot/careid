@@ -46,7 +46,7 @@ export const ReferralDashboardPage: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [currentDoctorId, setCurrentDoctorId] = useState<string | null>(null);
 
-  const [backendStats, setBackendStats] = useState({
+  const [, setBackendStats] = useState({
     totalReferrals: 0,
     pendingTriageCount: 0,
     acceptedCount: 0,
@@ -191,11 +191,11 @@ export const ReferralDashboardPage: React.FC = () => {
     return {
       outgoing: outgoingCount,
       incoming: incomingCount,
-      pending: backendStats.pendingTriageCount > 0 ? backendStats.pendingTriageCount : pendingCount,
-      completed: backendStats.completedCount > 0 ? backendStats.completedCount : completedCount,
+      pending: pendingCount,
+      completed: completedCount,
       urgent: urgentCount,
     };
-  }, [referrals, backendStats]);
+  }, [referrals]);
 
   // Pagination calculation
   const totalItems = filteredReferrals.length;

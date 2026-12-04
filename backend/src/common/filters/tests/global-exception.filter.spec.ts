@@ -98,6 +98,29 @@ describe('GlobalExceptionFilter (SEC-AUD-04 Sanitization Tests)', () => {
         }),
       );
     });
+
+    it('preserves code and errorCode from 4xx HttpException payloads (e.g., QR_TYPE_MISMATCH_APPOINTMENT)', () => {
+      process.env.NODE_ENV = 'production';
+      const exception = new BadRequestException({
+        code: 'QR_TYPE_MISMATCH_APPOINTMENT',
+        errorCode: 'QR_TYPE_MISMATCH_APPOINTMENT',
+        message: 'Appointment QR codes must be verified via /api/v1/appointments/qr/verify',
+      });
+
+      filter.catch(exception, mockHost);
+
+      expect(mockResponse.status).toHaveBeenCalledWith(400);
+      expect(mockResponse.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          success: false,
+          statusCode: 400,
+          error: 'BadRequestException',
+          code: 'QR_TYPE_MISMATCH_APPOINTMENT',
+          errorCode: 'QR_TYPE_MISMATCH_APPOINTMENT',
+          message: 'Appointment QR codes must be verified via /api/v1/appointments/qr/verify',
+        }),
+      );
+    });
   });
 
   describe('Prisma database exception handling', () => {

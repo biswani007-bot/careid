@@ -44,6 +44,7 @@ import ActionSuccessSnackbar from '../users/ActionSuccessSnackbar';
 import {
   usePatientsQuery,
   usePatientQuery,
+  usePatientFamilyQuery,
   useUpdatePatientMutation,
   useTogglePatientStatusMutation,
   useResetPatientAccountMutation,
@@ -73,6 +74,9 @@ export const AdminPatientProfile: React.FC<AdminPatientProfileProps> = ({
     ? routeParams.patientId
     : dirData?.patients?.[0]?.id || routeParams.patientId || '';
 
+  // Family & Sharing Live Data
+  const { data: familyData } = usePatientFamilyQuery(activePatientId);
+
   // Navigation & Drawer
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [activeNav, setActiveNav] = useState('patients');
@@ -85,6 +89,7 @@ export const AdminPatientProfile: React.FC<AdminPatientProfileProps> = ({
 
   // Snackbar State
   const [snackbarMessage, setSnackbarMessage] = useState<string | null>(null);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
 
   // Accessibility IDs
   const searchInputId = useId();
@@ -446,12 +451,13 @@ export const AdminPatientProfile: React.FC<AdminPatientProfileProps> = ({
                   {/* Card 1: Core Profile */}
                   <div className="patient-profile-card-core" data-node-id="20:1419">
                     <div className="patient-profile-avatar-border" data-node-id="20:1421">
-                      {patient.heroPhotoUrl || patient.avatarUrl ? (
+                      {!avatarLoadError && (patient.heroPhotoUrl || patient.avatarUrl) ? (
                         <img
                           src={patient.heroPhotoUrl || patient.avatarUrl}
                           alt={patient.name}
                           className="patient-profile-avatar-img"
                           style={isInactive ? { filter: 'grayscale(1)' } : undefined}
+                          onError={() => setAvatarLoadError(true)}
                           data-node-id="20:1422"
                         />
                       ) : (
@@ -787,36 +793,82 @@ export const AdminPatientProfile: React.FC<AdminPatientProfileProps> = ({
                         </span>
                       </div>
 
+                      {/* Live Family Metrics Breakdown */}
+                      <div className="grid grid-cols-4 gap-2 my-2 p-2 bg-slate-50 border border-slate-200 rounded-lg text-center">
+                        <div>
+                          <p className="text-[10px] uppercase font-bold text-slate-500">Total</p>
+                          <p className="text-sm font-bold text-[#28006d]">{familyData?.total ?? 0}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] uppercase font-bold text-emerald-600">Active</p>
+                          <p className="text-sm font-bold text-emerald-700">{familyData?.active ?? 0}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] uppercase font-bold text-amber-600">Pending</p>
+                          <p className="text-sm font-bold text-amber-700">{familyData?.pending ?? 0}</p>
+                        </div>
+                        <div>
+                          <p className="text-[10px] uppercase font-bold text-rose-600">Expired</p>
+                          <p className="text-sm font-bold text-rose-700">{familyData?.rejectedOrExpired ?? 0}</p>
+                        </div>
+                      </div>
+
                       <div className="patient-profile-account-rows" data-node-id="20:1546">
                         <span className="patient-profile-field-label" data-node-id="20:1549">
-                          {t('patientProfile.familySharing.dependents', {
-                            count: profile?.dependents?.length ?? 0,
-                          })}
+                          Linked Members & Pending Invitations ({familyData?.total ?? 0})
                         </span>
 
-                        <div className="patient-profile-dependents-list" data-node-id="20:1550">
-                          {profile?.dependents && profile.dependents.length > 0 ? (
-                            profile.dependents.map((dep, idx) => (
-                              <div
-                                key={`${dep.name}-${idx}`}
-                                className="patient-profile-dependent-item"
-                                data-node-id={idx === 0 ? '20:1551' : '20:1558'}
-                              >
-                                <div className="patient-profile-dependent-avatar">
-                                  {dep.initials}
-                                </div>
-                                <div className="patient-profile-dependent-info">
-                                  <span className="patient-profile-dependent-name">
-                                    {dep.name}
+                        <div className="patient-profile-dependents-list space-y-2 max-h-48 overflow-y-auto" data-node-id="20:1550">
+                          {((familyData?.members && familyData.members.length > 0) || (familyData?.invitations && familyData.invitations.length > 0)) ? (
+                            <>
+                              {/* Confirmed Family Members */}
+                              {familyData?.members?.map((m) => (
+                                <div key={m.id} className="patient-profile-dependent-item p-2 bg-white rounded border border-slate-100 flex items-center justify-between">
+                                  <div className="flex items-center gap-2">
+                                    <div className="patient-profile-dependent-avatar bg-[#28006d]/10 text-[#28006d]">
+                                      {m.fullName.charAt(0).toUpperCase()}
+                                    </div>
+                                    <div className="patient-profile-dependent-info">
+                                      <span className="patient-profile-dependent-name font-semibold text-xs text-slate-900">
+                                        {m.fullName}
+                                      </span>
+                                      <span className="patient-profile-dependent-relation text-[11px] text-slate-500">
+                                        {m.relationship} • {m.phone}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                    ACTIVE
                                   </span>
-                                  <span className="patient-profile-dependent-relation">
-                                    {dep.relation}
+                                </div>
+                              ))}
+
+                              {/* Pending Invitations */}
+                              {familyData?.invitations?.map((inv) => (
+                                <div key={inv.id} className="patient-profile-dependent-item p-2 bg-amber-50/40 rounded border border-amber-200/60 flex items-center justify-between">
+                                  <div className="flex items-center gap-2">
+                                    <div className="patient-profile-dependent-avatar bg-amber-100 text-amber-800">
+                                      {(inv.inviteeName ? inv.inviteeName.charAt(0) : 'I').toUpperCase()}
+                                    </div>
+                                    <div className="patient-profile-dependent-info">
+                                      <span className="patient-profile-dependent-name font-semibold text-xs text-slate-900">
+                                        {inv.inviteeName || 'Invited Contact'}
+                                      </span>
+                                      <span className="patient-profile-dependent-relation text-[11px] text-slate-500">
+                                        {inv.relationship} • {inv.inviteePhone}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    inv.status === 'PENDING' ? 'bg-amber-100 text-amber-800' : 'bg-slate-200 text-slate-600'
+                                  }`}>
+                                    {inv.status}
                                   </span>
                                 </div>
-                              </div>
-                            ))
+                              ))}
+                            </>
                           ) : (
-                            <p className="patient-profile-row-label">No dependents linked.</p>
+                            <p className="patient-profile-row-label text-slate-400 italic">No family members or pending invites on record.</p>
                           )}
                         </div>
 

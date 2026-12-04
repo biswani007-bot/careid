@@ -166,8 +166,9 @@ export class PatientController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Accept / Reject Family Linkage Consent' })
   @SwaggerResponse({ status: 200, type: UpdateFamilyConsentResponseDto })
-  async updateFamilyConsent(@Param('id') consentId: string, @Body() dto: UpdateFamilyConsentDto): Promise<UpdateFamilyConsentResponseDto> {
-    return this.patientService.updateFamilyConsent(consentId, dto);
+  async updateFamilyConsent(@Req() req: any, @Param('id') consentId: string, @Body() dto: UpdateFamilyConsentDto): Promise<UpdateFamilyConsentResponseDto> {
+    const roles = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.patientService.updateFamilyConsent(consentId, dto, req.user?.userId, roles);
   }
 
   // ─── Phase 5: Profile Management ───────────────────────────────────────────
@@ -176,9 +177,22 @@ export class PatientController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get Unified Patient Dashboard Aggregates (profile, card, appointments, notifications, records)' })
   @SwaggerResponse({ status: 200, description: 'Unified real-time patient dashboard data' })
-  async getDashboard(@Req() req: any): Promise<any> {
+  async getDashboard(
+    @Req() req: any,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<any> {
     const userId = req.user?.id || req.user?.userId;
-    return this.patientService.getPatientDashboard(userId);
+    return this.patientService.getPatientDashboard(userId, { familyMemberId, recipientType });
+  }
+
+  @Get('me/records/legacy-unscoped-summary')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Summarize legacy unscoped (familyMemberId=null) clinical records for the authenticated patient' })
+  @SwaggerResponse({ status: 200, description: 'Read-only legacy unscoped record summary counts and ambiguity flags' })
+  async getLegacyUnscopedSummary(@Req() req: any): Promise<any> {
+    const userId = req.user?.id || req.user?.userId;
+    return this.patientService.getLegacyUnscopedSummary(userId);
   }
 
   @Get('me/full')
@@ -245,7 +259,7 @@ export class PatientController {
     return this.patientService.uploadPhoto(req.user.userId, dto?.photoUrl, dto?.photoKey, file);
   }
 
-  @Get('me/photo/file/:filename')
+  @Get(['me/photo/file/:filename', 'photo/file/:filename'])
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Serve locally uploaded profile photo' })
   async getPhotoFile(@Req() req: any, @Param('filename') filename: string, @Res() res: any): Promise<void> {
@@ -285,11 +299,11 @@ export class PatientController {
     return this.patientService.getProfileActivity(req.user.userId);
   }
 
-  @Get(':patientId/insurance-cards')
+  @Delete('me')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Get patient insurance cards/policies for clinical view' })
-  @SwaggerResponse({ status: 200, description: 'List of patient insurance cards' })
-  async getInsuranceCards(@Param('patientId') patientId: string): Promise<any[]> {
-    return this.patientService.getInsuranceCards(patientId);
+  @ApiOperation({ summary: 'Self-service account deletion and session revocation for authenticated patient' })
+  @SwaggerResponse({ status: 200, description: 'Account deactivated, sessions revoked' })
+  async deleteAccount(@Req() req: any): Promise<{ success: boolean; message: string }> {
+    return this.patientService.deleteAccount(req.user.userId);
   }
 }

@@ -33,6 +33,7 @@ const ALLOWED_REPORT_MIME_TYPES = [
 import { QrService } from '@modules/qr/application/use-cases/qr.service';
 import { QrEntityType } from '@modules/qr/presentation/dto/generate-qr.dto';
 import { ClinicalPdfBuilder } from '@common/utils/clinical-pdf.builder';
+import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
 @Injectable()
 export class ReportService {
@@ -43,6 +44,8 @@ export class ReportService {
     private readonly logger: Logger,
     @Optional()
     private readonly b2StorageService?: B2StorageService,
+    @Optional()
+    private readonly scopeService?: ClinicalSubjectScopeService,
   ) {}
 
 
@@ -54,10 +57,87 @@ export class ReportService {
     return profile.id;
   }
 
+  private async resolveSubject(
+    patientProfileId: string,
+    input?: { recipientType?: string | null; familyMemberId?: string | null },
+    requireActiveMember = true,
+  ): Promise<{
+    recipientType: 'SELF' | 'FAMILY_MEMBER';
+    familyMemberId: string | null;
+    clinicalSubjectName: string;
+    clinicalSubjectRelationship: string | null;
+  }> {
+    if (this.scopeService) {
+      const resolved = await this.scopeService.resolveSubjectScope(
+        patientProfileId,
+        { recipientType: input?.recipientType, familyMemberId: input?.familyMemberId },
+        { requireActiveMember },
+      );
+      return {
+        recipientType: resolved.recipientType,
+        familyMemberId: resolved.familyMemberId,
+        clinicalSubjectName: resolved.clinicalSubjectName,
+        clinicalSubjectRelationship: resolved.clinicalSubjectRelationship,
+      };
+    }
+
+    const rt = input?.recipientType ? String(input.recipientType).trim().toUpperCase() : undefined;
+    const fm =
+      input?.familyMemberId !== undefined && input?.familyMemberId !== null
+        ? String(input.familyMemberId).trim()
+        : undefined;
+    if (rt && rt !== 'SELF' && rt !== 'FAMILY_MEMBER') {
+      throw new BadRequestException(`Invalid recipientType '${input?.recipientType}'. Must be SELF or FAMILY_MEMBER.`);
+    }
+    const isSelfSentinel = !fm || fm.toUpperCase() === 'SELF' || fm.toLowerCase() === 'null';
+    if (rt === 'FAMILY_MEMBER' && isSelfSentinel) {
+      throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
+    }
+    if (rt === 'SELF' && !isSelfSentinel) {
+      throw new BadRequestException('familyMemberId must not be provided when recipientType is SELF');
+    }
+    return {
+      recipientType: isSelfSentinel ? 'SELF' : 'FAMILY_MEMBER',
+      familyMemberId: isSelfSentinel ? null : fm!,
+      clinicalSubjectName: isSelfSentinel ? 'Self (Account Holder)' : 'Family Member',
+      clinicalSubjectRelationship: null,
+    };
+  }
+
   private mapReport(r: any): FullReportResponseDto {
+    const familyMemberId = r.familyMemberId ?? null;
+    const recipientType: 'SELF' | 'FAMILY_MEMBER' = familyMemberId ? 'FAMILY_MEMBER' : 'SELF';
+    const isVerified =
+      r.isVerified !== undefined && r.isVerified !== null
+        ? Boolean(r.isVerified)
+        : r.verificationStatus === 'VERIFIED';
+    const sourceType =
+      r.sourceType || (isVerified ? 'Verified Clinical Report' : 'Uploaded by Patient');
+    const ownership = this.scopeService
+      ? this.scopeService.computeAmbiguousOwnership({
+          familyMemberId,
+          sourceType: r.sourceType,
+          title: r.title,
+          category: r.category,
+        })
+      : {
+          isAmbiguousOwnership: familyMemberId === null,
+          ownershipStatus: familyMemberId ? 'ATTRIBUTED' : 'LEGACY_UNSCOPED',
+        };
+
     return {
       id: r.id,
       patientProfileId: r.patientProfileId,
+      familyMemberId,
+      recipientType,
+      clinicalSubjectName: familyMemberId
+        ? r.familyMember?.fullName || 'Family Member'
+        : 'Self (Account Holder)',
+      clinicalSubjectRelationship: familyMemberId ? r.familyMember?.relationship || null : null,
+      sourceType,
+      isVerified,
+      isAmbiguousOwnership: ownership.isAmbiguousOwnership,
+      ownershipStatus: ownership.ownershipStatus,
       title: r.title,
       description: r.description || undefined,
       category: r.category,
@@ -110,8 +190,20 @@ export class ReportService {
 
   // ─── Core Report Lifecycle ────────────────────────────────────────────────
 
-  async uploadReport(userId: string, dto: UploadReportDto): Promise<FullReportResponseDto> {
+  async uploadReport(userId: string, dto: UploadReportDto, roles: string[] = []): Promise<FullReportResponseDto> {
     const profileId = await this.resolveProfile(userId);
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: dto.recipientType, familyMemberId: dto.familyMemberId },
+      true,
+    );
+    if (dto.appointmentId && this.scopeService) {
+      await this.scopeService.validateAppointmentSubjectConsistency(
+        profileId,
+        resolvedSubject.familyMemberId,
+        dto.appointmentId,
+      );
+    }
 
     validateFileSecurity({
       fileName: dto.fileName,
@@ -124,6 +216,9 @@ export class ReportService {
 
     const report = await this.repository.createReport({
       patientProfileId: profileId,
+      familyMemberId: resolvedSubject.familyMemberId,
+      sourceType: 'Uploaded by Patient',
+      isVerified: false,
       title: dto.title,
       description: dto.description,
       category: dto.category || 'LAB',
@@ -158,9 +253,22 @@ export class ReportService {
     return this.mapReport(report);
   }
 
-  async getReportsList(userId: string, category?: string): Promise<FullReportResponseDto[]> {
+  async getReportsList(
+    userId: string,
+    category?: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<FullReportResponseDto[]> {
     const profileId = await this.resolveProfile(userId);
-    const reports = await this.repository.findReportsByProfile(profileId, category);
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      true,
+    );
+    const reports = await this.repository.findReportsByProfile(
+      profileId,
+      category,
+      resolvedSubject.familyMemberId,
+    );
     return reports.map((r) => this.mapReport(r));
   }
 
@@ -326,16 +434,48 @@ export class ReportService {
 
   // ─── Verification ─────────────────────────────────────────────────────────
 
-  async verifyReport(userId: string, reportId: string, dto: VerifyReportDto): Promise<FullReportResponseDto> {
-    const profileId = await this.resolveProfile(userId);
-    const report = await this.repository.findReportById(reportId);
+  async verifyReport(
+    userId: string,
+    reportId: string,
+    dto: VerifyReportDto,
+    roles?: string[],
+  ): Promise<FullReportResponseDto> {
+    const upperRoles = (roles || []).map((r: any) =>
+      String(typeof r === 'string' ? r : r?.name).toUpperCase(),
+    );
+    const hasExplicitRoles = upperRoles.length > 0;
+    const isClinicianOrAdmin = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN', 'STAFF'].includes(r),
+    );
+    if (hasExplicitRoles && !isClinicianOrAdmin) {
+      throw new ForbiddenException(
+        'Patients cannot self-verify diagnostic reports. Verification requires a licensed clinician or administrator.',
+      );
+    }
 
+    const report = await this.repository.findReportById(reportId);
     if (!report) throw new NotFoundException('Medical report not found');
-    if (report.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+
+    if (hasExplicitRoles && isClinicianOrAdmin) {
+      const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+      if (!isAdmin && this.scopeService) {
+        await this.scopeService.verifySubjectConsentForClinician(
+          userId,
+          report.patientProfileId,
+          upperRoles,
+          (report as any).familyMemberId ?? null,
+        );
+      }
+    } else {
+      const profileId = await this.resolveProfile(userId);
+      if (report.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+    }
 
     const updated = await this.repository.updateReport(reportId, {
       status: 'VERIFIED',
       verificationStatus: 'VERIFIED',
+      isVerified: true,
+      sourceType: (report as any).sourceType || 'Verified Clinical Report',
       verifiedBy: userId,
       verifiedAt: new Date(),
       notes: dto.notes ? `${report.notes || ''}\n[Verification Note]: ${dto.notes}`.trim() : report.notes,
@@ -353,24 +493,53 @@ export class ReportService {
 
   // ─── Search & Categories & Timeline ──────────────────────────────────────
 
-  async searchReports(userId: string, query: string): Promise<FullReportResponseDto[]> {
+  async searchReports(
+    userId: string,
+    query: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<FullReportResponseDto[]> {
     const profileId = await this.resolveProfile(userId);
     if (!query || query.trim().length === 0) {
-      return this.getReportsList(userId);
+      return this.getReportsList(userId, undefined, subject);
     }
-    const reports = await this.repository.searchReports(profileId, query.trim());
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      true,
+    );
+    const reports = await this.repository.searchReports(
+      profileId,
+      query.trim(),
+      resolvedSubject.familyMemberId,
+    );
     return reports.map((r) => this.mapReport(r));
   }
 
-  async getCategories(userId: string): Promise<{ categories: Record<string, number> }> {
+  async getCategories(
+    userId: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<{ categories: Record<string, number> }> {
     const profileId = await this.resolveProfile(userId);
-    const counts = await this.repository.getCategoriesCount(profileId);
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      true,
+    );
+    const counts = await this.repository.getCategoriesCount(profileId, resolvedSubject.familyMemberId);
     return { categories: counts };
   }
 
-  async getTimeline(userId: string): Promise<any[]> {
+  async getTimeline(
+    userId: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<any[]> {
     const profileId = await this.resolveProfile(userId);
-    return this.repository.getTimeline(profileId);
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      true,
+    );
+    return this.repository.getTimeline(profileId, resolvedSubject.familyMemberId);
   }
 
   // ─── Secure Download & Preview Metadata ───────────────────────────────────
@@ -674,6 +843,7 @@ export class ReportService {
     caller: { userId: string; roles: string[] },
     format: 'PDF' | 'CSV' = 'PDF',
     category?: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
   ): Promise<{ buffer?: Buffer; csv?: string }> {
     const isDoctorOrAdmin = (caller.roles || []).some((r) =>
       ['DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(r.toUpperCase()),
@@ -688,7 +858,16 @@ export class ReportService {
       }
     } else {
       const profileId = await this.resolveProfile(caller.userId);
-      rawReports = await this.repository.findReportsByProfile(profileId, category);
+      const resolvedSubject = await this.resolveSubject(
+        profileId,
+        { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+        true,
+      );
+      rawReports = await this.repository.findReportsByProfile(
+        profileId,
+        category,
+        resolvedSubject.familyMemberId,
+      );
     }
 
     const reports = rawReports.map((r) => this.mapReport(r));

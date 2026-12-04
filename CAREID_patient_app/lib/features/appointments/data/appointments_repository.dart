@@ -1,16 +1,20 @@
 import '../domain/models/appointment_models.dart';
 import 'appointments_service.dart';
+import '../../../../core/network/api_client.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 
 /// Authoritative, API-backed Appointments Repository for CareID Patient App.
-/// Handles dynamic synchronization with GET /appointments, POST /appointments,
-/// PATCH /appointments/:id/reschedule, and PATCH /appointments/:id/cancel.
+/// Handles dynamic synchronization with GET /appointments, GET /appointments/:id,
+/// POST /appointments, PUT /appointments/:id/reschedule, and PUT /appointments/:id/cancel.
 class AppointmentsRepository {
   AppointmentsRepository._();
   static final AppointmentsRepository instance = AppointmentsRepository._();
 
   static bool isTestMode = false;
   bool get isTestModeInstance => isTestMode;
+
+  String? pendingRecipientType;
+  String? pendingFamilyMemberId;
 
   final List<Doctor> _doctors = [
     const Doctor(
@@ -104,6 +108,23 @@ class AppointmentsRepository {
       ],
       copayAmount: r'$20 Copay',
     ),
+    const Doctor(
+      id: 'ef13c89d-abd8-4d71-9042-b3b609267d9d',
+      name: 'Dr. Emily Thorne, DVM',
+      specialty: 'Veterinary Medicine & Companion Animal Health',
+      category: 'Veterinary',
+      clinicalPracticeType: 'VETERINARY_MEDICINE',
+      clinic: 'CareID Veterinary Health Center',
+      address: 'Eastside Animal Hospital, Building V',
+      rating: 4.9,
+      reviewsCount: 142,
+      yearsExperience: 14,
+      patientsCount: '1.8k+',
+      successRate: '99%',
+      isVerified: true,
+      avatarAsset: 'assets/images/doctor_4.png',
+      bio: 'Board-certified veterinary medicine specialist dedicated to companion animals.',
+    ),
   ];
 
   final List<ConsultationOption> _consultationOptions = const [
@@ -141,21 +162,30 @@ class AppointmentsRepository {
   bool _isSyncing = false;
   String? _lastDoctorsError;
   String? _lastAppointmentsError;
+  String? _lastMutationError;
 
   bool get isSyncing => _isSyncing;
   String? get lastDoctorsError => _lastDoctorsError;
   String? get lastAppointmentsError => _lastAppointmentsError;
+  String? get lastMutationError => _lastMutationError;
+
+  /// Clears user-scoped appointment & provider caches on logout or account switch.
+  void reset() {
+    isTestMode = false;
+    pendingRecipientType = null;
+    pendingFamilyMemberId = null;
+    _appointments = [];
+    _supplementalDoctors = [];
+    _isSyncing = false;
+    _lastDoctorsError = null;
+    _lastAppointmentsError = null;
+    _lastMutationError = null;
+    AppDataSyncManager.instance.notifyAppointmentsUpdated();
+  }
 
   List<Doctor> getDoctors({String category = 'All', String query = ''}) {
-    final combined = <Doctor>[..._doctors];
-    final existingIds = combined.map((d) => d.id).toSet();
-    for (final doc in _supplementalDoctors) {
-      if (!existingIds.contains(doc.id)) {
-        combined.add(doc);
-        existingIds.add(doc.id);
-      }
-    }
-    return combined.where((doc) {
+    final list = isTestMode ? _doctors : _supplementalDoctors;
+    return list.where((doc) {
       final matchesCategory = (category == 'All' || doc.category == category);
       final matchesQuery = query.isEmpty ||
           doc.name.toLowerCase().contains(query.toLowerCase()) ||
@@ -167,74 +197,358 @@ class AppointmentsRepository {
 
   Doctor? getDoctorById(String id) {
     final all = getDoctors();
-    try {
-      return all.firstWhere((d) => d.id == id);
-    } catch (_) {
-      return all.isNotEmpty ? all.first : null;
+    for (final d in all) {
+      if (d.id == id) return d;
     }
+    return null;
   }
 
-  List<ConsultationOption> getConsultationOptions() => _consultationOptions;
+  List<ConsultationOption> getConsultationOptions() =>
+      isTestMode ? _consultationOptions : const [];
 
-  List<PatientAppointment> getAppointments({AppointmentStatus? status}) {
+  static DateTime parseAppointmentStart(PatientAppointment a) {
+    final base = a.appointmentDate;
+    final parts = (a.startTimeStr ?? '').split(':');
+    final hour = parts.isNotEmpty ? (int.tryParse(parts[0]) ?? 0) : 0;
+    final minute = parts.length > 1 ? (int.tryParse(parts[1]) ?? 0) : 0;
+    return DateTime(base.year, base.month, base.day, hour, minute);
+  }
+
+  List<PatientAppointment> getAppointments({AppointmentStatus? status, DateTime? now}) {
     _ensureInitialAppointments();
     if (status == null) return _appointments;
+    final refNow = now ?? DateTime.now();
+    if (status == AppointmentStatus.upcoming) {
+      final list = _appointments.where((a) {
+        if (a.status != AppointmentStatus.upcoming) return false;
+        return parseAppointmentStart(a).isAfter(refNow);
+      }).toList();
+      list.sort((a, b) => parseAppointmentStart(a).compareTo(parseAppointmentStart(b)));
+      return list;
+    }
+    if (status == AppointmentStatus.completed) {
+      return _appointments.where((a) {
+        if (a.status == AppointmentStatus.completed) return true;
+        if (a.status == AppointmentStatus.upcoming && !parseAppointmentStart(a).isAfter(refNow)) {
+          return true;
+        }
+        return false;
+      }).toList();
+    }
     return _appointments.where((a) => a.status == status).toList();
   }
 
+  /// Synchronous cache lookup. Returns `null` on cache miss (never falls back to `_appointments.first`).
   PatientAppointment? getAppointmentById(String id) {
     _ensureInitialAppointments();
-    try {
-      return _appointments.firstWhere((a) => a.id == id);
-    } catch (_) {
-      return _appointments.isNotEmpty ? _appointments.first : null;
+    for (final apt in _appointments) {
+      if (apt.id == id) return apt;
+    }
+    return null;
+  }
+
+  void _upsertAppointment(PatientAppointment apt) {
+    final idx = _appointments.indexWhere((a) => a.id == apt.id);
+    if (idx != -1) {
+      _appointments[idx] = apt;
+    } else {
+      _appointments.insert(0, apt);
     }
   }
 
-  /// Cancels an appointment on backend via PATCH /appointments/:id/cancel,
-  /// then re-fetches authoritative list from GET /appointments.
-  Future<bool> cancelAppointment(String id, {String? reason}) async {
-    _ensureInitialAppointments();
-    
-    // Optimistic local update
-    final idx = _appointments.indexWhere((a) => a.id == id);
-    if (idx != -1) {
-      final old = _appointments[idx];
-      _appointments[idx] = old.copyWith(status: AppointmentStatus.cancelled);
-      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+  /// Fetches the authoritative appointment from backend `GET /appointments/:id`.
+  /// In live mode, catches [ApiException], updates [lastAppointmentsError], and
+  /// returns [ApiResponse.error] without fabricating data.
+  Future<ApiResponse<PatientAppointment>> fetchAppointmentById(String id) async {
+    if (isTestMode) {
+      _ensureInitialAppointments();
+      final found = getAppointmentById(id);
+      if (found != null) {
+        return ApiResponse.success(200, found);
+      }
+      return ApiResponse.error(404, 'Appointment $id not found in test mode');
     }
 
-    if (!isTestMode && !id.startsWith('#APT-') && !id.startsWith('CR-') && !id.startsWith('app_')) {
-      final res = await AppointmentsService.instance.cancelAppointment(
+    try {
+      final apt = await AppointmentsService.instance.getAppointmentById(id);
+      _upsertAppointment(apt);
+      _lastAppointmentsError = null;
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+      return ApiResponse.success(200, apt);
+    } on ApiException catch (e) {
+      _lastAppointmentsError = e.message;
+      return ApiResponse.error(e.statusCode, e.message);
+    } catch (e) {
+      _lastAppointmentsError = e.toString();
+      return ApiResponse.error(500, e.toString());
+    }
+  }
+
+  /// Fetches appointments scoped to a specific pet ID.
+  Future<ApiResponse<List<PatientAppointment>>> fetchAppointmentsForPet(
+    String petId,
+  ) async {
+    if (isTestMode) {
+      _ensureInitialAppointments();
+      final filtered = _appointments.where((a) => a.petId == petId).toList();
+      return ApiResponse.success(200, filtered);
+    }
+
+    final res = await AppointmentsService.instance.getMyAppointments(petId: petId);
+    if (res.isSuccess && res.data != null) {
+      for (final apt in res.data!) {
+        _upsertAppointment(apt);
+      }
+      _lastAppointmentsError = null;
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+    } else {
+      _lastAppointmentsError =
+          res.errorMessage ?? 'Failed to load appointments for pet';
+    }
+    return res;
+  }
+
+  /// Books via POST /appointments and retrieves the authoritative record via GET /appointments/:id.
+  Future<ApiResponse<PatientAppointment>> bookAppointmentAndFetch({
+    required String doctorProfileId,
+    required String appointmentDate,
+    required String startTime,
+    int durationMinutes = 15,
+    String? type,
+    String? consultationServiceId,
+    String? slotId,
+    String? scheduleId,
+    String? facilityId,
+    String? reason,
+    String? petId,
+    String? recipientType,
+    String? familyMemberId,
+    Doctor? fallbackDoctorForTestMode,
+    ConsultationOption? fallbackConsultationForTestMode,
+    PetSummary? fallbackPetForTestMode,
+    String? timezoneForTestMode,
+  }) async {
+    _lastMutationError = null;
+    if (isTestMode) {
+      _ensureInitialAppointments();
+      final doc = fallbackDoctorForTestMode ??
+          getDoctorById(doctorProfileId) ??
+          _doctors.first;
+      final opt =
+          fallbackConsultationForTestMode ?? _consultationOptions.first;
+      final parsedDate = DateTime.tryParse(appointmentDate) ?? DateTime.now();
+      final newId = 'test-apt-${DateTime.now().millisecondsSinceEpoch}';
+      final created = PatientAppointment(
+        id: newId,
+        appointmentNumber: 'APT-TEST-${newId.substring(newId.length - 4)}',
+        rawStatus: 'SCHEDULED',
+        doctor: doc,
+        consultationType: opt,
+        appointmentDate: parsedDate,
+        appointmentDateStr: appointmentDate,
+        startTimeStr: AppointmentsService.formatTo24Hour(startTime),
+        timeSlot: startTime,
+        duration: opt.duration,
+        durationMinutes: durationMinutes,
+        status: AppointmentStatus.upcoming,
+        reasonForVisit: reason ?? opt.title,
+        copay: opt.price,
+        qrPassRef: 'APT-TEST-${newId.substring(newId.length - 4)}',
+        slotId: slotId,
+        scheduleId: scheduleId,
+        timezone: timezoneForTestMode ?? doc.facilityInfo?.timezone ?? 'UTC',
+        consultationServiceId: consultationServiceId,
+        pet: fallbackPetForTestMode,
+        petId: petId ?? fallbackPetForTestMode?.id,
+        facility: doc.facilityInfo,
+      );
+      _appointments.insert(0, created);
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+      return ApiResponse.success(201, created);
+    }
+
+    final res = await AppointmentsService.instance.bookAppointmentAndFetch(
+      doctorProfileId: doctorProfileId,
+      appointmentDate: appointmentDate,
+      startTime: startTime,
+      durationMinutes: durationMinutes,
+      type: type,
+      consultationServiceId: consultationServiceId,
+      slotId: slotId,
+      scheduleId: scheduleId,
+      facilityId: facilityId,
+      reason: reason,
+      petId: petId,
+      recipientType: recipientType,
+      familyMemberId: familyMemberId,
+    );
+
+    if (res.isSuccess && res.data != null) {
+      _upsertAppointment(res.data!);
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+    } else {
+      _lastMutationError =
+          res.errorMessage ?? 'Failed to book appointment on server';
+    }
+    return res;
+  }
+
+  /// Reschedules via PUT /appointments/:id/reschedule and retrieves GET /appointments/:id.
+  Future<ApiResponse<PatientAppointment>> rescheduleAppointmentAndFetch(
+    String id, {
+    required String newDate,
+    required String newStartTime,
+    String? slotId,
+    String? reason,
+  }) async {
+    _lastMutationError = null;
+    if (isTestMode) {
+      _ensureInitialAppointments();
+      final idx = _appointments.indexWhere((a) => a.id == id);
+      if (idx == -1) {
+        _lastMutationError = 'Appointment $id not found';
+        return ApiResponse.error(404, _lastMutationError!);
+      }
+      final updated = _appointments[idx].copyWith(
+        appointmentDate: DateTime.tryParse(newDate) ?? _appointments[idx].appointmentDate,
+        appointmentDateStr: newDate,
+        startTimeStr: AppointmentsService.formatTo24Hour(newStartTime),
+        timeSlot: newStartTime,
+        slotId: slotId ?? _appointments[idx].slotId,
+        rawStatus: 'RESCHEDULED',
+        status: AppointmentStatus.upcoming,
+      );
+      _appointments[idx] = updated;
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+      return ApiResponse.success(200, updated);
+    }
+
+    final res = await AppointmentsService.instance.rescheduleAppointmentAndFetch(
+      id,
+      newDate: newDate,
+      newStartTime: newStartTime,
+      slotId: slotId,
+      reason: reason,
+    );
+    if (res.isSuccess && res.data != null) {
+      _upsertAppointment(res.data!);
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+    } else {
+      _lastMutationError =
+          res.errorMessage ?? 'Failed to reschedule appointment';
+    }
+    return res;
+  }
+
+  /// Cancels via PUT /appointments/:id/cancel and retrieves GET /appointments/:id.
+  Future<ApiResponse<PatientAppointment>> cancelAppointmentAndFetch(
+    String id, {
+    String? reason,
+  }) async {
+    _lastMutationError = null;
+    if (isTestMode) {
+      _ensureInitialAppointments();
+      final idx = _appointments.indexWhere((a) => a.id == id);
+      if (idx == -1) {
+        _lastMutationError = 'Appointment $id not found';
+        return ApiResponse.error(404, _lastMutationError!);
+      }
+      final updated = _appointments[idx].copyWith(
+        status: AppointmentStatus.cancelled,
+        rawStatus: 'CANCELLED',
+        cancellationReason: reason ?? 'Cancelled by patient from CareID app',
+      );
+      _appointments[idx] = updated;
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+      return ApiResponse.success(200, updated);
+    }
+
+    final res = await AppointmentsService.instance.cancelAppointmentAndFetch(
+      id,
+      reason: reason ?? 'Cancelled by patient from CareID app',
+    );
+    if (res.isSuccess && res.data != null) {
+      _upsertAppointment(res.data!);
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+    } else {
+      _lastMutationError = res.errorMessage ?? 'Failed to cancel appointment';
+    }
+    return res;
+  }
+
+  /// Cancels an appointment on backend via PUT /appointments/:id/cancel,
+  /// then re-fetches authoritative state. In live mode, never leaves an
+  /// optimistic cancellation in `_appointments` when the API fails.
+  Future<bool> cancelAppointment(String id, {String? reason}) async {
+    _ensureInitialAppointments();
+    _lastMutationError = null;
+
+    if (!isTestMode &&
+        !id.startsWith('#APT-') &&
+        !id.startsWith('CR-') &&
+        !id.startsWith('app_')) {
+      final res = await AppointmentsService.instance.cancelAppointmentAndFetch(
         id,
         reason: reason ?? 'Cancelled by patient from CareID app',
       );
       if (!res.isSuccess) {
+        _lastMutationError =
+            res.errorMessage ?? 'Failed to cancel appointment';
         return false;
       }
+      if (res.data != null) {
+        _upsertAppointment(res.data!);
+        AppDataSyncManager.instance.notifyAppointmentsUpdated();
+      }
+      await syncWithBackend();
+      return true;
     }
 
-    // Refresh authoritative state from backend
-    await syncWithBackend();
+    final idx = _appointments.indexWhere((a) => a.id == id);
+    if (idx != -1) {
+      final old = _appointments[idx];
+      _appointments[idx] = old.copyWith(
+        status: AppointmentStatus.cancelled,
+        rawStatus: 'CANCELLED',
+      );
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
+    }
     return true;
   }
 
-  /// Reschedules an appointment on backend via PATCH /appointments/:id/reschedule,
+  /// Reschedules an appointment on backend via PUT /appointments/:id/reschedule,
   /// then re-fetches authoritative list from GET /appointments.
   Future<bool> rescheduleAppointment(
     String id, {
     required String newDate,
     required String newStartTime,
+    String? slotId,
+    String? reason,
   }) async {
-    if (!isTestMode && !id.startsWith('#APT-') && !id.startsWith('CR-') && !id.startsWith('app_')) {
-      final res = await AppointmentsService.instance.rescheduleAppointment(
+    _lastMutationError = null;
+    if (!isTestMode &&
+        !id.startsWith('#APT-') &&
+        !id.startsWith('CR-') &&
+        !id.startsWith('app_')) {
+      final res =
+          await AppointmentsService.instance.rescheduleAppointmentAndFetch(
         id,
         newDate: newDate,
         newStartTime: newStartTime,
+        slotId: slotId,
+        reason: reason,
       );
       if (!res.isSuccess) {
+        _lastMutationError =
+            res.errorMessage ?? 'Failed to reschedule appointment';
         return false;
       }
+      if (res.data != null) {
+        _upsertAppointment(res.data!);
+        AppDataSyncManager.instance.notifyAppointmentsUpdated();
+      }
+      await syncWithBackend();
+      return true;
     }
 
     await syncWithBackend();
@@ -249,7 +563,14 @@ class AppointmentsRepository {
     required String startTime,
     int durationMinutes = 15,
     String? type,
+    String? consultationServiceId,
+    String? slotId,
+    String? scheduleId,
+    String? facilityId,
+    String? reason,
+    String? petId,
   }) async {
+    _lastMutationError = null;
     if (!isTestMode) {
       final res = await AppointmentsService.instance.bookAppointment(
         doctorProfileId: doctorProfileId,
@@ -257,8 +578,16 @@ class AppointmentsRepository {
         startTime: startTime,
         durationMinutes: durationMinutes,
         type: type ?? 'IN_PERSON',
+        consultationServiceId: consultationServiceId,
+        slotId: slotId,
+        scheduleId: scheduleId,
+        facilityId: facilityId,
+        reason: reason,
+        petId: petId,
       );
       if (!res.isSuccess) {
+        _lastMutationError =
+            res.errorMessage ?? 'Failed to book appointment';
         return false;
       }
     }
@@ -272,8 +601,8 @@ class AppointmentsRepository {
     AppDataSyncManager.instance.notifyAppointmentsUpdated();
   }
 
-  /// Queries live backend for doctors and appointments via GET /doctors and GET /appointments
-  Future<void> syncWithBackend() async {
+  /// Queries live backend for verified doctors only (does not block on appointments).
+  Future<void> syncDoctorsOnly() async {
     _isSyncing = true;
     try {
       final docRes = await AppointmentsService.instance.getDoctors();
@@ -281,20 +610,49 @@ class AppointmentsRepository {
         _supplementalDoctors = List.from(docRes.data!);
         _lastDoctorsError = null;
       } else {
-        _lastDoctorsError = docRes.errorMessage;
+        _lastDoctorsError = docRes.errorMessage ??
+            'Failed to load verified providers (HTTP ${docRes.statusCode})';
+      }
+    } catch (e) {
+      _lastDoctorsError = e.toString();
+    } finally {
+      _isSyncing = false;
+    }
+  }
+
+  /// Queries live backend for doctors and appointments via GET /doctors and GET /appointments
+  Future<void> syncWithBackend() async {
+    if (isTestMode) return;
+    _isSyncing = true;
+    try {
+      final results = await Future.wait([
+        AppointmentsService.instance.getDoctors(),
+        AppointmentsService.instance.getMyAppointments(),
+      ]);
+      final docRes = results[0] as ApiResponse<List<Doctor>>;
+      final appRes = results[1] as ApiResponse<List<PatientAppointment>>;
+
+      if (docRes.isSuccess && docRes.data != null) {
+        _supplementalDoctors = List.from(docRes.data!);
+        _lastDoctorsError = null;
+      } else {
+        _lastDoctorsError =
+            docRes.errorMessage ?? 'Failed to load verified providers';
       }
 
-      final appRes = await AppointmentsService.instance.getMyAppointments();
       if (appRes.isSuccess && appRes.data != null) {
         _appointments = List.from(appRes.data!);
         _lastAppointmentsError = null;
         AppDataSyncManager.instance.notifyAppointmentsUpdated();
       } else {
-        _lastAppointmentsError = appRes.errorMessage;
+        _lastAppointmentsError =
+            appRes.errorMessage ?? 'Failed to load appointments';
+        AppDataSyncManager.instance.notifyAppointmentsUpdated();
       }
     } catch (e) {
       _lastDoctorsError = e.toString();
       _lastAppointmentsError = e.toString();
+      AppDataSyncManager.instance.notifyAppointmentsUpdated();
     } finally {
       _isSyncing = false;
     }

@@ -73,9 +73,12 @@ export interface ReferralAttachmentDTO {
   attachmentId: string;
   attachedBy?: string;
   fileName?: string;
+  originalName?: string;
   fileType?: string;
+  mimeType?: string;
   fileSize?: number;
   url?: string;
+  storageUrl?: string;
   createdAt: string;
 }
 

@@ -119,7 +119,10 @@ describe('PatientController (Route Resolution & Completion Endpoints)', () => {
       const req = { user: { userId: 'user-456' } };
       const result = await controller.getDashboard(req);
 
-      expect(mockPatientService.getPatientDashboard).toHaveBeenCalledWith('user-456');
+      expect(mockPatientService.getPatientDashboard).toHaveBeenCalledWith('user-456', {
+        recipientType: undefined,
+        familyMemberId: undefined,
+      });
       expect(result).toEqual(mockDashboard);
       expect(result.recordCounts.total).toBe(5);
       expect(result.healthCard.cardNumber).toBe('CARE-1001-2026');

@@ -66,16 +66,32 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
           final bool isGuardian = member['isGuardian'] == true;
           final bool isDependent = member['isDependent'] == true;
           final String consent = isGuardian ? 'Full Access' : (isDependent ? 'Parental Proxy' : 'View Only');
+          final String verificationStatus =
+              member['verificationStatus']?.toString().trim() ?? '';
+          final String statusDisplay = verificationStatus.isNotEmpty
+              ? verificationStatus
+              : (member['status']?.toString().toUpperCase() == 'ACTIVE'
+                  ? 'Active Profile'
+                  : 'Pending');
 
           loaded.add({
             'id': member['id']?.toString(),
+            'familyMemberId': member['id']?.toString(),
+            'fullName': name,
             'name': name,
+            'relationship': relation,
             'relation': relation,
+            'relationshipType': member['relationshipType']?.toString(),
+            'isDependent': isDependent,
+            'isGuardian': isGuardian,
+            'status': member['status']?.toString(),
+            'verificationStatus': verificationStatus,
+            'notes': member['notes']?.toString(),
             'category': category,
             'verified': member['status'] == 'ACTIVE',
             'healthCardStatus': member['status'] == 'ACTIVE' ? 'Active' : 'Pending',
             'healthCardColor': member['status'] == 'ACTIVE' ? const Color(0xFF006971) : const Color(0xFF7A7583),
-            'insurance': 'Verified Coverage',
+            'insurance': statusDisplay,
             'consentStatus': consent,
             'consentColor': const Color(0xFF006971),
             'avatar': isDependent ? 'assets/images/patient_avatar.png' : 'assets/images/doctor_male_avatar.png',
@@ -643,10 +659,20 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                         Navigator.of(context).pushNamed(
                           AppRoutes.sharedHealthCardDependent,
                           arguments: {
+                            'id': member['id'],
+                            'familyMemberId':
+                                member['familyMemberId'] ?? member['id'],
+                            'fullName': member['fullName'] ?? member['name'],
                             'name': member['name'],
+                            'relationship':
+                                member['relationship'] ?? member['relation'],
                             'relation': member['relation'],
+                            'relationshipType': member['relationshipType'],
+                            'isDependent': member['isDependent'],
+                            'status': member['status'],
+                            'verificationStatus': member['verificationStatus'],
+                            'notes': member['notes'],
                             'avatar': member['avatar'],
-                            'insurance': member['insurance'],
                           },
                         );
                       }
@@ -674,7 +700,10 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                   padding: EdgeInsets.zero,
                   icon: const Icon(Icons.share_outlined, size: 18, color: Color(0xFF0B1C30)),
                   onPressed: () {
-                    Navigator.of(context).pushNamed(AppRoutes.memberPermissionsSharing);
+                    Navigator.of(context).pushNamed(
+                      AppRoutes.memberPermissionsSharing,
+                      arguments: member,
+                    );
                   },
                 ),
               ),

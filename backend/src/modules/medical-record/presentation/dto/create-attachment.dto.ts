@@ -22,6 +22,21 @@ export class CreateAttachmentDto {
   @IsString()
   patientId?: string;
 
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'], required: false, description: 'Clinical subject scope' })
+  @IsOptional()
+  @IsString()
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiProperty({ example: 'family-member-uuid', required: false, description: 'Target family member UUID' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
+  @ApiProperty({ example: 'appointment-uuid', required: false, description: 'Optional associated appointment UUID' })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
+
   @ApiProperty({ example: 'blood_report_2026.pdf', description: 'Target filename' })
   @IsNotEmpty()
   @IsString()

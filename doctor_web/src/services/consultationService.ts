@@ -23,6 +23,7 @@
 import { apiClient } from './apiClient';
 import { cleanClinicalNotes, extractCleanClinicalIndication } from '@/utils/clinicalDataSanitizer';
 import { treatmentOfferService, TreatmentOfferDTO } from './treatmentOfferService';
+import { stripFamilyPrefix } from '@/utils/clinicalSubject';
 
 export interface ClinicalEncounterPayload {
   title: string;
@@ -31,6 +32,13 @@ export interface ClinicalEncounterPayload {
   treatmentPlan: string;
   followUpInstructions?: string;
   status: 'DRAFT' | 'PRELIMINARY' | 'FINAL' | string;
+  appointmentId?: string;
+  encounterId?: string;
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  familyMemberId?: string;
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+  clinicalSubjectId?: string;
+  bookingAccountId?: string;
   encounter?: {
     providerName?: string;
     facilityName?: string;
@@ -385,9 +393,16 @@ export const consultationService = {
     patientProfileId: string,
     payload: ClinicalEncounterPayload
   ): Promise<Record<string, unknown>> {
+    const cleanPatientId = stripFamilyPrefix(payload.bookingAccountId || patientProfileId);
+    const cleanPayload: Record<string, unknown> = { ...payload };
+    Object.keys(cleanPayload).forEach((key) => {
+      if (cleanPayload[key] === undefined) {
+        delete cleanPayload[key];
+      }
+    });
     const response = await apiClient.post<Record<string, unknown>>(
-      `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/encounters`,
-      payload
+      `/api/v1/doctors/patients/${encodeURIComponent(cleanPatientId)}/encounters`,
+      cleanPayload
     );
     return response.data;
   },
@@ -400,9 +415,16 @@ export const consultationService = {
     patientProfileId: string,
     payload: Partial<ClinicalEncounterPayload>
   ): Promise<Record<string, unknown>> {
+    const cleanPatientId = stripFamilyPrefix(payload.bookingAccountId || patientProfileId);
+    const cleanPayload: Record<string, unknown> = { ...payload };
+    Object.keys(cleanPayload).forEach((key) => {
+      if (cleanPayload[key] === undefined) {
+        delete cleanPayload[key];
+      }
+    });
     const response = await apiClient.post<Record<string, unknown>>(
-      `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/medical-records`,
-      payload
+      `/api/v1/doctors/patients/${encodeURIComponent(cleanPatientId)}/medical-records`,
+      cleanPayload
     );
     return response.data;
   },

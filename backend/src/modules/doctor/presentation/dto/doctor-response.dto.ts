@@ -33,6 +33,10 @@ export class DoctorDocumentResponseDto {
   @ApiProperty() documentType!: string;
   @ApiProperty({ nullable: true }) medicalAttachmentId?: string;
   @ApiProperty() verificationStatus!: string;
+  @ApiProperty({ nullable: true }) fileName?: string;
+  @ApiProperty({ nullable: true }) mimeType?: string;
+  @ApiProperty({ nullable: true }) fileSize?: number;
+  @ApiProperty({ nullable: true }) fileUrl?: string;
   @ApiProperty() createdAt!: string;
 }
 

@@ -19,6 +19,7 @@ import { DoctorProfileResponseDto, ScheduleSlotResponseDto } from '../dto/doctor
 import { DoctorPatientRecordsQueryDto } from '../dto/doctor-patient-records.dto';
 import {
   DoctorPatientsQueryDto,
+  DoctorSubjectPaginationQueryDto,
   DoctorPatientSummaryDto,
   DoctorPatientDetailDto,
   CreateDoctorPrescriptionDto,
@@ -44,6 +45,41 @@ import {
   UpdateMedicalRecordDto,
 } from '@modules/medical-record/presentation/dto/create-medical-record.dto';
 
+@ApiTags('Doctors Master Data')
+@Controller('doctors')
+export class DoctorPublicMasterDataController {
+  constructor(private readonly doctorService: DoctorService) {}
+
+  @Get('specialties')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List active medical specialties for dropdown selection' })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'practiceType', required: false, type: String })
+  async getSpecialties(
+    @Query('search') search?: string,
+    @Query('practiceType') practiceType?: string,
+  ): Promise<any[]> {
+    return this.doctorService.getSpecialties(true, search, practiceType);
+  }
+
+  @Get('clinical-practice-types')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List active clinical practice types for form dropdowns' })
+  @SwaggerResponse({ status: 200, description: 'Active clinical practice types' })
+  async getClinicalPracticeTypes(): Promise<any[]> {
+    return this.doctorService.getActiveClinicalPracticeTypes();
+  }
+
+  @Post('self-register')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Self-register a doctor profile (always created with PENDING verificationStatus)' })
+  @SwaggerResponse({ status: 201, type: DoctorProfileFullResponseDto })
+  async selfRegisterDoctor(@Req() req: any, @Body() dto: RegisterDoctorDto): Promise<DoctorProfileFullResponseDto> {
+    const callerUserId = req.user?.id || req.user?.userId;
+    return this.doctorService.registerDoctor(callerUserId, dto);
+  }
+}
+
 @ApiTags('Doctors')
 @Controller('doctors')
 @UseGuards(AuthGuard('jwt'), RolesGuard)
@@ -67,18 +103,27 @@ export class DoctorController {
   @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Items per page (max: 100, default: 50)' })
   @ApiQuery({ name: 'specialty', required: false, type: String, description: 'Filter by doctor specialization (e.g., Dentist, Cardiology)' })
   @ApiQuery({ name: 'search', required: false, type: String, description: 'Search doctor name or license' })
+  @ApiQuery({ name: 'status', required: false, type: String, description: 'Filter by verification status (default: VERIFIED for patient discovery)' })
+  @ApiQuery({ name: 'practiceType', required: false, type: String, description: 'Filter by clinical practice type (HUMAN_HEALTHCARE, VETERINARY_MEDICINE, or ALL)' })
   @SwaggerResponse({ status: 200, type: [DoctorProfileFullResponseDto] })
   async getDoctors(
+    @Req() req: any,
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('specialty') specialty?: string,
     @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('practiceType') practiceType?: string,
   ): Promise<DoctorProfileFullResponseDto[]> {
+    const isStaffOrAdmin = req.user?.roles?.some((r: string) => ['ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r));
+    const effectiveStatus = isStaffOrAdmin ? status : 'VERIFIED';
     return this.doctorService.getDoctors(
       page ? Number(page) : 1,
       limit ? Number(limit) : 50,
       specialty,
       search,
+      effectiveStatus,
+      practiceType,
     );
   }
 
@@ -86,12 +131,26 @@ export class DoctorController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Enterprise doctor search (by name, registration, license, dept, specialization)' })
   @ApiQuery({ name: 'q', required: true })
+  @ApiQuery({ name: 'practiceType', required: false, type: String })
   @SwaggerResponse({ status: 200, type: [DoctorProfileFullResponseDto] })
-  async searchDoctors(@Query('q') query: string): Promise<DoctorProfileFullResponseDto[]> {
-    return this.doctorService.searchDoctors(query);
+  async searchDoctors(
+    @Req() req: any,
+    @Query('q') query: string,
+    @Query('practiceType') practiceType?: string,
+  ): Promise<DoctorProfileFullResponseDto[]> {
+    const isStaffOrAdmin = req.user?.roles?.some((r: string) => ['ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r));
+    return this.doctorService.searchDoctors(query, !isStaffOrAdmin, practiceType);
+  }
+
+  @Get('categories')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get verified active provider counts by practice category' })
+  async getVerifiedCategories() {
+    return this.doctorService.getVerifiedCategories();
   }
 
   @Get('statistics')
+  @Roles('ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get platform-wide doctor directory statistics' })
   @SwaggerResponse({ status: 200, type: DoctorStatsResponseDto })
@@ -133,6 +192,45 @@ export class DoctorController {
     return this.doctorService.registerPatientByDoctor(callerUserId, dto, req.ip);
   }
 
+  @Post('patients/:patientProfileId/photo')
+  @Roles('DOCTOR')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: 5 * 1024 * 1024 },
+  }))
+  @ApiOperation({ summary: 'Upload or update patient profile photo by doctor' })
+  @ApiConsumes('multipart/form-data', 'application/json')
+  @SwaggerResponse({ status: 200, description: 'Profile photo uploaded successfully' })
+  async uploadPatientPhoto(
+    @Req() req: any,
+    @Param('patientProfileId') patientProfileId: string,
+    @Body() dto: any,
+    @UploadedFile() file?: any,
+  ): Promise<any> {
+    const callerUserId = req.user?.id || req.user?.userId;
+    return this.doctorService.uploadPatientPhotoByDoctor(
+      callerUserId,
+      patientProfileId,
+      dto?.photoUrl,
+      dto?.photoKey,
+      file,
+      req.ip,
+    );
+  }
+
+  @Delete('patients/:patientProfileId/photo')
+  @Roles('DOCTOR')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Remove patient profile photo by doctor' })
+  @SwaggerResponse({ status: 200, description: 'Profile photo removed successfully' })
+  async deletePatientPhoto(
+    @Req() req: any,
+    @Param('patientProfileId') patientProfileId: string,
+  ): Promise<any> {
+    const callerUserId = req.user?.id || req.user?.userId;
+    return this.doctorService.deletePatientPhotoByDoctor(callerUserId, patientProfileId, req.ip);
+  }
+
   @Get('patients')
   @Roles('DOCTOR')
   @HttpCode(HttpStatus.OK)
@@ -147,6 +245,17 @@ export class DoctorController {
     return this.doctorService.getAuthorizedPatients(req.user.userId, query, req.ip);
   }
 
+  @Get('clinical-subjects/family/:familyMemberId/profile')
+  @Roles('DOCTOR')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get authorized family-member clinical profile' })
+  async getFamilyMemberProfile(
+    @Req() req: any,
+    @Param('familyMemberId') familyMemberId: string,
+  ) {
+    return this.doctorService.getFamilyMemberClinicalProfile(req.user.userId, familyMemberId, req.ip);
+  }
+
   @Get('patients/:patientProfileId/medical-records/timeline')
   @Roles('DOCTOR')
   @HttpCode(HttpStatus.OK)
@@ -159,7 +268,7 @@ export class DoctorController {
   async getPatientTimeline(
     @Req() req: any,
     @Param('patientProfileId') patientProfileId: string,
-    @Query() query: PaginationQueryDto,
+    @Query() query: DoctorSubjectPaginationQueryDto,
   ): Promise<PaginatedResponseDto<MedicalTimelineItemDto>> {
     return this.doctorService.getPatientTimeline(req.user.userId, patientProfileId, query, req.ip);
   }
@@ -180,6 +289,8 @@ export class DoctorController {
     @Res({ passthrough: true }) res: any,
     @Param('patientProfileId') patientProfileId: string,
     @Query('format') format?: string,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
   ): Promise<any> {
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
     const reqFormat = format || (req.headers?.accept?.includes('application/pdf') ? 'PDF' : 'JSON');
@@ -189,6 +300,7 @@ export class DoctorController {
       reqFormat,
       roles,
       req.ip,
+      { familyMemberId, recipientType },
     );
 
     if (result.format === 'PDF' && result.buffer) {
@@ -270,56 +382,16 @@ export class DoctorController {
     return this.doctorService.updatePatientMedicalRecord(req.user.userId, patientProfileId, recordId, dto, req.ip);
   }
 
-  @Get('patients/:patientProfileId/prescriptions')
+  @Get('patients/:patientProfileId/legacy-unscoped-summary')
   @Roles('DOCTOR')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'List prescriptions for an authorized patient' })
+  @ApiOperation({ summary: 'Read-only diagnostic summary of legacy unscoped (familyMemberId = null) clinical records' })
   @ApiParam({ name: 'patientProfileId', description: 'Patient Profile ID' })
-  @SwaggerResponse({ status: 200, type: PaginatedResponseDto })
-  @SwaggerResponse({ status: 401, description: 'Unauthorized' })
-  @SwaggerResponse({ status: 403, description: 'Forbidden - Doctor authorization required' })
-  @SwaggerResponse({ status: 404, description: 'Patient or Doctor profile not found' })
-  async getPatientPrescriptions(
+  async getPatientLegacyUnscopedSummary(
     @Req() req: any,
     @Param('patientProfileId') patientProfileId: string,
-    @Query() query: PaginationQueryDto,
-  ): Promise<PaginatedResponseDto<DoctorPrescriptionResponseDto>> {
-    return this.doctorService.getPatientPrescriptions(req.user.userId, patientProfileId, query, req.ip);
-  }
-
-  @Post('patients/:patientProfileId/prescriptions')
-  @Roles('DOCTOR')
-  @HttpCode(HttpStatus.CREATED)
-  @ApiOperation({ summary: 'Create a new prescription for an authorized patient' })
-  @ApiParam({ name: 'patientProfileId', description: 'Patient Profile ID' })
-  @SwaggerResponse({ status: 201, type: DoctorPrescriptionResponseDto })
-  @SwaggerResponse({ status: 400, description: 'Bad Request - Validation failure' })
-  @SwaggerResponse({ status: 401, description: 'Unauthorized' })
-  @SwaggerResponse({ status: 403, description: 'Forbidden - Doctor authorization required' })
-  @SwaggerResponse({ status: 404, description: 'Patient or Doctor profile not found' })
-  async createPatientPrescription(
-    @Req() req: any,
-    @Param('patientProfileId') patientProfileId: string,
-    @Body() dto: CreateDoctorPrescriptionDto,
-  ): Promise<DoctorPrescriptionResponseDto> {
-    return this.doctorService.createPatientPrescription(req.user.userId, patientProfileId, dto, req.ip);
-  }
-
-  @Patch('patients/:patientProfileId/prescriptions/:prescriptionId/collect')
-  @Post('patients/:patientProfileId/prescriptions/:prescriptionId/collect')
-  @Roles('DOCTOR')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Mark patient prescription as collected and stop further pickup reminders (CR-08)' })
-  @ApiParam({ name: 'patientProfileId', description: 'Patient Profile ID' })
-  @ApiParam({ name: 'prescriptionId', description: 'Prescription UUID' })
-  @SwaggerResponse({ status: 200, type: PrescriptionDetailDto })
-  async collectPatientPrescription(
-    @Req() req: any,
-    @Param('patientProfileId') patientProfileId: string,
-    @Param('prescriptionId') prescriptionId: string,
-  ): Promise<PrescriptionDetailDto> {
-    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
-    return this.doctorService.markPrescriptionCollected(req.user.userId, prescriptionId, roles, req.ip);
+  ): Promise<any> {
+    return this.doctorService.getPatientLegacyUnscopedSummary(req.user.userId, patientProfileId, req.ip);
   }
 
   @Get('patients/:patientProfileId/vitals')
@@ -334,7 +406,7 @@ export class DoctorController {
   async getPatientVitals(
     @Req() req: any,
     @Param('patientProfileId') patientProfileId: string,
-    @Query() query: PaginationQueryDto,
+    @Query() query: DoctorSubjectPaginationQueryDto,
   ): Promise<PaginatedResponseDto<DoctorVitalSignsResponseDto>> {
     return this.doctorService.getPatientVitals(req.user.userId, patientProfileId, query, req.ip);
   }
@@ -369,7 +441,7 @@ export class DoctorController {
   async getPatientAdmissions(
     @Req() req: any,
     @Param('patientProfileId') patientProfileId: string,
-    @Query() query: PaginationQueryDto,
+    @Query() query: DoctorSubjectPaginationQueryDto,
   ): Promise<PaginatedResponseDto<HospitalAdmissionResponseDto>> {
     return this.doctorService.getPatientAdmissions(req.user.userId, patientProfileId, query, req.ip);
   }
@@ -425,26 +497,6 @@ export class DoctorController {
     return this.doctorService.updatePatientClinicalAlerts(req.user.userId, patientProfileId, dto, req.ip);
   }
 
-  @Get('specialties')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'List active medical specialties for dropdown selection' })
-  @ApiQuery({ name: 'search', required: false, type: String })
-  @ApiQuery({ name: 'practiceType', required: false, type: String })
-  async getSpecialties(
-    @Query('search') search?: string,
-    @Query('practiceType') practiceType?: string,
-  ): Promise<any[]> {
-    return this.doctorService.getSpecialties(true, search, practiceType);
-  }
-
-  @Get('clinical-practice-types')
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'List active clinical practice types for form dropdowns' })
-  @SwaggerResponse({ status: 200, description: 'Active clinical practice types' })
-  async getClinicalPracticeTypes(): Promise<any[]> {
-    return this.doctorService.getActiveClinicalPracticeTypes();
-  }
-
   @Get('photo/file/:filename')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Serve locally uploaded doctor profile photo' })
@@ -476,8 +528,10 @@ export class DoctorController {
   @ApiOperation({ summary: 'Get complete doctor profile details' })
   @ApiParam({ name: 'id', description: 'Doctor Profile ID' })
   @SwaggerResponse({ status: 200, type: DoctorProfileFullResponseDto })
-  async getDoctorById(@Param('id') id: string): Promise<DoctorProfileFullResponseDto> {
-    return this.doctorService.getDoctorById(id);
+  async getDoctorById(@Param('id') id: string, @Req() req?: any): Promise<DoctorProfileFullResponseDto> {
+    return req?.user
+      ? this.doctorService.getDoctorById(id, req.user)
+      : this.doctorService.getDoctorById(id);
   }
 
   @Put(':id')
@@ -578,6 +632,47 @@ export class DoctorController {
   @SwaggerResponse({ status: 201, type: DoctorDocumentResponseDto })
   async attachDocument(@Param('id') id: string, @Body() dto: AttachDoctorDocumentDto): Promise<DoctorDocumentResponseDto> {
     return this.doctorService.attachDocument(id, dto);
+  }
+
+  @Post(':id/documents/upload')
+  @Roles('DOCTOR', 'ADMIN', 'SUPER_ADMIN')
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: 10 * 1024 * 1024 },
+  }))
+  @HttpCode(HttpStatus.CREATED)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload and attach a doctor credential document (PDF, JPG, PNG)' })
+  @ApiParam({ name: 'id', description: 'Doctor Profile ID' })
+  @SwaggerResponse({ status: 201, type: DoctorDocumentResponseDto })
+  async uploadDocument(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body('documentType') documentType?: string,
+    @UploadedFile() file?: any,
+  ): Promise<DoctorDocumentResponseDto> {
+    const callerUserId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.doctorService.uploadDocument(callerUserId, roles, id, documentType, file);
+  }
+
+  @Get(':id/documents/:docId/file')
+  @Roles('DOCTOR', 'ADMIN', 'SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Download/view an uploaded doctor credential document' })
+  async getDocumentFile(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: any,
+    @Param('id') id: string,
+    @Param('docId') docId: string,
+  ): Promise<StreamableFile> {
+    const callerUserId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    const result = await this.doctorService.getDocumentFile(callerUserId, roles, id, docId);
+    res.set({
+      'Content-Type': result.mimeType,
+      'Content-Disposition': `inline; filename="${result.fileName}"`,
+    });
+    return new StreamableFile(result.buffer);
   }
 
   @Get(':id/history')

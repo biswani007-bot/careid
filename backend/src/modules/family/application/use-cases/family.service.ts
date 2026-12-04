@@ -2,7 +2,7 @@ import { Injectable, NotFoundException, BadRequestException, ForbiddenException,
 import { randomUUID } from 'crypto';
 import { IFamilyRepository } from '../../domain/repositories/family.repository.interface';
 import { CreateInvitationDto, InvitationResponseDto } from '../../presentation/dto/invitation.dto';
-import { UpdateFamilyMemberDto, FamilyMemberResponseDto } from '../../presentation/dto/family-member.dto';
+import { CreateFamilyMemberDto, UpdateFamilyMemberDto, FamilyMemberResponseDto } from '../../presentation/dto/family-member.dto';
 import { CreateGuardianDto, UpdateGuardianDto } from '../../presentation/dto/guardian.dto';
 import { CreateDependentDto, UpdateDependentDto } from '../../presentation/dto/dependent.dto';
 import { CreateConsentDto, UpdateConsentDto, ConsentRecordResponseDto, ConsentHistoryResponseDto } from '../../presentation/dto/consent.dto';
@@ -209,6 +209,33 @@ export class FamilyService {
   }
 
   // ─── Family Members ───────────────────────────────────────────────────────
+
+  async createFamilyMember(userId: string, dto: CreateFamilyMemberDto): Promise<FamilyMemberResponseDto> {
+    const profileId = await this.resolveProfile(userId);
+
+    // Prevent duplicate active family members with the same phone number for this patient
+    const existing = await this.familyRepository.findFamilyMembersByProfile(profileId);
+    const duplicate = existing.find(
+      (m) => m.phone === dto.phone && m.status === 'ACTIVE',
+    );
+    if (duplicate) {
+      throw new BadRequestException('A family member with this phone number already exists in your family ecosystem.');
+    }
+
+    const member = await this.familyRepository.createFamilyMember(profileId, {
+      fullName: dto.fullName,
+      relationship: dto.relationship,
+      relationshipType: dto.relationshipType || 'OTHER',
+      phone: dto.phone,
+      isPrimary: dto.isPrimary ?? false,
+      isGuardian: dto.isGuardian ?? false,
+      isDependent: dto.isDependent ?? false,
+      isCaregiver: dto.isCaregiver ?? false,
+      notes: dto.notes,
+    });
+
+    return this.mapMember(member);
+  }
 
   async getFamilyMembers(userId: string): Promise<FamilyMemberResponseDto[]> {
     const profileId = await this.resolveProfile(userId);
@@ -417,5 +444,127 @@ export class FamilyService {
     const profileId = await this.resolveProfile(userId);
     const history = await this.familyRepository.findAllConsentHistoryByProfile(profileId);
     return history.map((h) => this.mapHistory(h));
+  }
+
+  // ─── Admin Overview ───────────────────────────────────────────────────────
+
+  async getAdminPatientFamily(patientId: string): Promise<any> {
+    let profileId = patientId;
+    const byUser = await this.familyRepository.findProfileByUserId(patientId);
+    if (byUser) {
+      profileId = byUser.id;
+    }
+
+    const [members, invitations] = await Promise.all([
+      this.familyRepository.findFamilyMembersByProfile(profileId),
+      this.familyRepository.findInvitationsByProfile(profileId),
+    ]);
+
+    const activeMembers = (members || []).filter((m: any) => m.status === 'ACTIVE');
+    const pendingInvites = (invitations || []).filter((i: any) => i.status === 'PENDING');
+    const rejectedOrExpired = (invitations || []).filter((i: any) =>
+      ['REJECTED', 'CANCELLED', 'EXPIRED'].includes(i.status)
+    );
+
+    return {
+      total: (members || []).length + (invitations || []).length,
+      active: activeMembers.length,
+      pending: pendingInvites.length,
+      rejectedOrExpired: rejectedOrExpired.length,
+      members: (members || []).map((m: any) => this.mapMember(m)),
+      invitations: (invitations || []).map((i: any) => this.mapInvitation(i)),
+    };
+  }
+
+  // ─── Scoped Doctor Record Sharing ────────────────────────────────────────
+
+  async shareWithDoctor(userId: string, memberId: string, body: any): Promise<any> {
+    const profileId = await this.resolveProfile(userId);
+    const member = await this.familyRepository.findFamilyMemberById(memberId);
+    if (!member) throw new NotFoundException('Family member not found');
+    if (member.patientProfileId !== profileId) {
+      throw new ForbiddenException('You are not authorized to share records for this family member');
+    }
+    if (member.status === 'ARCHIVED' || member.archivedAt) {
+      throw new NotFoundException('Archived family member cannot be shared');
+    }
+
+    const doctorProfileId = body?.doctorProfileId || body?.doctorId;
+    if (!doctorProfileId) {
+      throw new BadRequestException('doctorProfileId is required');
+    }
+
+    const repo = this.familyRepository as any;
+    if (typeof repo.findDoctorProfileById !== 'function' || typeof repo.createMemberDoctorGrant !== 'function') {
+      throw new BadRequestException('Doctor share repository method unavailable');
+    }
+
+    const doctor = await repo.findDoctorProfileById(doctorProfileId);
+    if (!doctor) throw new NotFoundException('Doctor not found');
+    if (doctor.verificationStatus !== 'VERIFIED') {
+      throw new BadRequestException('Records can only be shared with a verified doctor');
+    }
+
+    const categories: string[] = Array.isArray(body?.categories) && body.categories.length > 0
+      ? body.categories
+      : ['MEDICAL_RECORDS'];
+
+    const expiresAt = body?.expiresAt
+      ? new Date(body.expiresAt)
+      : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+    const grant = await repo.createMemberDoctorGrant({
+      patientProfileId: profileId,
+      familyMemberId: memberId,
+      grantedByUserId: userId,
+      doctorProfileId,
+      categories,
+      expiresAt,
+    });
+
+    return {
+      ...grant,
+      familyMemberId: memberId,
+      familyMemberName: member.fullName,
+      doctorName: doctor.fullName,
+      categories,
+    };
+  }
+
+  async getMemberGrants(userId: string, memberId: string): Promise<any[]> {
+    const profileId = await this.resolveProfile(userId);
+    const member = await this.familyRepository.findFamilyMemberById(memberId);
+    if (!member) throw new NotFoundException('Family member not found');
+    if (member.patientProfileId !== profileId) {
+      throw new ForbiddenException('You are not authorized to view grants for this family member');
+    }
+    if (member.status === 'ARCHIVED' || member.archivedAt) {
+      throw new NotFoundException('Family member not found or archived');
+    }
+
+    const repo = this.familyRepository as any;
+    if (typeof repo.findMemberDoctorGrants !== 'function') return [];
+    return repo.findMemberDoctorGrants(profileId, memberId);
+  }
+
+  async revokeMemberGrant(userId: string, memberId: string, grantId: string): Promise<any> {
+    const profileId = await this.resolveProfile(userId);
+    const member = await this.familyRepository.findFamilyMemberById(memberId);
+    if (!member) throw new NotFoundException('Family member not found');
+    if (member.patientProfileId !== profileId) {
+      throw new ForbiddenException('You are not authorized to revoke grants for this family member');
+    }
+
+    const repo = this.familyRepository as any;
+    if (typeof repo.revokeMemberDoctorGrant !== 'function') {
+      throw new BadRequestException('Doctor share repository method unavailable');
+    }
+
+    const updated = await repo.revokeMemberDoctorGrant(profileId, memberId, grantId);
+    if (!updated) {
+      throw new NotFoundException('Share grant not found');
+    }
+
+    return { success: true, grant: updated };
   }
 }

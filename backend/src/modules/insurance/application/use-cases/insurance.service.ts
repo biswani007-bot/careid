@@ -17,7 +17,7 @@ import { OnboardInsuranceDto, OnboardInsuranceResponseDto } from '../../presenta
 import { InsuranceOcrScanDto, InsuranceOcrScanResponseDto } from '../../presentation/dto/insurance-ocr-scan.dto';
 import { InsuranceOcrConfirmDto, InsuranceOcrConfirmResponseDto } from '../../presentation/dto/insurance-ocr-confirm.dto';
 import {
-  CreateProviderDto, CreatePlanDto, CreateFullPolicyDto, PolicyActionDto, CreateClaimDraftDto,
+  CreateProviderDto, CreatePlanDto, CreateFullPolicyDto, UpdateInsurancePolicyDto, PolicyActionDto, CreateClaimDraftDto,
 } from '../../presentation/dto/create-provider.dto';
 import {
   InsuranceProviderResponseDto, InsurancePlanResponseDto, InsurancePolicyResponseDto,
@@ -29,6 +29,7 @@ import { B2StorageService } from '@modules/storage/infrastructure/b2-storage.ser
 import { Logger } from 'nestjs-pino';
 import { OcrWorkerClient, OcrWorkerResponse } from '@modules/ocr/infrastructure/clients/ocr-worker.client';
 import { DocumentFieldExtractor } from '@modules/ocr/domain/services/document-field-extractor';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
 
 @Injectable()
 export class InsuranceService {
@@ -41,6 +42,8 @@ export class InsuranceService {
     private readonly b2StorageService?: B2StorageService,
     @Optional()
     private readonly ocrWorkerClient?: OcrWorkerClient,
+    @Optional()
+    private readonly doctorAccessService?: DoctorPatientAccessService,
   ) {}
 
   private async resolveProfile(userId: string, patientId?: string): Promise<string> {
@@ -58,6 +61,105 @@ export class InsuranceService {
     throw new NotFoundException('Patient profile not found. Complete demographics onboarding first.');
   }
 
+  private extractRoleFlags(roles: string[] = []): { isAdminOrStaff: boolean; isDoctor: boolean } {
+    const upper = (roles || []).map((r) => String(r).toUpperCase());
+    return {
+      isAdminOrStaff: upper.some((r) => ['ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN', 'STAFF'].includes(r)),
+      isDoctor: upper.some((r) => ['DOCTOR', 'PRACTITIONER', 'VETERINARIAN', 'DOCTOR_VET'].includes(r)),
+    };
+  }
+
+  private async verifyDoctorPatientInsuranceAccess(
+    callerId: string,
+    patientProfileId: string,
+    roles: string[],
+  ): Promise<void> {
+    if (!this.doctorAccessService) {
+      throw new ForbiddenException('Access denied: Doctor-patient relationship cannot be verified');
+    }
+    await this.doctorAccessService.verifyClinicalRelationship(callerId, patientProfileId, roles);
+  }
+
+  private async resolveProfileOptional(targetId: string): Promise<string | null> {
+    const byUser = await this.repository.findProfileByUserId(targetId);
+    if (byUser) return byUser.id;
+
+    if ((this.repository as any).db?.patientProfile?.findFirst) {
+      const profile = await (this.repository as any).db.patientProfile.findFirst({
+        where: { OR: [{ id: targetId }, { userId: targetId }] },
+        select: { id: true },
+      });
+      if (profile) return profile.id;
+    } else if ((this.repository as any).db?.patientProfile?.findUnique) {
+      const direct = await (this.repository as any).db.patientProfile.findUnique({
+        where: { id: targetId },
+        select: { id: true },
+      });
+      if (direct) return direct.id;
+    }
+
+    return null;
+  }
+
+  private async resolveAndValidateAttachments(
+    targetProfileId: string,
+    dto: Record<string, any>,
+  ): Promise<Record<string, any>> {
+    const resolved: Record<string, any> = { ...dto };
+
+    const lookupAttachment = async (id: string) => {
+      if (typeof this.repository.findAttachmentById === 'function') {
+        return this.repository.findAttachmentById(id);
+      }
+      if ((this.repository as any).db?.medicalAttachment?.findFirst) {
+        return (this.repository as any).db.medicalAttachment.findFirst({
+          where: { id, isDeleted: false },
+          select: {
+            id: true,
+            patientProfileId: true,
+            storageUrl: true,
+            originalName: true,
+            fileName: true,
+            mimeType: true,
+          },
+        });
+      }
+      return undefined;
+    };
+
+    if (typeof resolved.attachmentId === 'string' && resolved.attachmentId.trim().length > 0) {
+      const att = await lookupAttachment(resolved.attachmentId);
+      if (att !== undefined) {
+        if (!att) {
+          throw new NotFoundException('Attachment not found');
+        }
+        if (att.patientProfileId !== targetProfileId) {
+          throw new ForbiddenException('Access denied: attachment belongs to another patient');
+        }
+        resolved.documentUrl ??= att.storageUrl;
+        resolved.documentName ??= att.originalName || att.fileName;
+        resolved.documentMimeType ??= att.mimeType;
+      }
+    }
+
+    if (typeof resolved.backAttachmentId === 'string' && resolved.backAttachmentId.trim().length > 0) {
+      const backAtt = await lookupAttachment(resolved.backAttachmentId);
+      if (backAtt !== undefined) {
+        if (!backAtt) {
+          throw new NotFoundException('Back attachment not found');
+        }
+        if (backAtt.patientProfileId !== targetProfileId) {
+          throw new ForbiddenException('Access denied: back attachment belongs to another patient');
+        }
+        resolved.backDocumentUrl ??= backAtt.storageUrl;
+        resolved.backDocumentName ??= backAtt.originalName || backAtt.fileName;
+        resolved.backDocumentMimeType ??= backAtt.mimeType;
+      }
+    }
+
+    return resolved;
+  }
+
   private mapPolicy(p: any): InsurancePolicyResponseDto {
     return {
       id: p.id,
@@ -67,6 +169,16 @@ export class InsuranceService {
       providerName: p.providerName,
       policyNumber: p.policyNumber,
       groupNumber: p.groupNumber || undefined,
+      insuranceType: p.insuranceType || undefined,
+      isPrimary: p.isPrimary ?? undefined,
+      attachmentId: p.attachmentId || undefined,
+      documentUrl: p.documentUrl || undefined,
+      documentName: p.documentName || undefined,
+      documentMimeType: p.documentMimeType || undefined,
+      backAttachmentId: p.backAttachmentId || undefined,
+      backDocumentUrl: p.backDocumentUrl || undefined,
+      backDocumentName: p.backDocumentName || undefined,
+      backDocumentMimeType: p.backDocumentMimeType || undefined,
       status: p.status,
       coverageDetails: p.coverageDetails || undefined,
       startDate: p.startDate ? new Date(p.startDate).toISOString().split('T')[0] : undefined,
@@ -217,9 +329,10 @@ export class InsuranceService {
 
   async createFullPolicy(userId: string, dto: CreateFullPolicyDto): Promise<InsurancePolicyResponseDto> {
     const profileId = await this.resolveProfile(userId);
+    const resolvedDto = await this.resolveAndValidateAttachments(profileId, dto);
 
     const policy = await this.repository.createFullPolicy({
-      ...dto,
+      ...resolvedDto,
       patientProfileId: profileId,
       createdById: userId,
     });
@@ -261,7 +374,7 @@ export class InsuranceService {
     return this.mapPolicy(policy);
   }
 
-  async updatePolicyDetails(userId: string, policyId: string, dto: Partial<CreateFullPolicyDto>): Promise<InsurancePolicyResponseDto> {
+  async updatePolicyDetails(userId: string, policyId: string, dto: UpdateInsurancePolicyDto): Promise<InsurancePolicyResponseDto> {
     const profileId = await this.resolveProfile(userId);
     const policy = await this.repository.findPolicyById(policyId);
 
@@ -271,7 +384,8 @@ export class InsuranceService {
       throw new BadRequestException('Archived policies cannot be updated. Restore it first.');
     }
 
-    const updated = await this.repository.updatePolicyDetails(policyId, dto);
+    const resolvedDto = await this.resolveAndValidateAttachments(profileId, dto);
+    const updated = await this.repository.updatePolicyDetails(policyId, resolvedDto);
 
     await this.repository.createAuditLog({
       policyId,
@@ -281,6 +395,24 @@ export class InsuranceService {
     });
 
     return this.mapPolicy(updated);
+  }
+
+  async deletePolicy(userId: string, policyId: string): Promise<{ message: string }> {
+    const profileId = await this.resolveProfile(userId);
+    const policy = await this.repository.findPolicyById(policyId);
+
+    if (!policy) throw new NotFoundException('Insurance policy not found');
+    if (policy.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+
+    await this.repository.softDeletePolicy(policyId);
+    await this.repository.createAuditLog({
+      policyId,
+      action: 'DELETED',
+      performedBy: userId,
+      details: 'Soft-deleted insurance policy',
+    });
+
+    return { message: 'Insurance policy deleted successfully' };
   }
 
   async activatePolicy(userId: string, policyId: string, dto: PolicyActionDto): Promise<InsurancePolicyResponseDto> {
@@ -491,22 +623,25 @@ export class InsuranceService {
     dto?: InsuranceOcrScanDto,
     file?: any,
   ): Promise<InsuranceOcrScanResponseDto> {
-    const isStaffOrAdmin = roles.some((r) =>
-      ['ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
-    );
+    const { isAdminOrStaff, isDoctor } = this.extractRoleFlags(roles);
 
     // Patient authorization guard: a patient can NEVER scan for another patient
     let targetPatientId = userId;
     if (dto?.patientId) {
-      if (!isStaffOrAdmin) {
+      if (isAdminOrStaff) {
+        targetPatientId = dto.patientId;
+      } else if (isDoctor) {
+        await this.verifyDoctorPatientInsuranceAccess(userId, dto.patientId, roles);
+        targetPatientId = dto.patientId;
+      } else {
         const callerProfileId = await this.resolveProfile(userId);
         if (dto.patientId !== callerProfileId && dto.patientId !== userId) {
           throw new ForbiddenException('Patients cannot scan insurance cards for other patients');
         }
         targetPatientId = callerProfileId;
-      } else {
-        targetPatientId = dto.patientId;
       }
+    } else if (isDoctor && !isAdminOrStaff) {
+      throw new ForbiddenException('Doctors must specify an authorized patientId when scanning an insurance card');
     }
 
     const profileId = await this.resolveProfile(targetPatientId);
@@ -566,29 +701,54 @@ export class InsuranceService {
 
     if (this.ocrWorkerClient) {
       let workerResult: OcrWorkerResponse;
-      if (file) {
-        workerResult = await this.ocrWorkerClient.processBuffer(file.buffer, safeFilename || file.originalname, 'INSURANCE_CARD');
-      } else if (targetPath && fs.existsSync(targetPath)) {
-        workerResult = await this.ocrWorkerClient.processFile(targetPath, 'INSURANCE_CARD');
-      } else if (dto?.imageUrl) {
-        try {
-          const resp = await fetch(dto.imageUrl);
-          if (resp.ok) {
-            const arr = await resp.arrayBuffer();
-            const buf = Buffer.from(arr);
-            workerResult = await this.ocrWorkerClient.processBuffer(buf, path.basename(dto.imageUrl.split('?')[0]) || 'card.jpg', 'INSURANCE_CARD');
-          } else {
-            throw new BadRequestException(`Could not download image from remote URL: status ${resp.status}`);
+      try {
+        if (typeof this.ocrWorkerClient.isReady === 'function') {
+          const ready = await this.ocrWorkerClient.isReady();
+          if (!ready) {
+            throw new ServiceUnavailableException('OCR worker service is unavailable. Cannot process insurance card.');
           }
-        } catch (fetchErr: any) {
-          throw new BadRequestException(`Failed to retrieve image from provided imageUrl: ${fetchErr.message}`);
         }
-      } else {
-        throw new BadRequestException('No source document file available for OCR processing');
-      }
 
-      if (!workerResult.success) {
-        throw new ServiceUnavailableException(workerResult.error || 'OCR processing failed on worker');
+        if (file) {
+          workerResult = await this.ocrWorkerClient.processBuffer(file.buffer, safeFilename || file.originalname, 'INSURANCE_CARD');
+        } else if (targetPath && fs.existsSync(targetPath)) {
+          workerResult = await this.ocrWorkerClient.processFile(targetPath, 'INSURANCE_CARD');
+        } else if (dto?.imageUrl) {
+          try {
+            const resp = await fetch(dto.imageUrl);
+            if (resp.ok) {
+              const arr = await resp.arrayBuffer();
+              const buf = Buffer.from(arr);
+              workerResult = await this.ocrWorkerClient.processBuffer(buf, path.basename(dto.imageUrl.split('?')[0]) || 'card.jpg', 'INSURANCE_CARD');
+            } else {
+              throw new BadRequestException(`Could not download image from remote URL: status ${resp.status}`);
+            }
+          } catch (fetchErr: any) {
+            if (fetchErr instanceof BadRequestException) throw fetchErr;
+            throw new BadRequestException(`Failed to retrieve image from provided imageUrl: ${fetchErr.message}`);
+          }
+        } else {
+          throw new BadRequestException('No source document file available for OCR processing');
+        }
+
+        if (!workerResult.success) {
+          throw new ServiceUnavailableException(workerResult.error || 'OCR processing failed on worker');
+        }
+      } catch (ocrErr: any) {
+        if (targetPath && fs.existsSync(targetPath)) {
+          try { fs.unlinkSync(targetPath); } catch {}
+        }
+        if (this.b2StorageService?.isConfigured() && safeFilename) {
+          await this.b2StorageService.deleteFile(`cards/${safeFilename}`).catch(() => {});
+        }
+        if (
+          ocrErr instanceof InternalServerErrorException &&
+          typeof ocrErr.message === 'string' &&
+          ocrErr.message.includes('OCR worker authentication secret is not configured')
+        ) {
+          throw new ServiceUnavailableException('OCR worker service is unavailable. Cannot process insurance card.');
+        }
+        throw ocrErr;
       }
 
       const fields = DocumentFieldExtractor.extractFields(workerResult, 'INSURANCE_CARD');
@@ -606,6 +766,9 @@ export class InsuranceService {
       engine = workerResult.engine || 'PP-OCRv4-Mobile-CPU';
       disclaimer = undefined;
     } else {
+      if (targetPath && fs.existsSync(targetPath)) {
+        try { fs.unlinkSync(targetPath); } catch {}
+      }
       throw new ServiceUnavailableException('OCR worker client service is unavailable. Cannot process insurance card.');
     }
 
@@ -651,14 +814,27 @@ export class InsuranceService {
       throw new BadRequestException('Invalid filename format or disallowed extension');
     }
 
-    // Authorization: only the owner patient or clinical/administrative staff can view card documents
-    const isStaffOrAdmin = roles.some((r) =>
-      ['ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
-    );
-    if (!isStaffOrAdmin && callerUserId) {
-      const profileId = await this.resolveProfile(callerUserId);
-      if (!filename.startsWith(`card-${profileId}-`)) {
+    // Authorization: only the owner patient, authorized doctor, or clinical/administrative staff can view card documents
+    const { isAdminOrStaff, isDoctor } = this.extractRoleFlags(roles);
+    if (!isAdminOrStaff) {
+      if (!callerUserId) {
         throw new ForbiddenException('You do not have access to view this card document');
+      }
+      if (isDoctor) {
+        const uuidMatch = filename.match(
+          /^card-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/i,
+        );
+        const genericMatch = filename.match(/^card-(.+?)-\d{10,}-[0-9a-f]+\./i);
+        const targetProfileId = uuidMatch?.[1] || genericMatch?.[1];
+        if (!targetProfileId) {
+          throw new ForbiddenException('You do not have access to view this card document');
+        }
+        await this.verifyDoctorPatientInsuranceAccess(callerUserId, targetProfileId, roles);
+      } else {
+        const profileId = await this.resolveProfile(callerUserId);
+        if (!filename.startsWith(`card-${profileId}-`)) {
+          throw new ForbiddenException('You do not have access to view this card document');
+        }
       }
     }
 
@@ -710,9 +886,7 @@ export class InsuranceService {
     roles: string[] = [],
     dto: InsuranceOcrConfirmDto,
   ): Promise<InsuranceOcrConfirmResponseDto> {
-    const isStaffOrAdmin = roles.some((r) =>
-      ['ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
-    );
+    const { isAdminOrStaff, isDoctor } = this.extractRoleFlags(roles);
 
     const ocrRecord = await this.repository.findOcrRecordById(dto.ocrId);
     if (!ocrRecord) {
@@ -720,12 +894,16 @@ export class InsuranceService {
     }
 
     let targetProfileId = ocrRecord.patientProfileId;
-    if (!isStaffOrAdmin) {
-      const callerProfileId = await this.resolveProfile(userId);
-      if (ocrRecord.patientProfileId !== callerProfileId) {
-        throw new ForbiddenException('You do not have permission to confirm this OCR record');
+    if (!isAdminOrStaff) {
+      if (isDoctor) {
+        await this.verifyDoctorPatientInsuranceAccess(userId, ocrRecord.patientProfileId, roles);
+      } else {
+        const callerProfileId = await this.resolveProfile(userId);
+        if (ocrRecord.patientProfileId !== callerProfileId) {
+          throw new ForbiddenException('You do not have permission to confirm this OCR record');
+        }
+        targetProfileId = callerProfileId;
       }
-      targetProfileId = callerProfileId;
     }
 
     const existingPolicy = await this.repository.findPolicyByProfileId(targetProfileId);
@@ -759,18 +937,23 @@ export class InsuranceService {
   }
 
   async getOcrRecord(id: string, userId?: string, roles: string[] = []): Promise<any> {
-    const isStaffOrAdmin = roles.some((r) =>
-      ['ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
-    );
+    const { isAdminOrStaff, isDoctor } = this.extractRoleFlags(roles);
     const record = await this.repository.findOcrRecordById(id);
     if (!record) {
       throw new NotFoundException('Insurance OCR record not found');
     }
 
-    if (!isStaffOrAdmin && userId) {
-      const callerProfileId = await this.resolveProfile(userId);
-      if (record.patientProfileId !== callerProfileId) {
+    if (!isAdminOrStaff) {
+      if (!userId) {
         throw new ForbiddenException('You do not have permission to view this OCR record');
+      }
+      if (isDoctor) {
+        await this.verifyDoctorPatientInsuranceAccess(userId, record.patientProfileId, roles);
+      } else {
+        const callerProfileId = await this.resolveProfile(userId);
+        if (record.patientProfileId !== callerProfileId) {
+          throw new ForbiddenException('You do not have permission to view this OCR record');
+        }
       }
     }
     let extractedData = null;
@@ -789,56 +972,180 @@ export class InsuranceService {
     };
   }
 
-  async getPatientInsuranceCards(patientId: string): Promise<InsurancePolicyResponseDto[]> {
-    let profileId = patientId;
-    const profile = await (this.repository as any).db.patientProfile.findFirst({
-      where: { OR: [{ id: patientId }, { userId: patientId }] },
-    });
-    if (profile) {
-      profileId = profile.id;
+  async getPatientInsuranceCards(
+    callerId: string,
+    roles: string[] = [],
+    patientId: string,
+  ): Promise<InsurancePolicyResponseDto[]> {
+    const { isAdminOrStaff, isDoctor } = this.extractRoleFlags(roles);
+
+    let profileId: string;
+    if (patientId === 'me') {
+      profileId = await this.resolveProfile(callerId);
+    } else if (isAdminOrStaff) {
+      const resolved = await this.resolveProfileOptional(patientId);
+      if (!resolved) throw new NotFoundException('Patient profile not found');
+      profileId = resolved;
+    } else if (isDoctor) {
+      const resolved = await this.resolveProfileOptional(patientId);
+      if (!resolved) throw new NotFoundException('Patient profile not found');
+      await this.verifyDoctorPatientInsuranceAccess(callerId, resolved, roles);
+      profileId = resolved;
+    } else {
+      const callerProfileId = await this.resolveProfile(callerId);
+      if (patientId !== callerId && patientId !== callerProfileId) {
+        throw new ForbiddenException('Access denied');
+      }
+      profileId = callerProfileId;
     }
 
-    const policies = await (this.repository as any).db.insurancePolicy.findMany({
-      where: { patientProfileId: profileId, isDeleted: false },
-      include: { provider: true, plan: true, beneficiaries: true },
-    });
-
-    return policies.map((p: any) => this.mapPolicy(p));
+    const policies = await this.repository.findPoliciesByProfile(profileId);
+    return policies.map((p) => this.mapPolicy(p));
   }
 
-  async createPatientInsuranceCard(patientId: string, _caller: any, dto: CreateFullPolicyDto): Promise<InsurancePolicyResponseDto> {
-    let profileId = patientId;
-    const profile = await (this.repository as any).db.patientProfile.findFirst({
-      where: { OR: [{ id: patientId }, { userId: patientId }] },
-    });
-    if (profile) {
-      profileId = profile.id;
+  async createPatientInsuranceCard(
+    callerId: string,
+    roles: string[] = [],
+    patientId: string,
+    dto: CreateFullPolicyDto,
+  ): Promise<InsurancePolicyResponseDto> {
+    const { isAdminOrStaff, isDoctor } = this.extractRoleFlags(roles);
+    if (isDoctor && !isAdminOrStaff) {
+      throw new ForbiddenException('Doctors cannot create patient insurance cards');
     }
 
-    const created = await this.repository.createPolicy(profileId, dto.providerName, dto.policyNumber, dto.coverageDetails);
+    let profileId: string;
+    if (patientId === 'me') {
+      profileId = await this.resolveProfile(callerId);
+    } else if (isAdminOrStaff) {
+      const resolved = await this.resolveProfileOptional(patientId);
+      if (!resolved) throw new NotFoundException('Patient profile not found');
+      profileId = resolved;
+    } else {
+      const callerProfileId = await this.resolveProfile(callerId);
+      if (patientId !== callerId && patientId !== callerProfileId) {
+        throw new ForbiddenException('Access denied');
+      }
+      profileId = callerProfileId;
+    }
+
+    const resolvedDto = await this.resolveAndValidateAttachments(profileId, dto);
+    const created = await this.repository.createFullPolicy({
+      ...resolvedDto,
+      patientProfileId: profileId,
+      createdById: callerId,
+    });
+
+    try {
+      const qr = await this.qrService.generateQr(callerId, {
+        entityId: created.id,
+        entityType: QrEntityType.INSURANCE,
+      });
+      (created as any).qrToken = qr.token;
+    } catch (err) {
+      this.logger.warn({ msg: 'QR generation skipped for insurance card', err });
+    }
+
+    await this.repository.createAuditLog({
+      policyId: created.id,
+      action: 'CREATED',
+      performedBy: callerId,
+      details: `Issued insurance card ${created.policyNumber} with ${created.providerName}`,
+    });
+
     return this.mapPolicy(created);
   }
 
-  async getInsuranceCardById(id: string): Promise<InsurancePolicyResponseDto> {
+  async getInsuranceCardById(
+    callerId: string,
+    roles: string[] = [],
+    id: string,
+  ): Promise<InsurancePolicyResponseDto> {
+    const { isAdminOrStaff, isDoctor } = this.extractRoleFlags(roles);
     const policy = await this.repository.findPolicyById(id);
     if (!policy) throw new NotFoundException('Insurance card not found');
+
+    if (!isAdminOrStaff) {
+      if (isDoctor) {
+        await this.verifyDoctorPatientInsuranceAccess(callerId, policy.patientProfileId, roles);
+      } else {
+        const callerProfileId = await this.resolveProfile(callerId);
+        if (policy.patientProfileId !== callerProfileId) {
+          throw new ForbiddenException('Access denied');
+        }
+      }
+    }
+
     return this.mapPolicy(policy);
   }
 
-  async updateInsuranceCard(id: string, dto: any): Promise<InsurancePolicyResponseDto> {
+  async updateInsuranceCard(
+    callerId: string,
+    roles: string[] = [],
+    id: string,
+    dto: UpdateInsurancePolicyDto,
+  ): Promise<InsurancePolicyResponseDto> {
+    const { isAdminOrStaff, isDoctor } = this.extractRoleFlags(roles);
+    if (isDoctor && !isAdminOrStaff) {
+      throw new ForbiddenException('Doctors cannot update patient insurance cards');
+    }
+
     const policy = await this.repository.findPolicyById(id);
     if (!policy) throw new NotFoundException('Insurance card not found');
-    const updated = await this.repository.updatePolicyDetails(id, dto);
+
+    if (!isAdminOrStaff) {
+      const callerProfileId = await this.resolveProfile(callerId);
+      if (policy.patientProfileId !== callerProfileId) {
+        throw new ForbiddenException('Access denied');
+      }
+    }
+
+    if (policy.status === 'ARCHIVED') {
+      throw new BadRequestException('Archived policies cannot be updated. Restore it first.');
+    }
+
+    const resolvedDto = await this.resolveAndValidateAttachments(policy.patientProfileId, dto);
+    const updated = await this.repository.updatePolicyDetails(id, resolvedDto);
+
+    await this.repository.createAuditLog({
+      policyId: id,
+      action: 'UPDATED',
+      performedBy: callerId,
+      details: 'Updated insurance card parameters',
+    });
+
     return this.mapPolicy(updated);
   }
 
-  async deleteInsuranceCard(id: string): Promise<{ message: string }> {
+  async deleteInsuranceCard(
+    callerId: string,
+    roles: string[] = [],
+    id: string,
+  ): Promise<{ message: string }> {
+    const { isAdminOrStaff, isDoctor } = this.extractRoleFlags(roles);
+    if (isDoctor && !isAdminOrStaff) {
+      throw new ForbiddenException('Doctors cannot delete patient insurance cards');
+    }
+
     const policy = await this.repository.findPolicyById(id);
     if (!policy) throw new NotFoundException('Insurance card not found');
-    await (this.repository as any).db.insurancePolicy.update({
-      where: { id },
-      data: { isDeleted: true, status: 'ARCHIVED' },
+
+    if (!isAdminOrStaff) {
+      const callerProfileId = await this.resolveProfile(callerId);
+      if (policy.patientProfileId !== callerProfileId) {
+        throw new ForbiddenException('Access denied');
+      }
+    }
+
+    await this.repository.softDeletePolicy(id);
+
+    await this.repository.createAuditLog({
+      policyId: id,
+      action: 'DELETED',
+      performedBy: callerId,
+      details: 'Soft-deleted insurance card',
     });
+
     return { message: 'Insurance card removed successfully' };
   }
 

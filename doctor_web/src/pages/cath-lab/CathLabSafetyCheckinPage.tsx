@@ -1116,7 +1116,7 @@ export const CathLabSafetyCheckinPage: React.FC = () => {
                       6. Team Time-Out Roster
                     </h2>
                     <p className="text-[12px] text-[#494552]">
-                      Multidisciplinary personnel in Cath Lab Suite 3
+                      Multidisciplinary personnel assigned to procedure suite
                     </p>
                   </div>
                 </div>

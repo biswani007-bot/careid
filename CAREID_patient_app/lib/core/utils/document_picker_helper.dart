@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 
 class PickedDocument {
@@ -17,6 +18,12 @@ class PickedDocument {
     required this.mimeType,
     required this.size,
   });
+
+  bool get isPdf =>
+      mimeType.toLowerCase() == 'application/pdf' ||
+      name.toLowerCase().endsWith('.pdf');
+
+  bool get isImage => mimeType.toLowerCase().startsWith('image/');
 }
 
 class DocumentPickerResult {
@@ -54,6 +61,13 @@ class DocumentPickerHelper {
     'pdf',
   };
 
+  static const Set<String> imageExtensions = {
+    'png',
+    'jpg',
+    'jpeg',
+    'webp',
+  };
+
   /// Picks an image via device camera
   Future<DocumentPickerResult> captureFromCamera({
     int maxSizeBytes = maxInsuranceFileSizeBytes,
@@ -66,9 +80,9 @@ class DocumentPickerHelper {
     try {
       final XFile? file = await _picker.pickImage(
         source: ImageSource.camera,
-        imageQuality: 92,
-        maxWidth: 2400,
-        maxHeight: 2400,
+        imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
 
       if (file == null) {
@@ -86,6 +100,109 @@ class DocumentPickerHelper {
       return DocumentPickerResult(errorMessage: 'Camera error: ${pe.message ?? pe.code}');
     } catch (e) {
       return DocumentPickerResult(errorMessage: 'Unable to capture document: $e');
+    }
+  }
+
+  /// Recovers lost data after Android low-memory activity destruction during camera capture
+  Future<DocumentPickerResult?> retrieveLostData({
+    int maxSizeBytes = maxInsuranceFileSizeBytes,
+  }) async {
+    if (kIsWeb) return null;
+    try {
+      final LostDataResponse response = await _picker.retrieveLostData();
+      if (response.isEmpty) {
+        return null;
+      }
+      if (response.file != null) {
+        return await _processXFile(response.file!, maxSizeBytes);
+      }
+      if (response.exception != null) {
+        return DocumentPickerResult(
+          errorMessage: 'Camera recovery error: ${response.exception?.message ?? 'Unknown'}',
+        );
+      }
+    } catch (e) {
+      debugPrint('Error retrieving lost camera data: $e');
+    }
+    return null;
+  }
+
+
+  /// Picks a document file (PDF, PNG, JPG, WEBP) via system document/file picker
+  Future<DocumentPickerResult> pickDocument({
+    int maxSizeBytes = maxMedicalFileSizeBytes,
+    List<String> allowedExtensions = const ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
+  }) async {
+    if (!kReleaseMode && testDocumentFixture != null) {
+      return DocumentPickerResult(document: testDocumentFixture);
+    }
+
+    try {
+      final PlatformFile? file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: allowedExtensions,
+      );
+
+      if (file == null) {
+        return const DocumentPickerResult(isCancelled: true);
+      }
+
+      final normalizedAllowed = allowedExtensions
+          .map((e) => e.toLowerCase().trim())
+          .where((e) => e.isNotEmpty)
+          .toSet();
+      final rawName = file.name.trim();
+      final extFromProp = file.extension?.toLowerCase().trim() ?? '';
+      final extFromName =
+          rawName.contains('.') ? rawName.split('.').last.toLowerCase().trim() : '';
+      final ext = extFromProp.isNotEmpty ? extFromProp : extFromName;
+
+      if (ext.isEmpty || !normalizedAllowed.contains(ext)) {
+        return const DocumentPickerResult(
+          errorMessage:
+              'Unsupported document format. Please select a PNG, JPG, WEBP, or PDF file.',
+        );
+      }
+
+      final fileName = rawName.isNotEmpty
+          ? rawName
+          : 'document_${DateTime.now().millisecondsSinceEpoch}.$ext';
+
+      final Uint8List bytes = await file.readAsBytes();
+
+      if (bytes.isEmpty) {
+        return const DocumentPickerResult(
+          errorMessage: 'Selected file is empty. Please select a valid document.',
+        );
+      }
+
+      if (bytes.length > maxSizeBytes) {
+        final mbLimit = (maxSizeBytes / (1024 * 1024)).toStringAsFixed(0);
+        return DocumentPickerResult(
+          errorMessage: 'File size exceeds maximum allowable limit of ${mbLimit}MB.',
+        );
+      }
+
+      final mimeType = _resolveMimeType(ext);
+
+      return DocumentPickerResult(
+        document: PickedDocument(
+          bytes: bytes,
+          name: fileName,
+          path: file.path ?? '',
+          mimeType: mimeType,
+          size: bytes.length,
+        ),
+      );
+    } on PlatformException catch (pe) {
+      if (pe.code.toLowerCase().contains('denied') || pe.code.toLowerCase().contains('permission')) {
+        return const DocumentPickerResult(
+          errorMessage: 'Storage access permission was denied. Please allow storage access in device settings.',
+        );
+      }
+      return DocumentPickerResult(errorMessage: 'File picker error: ${pe.message ?? pe.code}');
+    } catch (e) {
+      return DocumentPickerResult(errorMessage: 'Unable to select file: $e');
     }
   }
 
@@ -123,16 +240,44 @@ class DocumentPickerHelper {
   }
 
   Future<DocumentPickerResult> _processXFile(XFile file, int maxSizeBytes) async {
-    final fileName = file.name.isNotEmpty ? file.name : 'document_${DateTime.now().millisecondsSinceEpoch}.jpg';
-    final ext = fileName.split('.').last.toLowerCase();
+    final rawName = file.name.trim();
+    String ext = '';
+    if (rawName.contains('.')) {
+      ext = rawName.split('.').last.toLowerCase().trim();
+    } else {
+      final rawMime = file.mimeType?.toLowerCase().trim() ?? '';
+      if (rawMime == 'image/png') {
+        ext = 'png';
+      } else if (rawMime == 'image/webp') {
+        ext = 'webp';
+      } else if (rawMime == 'image/jpeg' || rawMime == 'image/jpg') {
+        ext = 'jpg';
+      } else if (rawMime == 'application/pdf') {
+        ext = 'pdf';
+      } else if (rawMime.isEmpty) {
+        ext = 'jpg';
+      } else if (rawMime.contains('/')) {
+        ext = rawMime.split('/').last.trim();
+      }
+    }
 
-    if (!allowedExtensions.contains(ext)) {
+    if (!imageExtensions.contains(ext)) {
       return DocumentPickerResult(
-        errorMessage: 'Unsupported document format ($ext). Please select a PNG, JPG, or WEBP image.',
+        errorMessage:
+            'Unsupported image format${ext.isNotEmpty ? ' ($ext)' : ''}. Please select a PNG, JPG, or WEBP image.',
       );
     }
 
+    final fileName = rawName.isNotEmpty
+        ? (rawName.contains('.') ? rawName : '$rawName.$ext')
+        : 'document_${DateTime.now().millisecondsSinceEpoch}.$ext';
+
     final bytes = await file.readAsBytes();
+    if (bytes.isEmpty) {
+      return const DocumentPickerResult(
+        errorMessage: 'Selected image is empty. Please capture or choose a valid image.',
+      );
+    }
     if (bytes.length > maxSizeBytes) {
       final mbLimit = (maxSizeBytes / (1024 * 1024)).toStringAsFixed(0);
       return DocumentPickerResult(

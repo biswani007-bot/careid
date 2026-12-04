@@ -134,20 +134,22 @@ export const PreOpReadinessPage: React.FC = () => {
     patientName: offer.patientName || '',
     procedureName: offer.procedureName || 'Clinical Procedure',
     cptCode: offer.cptCode || '',
-    facility: offer.facility || 'Heart Center Outpatient Unit',
-    facilityAddress: offer.facility || 'Cardiac Outpatient Pavilion',
-    suite: 'Cath Lab Suite (Interventional Wing)',
+    facility: offer.facility || realAppointment?.facility?.name || user?.organization || 'Authorized Clinical Facility',
+    facilityAddress: offer.facility || realAppointment?.facility?.address || user?.organization || 'Clinical Facility',
+    suite: offer.department || realAppointment?.consultationType || 'Procedure Suite',
     scheduledDate: offer.expirationDate || 'Pending Final Confirmation',
-    scheduledTime: 'Time Pending',
-    arrivalWindow: '2 Hours Prior to Scheduled Slot',
-    attendingDoctor: user?.fullName || offer.attendingDoctor || 'Attending Physician, MD',
-    attendingLicense: 'Interventional Specialist',
-    anesthesiaProtocol: 'MAC Tier 1 Standby (Mild conscious sedation / Local lidocaine 1%)',
-    anesthesiaStaff: 'NP / CRNA Standby',
+    scheduledTime: realAppointment?.scheduledAt
+      ? new Date(realAppointment.scheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : 'Time Pending',
+    arrivalWindow: 'Per pre-op instructions',
+    attendingDoctor: user?.fullName || offer.attendingDoctor || 'Attending Physician',
+    attendingLicense: user?.specialty || 'Clinical Specialist',
+    anesthesiaProtocol: anesthesiaCleared ? 'Pre-op anesthesia clearance verified' : 'Pending anesthesia clearance',
+    anesthesiaStaff: 'Assigned Anesthesia Team',
     underwrittenAmount: offer.totalPayable,
     financingPlan: offer.financingPackageName,
     lockedTimestamp: offer.dispatchedAt || 'Active Protocol',
-    auditHash: offer.auditHash || `SHA256:${(offer.offerId || '').replace(/-/g, '').slice(0, 16)}`,
+    auditHash: offer.auditHash || (offer.offerId ? `REF:${offer.offerId.slice(0, 12).toUpperCase()}` : ''),
     readinessPercentage: 60,
   };
 
@@ -207,9 +209,11 @@ export const PreOpReadinessPage: React.FC = () => {
   };
 
   // Calculate dynamic clearance percentage
-  const clearedCount = 8 + (labCleared ? 2 : 0) + (anesthesiaCleared ? 1 : 0);
+  const isSuiteReserved = Boolean(realAppointment && realAppointment.status !== 'CANCELLED');
+  const baseCleared = isSuiteReserved ? 8 : 7;
+  const clearedCount = baseCleared + (labCleared ? 2 : 0) + (anesthesiaCleared ? 1 : 0);
   const totalGates = 11;
-  const isFullyCleared = clearedCount === totalGates || readinessRecord?.decision === 'GO';
+  const isFullyCleared = (clearedCount === totalGates && isSuiteReserved) || readinessRecord?.decision === 'GO';
   const percentage = Math.round((clearedCount / totalGates) * 100);
 
   const handleSignOffAndAdvance = async () => {
@@ -800,34 +804,70 @@ export const PreOpReadinessPage: React.FC = () => {
                   Category 4: Facility & Logistical Preparations
                 </h3>
               </div>
-              <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-                <CheckCircle2 className="size-3" /> Confirmed
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                isSuiteReserved ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+              }`}>
+                {isSuiteReserved ? (
+                  <>
+                    <CheckCircle2 className="size-3" /> Confirmed
+                  </>
+                ) : (
+                  <>
+                    <Clock className="size-3" /> Pending Suite Reservation
+                  </>
+                )}
               </span>
             </div>
 
             <div className="flex flex-col gap-3 text-xs">
               {/* Item 10 */}
-              <div className="p-3.5 rounded-xl bg-emerald-50/40 border border-emerald-100 flex items-center justify-between">
+              <div className={`p-3.5 rounded-xl border flex items-center justify-between ${
+                isSuiteReserved ? 'bg-emerald-50/40 border-emerald-100' : 'bg-amber-50/50 border-amber-200'
+              }`}>
                 <div className="flex items-start gap-3">
-                  <CheckCircle2 className="size-4 text-emerald-600 shrink-0 mt-0.5" />
+                  {isSuiteReserved ? (
+                    <CheckCircle2 className="size-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <Clock className="size-4 text-amber-600 shrink-0 mt-0.5" />
+                  )}
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-800">10. Cath Lab Suite 3 Reservation & Sterile Pack</span>
-                      <span className="bg-emerald-100 text-emerald-800 text-[9px] font-bold px-1.5 py-0.2 rounded">COMPLETED</span>
+                      <span className="font-bold text-slate-800">10. Cath Lab Suite Reservation & Resource Allocation</span>
+                      <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                        isSuiteReserved ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+                      }`}>
+                        {isSuiteReserved ? 'COMPLETED' : 'PENDING SCHEDULING !'}
+                      </span>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      {offer.facility || 'Interventional Suite'} locked for {appointment.scheduledDate} ({appointment.scheduledTime}). C-Arm Fluoroscopy calibrated. Sterile tray pre-allocated.
+                    <p className="text-[11px] text-slate-600 mt-0.5">
+                      {isSuiteReserved
+                        ? `${offer.facility || 'Interventional Suite'} locked for ${appointment.scheduledDate} (${appointment.scheduledTime}). C-Arm Fluoroscopy calibrated. Sterile tray pre-allocated.`
+                        : 'Suite reservation pending. No procedural appointment has been confirmed in the schedule yet.'}
                     </p>
-                    <span className="text-[10px] text-slate-400 font-mono">Resource Allocation #STE-SUITE-391 • Team Leads: Lead RN / Ramos</span>
+                    <span className="text-[10px] text-slate-400 font-mono">
+                      {isSuiteReserved
+                        ? 'Resource Allocation #STE-SUITE-391 • Team Leads: Lead RN / Ramos'
+                        : 'Awaiting doctor procedural slot selection'}
+                    </span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => triggerToast('Suite equipment roster displayed.')}
-                  className="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg cursor-pointer shrink-0"
-                >
-                  Suite Equipment Roster
-                </button>
+                {isSuiteReserved ? (
+                  <button
+                    type="button"
+                    onClick={() => triggerToast('Suite equipment roster displayed.')}
+                    className="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg cursor-pointer shrink-0"
+                  >
+                    Suite Equipment Roster
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/treatment-offers/${offer.offerId}/schedule`, { state: offer })}
+                    className="px-3 py-1.5 bg-[#3f1d8b] hover:bg-[#28006d] text-white text-xs font-bold rounded-lg cursor-pointer shrink-0 shadow-2xs"
+                  >
+                    Schedule Suite Now
+                  </button>
+                )}
               </div>
 
               {/* Item 11 */}

@@ -10,18 +10,44 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import { patientService, PatientProfileDetail, PatientListItem } from '@/services/patientService';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
+import {
+  patientService,
+  PatientProfileDetail,
+  PatientListItem,
+  calculateAge,
+} from '@/services/patientService';
 import { consultationService, ClinicalEncounterPayload } from '@/services/consultationService';
+import {
+  appendSubjectQueryParams,
+  getSubjectCompositeKey,
+  resolveSubjectFromSearchParams,
+  stripFamilyPrefix,
+} from '@/utils/clinicalSubject';
 
 export const CreateClinicalNotePage: React.FC = () => {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
-  const initialPatientId = searchParams.get('patientId') || '';
-
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
+  const { selectedSubject, setSelectedSubject, setAvailableSubjects } = useClinicalSubject();
+
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    searchParams,
+    undefined,
+    selectedSubject
+  );
+  const initialPatientId =
+    resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || '';
+  const initialFamilyMemberId = resolvedSubject.familyMemberId;
+  const initialSelectionKey = initialFamilyMemberId
+    ? `FAMILY_MEMBER:${initialPatientId || initialFamilyMemberId}:${initialFamilyMemberId}`
+    : initialPatientId
+      ? `PATIENT:${initialPatientId}:SELF`
+      : '';
 
   const [patients, setPatients] = useState<PatientListItem[]>([]);
-  const [selectedPatientId, setSelectedPatientId] = useState(initialPatientId);
+  const [selectedSubjectKey, setSelectedSubjectKey] = useState(initialSelectionKey);
   const [patientDetail, setPatientDetail] = useState<PatientProfileDetail | null>(null);
   const [isLoadingPatients, setIsLoadingPatients] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -29,30 +55,28 @@ export const CreateClinicalNotePage: React.FC = () => {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Form State: Subjective (S)
-  const [title, setTitle] = useState('Outpatient Cardiology Clinical Consultation');
+  const [title, setTitle] = useState('');
   const [chiefComplaint, setChiefComplaint] = useState('');
   const [hpi, setHpi] = useState('');
   const [reviewOfSystems, setReviewOfSystems] = useState('');
 
   // Form State: Objective (O)
   const [physicalExam, setPhysicalExam] = useState('');
-  const [systolicBp, setSystolicBp] = useState<number | ''>(120);
-  const [diastolicBp, setDiastolicBp] = useState<number | ''>(80);
-  const [pulseBpm, setPulseBpm] = useState<number | ''>(72);
-  const [oxygenSaturation, setOxygenSaturation] = useState<number | ''>(98);
-  const [temperatureC, setTemperatureC] = useState<number | ''>(36.8);
+  const [systolicBp, setSystolicBp] = useState<number | ''>('');
+  const [diastolicBp, setDiastolicBp] = useState<number | ''>('');
+  const [pulseBpm, setPulseBpm] = useState<number | ''>('');
+  const [oxygenSaturation, setOxygenSaturation] = useState<number | ''>('');
+  const [temperatureC, setTemperatureC] = useState<number | ''>('');
 
   // Form State: Assessment (A)
   const [clinicalAssessment, setClinicalAssessment] = useState('');
-  const [primaryIcdCode, setPrimaryIcdCode] = useState('I25.10');
-  const [primaryDiagnosis, setPrimaryDiagnosis] = useState('Atherosclerotic heart disease of native coronary artery');
-  const [secondaryDiagnoses, setSecondaryDiagnoses] = useState<Array<{ code: string; description: string }>>([
-    { code: 'I10', description: 'Essential (primary) hypertension' },
-  ]);
+  const [primaryIcdCode, setPrimaryIcdCode] = useState('');
+  const [primaryDiagnosis, setPrimaryDiagnosis] = useState('');
+  const [secondaryDiagnoses, setSecondaryDiagnoses] = useState<Array<{ code: string; description: string }>>([]);
 
   // Form State: Plan (P)
   const [treatmentPlan, setTreatmentPlan] = useState('');
-  const [followUpInstructions, setFollowUpInstructions] = useState('Follow up in clinical practice in 4 weeks with repeat CMP.');
+  const [followUpInstructions, setFollowUpInstructions] = useState('');
   const [noteStatus, setNoteStatus] = useState<'DRAFT' | 'FINAL'>('FINAL');
 
   const triggerToast = (msg: string) => {
@@ -66,9 +90,25 @@ export const CreateClinicalNotePage: React.FC = () => {
       setIsLoadingPatients(true);
       try {
         const res = await patientService.listPatients({ limit: 100 });
-        setPatients(res.data || []);
-        if (!selectedPatientId && res.data && res.data.length > 0) {
-          setSelectedPatientId(res.data[0].id);
+        const list = res.data || [];
+        setPatients(list);
+        setAvailableSubjects(
+          list.map((p) => ({
+            subjectType: p.subjectType || (p.familyMemberId ? 'FAMILY_MEMBER' : 'PATIENT'),
+            clinicalSubjectType:
+              p.clinicalSubjectType || (p.familyMemberId ? 'FAMILY_MEMBER' : 'SELF'),
+            clinicalSubjectId: p.clinicalSubjectId || p.familyMemberId || p.patientProfileId || p.id,
+            patientProfileId: p.patientProfileId || p.id,
+            bookingAccountId: p.bookingAccountId || p.patientProfileId || p.id,
+            familyMemberId: p.familyMemberId || null,
+            displayName: p.displayName || p.fullName,
+            bookingUserName: p.bookingUserName,
+            relationship: p.relationship || null,
+            consentStatus: p.consentStatus || null,
+          }))
+        );
+        if (!selectedSubjectKey && list.length > 0) {
+          setSelectedSubjectKey(getSubjectCompositeKey(list[0]));
         }
       } catch (err) {
         console.error('Failed to load patients for SOAP notes:', err);
@@ -77,24 +117,72 @@ export const CreateClinicalNotePage: React.FC = () => {
       }
     };
     fetchPatients();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Hydrate selected patient profile
+  const selectedListPatient = patients.find(
+    (p) => getSubjectCompositeKey(p) === selectedSubjectKey
+  );
+  const activeFamilyMemberId =
+    selectedListPatient?.familyMemberId ||
+    (selectedSubjectKey.startsWith('FAMILY_MEMBER:')
+      ? selectedSubjectKey.split(':')[2] || null
+      : initialFamilyMemberId);
+  const activeGuardianId =
+    selectedListPatient?.bookingAccountId ||
+    selectedListPatient?.patientProfileId ||
+    selectedListPatient?.id ||
+    (selectedSubjectKey.includes(':')
+      ? selectedSubjectKey.split(':')[1]
+      : stripFamilyPrefix(selectedSubjectKey)) ||
+    initialPatientId;
+  const activeProfileLookupId = activeFamilyMemberId
+    ? `family:${activeFamilyMemberId}`
+    : activeGuardianId;
+  const activeRecipientType: 'SELF' | 'FAMILY_MEMBER' = activeFamilyMemberId
+    ? 'FAMILY_MEMBER'
+    : 'SELF';
+
+  // Hydrate selected patient/dependent profile
   useEffect(() => {
-    if (!selectedPatientId) {
+    if (!activeProfileLookupId) {
       setPatientDetail(null);
       return;
     }
     const fetchDetail = async () => {
       try {
-        const detail = await patientService.getPatientById(selectedPatientId);
+        const detail = await patientService.getPatientById(activeProfileLookupId);
         setPatientDetail(detail);
+        const guardianId =
+          detail.bookingAccountId || detail.patientProfileId || activeGuardianId || detail.id;
+        const fmId = activeFamilyMemberId || detail.familyMemberId || null;
+        setSelectedSubject({
+          subjectType: fmId ? 'FAMILY_MEMBER' : 'PATIENT',
+          clinicalSubjectType: fmId ? 'FAMILY_MEMBER' : 'SELF',
+          clinicalSubjectId: fmId || guardianId,
+          patientProfileId: guardianId,
+          bookingAccountId: guardianId,
+          familyMemberId: fmId,
+          displayName: detail.displayName || detail.fullName,
+          bookingUserName: detail.bookingUserName,
+          relationship: detail.relationship || null,
+          consentStatus: detail.consentStatus || null,
+          appointmentId: resolvedSubject.appointmentId,
+          encounterId: resolvedSubject.encounterId,
+        });
       } catch (err) {
         console.error('Failed to load patient detail:', err);
       }
     };
     fetchDetail();
-  }, [selectedPatientId]);
+  }, [
+    activeProfileLookupId,
+    activeGuardianId,
+    activeFamilyMemberId,
+    resolvedSubject.appointmentId,
+    resolvedSubject.encounterId,
+    setSelectedSubject,
+  ]);
 
   const handleAddSecondaryDiagnosis = () => {
     setSecondaryDiagnoses([...secondaryDiagnoses, { code: '', description: '' }]);
@@ -104,10 +192,25 @@ export const CreateClinicalNotePage: React.FC = () => {
     setSecondaryDiagnoses(secondaryDiagnoses.filter((_, i) => i !== idx));
   };
 
+  const subjectQueryPayload = {
+    patientId: patientDetail?.bookingAccountId || patientDetail?.patientProfileId || activeGuardianId || undefined,
+    bookingAccountId: patientDetail?.bookingAccountId || patientDetail?.patientProfileId || activeGuardianId || undefined,
+    familyMemberId: activeFamilyMemberId,
+    recipientType: activeRecipientType,
+    clinicalSubjectType: activeRecipientType,
+    clinicalSubjectId: activeFamilyMemberId || activeGuardianId || undefined,
+    appointmentId: resolvedSubject.appointmentId,
+    encounterId: resolvedSubject.encounterId,
+  };
+
   const handleSubmitNote = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPatientId) {
-      setError('Please select an authorized patient.');
+    const targetGuardianId =
+      patientDetail?.bookingAccountId ||
+      patientDetail?.patientProfileId ||
+      activeGuardianId;
+    if (!targetGuardianId && !activeFamilyMemberId) {
+      setError('Please select an authorized patient or family member.');
       return;
     }
     if (!chiefComplaint.trim()) {
@@ -125,9 +228,9 @@ export const CreateClinicalNotePage: React.FC = () => {
     // Build structured SOAP clinical note
     const structuredClinicalNotes = [
       `[SUBJECTIVE]\nChief Complaint: ${chiefComplaint.trim()}\nHPI: ${hpi.trim() || 'No acute progression reported.'}\nROS: ${reviewOfSystems.trim() || 'Reviewed and negative except as noted.'}`,
-      `[OBJECTIVE]\nPhysical Examination: ${physicalExam.trim() || 'Patient in no acute distress. Alert and oriented x3.'}`,
+      `[OBJECTIVE]\nPhysical Examination: ${physicalExam.trim() || 'Physical exam findings documented.'}`,
       `[ASSESSMENT]\nSummary: ${clinicalAssessment.trim() || primaryDiagnosis.trim()}`,
-      `[PLAN]\nInterventions: ${treatmentPlan.trim() || 'Conservative medical management.'}\nFollow-Up: ${followUpInstructions.trim()}`,
+      `[PLAN]\nInterventions: ${treatmentPlan.trim() || 'Clinical management plan documented.'}${followUpInstructions.trim() ? `\nFollow-Up: ${followUpInstructions.trim()}` : ''}`,
     ].join('\n\n');
 
     const payload: ClinicalEncounterPayload = {
@@ -135,16 +238,24 @@ export const CreateClinicalNotePage: React.FC = () => {
       chiefComplaint: chiefComplaint.trim(),
       clinicalNotes: structuredClinicalNotes,
       treatmentPlan: treatmentPlan.trim() || 'Clinical care plan initiated.',
-      followUpInstructions: followUpInstructions.trim(),
+      followUpInstructions: followUpInstructions.trim() || undefined,
       status: noteStatus,
+      appointmentId: resolvedSubject.appointmentId || undefined,
+      encounterId: resolvedSubject.encounterId || undefined,
+      recipientType: activeRecipientType,
+      familyMemberId: activeFamilyMemberId || undefined,
+      clinicalSubjectType: activeRecipientType,
+      clinicalSubjectId: activeFamilyMemberId || targetGuardianId || undefined,
+      bookingAccountId: targetGuardianId || undefined,
       encounter: {
         providerName: user?.fullName || 'Attending Physician',
+        facilityName: user?.organization || undefined,
         encounterType: 'CONSULTATION',
         encounterDate: new Date().toISOString(),
       },
       diagnoses: [
         {
-          code: primaryIcdCode.trim().toUpperCase() || 'R69',
+          code: primaryIcdCode.trim().toUpperCase(),
           description: primaryDiagnosis.trim(),
           type: 'PRIMARY',
           status: 'ACTIVE',
@@ -152,7 +263,7 @@ export const CreateClinicalNotePage: React.FC = () => {
         ...secondaryDiagnoses
           .filter((d) => d.description.trim())
           .map((d) => ({
-            code: d.code.trim().toUpperCase() || 'R69',
+            code: d.code.trim().toUpperCase(),
             description: d.description.trim(),
             type: 'SECONDARY',
             status: 'ACTIVE',
@@ -168,20 +279,44 @@ export const CreateClinicalNotePage: React.FC = () => {
     };
 
     try {
-      await consultationService.createClinicalEncounter(selectedPatientId, payload);
+      await consultationService.createClinicalEncounter(
+        targetGuardianId || `family:${activeFamilyMemberId}`,
+        payload
+      );
       triggerToast(`Clinical SOAP note saved successfully as ${noteStatus}.`);
       setTimeout(() => {
-        navigate(`/records?patientId=${selectedPatientId}`);
+        navigate(appendSubjectQueryParams('/records', subjectQueryPayload));
       }, 1000);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to save SOAP note:', err);
-      setError(err?.message || 'Failed to save clinical encounter. Please verify inputs.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to save clinical encounter. Please verify inputs.'
+      );
       setIsSubmitting(false);
     }
   };
 
+  const computedAge = patientDetail?.dateOfBirth ? calculateAge(patientDetail.dateOfBirth) : null;
+
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
+      <ClinicalPatientSelector
+        onSelect={(subj) => {
+          setSelectedSubjectKey(getSubjectCompositeKey(subj));
+          setSearchParams({
+            patientId: subj.bookingAccountId || subj.patientProfileId,
+            ...(subj.familyMemberId
+              ? {
+                  familyMemberId: subj.familyMemberId,
+                  recipientType: 'FAMILY_MEMBER',
+                }
+              : { recipientType: 'SELF' }),
+          });
+        }}
+      />
+
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 bg-[#1a1721] text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2 text-sm border border-purple-500/30 animate-in fade-in slide-in-from-bottom-4">
@@ -194,7 +329,7 @@ export const CreateClinicalNotePage: React.FC = () => {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => navigate('/records')}
+            onClick={() => navigate(appendSubjectQueryParams('/records', subjectQueryPayload))}
             className="p-2 hover:bg-gray-100 rounded-lg text-[#494552] transition flex items-center gap-1 text-sm font-medium"
           >
             <ArrowLeft className="size-4" />
@@ -248,13 +383,13 @@ export const CreateClinicalNotePage: React.FC = () => {
               </div>
             ) : (
               <select
-                value={selectedPatientId}
-                onChange={(e) => setSelectedPatientId(e.target.value)}
+                value={selectedSubjectKey}
+                onChange={(e) => setSelectedSubjectKey(e.target.value)}
                 className="text-xs border border-gray-300 rounded-lg p-2.5 bg-white min-w-[280px] focus:outline-none focus:border-[#5b14b8]"
               >
                 {patients.map((pt) => (
-                  <option key={pt.id} value={pt.id}>
-                    {pt.fullName} ({pt.patientNumber || 'PT-RECORD'})
+                  <option key={getSubjectCompositeKey(pt)} value={getSubjectCompositeKey(pt)}>
+                    {pt.displayName || pt.fullName} ({pt.patientNumber || 'CareID'})
                   </option>
                 ))}
               </select>
@@ -265,19 +400,20 @@ export const CreateClinicalNotePage: React.FC = () => {
             <div className="bg-purple-50/60 border border-purple-100 rounded-xl p-3 flex items-center gap-4 text-xs">
               <div>
                 <span className="text-[#716d7a]">MRN: </span>
-                <span className="font-semibold text-[#1a1721]">{patientDetail.patientNumber || 'PT-302602'}</span>
+                <span className="font-semibold text-[#1a1721]">{patientDetail.patientNumber || 'Not recorded'}</span>
               </div>
               <div className="h-4 w-px bg-purple-200" />
               <div>
                 <span className="text-[#716d7a]">Gender/Age: </span>
                 <span className="font-semibold text-[#1a1721]">
-                  {patientDetail.gender || 'M'} • 38y
+                  {patientDetail.gender || 'Not recorded'}
+                  {computedAge !== null ? ` • ${computedAge}y` : ''}
                 </span>
               </div>
               <div className="h-4 w-px bg-purple-200" />
               <div>
                 <span className="text-[#716d7a]">Blood: </span>
-                <span className="font-semibold text-[#1a1721]">{patientDetail.bloodGroup || 'O+'}</span>
+                <span className="font-semibold text-[#1a1721]">{patientDetail.bloodGroup || 'Not recorded'}</span>
               </div>
             </div>
           )}
@@ -556,7 +692,7 @@ export const CreateClinicalNotePage: React.FC = () => {
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-gray-200">
           <button
             type="button"
-            onClick={() => navigate('/records')}
+            onClick={() => navigate(appendSubjectQueryParams('/records', subjectQueryPayload))}
             className="px-5 py-2.5 border border-gray-300 rounded-xl text-xs font-semibold text-gray-700 hover:bg-gray-50 transition"
           >
             Cancel

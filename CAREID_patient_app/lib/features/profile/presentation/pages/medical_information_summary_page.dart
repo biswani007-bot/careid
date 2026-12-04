@@ -714,16 +714,16 @@ class _MedicalInformationSummaryPageState
     final policy = MockInsuranceRepository.instance.primaryPolicy;
     final providerName = store.insuranceProvider.isNotEmpty
         ? store.insuranceProvider
-        : (policy.providerName.isNotEmpty
-            ? policy.providerName
+        : ((policy?.providerName.isNotEmpty == true)
+            ? policy!.providerName
             : (store.isTestMode ? 'BlueCross Platinum Plus' : 'No Active Policy'));
     final memberId = store.insurancePolicyNumber.isNotEmpty
         ? store.insurancePolicyNumber
-        : (policy.policyNumber.isNotEmpty
-            ? policy.policyNumber
+        : ((policy?.policyNumber.isNotEmpty == true)
+            ? policy!.policyNumber
             : (store.isTestMode ? 'BCP-99201-X01' : '--'));
-    final groupNum = policy.groupNumber.isNotEmpty
-        ? policy.groupNumber
+    final groupNum = (policy?.groupNumber.isNotEmpty == true)
+        ? policy!.groupNumber
         : (store.insuranceStatus.isNotEmpty
             ? store.insuranceStatus
             : (store.isTestMode ? 'G-984412' : '--'));

@@ -71,10 +71,16 @@ export class ImmunisationController {
 
   @Get('records')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'List all vaccination records for current patient' })
+  @ApiOperation({ summary: 'List all vaccination records for current patient or selected family member' })
+  @ApiQuery({ name: 'familyMemberId', required: false })
+  @ApiQuery({ name: 'recipientType', required: false })
   @SwaggerResponse({ status: 200, type: [VaccinationRecordResponseDto] })
-  async getRecords(@Req() req: any): Promise<VaccinationRecordResponseDto[]> {
-    return this.service.getRecords(req.user.userId);
+  async getRecords(
+    @Req() req: any,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<VaccinationRecordResponseDto[]> {
+    return this.service.getRecords(req.user.userId, { familyMemberId, recipientType });
   }
 
   @Get('search')

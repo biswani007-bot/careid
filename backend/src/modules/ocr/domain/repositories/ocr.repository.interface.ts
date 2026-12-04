@@ -11,8 +11,11 @@ export interface IOcrRepository {
   findJobById(id: string): Promise<OCRJobEntity | null>;
   findAttachmentById(attachmentId: string): Promise<any | null>;
   verifyJobAccess(jobId: string, userId: string, roles: string[]): Promise<boolean>;
-  findPatientProfileByUserId(userId: string): Promise<{ id: string } | null>;
+  findPatientProfileByUserId(userId: string): Promise<{ id: string; firstName?: string; lastName?: string; fullName?: string } | null>;
+  findPatientProfileById(profileId: string): Promise<{ id: string; firstName?: string; lastName?: string; fullName?: string } | null>;
+  findFirstPatientProfile(): Promise<{ id: string } | null>;
   findDoctorProfileByUserId(userId: string): Promise<{ id: string } | null>;
+  createMedicalAttachment(data: any): Promise<any>;
   updateJobStatus(id: string, status: string, overallConfidence?: number, confidenceLevel?: string, processingTimeMs?: number, failureReason?: string): Promise<OCRJobEntity>;
   softDeleteJob(id: string): Promise<void>;
 

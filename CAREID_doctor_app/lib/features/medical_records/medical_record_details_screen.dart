@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../core/services/record_view_history_service.dart';
+import '../../core/services/session_service.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
@@ -7,14 +9,32 @@ import 'share_record_modal.dart';
 /// Medical Record Details Screen
 /// Exact Figma Source of Truth: Node 10:2057 ("Medical Record Details")
 /// CAREID-AIO-FIGMA: https://www.figma.com/design/9nUU700n9WAPQAXoGT17N6/CAREID-AIO-FIGMA?node-id=10-2057&m=dev
-class MedicalRecordDetailsScreen extends StatelessWidget {
+class MedicalRecordDetailsScreen extends StatefulWidget {
   final MedicalRecordItem? recordArg;
 
   const MedicalRecordDetailsScreen({super.key, this.recordArg});
 
-  /// Dynamically resolves the MedicalRecordItem from widget prop, ModalRoute argument, or MockData
-  MedicalRecordItem _resolveRecord(BuildContext context) {
-    if (recordArg != null) return recordArg!;
+  @override
+  State<MedicalRecordDetailsScreen> createState() =>
+      _MedicalRecordDetailsScreenState();
+}
+
+class _MedicalRecordDetailsScreenState extends State<MedicalRecordDetailsScreen> {
+  String? _authToken;
+
+  @override
+  void initState() {
+    super.initState();
+    SessionService().getAccessToken().then((t) {
+      if (mounted && t != null && t.isNotEmpty) {
+        setState(() => _authToken = t);
+      }
+    });
+  }
+
+  /// Dynamically resolves the MedicalRecordItem from widget prop or ModalRoute argument
+  MedicalRecordItem? _resolveRecord(BuildContext context) {
+    if (widget.recordArg != null) return widget.recordArg!;
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is MedicalRecordItem) return args;
     if (args is String) {
@@ -32,12 +52,28 @@ class MedicalRecordDetailsScreen extends StatelessWidget {
         } catch (_) {}
       }
     }
-    return MockData.records.first;
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final record = _resolveRecord(context);
+    if (record == null) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF8F9FA),
+        appBar: AppBar(title: const Text('Medical Record Details')),
+        body: const Center(
+          child: Text('Record not found or no record ID provided.'),
+        ),
+      );
+    }
+    RecordViewHistoryService.recordView(
+      patientId: record.patientId,
+      recordId: record.id,
+      title: record.title,
+      category: record.category,
+      date: record.date,
+    );
 
     return Scaffold(
       body: Container(
@@ -310,127 +346,21 @@ class MedicalRecordDetailsScreen extends StatelessWidget {
               child: Container(
                 width: double.infinity,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFE1E3E4),
+                  color: const Color(0xFFF3F4F6),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: const Color(0x4DCBC4D4), // rgba(203,196,212,0.3)
+                    color: const Color(0x4DCBC4D4),
                     width: 1,
                   ),
                 ),
-                child: Padding(
-                  padding: const EdgeInsets.all(17),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Header Bar (Node 10:2110: w=266, h=24)
-                      Container(
-                        width: double.infinity,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE7E8E9),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                      ),
-                      const SizedBox(height: 16),
-
-                      // Line 1 (Node 10:2111: w=234, h=12)
-                      FractionallySizedBox(
-                        widthFactor: 0.88,
-                        child: Container(
-                          height: 12,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE7E8E9),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Line 2 (Node 10:2112: w=250, h=12)
-                      FractionallySizedBox(
-                        widthFactor: 0.94,
-                        child: Container(
-                          height: 12,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE7E8E9),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-
-                      // Line 3 (Node 10:2113: w=202, h=12)
-                      FractionallySizedBox(
-                        widthFactor: 0.76,
-                        child: Container(
-                          height: 12,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE7E8E9),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 24),
-
-                      // Chart Graphic Container (Node 10:2114: w=266, h=128)
-                      Container(
-                        width: double.infinity,
-                        height: 128,
-                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                        decoration: BoxDecoration(
-                          color: const Color(0x1A3F1D8B), // rgba(63,29,139,0.1)
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
-                            color: const Color(
-                              0x333F1D8B,
-                            ), // rgba(63,29,139,0.2)
-                            width: 1,
-                          ),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            _buildChartBar(
-                              47.19 / 128,
-                              const Color(0x66006971),
-                            ),
-                            const SizedBox(width: 4),
-                            _buildChartBar(
-                              82.59 / 128,
-                              const Color(0x99006971),
-                            ),
-                            const SizedBox(width: 4),
-                            _buildChartBar(
-                              106.19 / 128,
-                              const Color(0x80BA1A1A),
-                            ),
-                            const SizedBox(width: 4),
-                            _buildChartBar(
-                              35.39 / 128,
-                              const Color(0x4D006971),
-                            ),
-                            const SizedBox(width: 4),
-                            _buildChartBar(
-                              70.80 / 128,
-                              const Color(0x80006971),
-                            ),
-                            const SizedBox(width: 4),
-                            _buildChartBar(
-                              94.39 / 128,
-                              const Color(0xCC006971),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                clipBehavior: Clip.antiAlias,
+                child: _buildOriginalAttachmentPreview(record),
               ),
             ),
           ),
           const SizedBox(height: 16),
 
-          // Document Metadata Pill: "2 Pages • PDF • 1.2 MB" (Node 10:2124)
+          // Document Metadata Pill
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             decoration: BoxDecoration(
@@ -441,16 +371,23 @@ class MedicalRecordDetailsScreen extends StatelessWidget {
               fit: BoxFit.scaleDown,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: const [
-                  Icon(
+                children: [
+                  const Icon(
                     Icons.description_outlined,
                     size: 12,
                     color: Color(0xFF494552),
                   ),
-                  SizedBox(width: 4),
+                  const SizedBox(width: 4),
                   Text(
-                    '2 Pages • PDF • 1.2 MB',
-                    style: TextStyle(
+                    record.hasDocument
+                        ? [
+                            if (record.originalFileName != null &&
+                                record.originalFileName!.isNotEmpty)
+                              record.originalFileName!,
+                            record.mimeType ?? 'Attached Document',
+                          ].join(' • ')
+                        : 'No document attached',
+                    style: const TextStyle(
                       fontFamily: 'Plus Jakarta Sans',
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
@@ -468,18 +405,103 @@ class MedicalRecordDetailsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildChartBar(double heightFactor, Color color) {
-    return Expanded(
-      child: FractionallySizedBox(
-        heightFactor: heightFactor,
-        alignment: Alignment.bottomCenter,
-        child: Container(
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(2)),
+  Widget _buildOriginalAttachmentPreview(MedicalRecordItem record) {
+    final docUrl = record.documentUrl;
+    if (!record.hasDocument || docUrl == null || docUrl.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.description_outlined, size: 42, color: Color(0xFF7A7583)),
+              SizedBox(height: 10),
+              Text(
+                'No uploaded document attached to this record.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13,
+                  color: Color(0xFF494552),
+                ),
+              ),
+            ],
           ),
         ),
-      ),
+      );
+    }
+
+    final lowerUrl = docUrl.toLowerCase();
+    final mimeLower = (record.mimeType ?? '').toLowerCase();
+    final isPdf = mimeLower.contains('pdf') || lowerUrl.endsWith('.pdf');
+    if (isPdf) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.picture_as_pdf_rounded, size: 54, color: Color(0xFFBA1A1A)),
+              const SizedBox(height: 12),
+              Text(
+                record.originalFileName ?? record.title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF191C1D),
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Tap to open full PDF document',
+                style: TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 12,
+                  color: Color(0xFF006971),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final headers = (_authToken != null && _authToken!.isNotEmpty)
+        ? <String, String>{'Authorization': 'Bearer $_authToken'}
+        : null;
+    return Image.network(
+      docUrl,
+      headers: headers,
+      fit: BoxFit.contain,
+      loadingBuilder: (context, child, progress) {
+        if (progress == null) return child;
+        return const Center(child: CircularProgressIndicator());
+      },
+      errorBuilder: (context, error, stackTrace) {
+        return const Center(
+          child: Padding(
+            padding: EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.broken_image_outlined, size: 42, color: Color(0xFF7A7583)),
+                SizedBox(height: 8),
+                Text(
+                  'Unable to load document preview.\nTap Open Full Document to retry.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 12,
+                    color: Color(0xFF494552),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -806,64 +828,15 @@ class MedicalRecordDetailsScreen extends StatelessWidget {
 
           // Narrative Text (Node 10:2172, 10:2173)
           Text(
-            record.summary,
+            record.summary.isNotEmpty
+                ? record.summary
+                : 'No clinical notes recorded for this entry.',
             style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 16,
               fontWeight: FontWeight.normal,
               color: Color(0xFF494552),
               height: 1.625,
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Key Findings Header (Node 10:2174, 10:2175)
-          const Text(
-            'Key Findings:',
-            style: TextStyle(
-              fontFamily: 'Plus Jakarta Sans',
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF494552),
-              height: 1.625,
-            ),
-          ),
-          const SizedBox(height: 8),
-
-          // Findings List (Node 10:2176)
-          Padding(
-            padding: const EdgeInsets.only(left: 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildBulletItem('Total Cholesterol: 245 mg/dL (High)'),
-                _buildBulletItem('LDL: 160 mg/dL (High)'),
-                _buildBulletItem('HDL: 42 mg/dL (Borderline Low)'),
-                _buildBulletItem('Triglycerides: 215 mg/dL (High)'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
-          // Recommendation (Node 10:2189, 10:2190)
-          RichText(
-            text: const TextSpan(
-              style: TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 16,
-                color: Color(0xFF494552),
-                height: 1.625,
-              ),
-              children: [
-                TextSpan(
-                  text: 'Recommendation: ',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                TextSpan(
-                  text:
-                      'Increase Atorvastatin to 40mg daily. Discussed lifestyle modifications including dietary changes (Mediterranean diet) and increased cardiovascular exercise. Schedule follow-up lipid panel in 3 months.',
-                ),
-              ],
             ),
           ),
 
@@ -1003,26 +976,25 @@ class MedicalRecordDetailsScreen extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(25),
       decoration: BoxDecoration(
-        color: const Color(0x0D3F1D8B), // rgba(63,29,139,0.05)
+        color: const Color(0x0D3F1D8B),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: const Color(0x333F1D8B), // rgba(63,29,139,0.2)
+          color: const Color(0x333F1D8B),
           width: 1,
         ),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x0D000000), // rgba(0,0,0,0.05)
+            color: Color(0x0D000000),
             offset: Offset(0, 2),
             blurRadius: 8,
           ),
         ],
       ),
-      child: Column(
+      child: const Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header (Node 10:2198)
           Row(
-            children: const [
+            children: [
               Icon(
                 Icons.auto_awesome_rounded,
                 size: 18,
@@ -1043,141 +1015,14 @@ class MedicalRecordDetailsScreen extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 16),
-
-          // 1. LDL Trend (Node 10:2203)
-          Container(
-            padding: const EdgeInsets.only(bottom: 9),
-            decoration: const BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: Color(0x33CBC4D4), // rgba(203,196,212,0.2)
-                  width: 1,
-                ),
-              ),
+          SizedBox(height: 12),
+          Text(
+            'No AI analysis available for this record.',
+            style: TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 14,
+              color: Color(0xFF7A7583),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Expanded(
-                  child: Text(
-                    'LDL Trend',
-                    style: TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 16,
-                      color: Color(0xFF494552),
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: const [
-                    Icon(
-                      Icons.trending_up_rounded,
-                      size: 16,
-                      color: Color(0xFFBA1A1A),
-                    ),
-                    SizedBox(width: 4),
-                    Text(
-                      '+12%',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 16,
-                        color: Color(0xFFBA1A1A),
-                        height: 1.5,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // 2. Critical Values (Node 10:2210)
-          Container(
-            padding: const EdgeInsets.only(bottom: 9),
-            decoration: const BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: Color(0x33CBC4D4), width: 1),
-              ),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Critical Values',
-                    style: TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 16,
-                      color: Color(0xFF494552),
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFDAD6),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text(
-                    '2 Identified',
-                    style: TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF93000A),
-                      height: 1.33,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // 3. Medication Match (Node 10:2215)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Expanded(
-                child: Text(
-                  'Medication Match',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 16,
-                    color: Color(0xFF494552),
-                    height: 1.5,
-                  ),
-                ),
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: const [
-                  Icon(
-                    Icons.verified_rounded,
-                    size: 15,
-                    color: Color(0xFF006971),
-                  ),
-                  SizedBox(width: 4),
-                  Text(
-                    'Aligned',
-                    style: TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 16,
-                      color: Color(0xFF006971),
-                      height: 1.5,
-                    ),
-                  ),
-                ],
-              ),
-            ],
           ),
         ],
       ),
@@ -1222,19 +1067,46 @@ class MedicalRecordDetailsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 16),
 
-          // Report 1: Jun 12, 2023 (Node 10:2226)
-          _buildPreviousReportItem(
-            context: context,
-            title: 'Lipid Panel',
-            date: 'Jun 12, 2023',
-          ),
-          const SizedBox(height: 12),
-
-          // Report 2: Jan 05, 2023 (Node 10:2235)
-          _buildPreviousReportItem(
-            context: context,
-            title: 'Lipid Panel',
-            date: 'Jan 05, 2023',
+          FutureBuilder<List<ViewedRecordEntry>>(
+            future: RecordViewHistoryService.getPreviousReports(
+              patientId: _resolveRecord(context)!.patientId,
+              excludeRecordId: _resolveRecord(context)!.id,
+            ),
+            builder: (context, snapshot) {
+              final items = snapshot.data ?? [];
+              if (items.isEmpty) {
+                return const Text(
+                  'No previous reports available.',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    color: Color(0xFF7A7583),
+                  ),
+                );
+              }
+              return Column(
+                children: items.take(5).map((entry) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _buildPreviousReportItem(
+                      context: context,
+                      title: entry.title,
+                      date: entry.date.isNotEmpty ? entry.date : entry.category,
+                      record: MedicalRecordItem(
+                        id: entry.recordId,
+                        patientId: _resolveRecord(context)!.patientId,
+                        title: entry.title,
+                        category: entry.category,
+                        date: entry.date,
+                        doctor: 'Not recorded',
+                        facility: 'Not recorded',
+                        summary: '',
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
           ),
         ],
       ),
@@ -1245,13 +1117,14 @@ class MedicalRecordDetailsScreen extends StatelessWidget {
     required BuildContext context,
     required String title,
     required String date,
+    required MedicalRecordItem record,
   }) {
     return GestureDetector(
       onTap: () {
         Navigator.pushNamed(
           context,
-          AppRoutes.documentViewer,
-          arguments: MockData.records.first,
+          AppRoutes.medicalRecordDetails,
+          arguments: record,
         );
       },
       behavior: HitTestBehavior.opaque,

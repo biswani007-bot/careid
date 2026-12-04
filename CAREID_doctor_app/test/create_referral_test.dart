@@ -41,14 +41,13 @@ void main() {
     // 4. Section - Referral Details (Node 10:3489)
     expect(find.text('Referral Details'), findsOneWidget);
     expect(find.text('Reason for Referral'), findsOneWidget);
-    expect(find.byKey(const Key('create_referral_reason_dropdown')), findsOneWidget);
+    expect(find.byKey(const Key('create_referral_reason_input')), findsOneWidget);
     expect(find.text('Clinical Summary'), findsOneWidget);
     expect(find.byKey(const Key('create_referral_clinical_summary_input')), findsOneWidget);
 
-    // 5. Section - Urgency Toggles (Node 10:3510)
+    // 5. Section - Urgency Toggles (Node 10:3510 - Routine and Urgent, Priority removed)
     expect(find.text('Urgency'), findsOneWidget);
     expect(find.byKey(const Key('urgency_chip_routine')), findsOneWidget);
-    expect(find.byKey(const Key('urgency_chip_priority')), findsOneWidget);
     expect(find.byKey(const Key('urgency_chip_urgent')), findsOneWidget);
 
     // 6. Section - Attachments (Node 10:3530)

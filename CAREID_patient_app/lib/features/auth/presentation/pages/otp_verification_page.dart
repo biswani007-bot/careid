@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
@@ -233,7 +234,6 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       body: SafeArea(
         child: Stack(
           children: [
-            // Main Content Canvas
             SingleChildScrollView(
               physics: const BouncingScrollPhysics(),
               child: Padding(
@@ -241,37 +241,22 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    // Top Branding Header with Centered CareID Logo
                     _buildTopHeader(),
-
                     const SizedBox(height: 16),
-
-                    // Network Error Snackbar (if triggered)
                     if (_showErrorSnackbar) ...[
                       _buildNetworkErrorSnackbar(),
                       const SizedBox(height: 16),
                     ],
-
-                    // Branding Hero Section (Blue Circular Icon, Verify Account, Subtitle)
                     _buildHeroSection(),
-
                     const SizedBox(height: 28),
-
-                    // Main OTP Verification Card (Frosted Glass Container)
                     _buildOtpCard(),
-
                     const SizedBox(height: 24),
-
-                    // Contextual Information Cards (Secure Vault & Clinical Support)
                     _buildContextualCards(),
-
                     const SizedBox(height: 24),
                   ],
                 ),
               ),
             ),
-
-            // Success Message Overlay ("Identity Verified")
             if (_showSuccessOverlay) _buildSuccessOverlay(),
           ],
         ),
@@ -356,7 +341,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
 
         // Headline: "Verify Account"
         Text(
-          'Verify Account',
+          context.tr('verify_phone'),
           textAlign: TextAlign.center,
           style: GoogleFonts.plusJakartaSans(
             fontSize: 28,
@@ -373,8 +358,8 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Text(
             widget.phoneNumber != null
-                ? 'Enter the 4-digit code sent to\n${widget.phoneNumber}.'
-                : 'Enter the 4-digit code sent to your\nmobile.',
+                ? '${context.tr('enter_code')}\n${widget.phoneNumber}.'
+                : '${context.tr('enter_code')} your\nmobile.',
             textAlign: TextAlign.center,
             style: GoogleFonts.inter(
               fontSize: 16,
@@ -433,7 +418,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                   const SizedBox(width: 8),
                   if (_secondsRemaining > 0)
                     Text(
-                      'Resend in 00:${_secondsRemaining.toString().padLeft(2, '0')}',
+                      '${context.tr('resend_otp')} in 00:${_secondsRemaining.toString().padLeft(2, '0')}',
                       style: GoogleFonts.inter(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
@@ -445,7 +430,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                     GestureDetector(
                       onTap: _onResendCode,
                       child: Text(
-                        'Resend Code',
+                        context.tr('resend_otp'),
                         style: GoogleFonts.inter(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
@@ -493,7 +478,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Text(
-                              'Verify',
+                              _isVerifying ? context.tr('verifying') : context.tr('verify_proceed'),
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,

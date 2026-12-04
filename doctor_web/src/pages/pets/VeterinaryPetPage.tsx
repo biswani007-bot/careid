@@ -555,7 +555,11 @@ export const VeterinaryPetPage: React.FC = () => {
                           <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-500 border-t border-slate-200/60">
                             {rec.weightKg && <span>Weight: {rec.weightKg} kg</span>}
                             {rec.temperatureC && <span>Temp: {rec.temperatureC} °C</span>}
-                            {rec.doctorName && <span>Clinician: Dr. {rec.doctorName}</span>}
+                            {rec.doctorName && (
+                              <span>
+                                Clinician: {rec.doctorName.startsWith('Dr.') ? rec.doctorName : `Dr. ${rec.doctorName}`}
+                              </span>
+                            )}
                           </div>
                         </div>
                       ))}

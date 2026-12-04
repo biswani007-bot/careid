@@ -1,8 +1,9 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, ConflictException, Inject } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, ConflictException, Inject, Optional } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { validateImageBuffer } from '@common/utils/file-security.util';
+import { validateImageBuffer, validateSafeUrl } from '@common/utils/file-security.util';
 import { ClinicalPdfBuilder } from '@common/utils/clinical-pdf.builder';
 import { IDoctorRepository } from '../../domain/repositories/doctor.repository.interface';
 import {
@@ -16,6 +17,7 @@ import { DoctorProfileResponseDto, ScheduleSlotResponseDto } from '../../present
 import { DoctorPatientRecordsQueryDto } from '../../presentation/dto/doctor-patient-records.dto';
 import {
   DoctorPatientsQueryDto,
+  DoctorSubjectPaginationQueryDto,
   DoctorPatientSummaryDto,
   DoctorPatientDetailDto,
   CreateDoctorPrescriptionDto,
@@ -45,6 +47,8 @@ import { DoctorRegisterPatientDto, DoctorRegisterPatientResponseDto } from '../.
 import { QrService } from '@modules/qr/application/use-cases/qr.service';
 import { QrEntityType } from '@modules/qr/presentation/dto/generate-qr.dto';
 import { Logger } from 'nestjs-pino';
+import { DoctorPatientAccessService } from '../services/doctor-patient-access.service';
+import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
 @Injectable()
 export class DoctorService {
@@ -53,6 +57,8 @@ export class DoctorService {
     private readonly repository: IDoctorRepository,
     private readonly qrService: QrService,
     private readonly logger: Logger,
+    @Optional() private readonly doctorAccessService?: DoctorPatientAccessService,
+    @Optional() private readonly scopeService?: ClinicalSubjectScopeService,
   ) {}
 
   private mapDoctor(d: any): DoctorProfileFullResponseDto {
@@ -129,7 +135,41 @@ export class DoctorService {
   // ─── Registration & Profile Management ────────────────────────────────────
 
   async registerDoctor(userId: string, dto: RegisterDoctorDto): Promise<DoctorProfileFullResponseDto> {
-    const existingProfile = await this.repository.findProfileByUserId(userId);
+    let resolvedUserId = userId;
+    if (!resolvedUserId) {
+      if (!dto.phone) {
+        throw new BadRequestException('phone is required for doctor self-registration');
+      }
+      const prisma = (this.repository as any).db || (this.repository as any).prisma;
+      if (prisma?.user) {
+        let user = await prisma.user.findUnique({ where: { phone: dto.phone } });
+        if (!user) {
+          user = await prisma.user.create({
+            data: {
+              phone: dto.phone,
+              email: dto.email || null,
+              status: 'ACTIVE',
+            },
+          });
+        }
+        resolvedUserId = user.id;
+        const doctorRole = await prisma.role?.findFirst?.({
+          where: { name: 'DOCTOR' },
+        });
+        if (doctorRole && prisma.userRole) {
+          const existingRole = await prisma.userRole.findFirst({
+            where: { userId: resolvedUserId, roleId: doctorRole.id },
+          });
+          if (!existingRole) {
+            await prisma.userRole.create({
+              data: { userId: resolvedUserId, roleId: doctorRole.id },
+            });
+          }
+        }
+      }
+    }
+
+    const existingProfile = await this.repository.findProfileByUserId(resolvedUserId);
     if (existingProfile) {
       throw new ConflictException('Doctor profile already exists for this user account');
     }
@@ -144,14 +184,29 @@ export class DoctorService {
       throw new ConflictException('Medical license number already registered');
     }
 
+    const {
+      firstName: _firstName,
+      lastName: _lastName,
+      email: _email,
+      phone: _phone,
+      licenseExpiryDate: _licenseExpiryDate,
+      additionalSpecializations,
+      subSpecialty: _subSpecialty,
+      primaryFacilityId: _primaryFacilityId,
+      officeNumber: _officeNumber,
+      ...doctorDto
+    } = dto;
+
     const created = await this.repository.createDoctor({
-      ...dto,
-      userId,
+      ...doctorDto,
+      secondarySpecializations:
+        additionalSpecializations ?? doctorDto.secondarySpecializations,
+      userId: resolvedUserId,
     });
 
     // Request QR identity token generation from Enterprise QR Subsystem
     try {
-      const qr = await this.qrService.generateQr(userId, {
+      const qr = await this.qrService.generateQr(resolvedUserId, {
         entityId: created.id,
         entityType: QrEntityType.DOCTOR_ID,
       });
@@ -170,24 +225,42 @@ export class DoctorService {
     return this.mapDoctor(created);
   }
 
-  async getDoctors(page = 1, limit = 50, specialty?: string, search?: string): Promise<DoctorProfileFullResponseDto[]> {
-    let doctors = await this.repository.findDoctors(false, page, limit);
+  async getDoctors(
+    page = 1,
+    limit = 50,
+    specialty?: string,
+    search?: string,
+    status?: string,
+    practiceType?: string,
+  ): Promise<DoctorProfileFullResponseDto[]> {
+    const filterVerified = status === 'VERIFIED';
+    let doctors = filterVerified
+      ? await this.repository.findDoctors(false, page, limit, true, practiceType)
+      : await this.repository.findDoctors(false, page, limit, false, practiceType);
+
+    if (status && !filterVerified) {
+      doctors = doctors.filter((d: any) => d.verificationStatus === status);
+    }
     if (specialty) {
       const specLower = specialty.toLowerCase();
       doctors = doctors.filter((d: any) =>
-        (d.specialization || '').toLowerCase().includes(specLower) ||
+        (d.specialization || d.primarySpecialization || '').toLowerCase().includes(specLower) ||
         (d.department || '').toLowerCase().includes(specLower),
       );
     }
     if (search) {
       const searchLower = search.toLowerCase();
       doctors = doctors.filter((d: any) =>
-        `${d.firstName || ''} ${d.lastName || ''}`.toLowerCase().includes(searchLower) ||
+        `${d.firstName || ''} ${d.lastName || ''} ${d.fullName || ''}`.toLowerCase().includes(searchLower) ||
         (d.licenseNumber || '').toLowerCase().includes(searchLower) ||
-        (d.specialization || '').toLowerCase().includes(searchLower),
+        (d.specialization || d.primarySpecialization || '').toLowerCase().includes(searchLower),
       );
     }
     return doctors.map((d) => this.mapDoctor(d));
+  }
+
+  async getVerifiedCategories() {
+    return this.repository.getVerifiedCategoryCounts();
   }
 
   async getPendingDoctors(): Promise<DoctorProfileFullResponseDto[]> {
@@ -203,11 +276,33 @@ export class DoctorService {
     return this.mapDoctor(doctor);
   }
 
-  async getDoctorById(id: string): Promise<DoctorProfileFullResponseDto> {
+  async getDoctorById(
+    id: string,
+    caller?: { userId?: string; roles?: string[] },
+  ): Promise<DoctorProfileFullResponseDto> {
     const doctor = await this.repository.findDoctorById(id);
     if (!doctor) {
       throw new NotFoundException('Doctor profile not found in Master Registry');
     }
+
+    if (caller) {
+      const roles = caller.roles || [];
+      const isStaffOrAdmin = roles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r));
+      const isOwner = caller.userId && doctor.userId === caller.userId;
+
+      if (!isStaffOrAdmin && !isOwner) {
+        const userStatus = (doctor as any).user?.status;
+        const isEligibleProvider =
+          !doctor.isDeleted &&
+          doctor.verificationStatus === 'VERIFIED' &&
+          (!userStatus || userStatus === 'ACTIVE');
+
+        if (!isEligibleProvider) {
+          throw new NotFoundException('Doctor profile not found in Master Registry');
+        }
+      }
+    }
+
     return this.mapDoctor(doctor);
   }
 
@@ -270,6 +365,21 @@ export class DoctorService {
       verifiedBy: verifierUserId || 'ADMIN',
       verifiedAt: new Date(),
     });
+
+    if (doctor.userId) {
+      const prisma = (this.repository as any).db;
+      const doctorRole = await prisma.role.findFirst({ where: { name: 'DOCTOR' } });
+      if (doctorRole) {
+        const existingRole = await prisma.userRole.findFirst({
+          where: { userId: doctor.userId, roleId: doctorRole.id },
+        });
+        if (!existingRole) {
+          await prisma.userRole.create({
+            data: { userId: doctor.userId, roleId: doctorRole.id },
+          });
+        }
+      }
+    }
 
     await this.repository.createHistory(id, {
       action: 'VERIFIED',
@@ -473,13 +583,163 @@ export class DoctorService {
     if (!doctor) throw new NotFoundException('Doctor profile not found');
 
     const docs = await this.repository.findDocumentsByDoctorId(id);
-    return docs.map((d) => ({
-      id: d.id,
-      documentType: d.documentType,
-      medicalAttachmentId: d.medicalAttachmentId || undefined,
-      verificationStatus: d.verificationStatus,
-      createdAt: d.createdAt.toISOString(),
-    }));
+    const uploadDir = path.join(process.cwd(), 'data', 'uploads', 'doctor-documents', id);
+    const filesOnDisk = fs.existsSync(uploadDir) ? fs.readdirSync(uploadDir) : [];
+
+    return docs.map((d) => {
+      const matchedFile = filesOnDisk.find((f) => f.startsWith(`${d.id}_`));
+      let fileName: string | undefined = (d as any).medicalAttachment?.originalName || undefined;
+      let mimeType: string | undefined = (d as any).medicalAttachment?.mimeType || undefined;
+      let fileSize: number | undefined = (d as any).medicalAttachment?.fileSize || undefined;
+      let fileUrl: string | undefined = (d as any).medicalAttachment?.storageUrl || undefined;
+
+      if (matchedFile) {
+        const fullPath = path.join(uploadDir, matchedFile);
+        const stat = fs.statSync(fullPath);
+        fileName = matchedFile.substring(d.id.length + 1);
+        fileSize = stat.size;
+        const lower = fileName.toLowerCase();
+        mimeType = lower.endsWith('.pdf')
+          ? 'application/pdf'
+          : lower.endsWith('.png')
+            ? 'image/png'
+            : 'image/jpeg';
+        fileUrl = `/api/v1/doctors/${id}/documents/${d.id}/file`;
+      }
+
+      return {
+        id: d.id,
+        documentType: d.documentType,
+        medicalAttachmentId: d.medicalAttachmentId || undefined,
+        verificationStatus: d.verificationStatus,
+        fileName,
+        mimeType,
+        fileSize,
+        fileUrl,
+        createdAt: d.createdAt.toISOString(),
+      };
+    });
+  }
+
+  async uploadDocument(
+    callerUserId: string,
+    roles: string[],
+    id: string,
+    documentTypeInput: string | undefined,
+    file: any,
+  ): Promise<DoctorDocumentResponseDto> {
+    const doctor = await this.repository.findDoctorById(id);
+    if (!doctor) throw new NotFoundException('Doctor profile not found');
+
+    const isAdmin = roles.some((r) => r === 'ADMIN' || r === 'SUPER_ADMIN');
+    if (!isAdmin && doctor.userId !== callerUserId) {
+      throw new ForbiddenException('You can only upload credentials for your own profile');
+    }
+
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      throw new BadRequestException('A credential document file is required');
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      throw new BadRequestException('Document file size exceeds maximum limit of 10MB');
+    }
+
+    const allowedDocTypes = [
+      'MEDICAL_LICENSE',
+      'DEGREE_CERTIFICATE',
+      'GOVERNMENT_ID',
+      'BOARD_CERTIFICATE',
+    ];
+    const documentType = (documentTypeInput || 'MEDICAL_LICENSE').trim().toUpperCase();
+    if (!allowedDocTypes.includes(documentType)) {
+      throw new BadRequestException(`Invalid documentType. Allowed: ${allowedDocTypes.join(', ')}`);
+    }
+
+    const buf: Buffer = file.buffer;
+    const isPdf = buf.length >= 5 && buf.subarray(0, 5).toString('ascii') === '%PDF-';
+    let safeExt = '';
+    let mimeType = '';
+    if (isPdf) {
+      safeExt = 'pdf';
+      mimeType = 'application/pdf';
+    } else {
+      const detectedExt = validateImageBuffer(buf).toLowerCase();
+      if (!['jpg', 'jpeg', 'png'].includes(detectedExt)) {
+        throw new BadRequestException('Only PDF, JPG, JPEG, and PNG documents are allowed');
+      }
+      safeExt = detectedExt === 'png' ? 'png' : 'jpg';
+      mimeType = safeExt === 'png' ? 'image/png' : 'image/jpeg';
+    }
+
+    const doc = await this.repository.attachDocument(id, { documentType });
+
+    const rawBase = path
+      .basename(file.originalname || `credential.${safeExt}`)
+      .replace(/[^a-zA-Z0-9._-]/g, '_');
+    const safeOriginalName = rawBase.toLowerCase().endsWith(`.${safeExt}`) ? rawBase : `${rawBase}.${safeExt}`;
+
+    const uploadDir = path.join(process.cwd(), 'data', 'uploads', 'doctor-documents', id);
+    if (!fs.existsSync(uploadDir)) {
+      fs.mkdirSync(uploadDir, { recursive: true });
+    }
+    const targetPath = path.join(uploadDir, `${doc.id}_${safeOriginalName}`);
+    fs.writeFileSync(targetPath, buf);
+
+    await this.repository.createAuditLog({
+      doctorProfileId: id,
+      action: 'DOCUMENT_UPLOADED',
+      performedBy: callerUserId,
+      details: `Uploaded ${documentType} document (${safeOriginalName}, ${buf.length} bytes)`,
+    });
+
+    return {
+      id: doc.id,
+      documentType: doc.documentType,
+      medicalAttachmentId: doc.medicalAttachmentId || undefined,
+      verificationStatus: doc.verificationStatus,
+      fileName: safeOriginalName,
+      mimeType,
+      fileSize: buf.length,
+      fileUrl: `/api/v1/doctors/${id}/documents/${doc.id}/file`,
+      createdAt: doc.createdAt.toISOString(),
+    };
+  }
+
+  async getDocumentFile(
+    callerUserId: string,
+    roles: string[],
+    id: string,
+    docId: string,
+  ): Promise<{ buffer: Buffer; fileName: string; mimeType: string }> {
+    const doctor = await this.repository.findDoctorById(id);
+    if (!doctor) throw new NotFoundException('Doctor profile not found');
+
+    const isAdmin = roles.some((r) => r === 'ADMIN' || r === 'SUPER_ADMIN');
+    if (!isAdmin && doctor.userId !== callerUserId) {
+      throw new ForbiddenException('You can only access your own credential documents');
+    }
+
+    const uploadDir = path.join(process.cwd(), 'data', 'uploads', 'doctor-documents', id);
+    if (!fs.existsSync(uploadDir)) {
+      throw new NotFoundException('Document file not found');
+    }
+    const matched = fs.readdirSync(uploadDir).find((f) => f.startsWith(`${docId}_`));
+    if (!matched) {
+      throw new NotFoundException('Document file not found');
+    }
+    const fullPath = path.join(uploadDir, matched);
+    const fileName = matched.substring(docId.length + 1);
+    const lower = fileName.toLowerCase();
+    const mimeType = lower.endsWith('.pdf')
+      ? 'application/pdf'
+      : lower.endsWith('.png')
+        ? 'image/png'
+        : 'image/jpeg';
+
+    return {
+      buffer: fs.readFileSync(fullPath),
+      fileName,
+      mimeType,
+    };
   }
 
   async generateQr(userId: string, id: string): Promise<{ doctorId: string; qrToken: string }> {
@@ -513,9 +773,9 @@ export class DoctorService {
 
   // ─── Search & Statistics ──────────────────────────────────────────────────
 
-  async searchDoctors(query: string): Promise<DoctorProfileFullResponseDto[]> {
+  async searchDoctors(query: string, filterVerified = false, practiceType?: string): Promise<DoctorProfileFullResponseDto[]> {
     if (!query || query.trim().length === 0) return [];
-    const doctors = await this.repository.searchDoctors(query.trim());
+    const doctors = await this.repository.searchDoctors(query.trim(), filterVerified, practiceType);
     return doctors.map((d) => this.mapDoctor(d));
   }
 
@@ -581,119 +841,60 @@ export class DoctorService {
     return hasVet && !hasHuman;
   }
 
+  private async resolveDoctorSubject(
+    patientProfileId: string,
+    input?: { recipientType?: string; familyMemberId?: string },
+  ): Promise<{ recipientType: 'SELF' | 'FAMILY_MEMBER'; familyMemberId: string | null }> {
+    if (this.scopeService) {
+      const resolved = await this.scopeService.resolveSubjectScope(
+        patientProfileId,
+        { recipientType: input?.recipientType, familyMemberId: input?.familyMemberId },
+        { requireActiveMember: true },
+      );
+      return {
+        recipientType: resolved.recipientType,
+        familyMemberId: resolved.familyMemberId,
+      };
+    }
+
+    const rt = input?.recipientType ? String(input.recipientType).trim().toUpperCase() : undefined;
+    const fm = input?.familyMemberId !== undefined && input?.familyMemberId !== null
+      ? String(input.familyMemberId).trim()
+      : undefined;
+    const isSelfSentinel = !fm || fm.toUpperCase() === 'SELF' || fm.toLowerCase() === 'null';
+    if (rt === 'FAMILY_MEMBER' && isSelfSentinel) {
+      throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
+    }
+    if (rt === 'SELF' && !isSelfSentinel) {
+      throw new BadRequestException('familyMemberId must not be provided when recipientType is SELF');
+    }
+    return {
+      recipientType: isSelfSentinel ? 'SELF' : 'FAMILY_MEMBER',
+      familyMemberId: isSelfSentinel ? null : fm!,
+    };
+  }
+
   private async verifyDoctorPatientAccess(
     userId: string,
     patientProfileId: string,
     ipAddress?: string,
-  ): Promise<{ doctor: any; patient: any; authSource: string; scopedRecordId?: string }> {
-    const doctor = await this.repository.findProfileByUserId(userId);
-    if (!doctor) {
-      await this.repository.createSecurityAuditLog({
-        userId,
-        action: 'CLINICAL_ACCESS_DENIED',
-        resource: 'PATIENT_MEDICAL_RECORDS',
-        resourceId: patientProfileId,
-        result: 'DENIED',
-        details: 'User with DOCTOR role has no DoctorProfile record',
-        ipAddress,
-      });
-      throw new NotFoundException('Doctor profile not found');
-    }
-
-    if (this.isPureVeterinarian(doctor)) {
-      await this.repository.createSecurityAuditLog({
-        userId,
-        action: 'CLINICAL_ACCESS_DENIED',
-        resource: 'PATIENT_MEDICAL_RECORDS',
-        resourceId: patientProfileId,
-        result: 'DENIED',
-        details: `Veterinarian doctor ${doctor.id} attempted to access human patient clinical records`,
-        ipAddress,
-      });
-      throw new ForbiddenException(
-        'Access denied: Veterinarians are not authorized to access human patient clinical records',
-      );
-    }
-
-    if (doctor.verificationStatus === 'SUSPENDED') {
-      await this.repository.createSecurityAuditLog({
-        userId,
-        action: 'CLINICAL_ACCESS_DENIED',
-        resource: 'PATIENT_MEDICAL_RECORDS',
-        resourceId: patientProfileId,
-        result: 'DENIED',
-        details: `Suspended doctor ${doctor.id} attempted to access patient ${patientProfileId}`,
-        ipAddress,
-      });
-      throw new ForbiddenException('Doctor registration is currently suspended');
-    }
-
-    if (doctor.verificationStatus === 'REJECTED') {
-      await this.repository.createSecurityAuditLog({
-        userId,
-        action: 'CLINICAL_ACCESS_DENIED',
-        resource: 'PATIENT_MEDICAL_RECORDS',
-        resourceId: patientProfileId,
-        result: 'DENIED',
-        details: `Rejected doctor ${doctor.id} attempted to access patient ${patientProfileId}`,
-        ipAddress,
-      });
-      throw new ForbiddenException('Doctor registration was rejected');
-    }
-
-    const activeFacilityIds = await this.repository.getDoctorActiveFacilityIds(doctor.id);
-    if (!activeFacilityIds || activeFacilityIds.length === 0) {
-      await this.repository.createSecurityAuditLog({
-        userId,
-        action: 'CLINICAL_ACCESS_DENIED',
-        resource: 'PATIENT_MEDICAL_RECORDS',
-        resourceId: patientProfileId,
-        result: 'DENIED',
-        details: `Doctor ${doctor.id} has no active facility affiliations`,
-        ipAddress,
-      });
-      throw new ForbiddenException('Active healthcare facility affiliation is required to access patient records');
-    }
-
-    const patient = await this.repository.findPatientProfileById(patientProfileId);
-    if (!patient) {
-      await this.repository.createSecurityAuditLog({
-        userId,
-        action: 'CLINICAL_ACCESS_DENIED',
-        resource: 'PATIENT_MEDICAL_RECORDS',
-        resourceId: patientProfileId,
-        result: 'DENIED',
-        details: `Target patient not found for identifier: ${patientProfileId}`,
-        ipAddress,
-      });
-      throw new NotFoundException(`Patient not found for identifier: ${patientProfileId}`);
-    }
-
-    const authResult = await this.repository.verifyDoctorPatientAccess(
-      doctor.id,
-      doctor.userId,
-      patient.id,
-      activeFacilityIds,
-    );
-
-    if (!authResult.isAuthorized) {
-      await this.repository.createSecurityAuditLog({
-        userId,
-        action: 'CLINICAL_ACCESS_DENIED',
-        resource: 'PATIENT_MEDICAL_RECORDS',
-        resourceId: patient.id,
-        result: 'DENIED',
-        details: `Doctor ${doctor.fullName} (${doctor.id}) denied access to patient ${patient.id}: ${authResult.reason}`,
-        ipAddress,
-      });
-      throw new ForbiddenException('Access denied: You do not have valid clinical authorization to access this patient\'s records');
-    }
-
+    includeAppointment = false,
+    familyMemberId?: string | null,
+  ): Promise<{ doctor: any; patient: any; authSource: string; scopedRecordId?: string; scopedRecordIds?: string[] }> {
+    const accessService =
+      this.doctorAccessService ||
+      new DoctorPatientAccessService(this.repository, (this.repository as any).db, this.scopeService);
+    const result = await accessService.verifyAccess(userId, patientProfileId, ['DOCTOR'], {
+      ipAddress,
+      includeAppointment,
+      ...(familyMemberId !== undefined ? { familyMemberId } : {}),
+    });
     return {
-      doctor,
-      patient,
-      authSource: authResult.authSource || 'AUTHORIZED',
-      scopedRecordId: authResult.scopeRecordId,
+      doctor: result.doctor,
+      patient: result.patient,
+      authSource: result.authSource,
+      scopedRecordId: result.scopedRecordId,
+      scopedRecordIds: result.scopedRecordIds,
     };
   }
 
@@ -703,16 +904,37 @@ export class DoctorService {
     query: DoctorPatientRecordsQueryDto,
     ipAddress?: string,
   ): Promise<PaginatedResponseDto<MedicalRecordResponseDto>> {
-    const { doctor, patient, authSource, scopedRecordId } = await this.verifyDoctorPatientAccess(
+    const preSubject = await this.resolveDoctorSubject(patientProfileId, {
+      recipientType: query.recipientType,
+      familyMemberId: query.familyMemberId,
+    });
+    const { doctor, patient, authSource, scopedRecordId, scopedRecordIds } = await this.verifyDoctorPatientAccess(
       userId,
       patientProfileId,
       ipAddress,
+      false,
+      preSubject.familyMemberId,
     );
+    const resolvedSubject = patient?.id && patient.id !== patientProfileId
+      ? await this.resolveDoctorSubject(patient.id, {
+          recipientType: query.recipientType,
+          familyMemberId: query.familyMemberId,
+        })
+      : preSubject;
 
     const page = query.page || 1;
     const limit = query.limit || 20;
     const startDate = query.startDate ? new Date(query.startDate) : undefined;
     const endDate = query.endDate ? new Date(query.endDate) : undefined;
+    const normalizedCategory = this.normalizeCategoryQuery(query.category);
+    const isVet = this.isPureVeterinarian(doctor);
+
+    if (normalizedCategory === 'PET' && !isVet) {
+      return {
+        data: [],
+        meta: buildPaginationMeta(0, page, limit),
+      };
+    }
 
     const result = await this.repository.findPatientMedicalRecords(patient.id, {
       page,
@@ -722,6 +944,10 @@ export class DoctorService {
       endDate,
       includeArchived: query.includeArchived,
       scopedRecordId,
+      scopedRecordIds,
+      familyMemberId: resolvedSubject.familyMemberId,
+      ...(normalizedCategory ? { skipPagination: true } : {}),
+      ...(!isVet ? { excludePet: true } : {}),
     });
 
     await this.repository.createMedicalRecordAuditLog({
@@ -731,33 +957,71 @@ export class DoctorService {
       ipAddress,
     });
 
-    const mappedData = result.items.map((r) => this.mapMedicalRecord(r));
+    const mappedPairs = result.items.map((raw) => ({
+      raw,
+      mapped: this.mapMedicalRecord(raw),
+    }));
+
+    const nonPetPairs = !isVet
+      ? mappedPairs.filter((p) => p.mapped.category !== 'PET')
+      : mappedPairs;
+
+    if (normalizedCategory) {
+      const filtered = nonPetPairs
+        .filter((p) => this.matchesCategoryFilter(p.mapped, p.raw, normalizedCategory))
+        .map((p) => p.mapped);
+      const total = filtered.length;
+      const offset = (page - 1) * limit;
+      return {
+        data: filtered.slice(offset, offset + limit),
+        meta: buildPaginationMeta(total, page, limit),
+      };
+    }
+
+    const excludedPetCount = mappedPairs.length - nonPetPairs.length;
+    const adjustedTotal = Math.max(0, result.total - excludedPetCount);
 
     return {
-      data: mappedData,
-      meta: buildPaginationMeta(result.total, page, limit),
+      data: nonPetPairs.map((p) => p.mapped),
+      meta: buildPaginationMeta(adjustedTotal, page, limit),
     };
   }
 
   async getPatientTimeline(
     userId: string,
     patientProfileId: string,
-    query: PaginationQueryDto,
+    query: DoctorSubjectPaginationQueryDto,
     ipAddress?: string,
   ): Promise<PaginatedResponseDto<MedicalTimelineItemDto>> {
-    const { doctor, patient, authSource, scopedRecordId } = await this.verifyDoctorPatientAccess(
+    const preSubject = await this.resolveDoctorSubject(patientProfileId, {
+      recipientType: query.recipientType,
+      familyMemberId: query.familyMemberId,
+    });
+    const { doctor, patient, authSource, scopedRecordId, scopedRecordIds } = await this.verifyDoctorPatientAccess(
       userId,
       patientProfileId,
       ipAddress,
+      false,
+      preSubject.familyMemberId,
     );
+    const resolvedSubject = patient?.id && patient.id !== patientProfileId
+      ? await this.resolveDoctorSubject(patient.id, {
+          recipientType: query.recipientType,
+          familyMemberId: query.familyMemberId,
+        })
+      : preSubject;
 
     const page = query.page || 1;
     const limit = query.limit || 20;
+    const isVet = this.isPureVeterinarian(doctor);
 
     const result = await this.repository.getPatientTimeline(patient.id, {
       page,
       limit,
       scopedRecordId,
+      scopedRecordIds,
+      familyMemberId: resolvedSubject.familyMemberId,
+      ...(!isVet ? { excludePet: true } : {}),
     });
 
     await this.repository.createMedicalRecordAuditLog({
@@ -789,11 +1053,31 @@ export class DoctorService {
     dto: CreateMedicalRecordDto,
     ipAddress?: string,
   ): Promise<MedicalRecordResponseDto> {
+    const preSubject = await this.resolveDoctorSubject(patientProfileId, {
+      recipientType: dto.recipientType,
+      familyMemberId: dto.familyMemberId,
+    });
     const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
       userId,
       patientProfileId,
       ipAddress,
+      false,
+      preSubject.familyMemberId,
     );
+    const resolvedSubject = patient?.id && patient.id !== patientProfileId
+      ? await this.resolveDoctorSubject(patient.id, {
+          recipientType: dto.recipientType,
+          familyMemberId: dto.familyMemberId,
+        })
+      : preSubject;
+
+    if (this.scopeService && dto.appointmentId) {
+      await this.scopeService.validateAppointmentSubjectConsistency(
+        patient.id,
+        resolvedSubject.familyMemberId,
+        dto.appointmentId,
+      );
+    }
 
     // Calculate BMI if height and weight are provided
     if (dto.vitalSigns && dto.vitalSigns.heightCm && dto.vitalSigns.weightKg && dto.vitalSigns.heightCm > 0) {
@@ -813,6 +1097,9 @@ export class DoctorService {
 
     const record = await this.repository.createMedicalRecord(patient.id, {
       ...dto,
+      familyMemberId: resolvedSubject.familyMemberId,
+      sourceType: 'Prescribed by Doctor',
+      isVerified: true,
       encounter: encounterData,
       createdById: doctor.userId,
     });
@@ -846,6 +1133,16 @@ export class DoctorService {
       throw new NotFoundException(`Medical record '${recordId}' not found for patient`);
     }
 
+    if ((record as any).familyMemberId !== undefined) {
+      await this.verifyDoctorPatientAccess(
+        userId,
+        patient.id,
+        ipAddress,
+        false,
+        (record as any).familyMemberId ?? null,
+      );
+    }
+
     if (record.status === 'ARCHIVED') {
       throw new BadRequestException('Archived medical records are immutable and cannot be updated');
     }
@@ -868,6 +1165,182 @@ export class DoctorService {
     return this.mapMedicalRecord(updated);
   }
 
+  private normalizeCategoryQuery(raw?: string): string | undefined {
+    const token = (raw || '').trim().toUpperCase();
+    if (!token || token === 'ALL' || token === 'ALL_RECORDS') {
+      return undefined;
+    }
+    if (
+      [
+        'DENTAL',
+        'DENTAL_REPORT',
+        'DENTAL_IMAGING',
+        'DENTAL_XRAY',
+        'DENTAL_TREATMENT_RECORD',
+        'DENTAL_PRESCRIPTION',
+      ].includes(token)
+    ) {
+      return 'DENTAL';
+    }
+    if (
+      [
+        'VISION',
+        'OPHTHALMOLOGY',
+        'VISION_EXAMINATION',
+        'EYE_TEST_REPORT',
+        'RETINAL_IMAGING',
+        'OPTICAL_PRESCRIPTION',
+        'CONTACT_LENS_RECORD',
+      ].includes(token)
+    ) {
+      return 'VISION';
+    }
+    if (['PET', 'VETERINARY', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD'].includes(token)) {
+      return 'PET';
+    }
+    if (['LAB_REPORT', 'LAB_REPORTS', 'LAB_RESULT', 'LABORATORY'].includes(token)) {
+      return 'LAB_REPORT';
+    }
+    if (['CLINICAL_NOTE', 'CLINICAL_NOTES', 'CLINICAL', 'SOAP', 'PROGRESS_NOTE'].includes(token)) {
+      return 'CLINICAL_NOTE';
+    }
+    if (
+      [
+        'MEDICAL',
+        'GENERAL_MEDICAL',
+        'GENERAL_MEDICAL_REPORT',
+        'MEDICAL_CERTIFICATE',
+        'DISCHARGE_SUMMARY',
+        'OTHER_MEDICAL',
+      ].includes(token)
+    ) {
+      return 'GENERAL_MEDICAL';
+    }
+    return token;
+  }
+
+  private deriveCategory(r: any): string {
+    if (r.category) {
+      const explicit = this.normalizeCategoryQuery(String(r.category));
+      if (
+        explicit &&
+        ['GENERAL_MEDICAL', 'DENTAL', 'VISION', 'PET', 'LAB_REPORT', 'CLINICAL_NOTE'].includes(
+          explicit,
+        )
+      ) {
+        return explicit;
+      }
+    }
+
+    const encTypes = (r.encounters || [])
+      .map((e: any) => (e.encounterType || '').toUpperCase())
+      .join(' ');
+    const attCats = (r.attachments || []).map((a: any) => (a.category || '').toUpperCase());
+    const text = `${r.title || ''} ${r.chiefComplaint || ''} ${r.clinicalNotes || ''} ${encTypes}`.toUpperCase();
+    const headerText = `${r.title || ''} ${r.chiefComplaint || ''}`.toUpperCase();
+
+    if (
+      encTypes.includes('DENTAL') ||
+      attCats.some((c: string) => c.startsWith('DENTAL')) ||
+      text.includes('DENTAL') ||
+      text.includes('TOOTH') ||
+      text.includes('TEETH')
+    ) {
+      return 'DENTAL';
+    }
+    if (
+      encTypes.includes('VISION') ||
+      encTypes.includes('OPHTHAL') ||
+      attCats.some(
+        (c: string) =>
+          c.startsWith('VISION') ||
+          c.startsWith('EYE_TEST') ||
+          c.startsWith('RETINAL') ||
+          c.startsWith('OPTICAL') ||
+          c.startsWith('CONTACT_LENS'),
+      ) ||
+      /\b(VISION|EYE|EYES|OPTOMETRY|OPHTHAL\w*|RETINAL|OPTICAL)\b/.test(text)
+    ) {
+      return 'VISION';
+    }
+    if (
+      encTypes.includes('PET') ||
+      encTypes.includes('VETERINAR') ||
+      attCats.some((c: string) => c.startsWith('PET_') || c === 'PET' || c === 'VETERINARY')
+    ) {
+      return 'PET';
+    }
+    if (
+      encTypes.includes('LAB_REPORT') ||
+      encTypes.includes('LAB_RESULT') ||
+      encTypes.includes('LABORATORY') ||
+      attCats.some((c: string) => ['LAB_RESULT', 'LAB_REPORT', 'LABORATORY'].includes(c)) ||
+      /\b(LAB_REPORT|LAB REPORT|LAB_RESULT|LAB TEST)\b/.test(headerText)
+    ) {
+      return 'LAB_REPORT';
+    }
+    if (
+      encTypes.includes('CLINICAL_NOTE') ||
+      encTypes.includes('SOAP') ||
+      encTypes.includes('PROGRESS_NOTE') ||
+      attCats.some((c: string) => c === 'CLINICAL_NOTE')
+    ) {
+      return 'CLINICAL_NOTE';
+    }
+    return 'GENERAL_MEDICAL';
+  }
+
+  private matchesCategoryFilter(
+    mappedRecord: MedicalRecordResponseDto,
+    _rawRecord: any,
+    normalizedFilter: string,
+  ): boolean {
+    const cat = (mappedRecord.category || '').toUpperCase();
+    const subCat = (mappedRecord.subCategory || '').toUpperCase();
+    const attCats = (mappedRecord.attachments || []).map((a) => (a.category || '').toUpperCase());
+
+    switch (normalizedFilter) {
+      case 'DENTAL':
+        return cat === 'DENTAL';
+      case 'VISION':
+        return cat === 'VISION';
+      case 'PET':
+        return cat === 'PET';
+      case 'LAB_REPORT':
+        return (
+          cat === 'LAB_REPORT' ||
+          attCats.some((c) => ['LAB_RESULT', 'LAB_REPORT', 'LABORATORY'].includes(c))
+        );
+      case 'CLINICAL_NOTE':
+        return (
+          cat === 'CLINICAL_NOTE' ||
+          (cat === 'GENERAL_MEDICAL' &&
+            (subCat === 'CONSULTATION' ||
+              Boolean(mappedRecord.clinicalNotes?.trim()) ||
+              attCats.includes('CLINICAL_NOTE')))
+        );
+      case 'GENERAL_MEDICAL':
+        return cat === 'GENERAL_MEDICAL';
+      case 'PRESCRIPTION':
+        return (
+          subCat.includes('PRESCRIPTION') ||
+          attCats.includes('PRESCRIPTION') ||
+          (mappedRecord.title || '').toUpperCase().includes('PRESCRIPTION')
+        );
+      case 'RADIOLOGY':
+      case 'IMAGING':
+        return (
+          subCat.includes('RADIOLOGY') ||
+          subCat.includes('IMAGING') ||
+          attCats.some((c) => ['RADIOLOGY', 'DICOM'].includes(c))
+        );
+      case 'CONSULTATION':
+        return subCat === 'CONSULTATION';
+      default:
+        return cat === normalizedFilter;
+    }
+  }
+
   private mapMedicalRecord(r: any): MedicalRecordResponseDto {
     const toSafeIso = (d: any, fallback = new Date().toISOString()): string => {
       if (!d) return fallback;
@@ -879,14 +1352,39 @@ export class DoctorService {
       }
     };
 
+    const category = this.deriveCategory(r);
+    const familyMemberId = r.familyMemberId ?? null;
+    const recipientType: 'SELF' | 'FAMILY_MEMBER' = familyMemberId ? 'FAMILY_MEMBER' : 'SELF';
+    const isVerified = r.isVerified !== undefined && r.isVerified !== null ? Boolean(r.isVerified) : false;
+    const sourceType = r.sourceType || (isVerified ? 'Prescribed by Doctor' : 'Uploaded by Patient');
+    const ownership = this.scopeService
+      ? this.scopeService.computeAmbiguousOwnership({
+          familyMemberId,
+          sourceType: r.sourceType,
+          title: r.title,
+        })
+      : {
+          isAmbiguousOwnership: !familyMemberId && (!r.sourceType || String(r.title || '').toLowerCase().includes('family supporting document')),
+          ownershipStatus: familyMemberId ? ('SCOPED' as const) : ('SELF_VERIFIED' as const),
+        };
+
     return {
       id: r.id,
       patientProfileId: r.patientProfileId,
+      familyMemberId,
+      recipientType,
+      sourceType,
+      isVerified,
+      verificationStatus: isVerified ? 'VERIFIED' : 'UNVERIFIED',
+      isAmbiguousOwnership: ownership.isAmbiguousOwnership,
+      ownershipStatus: ownership.ownershipStatus,
       title: r.title,
       chiefComplaint: r.chiefComplaint || undefined,
       clinicalNotes: r.clinicalNotes || undefined,
       treatmentPlan: r.treatmentPlan || undefined,
       followUpInstructions: r.followUpInstructions || undefined,
+      category,
+      subCategory: r.subCategory || r.encounters?.[0]?.encounterType || undefined,
       status: r.status,
       isDeleted: Boolean(r.isDeleted),
       deletedAt: r.deletedAt ? toSafeIso(r.deletedAt) : undefined,
@@ -894,6 +1392,15 @@ export class DoctorService {
       diagnoses: Array.isArray(r.diagnoses) ? r.diagnoses : [],
       vitalSigns: Array.isArray(r.vitalSigns) ? r.vitalSigns : [],
       procedures: Array.isArray(r.procedures) ? r.procedures : [],
+      addenda: (Array.isArray(r.addenda) ? r.addenda : []).map((add: any) => ({
+        id: add.id,
+        medicalRecordId: add.medicalRecordId,
+        authorDoctorId: add.authorDoctorId,
+        authorName: add.authorName,
+        addendumNotes: add.addendumNotes,
+        reason: add.reason || undefined,
+        createdAt: toSafeIso(add.createdAt),
+      })),
       attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a: any) => ({
         id: a.id,
         medicalRecordId: a.medicalRecordId || undefined,
@@ -959,6 +1466,136 @@ export class DoctorService {
     });
 
     return result;
+  }
+
+  async uploadPatientPhotoByDoctor(
+    userId: string,
+    patientProfileId: string,
+    photoUrl?: string,
+    photoKey?: string,
+    file?: any,
+    ipAddress?: string,
+  ): Promise<any> {
+    const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
+      userId,
+      patientProfileId,
+      ipAddress,
+      true,
+    );
+
+    let finalPhotoUrl = photoUrl;
+    let finalPhotoKey = photoKey;
+    let targetPath: string | undefined;
+    let safeFilename: string | undefined;
+    let uploadDir: string | undefined;
+
+    if (file) {
+      if (file.size > 5 * 1024 * 1024) {
+        throw new BadRequestException('Profile photo size exceeds maximum limit of 5MB');
+      }
+
+      const detectedExt = validateImageBuffer(file.buffer);
+      const uniqueSuffix = `${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
+      safeFilename = `patient-${patient.id}-${uniqueSuffix}.${detectedExt}`;
+
+      uploadDir = path.join(process.cwd(), 'data', 'uploads', 'photos');
+      if (!fs.existsSync(uploadDir)) {
+        fs.mkdirSync(uploadDir, { recursive: true });
+      }
+
+      targetPath = path.join(uploadDir, safeFilename);
+      fs.writeFileSync(targetPath, file.buffer);
+
+      finalPhotoKey = `uploads/photos/${safeFilename}`;
+      finalPhotoUrl = `/api/v1/patients/me/photo/file/${safeFilename}`;
+    } else if (photoUrl && typeof photoUrl === 'string') {
+      validateSafeUrl(photoUrl, 'photoUrl');
+      if (photoKey && (photoKey.includes('..') || photoKey.includes('\\') || photoKey.includes('\0'))) {
+        throw new BadRequestException('photoKey must not contain path traversal sequences');
+      }
+    } else {
+      throw new BadRequestException('Either an image file (multipart/form-data) or a valid photoUrl must be provided');
+    }
+
+    const oldPhotoKey = patient.photoKey;
+
+    try {
+      await this.repository.updatePatientPhoto(patient.id, finalPhotoUrl || null, finalPhotoKey || null);
+    } catch (dbErr: any) {
+      if (targetPath && fs.existsSync(targetPath)) {
+        try { fs.unlinkSync(targetPath); } catch {}
+      }
+      throw dbErr;
+    }
+
+    if (oldPhotoKey && oldPhotoKey.startsWith('uploads/photos/')) {
+      const oldFilename = path.basename(oldPhotoKey);
+      if (oldFilename && safeFilename && oldFilename !== safeFilename) {
+        const oldPath = path.join(process.cwd(), 'data', 'uploads', 'photos', oldFilename);
+        if (fs.existsSync(oldPath)) {
+          try { fs.unlinkSync(oldPath); } catch {}
+        }
+      }
+    }
+
+    await this.repository.createSecurityAuditLog({
+      userId,
+      action: 'DOCTOR_UPLOADED_PATIENT_PHOTO',
+      resource: 'PATIENT_PROFILE',
+      resourceId: patient.id,
+      result: 'SUCCESS',
+      details: `Doctor ${doctor.fullName} (${doctor.id}) uploaded profile photo for patient ${patient.id} via ${authSource}`,
+      ipAddress,
+    });
+
+    return {
+      success: true,
+      photoUrl: finalPhotoUrl,
+      photoKey: finalPhotoKey,
+      message: 'Profile photo uploaded successfully',
+    };
+  }
+
+  async deletePatientPhotoByDoctor(
+    userId: string,
+    patientProfileId: string,
+    ipAddress?: string,
+  ): Promise<any> {
+    const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
+      userId,
+      patientProfileId,
+      ipAddress,
+      true,
+    );
+
+    const oldPhotoKey = patient.photoKey;
+
+    await this.repository.updatePatientPhoto(patient.id, null, null);
+
+    if (oldPhotoKey && oldPhotoKey.startsWith('uploads/photos/')) {
+      const oldFilename = path.basename(oldPhotoKey);
+      if (oldFilename) {
+        const oldPath = path.join(process.cwd(), 'data', 'uploads', 'photos', oldFilename);
+        if (fs.existsSync(oldPath)) {
+          try { fs.unlinkSync(oldPath); } catch {}
+        }
+      }
+    }
+
+    await this.repository.createSecurityAuditLog({
+      userId,
+      action: 'DOCTOR_DELETED_PATIENT_PHOTO',
+      resource: 'PATIENT_PROFILE',
+      resourceId: patient.id,
+      result: 'SUCCESS',
+      details: `Doctor ${doctor.fullName} (${doctor.id}) deleted profile photo for patient ${patient.id} via ${authSource}`,
+      ipAddress,
+    });
+
+    return {
+      success: true,
+      message: 'Profile photo deleted successfully',
+    };
   }
 
   async getAuthorizedPatients(
@@ -1033,8 +1670,82 @@ export class DoctorService {
         authSource: p.authSource || 'AUTHORIZED',
         createdAt: createdIso,
         updatedAt: updatedIso,
+        subjectType: 'PATIENT',
+        patientProfileId: p.id,
+        familyMemberId: null,
+        displayName: [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || p.user?.email || p.id,
       };
     });
+
+    // Include authorized FAMILY_MEMBER clinical subjects from this doctor's appointments
+    const fmSubjects: DoctorPatientSummaryDto[] = [];
+    const searchLower = query.search ? String(query.search).trim().toLowerCase() : '';
+    try {
+      const fmAppointments = await (this.repository as any).db?.appointment?.findMany({
+        where: {
+          doctorProfileId: doctor.id,
+          recipientType: 'FAMILY_MEMBER',
+          familyMemberId: { not: null },
+          isDeleted: false,
+          status: { notIn: ['CANCELLED', 'NO_SHOW'] },
+        },
+        include: {
+          familyMember: true,
+          patientProfile: { include: { user: { select: { email: true, phone: true } } } },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      const seenFm = new Set<string>();
+      for (const appt of fmAppointments || []) {
+        const fm = appt.familyMember;
+        if (!fm || fm.status === 'ARCHIVED' || fm.archivedAt || seenFm.has(fm.id)) continue;
+        seenFm.add(fm.id);
+        const pp = appt.patientProfile;
+        const bookingName = [pp?.firstName, pp?.lastName].filter(Boolean).join(' ').trim() || pp?.user?.email || 'Patient';
+        if (searchLower) {
+          const hay = `${fm.fullName || ''} ${bookingName} ${fm.phone || ''} ${fm.relationship || ''}`.toLowerCase();
+          if (!hay.includes(searchLower)) continue;
+        }
+        fmSubjects.push({
+          id: pp?.id || appt.patientProfileId,
+          userId: pp?.userId || '',
+          patientNumber: pp?.user?.phone || fm.id,
+          firstName: fm.fullName,
+          lastName: '',
+          dateOfBirth: null,
+          gender: null,
+          bloodGroup: null,
+          phone: fm.phone || pp?.user?.phone || null,
+          email: pp?.user?.email ?? null,
+          status: fm.status || 'ACTIVE',
+          photoUrl: null,
+          authSource: 'FAMILY_MEMBER_APPOINTMENT',
+          createdAt: fm.createdAt ? new Date(fm.createdAt).toISOString() : new Date().toISOString(),
+          updatedAt: fm.updatedAt ? new Date(fm.updatedAt).toISOString() : new Date().toISOString(),
+          subjectType: 'FAMILY_MEMBER',
+          patientProfileId: pp?.id || appt.patientProfileId,
+          familyMemberId: fm.id,
+          displayName: `${fm.fullName} (${bookingName})`,
+          bookingUserName: bookingName,
+          relationship: fm.relationship,
+        } as any);
+      }
+    } catch (fmErr) {
+      this.logger.warn(`Failed to append family member subjects: ${(fmErr as Error)?.message}`);
+    }
+
+    const appendedFmCount = fmSubjects.length;
+    const adjustedTotal = total + appendedFmCount;
+
+    if (appendedFmCount > 0) {
+      const startIdx = (safePage - 1) * safeLimit;
+      const remainingSlots = Math.max(0, safeLimit - mappedData.length);
+      if (remainingSlots > 0) {
+        const fmOffset = startIdx >= total ? startIdx - total : 0;
+        const fmSlice = fmSubjects.slice(fmOffset, fmOffset + remainingSlots);
+        mappedData.push(...fmSlice);
+      }
+    }
 
     try {
       await this.repository.createSecurityAuditLog({
@@ -1042,7 +1753,7 @@ export class DoctorService {
         action: 'DOCTOR_PATIENTS_LIST_VIEWED',
         resource: 'PATIENTS',
         result: 'SUCCESS',
-        details: `Doctor ${doctor.fullName} (${doctor.id}) viewed authorized patients list (total: ${total})`,
+        details: `Doctor ${doctor.fullName} (${doctor.id}) viewed authorized patients list (total: ${adjustedTotal})`,
         ipAddress,
       });
     } catch (auditError) {
@@ -1051,8 +1762,198 @@ export class DoctorService {
 
     return {
       data: mappedData,
-      meta: buildPaginationMeta(total, safePage, safeLimit),
+      meta: buildPaginationMeta(adjustedTotal, safePage, safeLimit),
     };
+  }
+
+  async getFamilyMemberClinicalProfile(
+    userId: string,
+    familyMemberId: string,
+    ipAddress?: string,
+  ) {
+    const doctor = await this.repository.findProfileByUserId(userId);
+    if (!doctor) {
+      throw new NotFoundException('Doctor profile not found');
+    }
+    const db = (this.repository as any).db;
+    const fm = await db.familyMember.findUnique({
+      where: { id: familyMemberId },
+      include: {
+        patientProfile: {
+          include: { user: { select: { id: true, email: true, phone: true } } },
+        },
+      },
+    });
+    if (!fm || fm.status === 'ARCHIVED' || fm.archivedAt) {
+      throw new NotFoundException('Family member not found or archived');
+    }
+
+    if (this.scopeService) {
+      await this.scopeService.verifySubjectConsentForClinician(
+        userId,
+        fm.patientProfileId,
+        ['DOCTOR'],
+        fm.id,
+      );
+    } else {
+      const hasAccess = await db.appointment.findFirst({
+        where: {
+          doctorProfileId: doctor.id,
+          recipientType: 'FAMILY_MEMBER',
+          familyMemberId,
+          isDeleted: false,
+          status: { notIn: ['CANCELLED', 'NO_SHOW'] },
+        },
+        select: { id: true },
+      });
+      if (!hasAccess) {
+        throw new ForbiddenException('Access denied: You are not authorized to access this family member');
+      }
+    }
+
+    const [records, prescriptions, reports, labs, dentalRecords, visionRecords] = await Promise.all([
+      db.medicalRecord?.findMany
+        ? db.medicalRecord.findMany({
+            where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id, isDeleted: false },
+            orderBy: { createdAt: 'desc' },
+            include: { encounters: true, diagnoses: true, attachments: { where: { isDeleted: false } } },
+          })
+        : [],
+      db.prescription?.findMany
+        ? db.prescription.findMany({
+            where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
+            orderBy: { prescribedAt: 'desc' },
+            include: { items: true, refills: true, doctorProfile: { select: { id: true, fullName: true } } },
+          })
+        : [],
+      db.medicalReport?.findMany
+        ? db.medicalReport.findMany({
+            where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id, isDeleted: false },
+            orderBy: { createdAt: 'desc' },
+            include: { attachments: true },
+          })
+        : [],
+      db.laboratoryReport?.findMany
+        ? db.laboratoryReport.findMany({
+            where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
+            orderBy: { reportedDate: 'desc' },
+            include: { testItems: true },
+          })
+        : [],
+      db.dentalRecord?.findMany
+        ? db.dentalRecord.findMany({
+            where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id, isArchived: false },
+            orderBy: { treatmentDate: 'desc' },
+          })
+        : [],
+      db.visionRecord?.findMany
+        ? db.visionRecord.findMany({
+            where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id, isArchived: false },
+            orderBy: { examinationDate: 'desc' },
+          })
+        : [],
+    ]);
+
+    try {
+      await this.repository.createSecurityAuditLog({
+        userId,
+        action: 'DOCTOR_FAMILY_MEMBER_PROFILE_VIEWED',
+        resource: 'FAMILY_MEMBER',
+        resourceId: fm.id,
+        result: 'SUCCESS',
+        details: `Doctor ${doctor.fullName} (${doctor.id}) viewed clinical profile for family member ${fm.id}`,
+        ipAddress,
+      });
+    } catch {}
+
+    const pp = fm.patientProfile;
+    const bookingUserName =
+      [pp?.firstName, pp?.lastName].filter(Boolean).join(' ').trim() ||
+      pp?.user?.email ||
+      'Patient';
+    return {
+      data: {
+        id: fm.id,
+        subjectType: 'FAMILY_MEMBER',
+        recipientType: 'FAMILY_MEMBER',
+        patientProfileId: fm.patientProfileId,
+        familyMemberId: fm.id,
+        firstName: fm.fullName,
+        lastName: '',
+        fullName: fm.fullName,
+        displayName: `${fm.fullName} (${bookingUserName})`,
+        bookingUserName,
+        relationship: fm.relationship,
+        phone: fm.phone || null,
+        email: null,
+        dateOfBirth: null,
+        gender: null,
+        bloodGroup: null,
+        status: fm.status || 'ACTIVE',
+        medicalRecords: (records || []).map((r: any) => this.mapMedicalRecord(r)),
+        prescriptions: (prescriptions || []).map((p: any) => ({
+          id: p.id,
+          patientProfileId: p.patientProfileId,
+          familyMemberId: p.familyMemberId ?? fm.id,
+          recipientType: 'FAMILY_MEMBER',
+          clinicalSubjectName: fm.fullName,
+          clinicalSubjectRelationship: fm.relationship || null,
+          doctorId: p.doctorId,
+          doctorName: p.doctorProfile?.fullName || null,
+          title: p.title || (p.diagnosisCode ? `Prescription (${p.diagnosisCode})` : 'Clinical Prescription'),
+          diagnosis: p.diagnosis || null,
+          diagnosisCode: p.diagnosisCode || null,
+          facilityName: p.facilityName || null,
+          sourceType: p.sourceType || 'Prescribed by Doctor',
+          isVerified: p.isVerified ?? true,
+          status: p.status,
+          prescribedAt: p.prescribedAt,
+          items: p.items || [],
+          medications: (p.items || []).map((it: any) => ({
+            name: it.drugName,
+            dosage: it.dosage,
+            frequency: it.frequency,
+            duration: `${it.durationDays} days`,
+            instructions: it.instructions || undefined,
+          })),
+        })),
+        medicalReports: reports || [],
+        laboratoryReports: labs || [],
+        dentalRecords: dentalRecords || [],
+        visionRecords: visionRecords || [],
+      },
+    };
+  }
+
+  async getPatientLegacyUnscopedSummary(
+    userId: string,
+    patientProfileId: string,
+    ipAddress?: string,
+  ) {
+    const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
+      userId,
+      patientProfileId,
+      ipAddress,
+      false,
+      null,
+    );
+
+    await this.repository.createSecurityAuditLog({
+      userId,
+      action: 'DOCTOR_LEGACY_UNSCOPED_SUMMARY_VIEWED',
+      resource: 'PATIENT_RECORDS',
+      resourceId: patient.id,
+      result: 'SUCCESS',
+      details: `Doctor ${doctor.fullName} (${doctor.id}) viewed legacy unscoped summary for ${patient.id} via ${authSource}`,
+      ipAddress,
+    });
+
+    if (this.scopeService) {
+      return this.scopeService.getLegacyUnscopedSummary(patient.id);
+    }
+
+    const scopeFallback = new ClinicalSubjectScopeService((this.repository as any).db);
+    return scopeFallback.getLegacyUnscopedSummary(patient.id);
   }
 
   async getPatientProfile(
@@ -1064,6 +1965,7 @@ export class DoctorService {
       userId,
       patientProfileId,
       ipAddress,
+      true,
     );
 
     const fullPatient = await this.repository.findPatientDetailsForDoctor(patient.id);
@@ -1142,6 +2044,7 @@ export class DoctorService {
       userId,
       patientProfileId,
       ipAddress,
+      true,
     );
 
     await this.repository.updatePatientClinicalAlerts(patient.id, dto);
@@ -1225,14 +2128,26 @@ export class DoctorService {
   async getPatientVitals(
     userId: string,
     patientProfileId: string,
-    query: PaginationQueryDto,
+    query: DoctorSubjectPaginationQueryDto,
     ipAddress?: string,
   ): Promise<PaginatedResponseDto<DoctorVitalSignsResponseDto>> {
+    const preSubject = await this.resolveDoctorSubject(patientProfileId, {
+      recipientType: query.recipientType,
+      familyMemberId: query.familyMemberId,
+    });
     const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
       userId,
       patientProfileId,
       ipAddress,
+      false,
+      preSubject.familyMemberId,
     );
+    const resolvedSubject = patient?.id && patient.id !== patientProfileId
+      ? await this.resolveDoctorSubject(patient.id, {
+          recipientType: query.recipientType,
+          familyMemberId: query.familyMemberId,
+        })
+      : preSubject;
 
     const safePage = Math.max(1, query.page || 1);
     const safeLimit = Math.min(Math.max(1, query.limit || 20), 100);
@@ -1240,6 +2155,7 @@ export class DoctorService {
     const { items, total } = await this.repository.findPatientVitals(patient.id, {
       page: safePage,
       limit: safeLimit,
+      familyMemberId: resolvedSubject.familyMemberId,
     });
 
     const mappedData = items.map((v: any) => this.mapVitalSigns(v));
@@ -1263,11 +2179,23 @@ export class DoctorService {
     dto: CreateDoctorVitalsDto,
     ipAddress?: string,
   ): Promise<DoctorVitalSignsResponseDto> {
+    const preSubject = await this.resolveDoctorSubject(patientProfileId, {
+      recipientType: dto.recipientType,
+      familyMemberId: dto.familyMemberId,
+    });
     const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
       userId,
       patientProfileId,
       ipAddress,
+      false,
+      preSubject.familyMemberId,
     );
+    const resolvedSubject = patient?.id && patient.id !== patientProfileId
+      ? await this.resolveDoctorSubject(patient.id, {
+          recipientType: dto.recipientType,
+          familyMemberId: dto.familyMemberId,
+        })
+      : preSubject;
 
     const hasAnyMetric =
       dto.heightCm !== undefined ||
@@ -1284,7 +2212,10 @@ export class DoctorService {
       throw new BadRequestException('At least one vital sign metric must be provided');
     }
 
-    const created = await this.repository.createPatientVitals(patient.id, doctor, dto);
+    const created = await this.repository.createPatientVitals(patient.id, doctor, {
+      ...dto,
+      familyMemberId: resolvedSubject.familyMemberId ?? undefined,
+    });
 
     await this.repository.createMedicalRecordAuditLog({
       action: 'DOCTOR_VITALS_RECORDED',
@@ -1460,10 +2391,26 @@ export class DoctorService {
 
   private mapPrescription(r: any): DoctorPrescriptionResponseDto {
     const { cleanNotes, medications, discontinuation, pickupReminder } = this.parsePrescriptionNotes(r.notes);
+    const familyMemberId = r.familyMemberId ?? null;
+    const recipientType = familyMemberId ? 'FAMILY_MEMBER' : 'SELF';
+    const patientName = [r.patientProfile?.firstName, r.patientProfile?.lastName].filter(Boolean).join(' ').trim();
+    const clinicalSubjectName = familyMemberId
+      ? (r.familyMember?.fullName || 'Family Member')
+      : (patientName || 'Self (Account Holder)');
+    const isVerified = r.isVerified !== undefined && r.isVerified !== null
+      ? Boolean(r.isVerified)
+      : r.verificationStatus === 'VERIFIED';
 
     return {
       id: r.id,
       patientProfileId: r.patientProfileId,
+      familyMemberId,
+      recipientType,
+      clinicalSubjectName,
+      clinicalSubjectRelationship: familyMemberId ? (r.familyMember?.relationship || null) : null,
+      sourceType: r.sourceType || 'Prescribed by Doctor',
+      isVerified,
+      isAmbiguousOwnership: r.isAmbiguousOwnership ?? (!familyMemberId && r.category === 'PRESCRIPTION' && r.isLegacyMedicalReport === true),
       title: r.title,
       description: r.description ?? null,
       category: r.category || 'PRESCRIPTION',
@@ -1476,7 +2423,7 @@ export class DoctorService {
       medications,
       tags: r.tags || [],
       notes: cleanNotes,
-      verificationStatus: r.verificationStatus,
+      verificationStatus: r.verificationStatus || (isVerified ? 'VERIFIED' : 'UNVERIFIED'),
       verifiedBy: r.verifiedBy ?? null,
       verifiedAt: r.verifiedAt ? new Date(r.verifiedAt).toISOString() : null,
       attachments: r.attachments || [],
@@ -1486,15 +2433,31 @@ export class DoctorService {
       collectedAt: pickupReminder?.collectedAt || null,
       createdAt: new Date(r.createdAt).toISOString(),
       updatedAt: new Date(r.updatedAt).toISOString(),
-    };
+    } as any;
   }
 
   private mapPrescriptionDetails(r: any): PrescriptionDetailDto {
     const { cleanNotes, medications, refills, discontinuation, pickupReminder } = this.parsePrescriptionNotes(r.notes);
+    const familyMemberId = r.familyMemberId ?? null;
+    const recipientType = familyMemberId ? 'FAMILY_MEMBER' : 'SELF';
+    const patientName = [r.patientProfile?.firstName, r.patientProfile?.lastName].filter(Boolean).join(' ').trim();
+    const clinicalSubjectName = familyMemberId
+      ? (r.familyMember?.fullName || 'Family Member')
+      : (patientName || 'Self (Account Holder)');
+    const isVerified = r.isVerified !== undefined && r.isVerified !== null
+      ? Boolean(r.isVerified)
+      : r.verificationStatus === 'VERIFIED';
 
     return {
       id: r.id,
       patientProfileId: r.patientProfileId,
+      familyMemberId,
+      recipientType,
+      clinicalSubjectName,
+      clinicalSubjectRelationship: familyMemberId ? (r.familyMember?.relationship || null) : null,
+      sourceType: r.sourceType || 'Prescribed by Doctor',
+      isVerified,
+      isAmbiguousOwnership: r.isAmbiguousOwnership ?? false,
       title: r.title,
       description: r.description ?? null,
       category: r.category || 'PRESCRIPTION',
@@ -1511,7 +2474,7 @@ export class DoctorService {
       pickupReminderHours: pickupReminder?.hours,
       collected: pickupReminder?.collected || false,
       collectedAt: pickupReminder?.collectedAt || null,
-      verificationStatus: r.verificationStatus,
+      verificationStatus: r.verificationStatus || (isVerified ? 'VERIFIED' : 'UNVERIFIED'),
       verifiedBy: r.verifiedBy ?? null,
       verifiedAt: r.verifiedAt ? new Date(r.verifiedAt).toISOString() : null,
       attachments: r.attachments || [],
@@ -1524,7 +2487,7 @@ export class DoctorService {
       discontinuedAt: discontinuation.discontinuedAt,
       discontinuedBy: discontinuation.discontinuedBy,
       discontinueReason: discontinuation.discontinueReason,
-    };
+    } as any;
   }
 
   async getPrescriptionDetails(
@@ -1549,7 +2512,13 @@ export class DoctorService {
 
     if (isDoctor) {
       if (prescription.verifiedBy !== userId) {
-        await this.verifyDoctorPatientAccess(userId, prescription.patientProfileId, ipAddress);
+        await this.verifyDoctorPatientAccess(
+          userId,
+          prescription.patientProfileId,
+          ipAddress,
+          false,
+          prescription.familyMemberId ?? null,
+        );
       }
     } else if (isAdmin) {
       // Authorized administrative access
@@ -1594,6 +2563,9 @@ export class DoctorService {
     if (prescription.status === 'DISCONTINUED') {
       throw new BadRequestException('Cannot update a discontinued prescription');
     }
+    if (prescription.status === 'VERIFIED') {
+      throw new BadRequestException('Cannot update a finalized prescription');
+    }
 
     const { cleanNotes, medications, refills, discontinuation } = this.parsePrescriptionNotes(prescription.notes);
     if (discontinuation.isDiscontinued) {
@@ -1601,7 +2573,13 @@ export class DoctorService {
     }
 
     if (prescription.verifiedBy !== userId) {
-      await this.verifyDoctorPatientAccess(userId, prescription.patientProfileId, ipAddress);
+      await this.verifyDoctorPatientAccess(
+        userId,
+        prescription.patientProfileId,
+        ipAddress,
+        false,
+        prescription.familyMemberId ?? null,
+      );
     }
 
     const updatedMeds = dto.medications && dto.medications.length > 0 ? dto.medications : medications;
@@ -1627,6 +2605,147 @@ export class DoctorService {
       action: 'DOCTOR_PRESCRIPTION_UPDATED',
       performedBy: userId,
       details: `Doctor ${userId} updated prescription ${prescriptionId}`,
+      ipAddress,
+    });
+
+    return this.mapPrescriptionDetails(updated);
+  }
+
+  async sendPrescriptionToPatient(
+    userId: string,
+    prescriptionId: string,
+    roles: string[] = [],
+    ipAddress?: string,
+  ): Promise<{ notificationId: string; alreadySent: boolean; deliveryStatus: string; patientProfileId: string }> {
+    const details = await this.getPrescriptionDetails(userId, prescriptionId, roles, ipAddress);
+    const raw = await this.repository.findPrescriptionById(prescriptionId);
+    const recipientUserId = raw?.patientProfile?.userId;
+    if (!recipientUserId) {
+      throw new BadRequestException('Patient user account not linked to this prescription.');
+    }
+
+    const medSummary =
+      details.medications.length > 0
+        ? details.medications.map((m) => `${m.name} ${m.dosage}`).join(', ')
+        : details.title;
+    const result = await this.repository.sendPrescriptionNotification({
+      prescriptionId,
+      recipientUserId,
+      title: 'New Prescription Available',
+      message: `${details.prescribedBy || 'Your doctor'} shared "${details.title}" (${medSummary}).`,
+      metadata: JSON.stringify({
+        prescriptionId,
+        patientProfileId: details.patientProfileId,
+        type: 'PRESCRIPTION',
+      }),
+    });
+
+    await this.repository.createMedicalRecordAuditLog({
+      action: 'PRESCRIPTION_SENT_TO_PATIENT',
+      performedBy: userId,
+      details: `Doctor ${userId} sent prescription ${prescriptionId} to patient ${details.patientProfileId} (alreadySent=${result.alreadySent})`,
+      ipAddress,
+    });
+
+    return {
+      notificationId: result.notificationId,
+      alreadySent: result.alreadySent,
+      deliveryStatus: result.status,
+      patientProfileId: details.patientProfileId,
+    };
+  }
+
+  async savePrescriptionToRecords(
+    userId: string,
+    prescriptionId: string,
+    roles: string[] = [],
+    ipAddress?: string,
+  ): Promise<{ medicalRecordId: string; alreadySaved: boolean; patientProfileId: string; familyMemberId?: string | null }> {
+    const details = await this.getPrescriptionDetails(userId, prescriptionId, roles, ipAddress);
+    const raw = await this.repository.findPrescriptionById(prescriptionId);
+    const resolvedFmId = raw?.familyMemberId ?? (details as any).familyMemberId ?? null;
+    const medLines = details.medications.map(
+      (m, idx) =>
+        `${idx + 1}. ${m.name} ${m.dosage} — ${m.frequency} (${m.duration})${m.instructions ? ` • ${m.instructions}` : ''}`,
+    );
+    const clinicalNotes = [
+      details.description || details.title,
+      ...(medLines.length > 0 ? medLines : []),
+      ...(details.notes ? [`Notes: ${details.notes}`] : []),
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const result = await this.repository.savePrescriptionToMedicalRecord({
+      prescriptionId,
+      patientProfileId: details.patientProfileId,
+      familyMemberId: resolvedFmId,
+      sourceType: 'Prescribed by Doctor',
+      isVerified: true,
+      title: details.title,
+      chiefComplaint: details.title,
+      clinicalNotes,
+      treatmentPlan: medLines.join('; '),
+      createdById: userId,
+    });
+
+    await this.repository.createMedicalRecordAuditLog({
+      action: 'PRESCRIPTION_SAVED_TO_RECORDS',
+      performedBy: userId,
+      details: `Doctor ${userId} saved prescription ${prescriptionId} to medical record ${result.medicalRecordId} (alreadySaved=${result.alreadySaved})`,
+      ipAddress,
+    });
+
+    return {
+      medicalRecordId: result.medicalRecordId,
+      alreadySaved: result.alreadySaved,
+      patientProfileId: details.patientProfileId,
+      familyMemberId: resolvedFmId,
+    };
+  }
+
+  async finalizePrescription(
+    userId: string,
+    prescriptionId: string,
+    roles: string[] = [],
+    ipAddress?: string,
+  ): Promise<PrescriptionDetailDto> {
+    const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (!UUID_REGEX.test(prescriptionId)) {
+      throw new BadRequestException('Invalid prescription ID format. Must be a valid UUID.');
+    }
+
+    const prescription = await this.repository.findPrescriptionById(prescriptionId);
+    if (!prescription) {
+      throw new NotFoundException(`Prescription with ID ${prescriptionId} not found`);
+    }
+
+    if (prescription.verifiedBy !== userId) {
+      await this.verifyDoctorPatientAccess(
+        userId,
+        prescription.patientProfileId,
+        ipAddress,
+        false,
+        prescription.familyMemberId ?? null,
+      );
+    }
+
+    if (prescription.status === 'DISCONTINUED') {
+      throw new BadRequestException('Cannot finalize a discontinued prescription');
+    }
+
+    const updated = await this.repository.updatePrescription(prescriptionId, {
+      status: 'VERIFIED',
+      verificationStatus: 'VERIFIED',
+      verifiedBy: userId,
+      verifiedAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    await this.repository.createMedicalRecordAuditLog({
+      action: 'PRESCRIPTION_FINALIZED',
+      performedBy: userId,
+      details: `Doctor ${userId} finalized prescription ${prescriptionId}`,
       ipAddress,
     });
 
@@ -1670,7 +2789,13 @@ export class DoctorService {
 
     if (isDoctor) {
       if (prescription.verifiedBy !== userId) {
-        await this.verifyDoctorPatientAccess(userId, prescription.patientProfileId, ipAddress);
+        await this.verifyDoctorPatientAccess(
+          userId,
+          prescription.patientProfileId,
+          ipAddress,
+          false,
+          prescription.familyMemberId ?? null,
+        );
       }
     } else if (isAdmin) {
       // Authorized administrative access
@@ -1787,7 +2912,13 @@ export class DoctorService {
     }
 
     if (prescription.verifiedBy !== userId) {
-      await this.verifyDoctorPatientAccess(userId, prescription.patientProfileId, ipAddress);
+      await this.verifyDoctorPatientAccess(
+        userId,
+        prescription.patientProfileId,
+        ipAddress,
+        false,
+        prescription.familyMemberId ?? null,
+      );
     }
 
     const newDiscontinuation = {
@@ -1890,7 +3021,13 @@ export class DoctorService {
 
     if (isDoctor) {
       if (prescription.verifiedBy !== userId) {
-        await this.verifyDoctorPatientAccess(userId, prescription.patientProfileId, ipAddress);
+        await this.verifyDoctorPatientAccess(
+          userId,
+          prescription.patientProfileId,
+          ipAddress,
+          false,
+          prescription.familyMemberId ?? null,
+        );
       }
     } else if (isAdmin) {
       // Authorized administrative access
@@ -1936,11 +3073,11 @@ export class DoctorService {
         dateOfBirth: patProfile?.dateOfBirth ? new Date(patProfile.dateOfBirth).toISOString() : null,
       },
       prescriber: {
-        fullName: prescription.prescribedBy || prescription.doctorName || 'Attending Physician',
-        specialization: prescription.providerName || 'General Practitioner',
+        fullName: prescription.prescribedBy || prescription.doctorName || null,
+        specialization: prescription.providerName || null,
         verifiedBy: prescription.verifiedBy,
       },
-      facilityName: prescription.facilityName || 'CareID Health Facility',
+      facilityName: prescription.facilityName || null,
       medications,
       instructions: cleanNotes,
       refillCount: refills.length,
@@ -1982,7 +3119,13 @@ export class DoctorService {
 
     if (isDoctor) {
       if (prescription.verifiedBy !== userId) {
-        await this.verifyDoctorPatientAccess(userId, prescription.patientProfileId, ipAddress);
+        await this.verifyDoctorPatientAccess(
+          userId,
+          prescription.patientProfileId,
+          ipAddress,
+          false,
+          prescription.familyMemberId ?? null,
+        );
       }
     } else if (isAdmin) {
       // Admin access granted
@@ -2009,14 +3152,26 @@ export class DoctorService {
   async getPatientAdmissions(
     userId: string,
     patientProfileId: string,
-    query: PaginationQueryDto,
+    query: DoctorSubjectPaginationQueryDto,
     ipAddress?: string,
   ): Promise<PaginatedResponseDto<HospitalAdmissionResponseDto>> {
+    const preSubject = await this.resolveDoctorSubject(patientProfileId, {
+      recipientType: query.recipientType,
+      familyMemberId: query.familyMemberId,
+    });
     const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
       userId,
       patientProfileId,
       ipAddress,
+      false,
+      preSubject.familyMemberId,
     );
+    const resolvedSubject = patient?.id && patient.id !== patientProfileId
+      ? await this.resolveDoctorSubject(patient.id, {
+          recipientType: query.recipientType,
+          familyMemberId: query.familyMemberId,
+        })
+      : preSubject;
 
     const safePage = Math.max(1, query.page || 1);
     const safeLimit = Math.min(Math.max(1, query.limit || 20), 100);
@@ -2024,6 +3179,7 @@ export class DoctorService {
     const { items, total } = await this.repository.findPatientAdmissions(patient.id, {
       page: safePage,
       limit: safeLimit,
+      familyMemberId: resolvedSubject.familyMemberId,
     });
 
     const mappedData: HospitalAdmissionResponseDto[] = items.map((enc: any) => ({
@@ -2063,11 +3219,23 @@ export class DoctorService {
     dto: CreateHospitalAdmissionDto,
     ipAddress?: string,
   ): Promise<HospitalAdmissionResponseDto> {
+    const preSubject = await this.resolveDoctorSubject(patientProfileId, {
+      recipientType: dto.recipientType,
+      familyMemberId: dto.familyMemberId,
+    });
     const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
       userId,
       patientProfileId,
       ipAddress,
+      false,
+      preSubject.familyMemberId,
     );
+    const resolvedSubject = patient?.id && patient.id !== patientProfileId
+      ? await this.resolveDoctorSubject(patient.id, {
+          recipientType: dto.recipientType,
+          familyMemberId: dto.familyMemberId,
+        })
+      : preSubject;
 
     if (!dto.reasonForAdmission && !dto.admittingDiagnosis && !dto.title) {
       throw new BadRequestException('Admission must specify a reason, admitting diagnosis, or title');
@@ -2087,7 +3255,10 @@ export class DoctorService {
       }
     }
 
-    const created = await this.repository.createPatientAdmission(patient.id, doctor, dto);
+    const created = await this.repository.createPatientAdmission(patient.id, doctor, {
+      ...dto,
+      familyMemberId: resolvedSubject.familyMemberId ?? undefined,
+    });
 
     await this.repository.createMedicalRecordAuditLog({
       action: 'DOCTOR_ADMISSION_CREATED',
@@ -2146,23 +3317,52 @@ export class DoctorService {
     format: string = 'JSON',
     roles: string[] = [],
     ipAddress?: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
   ): Promise<{ format: string; buffer?: Buffer; data?: any }> {
     const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     if (!UUID_REGEX.test(patientProfileId)) {
       throw new BadRequestException('Invalid patient profile ID format. Must be a valid UUID.');
     }
 
+    const preSubject = await this.resolveDoctorSubject(patientProfileId, {
+      recipientType: subject?.recipientType,
+      familyMemberId: subject?.familyMemberId,
+    });
     const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
       userId,
       patientProfileId,
       ipAddress,
+      false,
+      preSubject.familyMemberId,
     );
+    const resolvedSubject = patient?.id && patient.id !== patientProfileId
+      ? await this.resolveDoctorSubject(patient.id, {
+          recipientType: subject?.recipientType,
+          familyMemberId: subject?.familyMemberId,
+        })
+      : preSubject;
 
     const [prescriptionsRes, recordsRes, timelineRes, admissionsRes] = await Promise.all([
-      this.repository.findPatientPrescriptions(patient.id, { page: 1, limit: 50 }),
-      this.repository.findPatientMedicalRecords(patient.id, { page: 1, limit: 50 }),
-      this.repository.getPatientTimeline(patient.id, { page: 1, limit: 50 }),
-      this.repository.findPatientAdmissions(patient.id, { page: 1, limit: 50 }),
+      this.repository.findPatientPrescriptions(patient.id, {
+        page: 1,
+        limit: 50,
+        familyMemberId: resolvedSubject.familyMemberId,
+      }),
+      this.repository.findPatientMedicalRecords(patient.id, {
+        page: 1,
+        limit: 50,
+        familyMemberId: resolvedSubject.familyMemberId,
+      }),
+      this.repository.getPatientTimeline(patient.id, {
+        page: 1,
+        limit: 50,
+        familyMemberId: resolvedSubject.familyMemberId,
+      }),
+      this.repository.findPatientAdmissions(patient.id, {
+        page: 1,
+        limit: 50,
+        familyMemberId: resolvedSubject.familyMemberId,
+      }),
     ]);
 
     const mappedPrescriptions = (prescriptionsRes?.items || []).map((p: any) => this.mapPrescription(p));

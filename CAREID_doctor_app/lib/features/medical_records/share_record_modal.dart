@@ -270,9 +270,9 @@ class _ShareRecordModalState extends State<ShareRecordModal> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 4),
-                const Text(
-                  '2 Pages • PDF • 1.2 MB',
-                  style: TextStyle(
+                Text(
+                  '${widget.record.category} • ${widget.record.date}',
+                  style: const TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 12,
                     fontWeight: FontWeight.w500,

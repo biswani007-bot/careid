@@ -15,6 +15,29 @@ import { CreateDentalRecordDto, UpdateDentalRecordDto, DentalRecordResponseDto }
 export class DentalController {
   constructor(private readonly service: DentalService) {}
 
+  // ─── Patient Self / Family Member Convenience Route ────────────────────────
+
+  @Get('patients/me/dental-records')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List chronological dental records for authenticated patient or selected family member' })
+  @ApiQuery({ name: 'includeArchived', required: false, type: Boolean })
+  @ApiQuery({ name: 'familyMemberId', required: false })
+  @ApiQuery({ name: 'recipientType', required: false })
+  @SwaggerResponse({ status: 200, type: [DentalRecordResponseDto] })
+  async getMyDentalRecords(
+    @Req() req: any,
+    @Query('includeArchived') includeArchived?: boolean,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<DentalRecordResponseDto[]> {
+    const userId = req.user?.userId || req.user?.id;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.service.getMyDentalRecords(userId, roles, Boolean(includeArchived), {
+      familyMemberId,
+      recipientType,
+    });
+  }
+
   // ─── Doctor Scoped Patient Routes ──────────────────────────────────────────
 
   @Post('doctors/patients/:patientProfileId/dental-records')
@@ -38,15 +61,25 @@ export class DentalController {
   @ApiOperation({ summary: 'List chronological dental records for an authorized patient' })
   @ApiParam({ name: 'patientProfileId', description: 'Patient Profile UUID' })
   @ApiQuery({ name: 'includeArchived', required: false, type: Boolean })
+  @ApiQuery({ name: 'familyMemberId', required: false })
+  @ApiQuery({ name: 'recipientType', required: false })
   @SwaggerResponse({ status: 200, type: [DentalRecordResponseDto] })
   async getPatientDentalRecords(
     @Req() req: any,
     @Param('patientProfileId') patientProfileId: string,
     @Query('includeArchived') includeArchived?: boolean,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
   ): Promise<DentalRecordResponseDto[]> {
     const userId = req.user?.userId || req.user?.id;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
-    return this.service.getPatientDentalRecords(userId, patientProfileId, roles, Boolean(includeArchived));
+    return this.service.getPatientDentalRecords(
+      userId,
+      patientProfileId,
+      roles,
+      Boolean(includeArchived),
+      { familyMemberId, recipientType },
+    );
   }
 
   // ─── Direct Dental Record Entity Routes ────────────────────────────────────

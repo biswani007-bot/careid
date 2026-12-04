@@ -58,7 +58,11 @@ export class HealthCardRepository implements IHealthCardRepository {
   async findCardByNumber(cardNumber: string): Promise<HealthCardEntity | null> {
     return (await this.db.healthCard.findFirst({
       where: { cardNumber, isDeleted: false },
-      include: { healthCardQr: true, history: { orderBy: { createdAt: 'desc' } } },
+      include: {
+        healthCardQr: true,
+        patientProfile: true,
+        history: { orderBy: { createdAt: 'desc' } },
+      },
     })) as unknown as HealthCardEntity | null;
   }
 

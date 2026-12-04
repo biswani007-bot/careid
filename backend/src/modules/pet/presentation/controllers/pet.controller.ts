@@ -1,5 +1,5 @@
 import {
-  Controller, Get, Post, Put, Delete, Body, Param, Query, UseGuards, Req, HttpCode, HttpStatus,
+  Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuards, Req, HttpCode, HttpStatus, ForbiddenException,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
@@ -8,6 +8,7 @@ import { PetService } from '../../application/use-cases/pet.service';
 import {
   CreatePetDto, UpdatePetDto, AddPetVaccinationDto, PetResponseDto, PetVaccinationResponseDto,
 } from '../dto/pet.dto';
+import { CreateSpeciesDto, PetSpeciesResponseDto } from '../dto/species.dto';
 
 @ApiTags('Pet Health Records')
 @Controller('pets')
@@ -42,12 +43,60 @@ export class PetController {
   ) {
     const userId = req.user?.id || req.user?.userId;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    console.log(`[PET_DEBUG] getPets userId=${userId}, roles=${JSON.stringify(roles)}`);
     return this.petService.getPets(userId, roles, {
       species,
       search,
       page: page ? Number(page) : 1,
       limit: limit ? Number(limit) : 20,
     });
+  }
+
+  // ─── Dynamic Species Management ──────────────────────────────────────────
+
+  @Get('species')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List active pet species for dropdown selection' })
+  @SwaggerResponse({ status: 200, type: [PetSpeciesResponseDto] })
+  async getActiveSpecies(): Promise<PetSpeciesResponseDto[]> {
+    return this.petService.getActiveSpecies();
+  }
+
+  @Get('species/all')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List all pet species including inactive (Admin only)' })
+  @SwaggerResponse({ status: 200, type: [PetSpeciesResponseDto] })
+  async getAllSpecies(@Req() req: any): Promise<PetSpeciesResponseDto[]> {
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    if (!roles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(String(r).toUpperCase()))) {
+      throw new ForbiddenException('Admin access required');
+    }
+    return this.petService.getAllSpecies();
+  }
+
+  @Post('species')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Register a new pet species (Admin only)' })
+  @SwaggerResponse({ status: 201, type: PetSpeciesResponseDto })
+  async createSpecies(@Req() req: any, @Body() dto: CreateSpeciesDto): Promise<PetSpeciesResponseDto> {
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    if (!roles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(String(r).toUpperCase()))) {
+      throw new ForbiddenException('Admin access required');
+    }
+    return this.petService.createSpecies(dto);
+  }
+
+  @Patch('species/:id/toggle')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Toggle species active/inactive status (Admin only)' })
+  @ApiParam({ name: 'id', description: 'Species ID' })
+  @SwaggerResponse({ status: 200, type: PetSpeciesResponseDto })
+  async toggleSpecies(@Req() req: any, @Param('id') id: string): Promise<PetSpeciesResponseDto> {
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    if (!roles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(String(r).toUpperCase()))) {
+      throw new ForbiddenException('Admin access required');
+    }
+    return this.petService.toggleSpecies(id);
   }
 
   @Get(':id')

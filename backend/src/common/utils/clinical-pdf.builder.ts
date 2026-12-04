@@ -353,6 +353,32 @@ export class ClinicalPdfBuilder {
           ...(r.notes && Array.isArray(r.notes) && r.notes.length > 0
             ? r.notes.map((n: any) => ({ text: `• [${n.authorName || 'Clinician Note'}]: ${n.content || n.noteText || ''}`, size: 8, indent: 5 }))
             : []),
+        ],
+      },
+      {
+        heading: 'ATTACHED CLINICAL DOCUMENTS',
+        lines: Array.isArray(r.attachments) && r.attachments.length > 0
+          ? r.attachments.map((att: any, idx: number) => ({
+              text: `${idx + 1}. ${att.originalName || att.fileName || att.attachmentId || 'Document'} (${att.mimeType || 'application/pdf'}${att.fileSize ? ` - ${Math.round(att.fileSize / 1024)} KB` : ''}) - Attached: ${att.createdAt ? String(att.createdAt).substring(0, 10) : 'N/A'}`,
+              size: 8,
+              indent: 5,
+            }))
+          : [{ text: 'No clinical documents attached to this referral.', size: 8, indent: 5 }],
+      },
+      {
+        heading: 'ACTIVITY TIMELINE & AUDIT TRAIL',
+        lines: [
+          ...(Array.isArray(r.statusHistory) && r.statusHistory.length > 0
+            ? r.statusHistory.map((h: any) => ({
+                text: `• [${h.createdAt ? String(h.createdAt).substring(0, 16).replace('T', ' ') : 'N/A'}] Status: ${h.toStatus}${h.reason ? ` - ${h.reason}` : ''}`,
+                size: 8,
+                indent: 5,
+              }))
+            : [{
+                text: `• [${r.createdAt ? String(r.createdAt).substring(0, 16).replace('T', ' ') : 'N/A'}] Referral Created & Submitted by Dr. ${referringDoc}`,
+                size: 8,
+                indent: 5,
+              }]),
           { text: 'Confidentiality Notice: Protected Health Information (PHI). Transmission strictly governed by CareID clinical protocols.', size: 8 },
         ],
       },

@@ -1,5 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsString, IsOptional, IsNumber, IsArray, ValidateNested, Min, IsBoolean, IsInt } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsString,
+  IsOptional,
+  IsNumber,
+  IsArray,
+  ValidateNested,
+  Min,
+  IsBoolean,
+  IsInt,
+  IsIn,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class CreatePrescriptionItemDto {
@@ -39,11 +50,78 @@ export class CreatePrescriptionItemDto {
   instructions?: string;
 }
 
+export class CreatePrescriptionMedicationAliasDto {
+  @ApiProperty({ example: 'Amoxicillin' })
+  @IsNotEmpty()
+  @IsString()
+  name!: string;
+
+  @ApiProperty({ example: '500mg' })
+  @IsNotEmpty()
+  @IsString()
+  dosage!: string;
+
+  @ApiPropertyOptional({ example: 'Tablet' })
+  @IsOptional()
+  @IsString()
+  form?: string;
+
+  @ApiPropertyOptional({ example: 'ORAL' })
+  @IsOptional()
+  @IsString()
+  route?: string;
+
+  @ApiProperty({ example: 'Twice daily (BID)' })
+  @IsNotEmpty()
+  @IsString()
+  frequency!: string;
+
+  @ApiPropertyOptional({ example: '7 days' })
+  @IsOptional()
+  @IsString()
+  duration?: string;
+
+  @ApiPropertyOptional({ example: 7 })
+  @IsOptional()
+  @IsNumber()
+  durationDays?: number;
+
+  @ApiPropertyOptional({ example: 'Take after meals' })
+  @IsOptional()
+  @IsString()
+  instructions?: string;
+}
+
 export class CreatePrescriptionDto {
+  @ApiPropertyOptional({ description: 'Prescription title (Doctor Web/App alias)' })
+  @IsOptional()
+  @IsString()
+  title?: string;
+
+  @ApiPropertyOptional({ description: 'Clinical description or summary' })
+  @IsOptional()
+  @IsString()
+  description?: string;
+
+  @ApiPropertyOptional({ description: 'Clinical diagnosis text' })
+  @IsOptional()
+  @IsString()
+  diagnosis?: string;
+
   @ApiPropertyOptional({ description: 'Associated ICD-10 or clinical diagnosis code' })
   @IsOptional()
   @IsString()
   diagnosisCode?: string;
+
+  @ApiPropertyOptional({ description: 'Prescribing facility name' })
+  @IsOptional()
+  @IsString()
+  facilityName?: string;
+
+  @ApiPropertyOptional({ description: 'Report/prescription date ISO string' })
+  @IsOptional()
+  @IsString()
+  reportDate?: string;
 
   @ApiPropertyOptional({ description: 'General clinical prescriber notes' })
   @IsOptional()
@@ -55,6 +133,22 @@ export class CreatePrescriptionDto {
   @IsString()
   status?: string;
 
+  @ApiPropertyOptional({ enum: ['SELF', 'FAMILY_MEMBER'], description: 'Clinical subject scope (SELF or FAMILY_MEMBER)' })
+  @IsOptional()
+  @IsString()
+  @IsIn(['SELF', 'FAMILY_MEMBER'])
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiPropertyOptional({ description: 'Target family member UUID when recipientType is FAMILY_MEMBER' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
+  @ApiPropertyOptional({ description: 'Associated appointment UUID for clinical subject validation' })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
+
   @ApiPropertyOptional({ example: true, description: 'CR-08: Whether patient should receive pharmacy pickup reminder' })
   @IsOptional()
   @IsBoolean()
@@ -65,11 +159,19 @@ export class CreatePrescriptionDto {
   @IsInt()
   pickupReminderHours?: number;
 
-  @ApiProperty({ type: [CreatePrescriptionItemDto], description: 'Medication items to be dispensed' })
+  @ApiPropertyOptional({ type: [CreatePrescriptionItemDto], description: 'Medication items to be dispensed' })
+  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => CreatePrescriptionItemDto)
-  items!: CreatePrescriptionItemDto[];
+  items?: CreatePrescriptionItemDto[];
+
+  @ApiPropertyOptional({ type: [CreatePrescriptionMedicationAliasDto], description: 'Doctor Web/App medication items alias' })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreatePrescriptionMedicationAliasDto)
+  medications?: CreatePrescriptionMedicationAliasDto[];
 }
 
 export class DiscontinuePrescriptionDto {
@@ -193,6 +295,29 @@ export class PrescriptionItemResponseDto {
   instructions?: string;
 }
 
+export class PrescriptionMedicationAliasResponseDto {
+  @ApiProperty()
+  name!: string;
+
+  @ApiProperty()
+  dosage!: string;
+
+  @ApiPropertyOptional()
+  form?: string;
+
+  @ApiPropertyOptional()
+  route?: string;
+
+  @ApiProperty()
+  frequency!: string;
+
+  @ApiProperty()
+  duration!: string;
+
+  @ApiPropertyOptional()
+  instructions?: string;
+}
+
 export class PrescriptionRefillResponseDto {
   @ApiProperty()
   id!: string;
@@ -224,7 +349,49 @@ export class PrescriptionResponseDto {
   doctorName?: string;
 
   @ApiPropertyOptional()
+  title?: string;
+
+  @ApiPropertyOptional()
+  diagnosis?: string;
+
+  @ApiPropertyOptional()
   diagnosisCode?: string;
+
+  @ApiPropertyOptional()
+  facilityName?: string;
+
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'] })
+  recipientType!: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiPropertyOptional({ nullable: true })
+  familyMemberId!: string | null;
+
+  @ApiPropertyOptional({ nullable: true })
+  appointmentId?: string | null;
+
+  @ApiProperty()
+  clinicalSubjectName!: string;
+
+  @ApiPropertyOptional({ nullable: true })
+  clinicalSubjectRelationship!: string | null;
+
+  @ApiProperty({ example: 'Prescribed by Doctor' })
+  sourceType!: 'Prescribed by Doctor' | 'Uploaded by Patient';
+
+  @ApiProperty({ example: 'VERIFIED' })
+  verificationStatus!: string;
+
+  @ApiProperty({ example: true })
+  isVerified!: boolean;
+
+  @ApiProperty({ example: false })
+  isLegacyMedicalReport!: boolean;
+
+  @ApiProperty({ example: false })
+  isAmbiguousOwnership!: boolean;
+
+  @ApiProperty({ enum: ['SCOPED', 'UNSCOPED_LEGACY', 'SELF_VERIFIED'] })
+  ownershipStatus!: 'SCOPED' | 'UNSCOPED_LEGACY' | 'SELF_VERIFIED';
 
   @ApiProperty()
   status!: string;
@@ -246,6 +413,9 @@ export class PrescriptionResponseDto {
 
   @ApiProperty({ type: [PrescriptionItemResponseDto] })
   items!: PrescriptionItemResponseDto[];
+
+  @ApiProperty({ type: [PrescriptionMedicationAliasResponseDto] })
+  medications!: PrescriptionMedicationAliasResponseDto[];
 
   @ApiProperty({ type: [PrescriptionRefillResponseDto] })
   refills!: PrescriptionRefillResponseDto[];

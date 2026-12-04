@@ -10,7 +10,8 @@ import '../../data/models/clinical_models.dart';
 /// Pixel-accurate implementation of Figma Frame: Node `10:3238` (CAREID-AIO-FIGMA)
 /// "Referral Dashboard - Refined Navigation"
 class ReferralDashboardScreen extends StatefulWidget {
-  const ReferralDashboardScreen({super.key});
+  final int initialTabIndex;
+  const ReferralDashboardScreen({super.key, this.initialTabIndex = 0});
 
   @override
   State<ReferralDashboardScreen> createState() =>
@@ -49,12 +50,13 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
   // Metric filter: null = all, 'Pending', 'Accepted', 'Completed', 'Urgent'
   String? _selectedMetricFilter;
 
-  List<_ReferralItemUIModel> _referralList = [];
+  List<_ReferralItemUIModel> _incomingList = [];
+  List<_ReferralItemUIModel> _outgoingList = [];
 
   @override
   void initState() {
     super.initState();
-    _initializeReferrals();
+    _selectedTabIndex = widget.initialTabIndex;
     _loadLiveReferrals();
   }
 
@@ -71,162 +73,131 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
     try {
       final incoming = await ReferralService().getIncomingReferrals();
       final outgoing = await ReferralService().getOutgoingReferrals();
-      final allReferrals = [...incoming, ...outgoing];
-      if (allReferrals.isNotEmpty && mounted) {
-        final mapped = allReferrals.map((r) {
-          final patientId = r.patientId;
-          final shortId = patientId.length > 8 ? patientId.substring(0, 8) : patientId;
-          return _ReferralItemUIModel(
-            id: r.id,
-            patientName: 'Patient #$shortId',
-            patientIdText: 'ID: $shortId',
-            urgency: r.priority.isNotEmpty ? r.priority : 'Routine',
-            targetDoctor: r.receivingDoctorId != null ? 'Dr. Specialist' : 'Consultant',
-            specialty: r.specialtyRequired ?? 'General Referral',
-            facility: 'CareID Network Facility',
-            status: r.status,
-            referralItem: ReferralItem(
-              id: r.id,
-              patient: Patient(
-                id: r.patientId,
-                name: 'Patient #$shortId',
-                age: 35,
-                gender: 'Unknown',
-                bloodGroup: 'O+',
-                careId: 'CID-$shortId',
-                primaryComplaint: r.reasonForReferral,
-              ),
-              targetDoctor: 'Dr. Specialist',
-              specialty: r.specialtyRequired ?? 'General',
-              urgency: r.priority.isNotEmpty ? r.priority : 'Routine',
-              reason: r.reasonForReferral,
-              clinicalNotes: r.clinicalSummary ?? 'Review required',
-              date: r.createdAt ?? 'Today',
-              status: r.status,
-            ),
-          );
-        }).toList();
 
+      _ReferralItemUIModel mapToUI(ReferralModel r) {
+        final patientId = r.patientId;
+        final shortId = patientId.length > 8 ? patientId.substring(0, 8) : patientId;
+        
+        // Extract real authorized patient details from enriched backend response
+        String patientName = 'Patient #$shortId';
+        String careId = 'CID-$shortId';
+        int patientAge = 35;
+        String patientGender = 'Unknown';
+        String bloodGroup = 'O+';
+
+        if (r.patient != null) {
+          final pMap = r.patient!;
+          final fn = pMap['firstName']?.toString();
+          final ln = pMap['lastName']?.toString();
+          final fullName = pMap['fullName']?.toString();
+          final resolvedName = fullName ?? ([fn, ln].where((s) => s != null && s.isNotEmpty).join(' '));
+          if (resolvedName.isNotEmpty) {
+            patientName = resolvedName;
+          }
+          final mrn = pMap['patientNumber']?.toString() ?? pMap['mrn']?.toString();
+          if (mrn != null && mrn.isNotEmpty) {
+            careId = mrn;
+          }
+          if (pMap['gender'] != null) {
+            patientGender = pMap['gender'].toString();
+          }
+          if (pMap['bloodGroup'] != null) {
+            bloodGroup = pMap['bloodGroup'].toString();
+          }
+          if (pMap['dateOfBirth'] != null) {
+            final dob = DateTime.tryParse(pMap['dateOfBirth'].toString());
+            if (dob != null) {
+              final now = DateTime.now();
+              int calculatedAge = now.year - dob.year;
+              if (now.month < dob.month || (now.month == dob.month && now.day < dob.day)) {
+                calculatedAge--;
+              }
+              patientAge = calculatedAge.clamp(0, 150);
+            }
+          }
+        }
+
+        // Extract real receiving / target doctor name
+        String targetDoctorName = 'Consultant';
+        if (r.receivingDoctor != null && r.receivingDoctor!['fullName'] != null) {
+          targetDoctorName = r.receivingDoctor!['fullName'].toString();
+        } else if (r.referringDoctor != null && r.referringDoctor!['fullName'] != null && r.receivingDoctorId == null) {
+          targetDoctorName = 'Specialist Intake';
+        }
+
+        // Extract real receiving facility name
+        String facilityName = 'CareID Network Facility';
+        if (r.receivingFacility != null && r.receivingFacility!['name'] != null) {
+          facilityName = r.receivingFacility!['name'].toString();
+        } else if (r.referringFacility != null && r.referringFacility!['name'] != null) {
+          facilityName = r.referringFacility!['name'].toString();
+        }
+
+        final displayUrgency = r.priority.toUpperCase().contains('URGENT') || r.priority.toUpperCase() == 'STAT' || r.priority.toUpperCase() == 'EMERGENCY'
+            ? 'Urgent'
+            : 'Routine';
+        final displayStatus = r.status.toUpperCase() == 'SUBMITTED'
+            ? 'Pending Review'
+            : (r.status.toUpperCase() == 'ACCEPTED'
+                ? 'Accepted'
+                : (r.status.toUpperCase() == 'COMPLETED' ? 'Completed' : r.status));
+
+        return _ReferralItemUIModel(
+          id: r.id,
+          patientName: patientName,
+          patientIdText: 'ID: $careId',
+          urgency: displayUrgency,
+          targetDoctor: targetDoctorName,
+          specialty: r.specialtyRequired ?? 'General Referral',
+          facility: facilityName,
+          status: displayStatus,
+          referralItem: ReferralItem(
+            id: r.id,
+            patient: Patient(
+              id: r.patientId,
+              name: patientName,
+              age: patientAge,
+              gender: patientGender,
+              bloodGroup: bloodGroup,
+              careId: careId,
+              primaryComplaint: r.reasonForReferral,
+            ),
+            targetDoctor: targetDoctorName,
+            specialty: r.specialtyRequired ?? 'General',
+            urgency: displayUrgency,
+            reason: r.reasonForReferral,
+            clinicalNotes: r.clinicalSummary ?? 'Review required',
+            date: r.createdAt != null && r.createdAt!.length >= 10 ? r.createdAt!.substring(0, 10) : 'Today',
+            status: displayStatus,
+          ),
+        );
+      }
+
+      if (mounted) {
         setState(() {
-          _referralList = mapped;
+          _incomingList = incoming.map<_ReferralItemUIModel>(mapToUI).toList();
+          _outgoingList = outgoing.map<_ReferralItemUIModel>(mapToUI).toList();
         });
       }
     } catch (_) {}
   }
 
-  void _initializeReferrals() {
-    _referralList = [
-      // Card 1: Sarah Jenkins (Urgent, Pending Review) - Figma Node 10:3326
-      _ReferralItemUIModel(
-        id: 'ref-figma-1',
-        patientName: 'Sarah Jenkins',
-        patientIdText: 'ID: PT-8924',
-        urgency: 'Urgent',
-        targetDoctor: 'Dr. Emily Chen',
-        specialty: 'Cardiology',
-        facility: 'Mercy General Hospital',
-        status: 'Pending Review',
-        referralItem: ReferralItem(
-          id: 'ref-figma-1',
-          patient: const Patient(
-            id: 'pt-8924',
-            name: 'Sarah Jenkins',
-            age: 34,
-            gender: 'Female',
-            bloodGroup: 'A+',
-            careId: 'CID-8924-JEN',
-            primaryComplaint: 'Cardiology Referral - Follow-up required',
-          ),
-          targetDoctor: 'Dr. Emily Chen',
-          specialty: 'Cardiology',
-          urgency: 'Urgent',
-          reason: 'Pre-consultation cardiac assessment',
-          clinicalNotes: 'Urgent cardiology evaluation at Mercy General Hospital.',
-          date: 'Oct 28, 2026',
-          status: 'Pending Review',
-        ),
-      ),
-
-      // Card 2: Robert Fox (Routine, Accepted) - Figma Node 10:3355
-      _ReferralItemUIModel(
-        id: 'ref-figma-2',
-        patientName: 'Robert Fox',
-        patientIdText: 'ID: PT-1045',
-        urgency: 'Routine',
-        targetDoctor: 'Dr. Michael Chang',
-        specialty: 'Neurology',
-        facility: 'City Medical Center',
-        status: 'Accepted',
-        referralItem: ReferralItem(
-          id: 'ref-figma-2',
-          patient: const Patient(
-            id: 'pt-1045',
-            name: 'Robert Fox',
-            age: 48,
-            gender: 'Male',
-            bloodGroup: 'O+',
-            careId: 'CID-1045-FOX',
-            primaryComplaint: 'Neurology consultation requested',
-          ),
-          targetDoctor: 'Dr. Michael Chang',
-          specialty: 'Neurology',
-          urgency: 'Routine',
-          reason: 'Specialist neurological consult for chronic migraines',
-          clinicalNotes: 'City Medical Center referral accepted.',
-          date: 'Oct 24, 2026',
-          status: 'Accepted',
-        ),
-      ),
-
-      // Card 3: Amanda Waller (Routine, Completed) - Figma Node 10:3382
-      _ReferralItemUIModel(
-        id: 'ref-figma-3',
-        patientName: 'Amanda Waller',
-        patientIdText: 'ID: PT-3392',
-        urgency: 'Routine',
-        targetDoctor: 'Dr. Sarah Jenkins',
-        specialty: 'Orthopedics',
-        facility: 'Valley Health Clinic',
-        status: 'Completed',
-        referralItem: ReferralItem(
-          id: 'ref-figma-3',
-          patient: const Patient(
-            id: 'pt-3392',
-            name: 'Amanda Waller',
-            age: 52,
-            gender: 'Female',
-            bloodGroup: 'B+',
-            careId: 'CID-3392-WAL',
-            primaryComplaint: 'Orthopedic rehabilitation plan',
-          ),
-          targetDoctor: 'Dr. Sarah Jenkins',
-          specialty: 'Orthopedics',
-          urgency: 'Routine',
-          reason: 'Post-op knee arthroscopy therapy clearance',
-          clinicalNotes: 'Valley Health Clinic completed consult report filed.',
-          date: 'Oct 20, 2026',
-          status: 'Completed',
-        ),
-      ),
-    ];
-  }
-
   List<_ReferralItemUIModel> get _displayedReferrals {
-    List<_ReferralItemUIModel> list = _referralList;
+    List<_ReferralItemUIModel> list;
 
-    // Filter by tab
+    // Filter by tab: 0 = Outgoing, 1 = Incoming, 2 = Completed
     if (_selectedTabIndex == 1) {
-      // Incoming: show incoming consultations
-      list = _referralList.where((item) => item.status == 'Accepted' || item.id == 'ref-figma-2').toList();
+      list = _incomingList;
     } else if (_selectedTabIndex == 2) {
-      // Completed: show completed consultations
-      list = _referralList.where((item) => item.status == 'Completed').toList();
+      list = [..._outgoingList, ..._incomingList].where((item) => item.status == 'Completed').toList();
+    } else {
+      list = _outgoingList;
     }
 
     // Filter by active metric card if selected
     if (_selectedMetricFilter != null) {
       if (_selectedMetricFilter == 'Pending') {
-        list = list.where((item) => item.status.contains('Pending')).toList();
+        list = list.where((item) => item.status.contains('Pending') || item.status.contains('SUBMITTED')).toList();
       } else if (_selectedMetricFilter == 'Accepted') {
         list = list.where((item) => item.status == 'Accepted').toList();
       } else if (_selectedMetricFilter == 'Completed') {
@@ -300,9 +271,12 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
               ),
 
               // Floating Action Button - FAB (Figma Node 10:3269)
+              // Positioned clearly above the floating navbar shell (navbar top is at bottomSpacing + 82, QR button extends further up)
               Positioned(
-                bottom: 112,
-                right: 16,
+                bottom: MediaQuery.of(context).padding.bottom > 0
+                    ? MediaQuery.of(context).padding.bottom + 82 + 36
+                    : 130.0,
+                right: 24,
                 child: _buildFloatingActionButton(context),
               ),
 
@@ -356,7 +330,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // Left: Button - Menu (Node 10:3274)
+          // Left: Button - Back (Node 10:3274)
           GestureDetector(
             key: const Key('referral_dashboard_menu_button'),
             onTap: () {
@@ -368,7 +342,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
             },
             behavior: HitTestBehavior.opaque,
             child: Semantics(
-              label: 'Menu',
+              label: 'Back',
               button: true,
               child: Container(
                 width: 34,
@@ -376,7 +350,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
                 alignment: Alignment.center,
                 decoration: const BoxDecoration(shape: BoxShape.circle),
                 child: const Icon(
-                  Icons.menu_rounded,
+                  Icons.arrow_back_rounded,
                   size: 22,
                   color: Color(0xFF191C1D),
                 ),
@@ -551,6 +525,21 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
   // 4. URGENT (3) - Soft Coral #FFDAD6
   // ---------------------------------------------------------------------------
   Widget _buildSummaryCardsGrid() {
+    // Tab-specific metrics calculation strictly scoped to currently active tab
+    final List<_ReferralItemUIModel> currentTabScope;
+    if (_selectedTabIndex == 1) {
+      currentTabScope = _incomingList;
+    } else if (_selectedTabIndex == 2) {
+      currentTabScope = [..._outgoingList, ..._incomingList].where((i) => i.status == 'Completed').toList();
+    } else {
+      currentTabScope = _outgoingList;
+    }
+
+    final pendingCount = currentTabScope.where((i) => i.status.contains('Pending') || i.status.contains('SUBMITTED')).length;
+    final acceptedCount = currentTabScope.where((i) => i.status == 'Accepted').length;
+    final completedCount = currentTabScope.where((i) => i.status == 'Completed').length;
+    final urgentCount = currentTabScope.where((i) => (i.urgency == 'Urgent' || i.urgency == 'Critical') && i.status != 'Completed' && i.status != 'Cancelled').length;
+
     return Column(
       children: [
         // Row 1: PENDING & ACCEPTED
@@ -560,7 +549,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
               child: _buildMetricCard(
                 filterKey: 'Pending',
                 label: 'PENDING',
-                value: _liveStats != null ? '${_liveStats!.pendingTriageCount}' : '12',
+                value: '$pendingCount',
                 icon: Icons.more_horiz_rounded,
                 bgColor: const Color(0xFF76F1FF),
                 borderColor: const Color(0xFFE1E3E4),
@@ -574,7 +563,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
               child: _buildMetricCard(
                 filterKey: 'Accepted',
                 label: 'ACCEPTED',
-                value: _liveStats != null ? '${_liveStats!.acceptedCount}' : '8',
+                value: '$acceptedCount',
                 icon: Icons.check_circle_outline_rounded,
                 bgColor: const Color(0xFFD8EEF3), // rgba(0,105,113,0.15)
                 borderColor: const Color(0xFFE1E3E4),
@@ -594,7 +583,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
               child: _buildMetricCard(
                 filterKey: 'Completed',
                 label: 'COMPLETED',
-                value: _liveStats != null ? '${_liveStats!.completedCount}' : '45',
+                value: '$completedCount',
                 icon: Icons.task_alt_rounded,
                 bgColor: const Color(0xFFCFBDFF),
                 borderColor: const Color(0xFFE1E3E4),
@@ -608,7 +597,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
               child: _buildMetricCard(
                 filterKey: 'Urgent',
                 label: 'URGENT',
-                value: '3',
+                value: '$urgentCount',
                 icon: Icons.warning_amber_rounded,
                 bgColor: const Color(0xFFFFDAD6),
                 borderColor: const Color(0x33BA1A1A), // rgba(186,26,26,0.2)
@@ -1075,7 +1064,11 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
   Widget _buildFloatingActionButton(BuildContext context) {
     return GestureDetector(
       onTap: () {
-        Navigator.pushNamed(context, AppRoutes.createReferral);
+        Navigator.pushNamed(
+          context,
+          AppRoutes.patientDirectory,
+          arguments: {'isSelectionMode': true},
+        );
       },
       child: Container(
         width: 48,

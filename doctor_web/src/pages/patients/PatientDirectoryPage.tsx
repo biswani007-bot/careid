@@ -17,8 +17,17 @@ import {
 } from 'lucide-react';
 import { usePatientList } from '@/hooks/usePatients';
 import { patientService, PatientListItem, calculateAge } from '@/services/patientService';
+import { PatientAvatar } from '@/components/shared/PatientAvatar';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
+import {
+  appendSubjectQueryParams,
+  getSubjectCompositeKey,
+  resolveProfileRoute,
+} from '@/utils/clinicalSubject';
 export const PatientDirectoryPage: React.FC = () => {
   const navigate = useNavigate();
+  const { setSelectedSubject, setAvailableSubjects } = useClinicalSubject();
   const [searchParams, setSearchParams] = useSearchParams();
   const queryParam = searchParams.get('q') || '';
   const pageParam = parseInt(searchParams.get('page') || '1', 10);
@@ -86,8 +95,23 @@ export const PatientDirectoryPage: React.FC = () => {
     if (patients && patients.length > 0) {
       const reconciled = patientService.syncRecentlyViewed(patients);
       setRecentlyViewed(reconciled);
+      setAvailableSubjects(
+        patients.map((p) => ({
+          subjectType: p.subjectType || (p.familyMemberId ? 'FAMILY_MEMBER' : 'PATIENT'),
+          clinicalSubjectType:
+            p.clinicalSubjectType || (p.familyMemberId ? 'FAMILY_MEMBER' : 'SELF'),
+          clinicalSubjectId: p.clinicalSubjectId || p.familyMemberId || p.patientProfileId || p.id,
+          patientProfileId: p.patientProfileId || p.id,
+          bookingAccountId: p.bookingAccountId || p.patientProfileId || p.id,
+          familyMemberId: p.familyMemberId || null,
+          displayName: p.displayName || p.fullName,
+          bookingUserName: p.bookingUserName,
+          relationship: p.relationship || null,
+          consentStatus: p.consentStatus || null,
+        }))
+      );
     }
-  }, [patients]);
+  }, [patients, setAvailableSubjects]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,18 +136,57 @@ export const PatientDirectoryPage: React.FC = () => {
     setSelectedStatus('All');
   };
 
+  const syncSubjectFromPatient = (patient: PatientListItem) => {
+    const isFamily =
+      patient.subjectType === 'FAMILY_MEMBER' ||
+      patient.clinicalSubjectType === 'FAMILY_MEMBER' ||
+      Boolean(patient.familyMemberId);
+    const guardianId = patient.bookingAccountId || patient.patientProfileId || patient.id;
+    const fmId = isFamily ? patient.familyMemberId || null : null;
+    setSelectedSubject({
+      subjectType: isFamily ? 'FAMILY_MEMBER' : 'PATIENT',
+      clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+      clinicalSubjectId: fmId || guardianId,
+      patientProfileId: guardianId,
+      bookingAccountId: guardianId,
+      familyMemberId: fmId,
+      displayName: patient.displayName || patient.fullName,
+      bookingUserName: patient.bookingUserName,
+      relationship: patient.relationship || null,
+      consentStatus: patient.consentStatus || null,
+    });
+    return { isFamily, guardianId, fmId };
+  };
+
   const handleSelectPatient = (patient: PatientListItem) => {
     patientService.recordRecentlyViewed(patient);
-    navigate(`/patients/${patient.id}`);
+    const { guardianId, fmId } = syncSubjectFromPatient(patient);
+    navigate(resolveProfileRoute(guardianId, fmId));
   };
 
   const handleStartConsult = (patient: PatientListItem) => {
     patientService.recordRecentlyViewed(patient);
+    const { isFamily, guardianId, fmId } = syncSubjectFromPatient(patient);
     const parsedAge = patient.dateOfBirth ? calculateAge(patient.dateOfBirth) : null;
-    navigate(`/treatment-offers/new/step-1?patientId=${encodeURIComponent(patient.id)}`, {
+    const targetUrl = appendSubjectQueryParams('/treatment-offers/new/step-1', {
+      patientId: guardianId,
+      bookingAccountId: guardianId,
+      familyMemberId: fmId,
+      recipientType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+      clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+      clinicalSubjectId: fmId || guardianId,
+    });
+    navigate(targetUrl, {
       state: {
-        patientId: patient.id,
-        patientName: patient.fullName,
+        patientId: guardianId,
+        bookingAccountId: guardianId,
+        familyMemberId: fmId,
+        recipientType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+        clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+        clinicalSubjectId: fmId || guardianId,
+        relationship: patient.relationship || undefined,
+        bookingUserName: patient.bookingUserName || undefined,
+        patientName: patient.displayName || patient.fullName,
         patientCid: patient.patientNumber || patient.mrn,
         patientGender: patient.gender || undefined,
         patientAge: parsedAge !== null ? `${parsedAge}` : undefined,
@@ -246,6 +309,11 @@ export const PatientDirectoryPage: React.FC = () => {
   // Primary Patient Directory View (Figma node 1:6657)
   return (
     <div className="w-full space-y-6" data-node-id="1:6657">
+      <ClinicalPatientSelector
+        onSelect={(subj) => {
+          navigate(resolveProfileRoute(subj.bookingAccountId || subj.patientProfileId, subj.familyMemberId));
+        }}
+      />
       {/* Top 2-Column Section: Search & Filters (Left) + Recently Viewed (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Title + Search & Filters Card (Figma node 1:6785) */}
@@ -444,14 +512,18 @@ export const PatientDirectoryPage: React.FC = () => {
               <div className="space-y-3">
                 {recentlyViewed.map((item) => (
                   <div
-                    key={item.id}
+                    key={getSubjectCompositeKey(item)}
                     onClick={() => handleSelectPatient(item)}
                     className="flex items-center gap-3 p-2 rounded-lg hover:bg-slate-50 cursor-pointer transition-colors"
                   >
-                    <div className="size-10 rounded-full bg-[#76f1ff] text-[#006d76] flex items-center justify-center font-bold text-sm shrink-0">
-                      {item.firstName?.[0] || 'P'}
-                      {item.lastName?.[0] || ''}
-                    </div>
+                    <PatientAvatar
+                      photoUrl={item.photoUrl}
+                      firstName={item.firstName}
+                      lastName={item.lastName}
+                      name={item.fullName}
+                      className="size-10"
+                      textClassName="text-sm font-bold"
+                    />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-1">
                         <p className="text-base font-medium text-[#191c1d] truncate">
@@ -591,9 +663,15 @@ export const PatientDirectoryPage: React.FC = () => {
                     .filter(Boolean)
                     .join(' / ') || 'Not recorded';
 
+                  const rowKey = getSubjectCompositeKey(p);
+                  const isFamilyRow =
+                    p.subjectType === 'FAMILY_MEMBER' ||
+                    p.clinicalSubjectType === 'FAMILY_MEMBER' ||
+                    Boolean(p.familyMemberId);
+
                   return (
                     <tr
-                      key={p.id}
+                      key={rowKey}
                       className={`hover:bg-slate-50 transition-colors ${
                         idx % 2 === 1 ? 'bg-[#f8f9fa]' : 'bg-white'
                       }`}
@@ -601,17 +679,33 @@ export const PatientDirectoryPage: React.FC = () => {
                       {/* Patient Name & Avatar */}
                       <td className="px-4 py-3.5">
                         <div className="flex items-center gap-3">
-                          <div className="size-8 rounded-full bg-[#3f1d8b] text-[#ab8efd] flex items-center justify-center font-bold text-xs shrink-0">
-                            {p.firstName?.[0] || 'P'}
-                            {p.lastName?.[0] || ''}
+                          <PatientAvatar
+                            photoUrl={p.photoUrl}
+                            firstName={p.firstName}
+                            lastName={p.lastName}
+                            name={p.fullName}
+                            className="size-8"
+                            textClassName="text-xs font-bold"
+                          />
+                          <div className="min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => handleSelectPatient(p)}
+                              className="text-base font-semibold text-[#191c1d] hover:text-[#5b14b8] transition-colors text-left"
+                            >
+                              {p.displayName || p.fullName}
+                            </button>
+                            {isFamilyRow && (
+                              <div className="flex items-center gap-1.5 text-[11px] text-indigo-700">
+                                <span className="font-medium">
+                                  Family Member{p.relationship ? ` (${p.relationship})` : ''}
+                                </span>
+                                {p.bookingUserName && (
+                                  <span className="text-[#7a7583]">• Booked by: {p.bookingUserName}</span>
+                                )}
+                              </div>
+                            )}
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => handleSelectPatient(p)}
-                            className="text-base font-semibold text-[#191c1d] hover:text-[#5b14b8] transition-colors text-left"
-                          >
-                            {p.fullName}
-                          </button>
                         </div>
                       </td>
 
@@ -686,7 +780,20 @@ export const PatientDirectoryPage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={() => navigate(`/records?patientId=${p.id}`)}
+                            onClick={() => {
+                              patientService.recordRecentlyViewed(p);
+                              const { isFamily, guardianId, fmId } = syncSubjectFromPatient(p);
+                              navigate(
+                                appendSubjectQueryParams('/records', {
+                                  patientId: guardianId,
+                                  bookingAccountId: guardianId,
+                                  familyMemberId: fmId,
+                                  recipientType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                                  clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                                  clinicalSubjectId: fmId || guardianId,
+                                })
+                              );
+                            }}
                             title="View Health Records"
                             className="p-1 rounded text-[#494552] hover:text-[#28006d] hover:bg-slate-100 transition-colors focus:outline-none focus:ring-1 focus:ring-[#5b14b8]"
                           >

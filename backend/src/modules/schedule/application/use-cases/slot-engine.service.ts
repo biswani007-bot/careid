@@ -41,8 +41,8 @@ export class SlotEngineService {
     const slots: Omit<GeneratedSlotEntity, 'id' | 'createdAt'>[] = [];
     const totalSlotMinutes = slotDurationMinutes + bufferMinutes;
 
-    // Normalize dates for comparison (strip time)
-    const normalizeDate = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    // Normalize dates in UTC calendar coordinates to avoid host OS timezone drift
+    const normalizeDate = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
     const holidaySet = new Set(holidayDates.map((d) => normalizeDate(d).toISOString()));
     const leaveSet = new Set(leaveDates.map((d) => normalizeDate(d).toISOString()));
 
@@ -56,19 +56,19 @@ export class SlotEngineService {
     const end = normalizeDate(toDate);
 
     while (current <= end) {
-      const dayOfWeek = current.getDay(); // 0=Sunday, 1=Monday, ...
+      const dayOfWeek = current.getUTCDay(); // 0=Sunday, 1=Monday, ...
       const dateKey = current.toISOString();
       const slotDateCopy = new Date(current);
 
       // Skip holidays
       if (holidaySet.has(dateKey)) {
-        current.setDate(current.getDate() + 1);
+        current.setUTCDate(current.getUTCDate() + 1);
         continue;
       }
 
       // Skip leave dates
       if (leaveSet.has(dateKey)) {
-        current.setDate(current.getDate() + 1);
+        current.setUTCDate(current.getUTCDate() + 1);
         continue;
       }
 
@@ -77,7 +77,7 @@ export class SlotEngineService {
       const dayEndMs = dayStartMs + 24 * 60 * 60 * 1000;
       const fullDayException = exceptionBlocks.some(([s, e]) => s <= dayStartMs && e >= dayEndMs);
       if (fullDayException) {
-        current.setDate(current.getDate() + 1);
+        current.setUTCDate(current.getUTCDate() + 1);
         continue;
       }
 
@@ -118,7 +118,7 @@ export class SlotEngineService {
         }
       }
 
-      current.setDate(current.getDate() + 1);
+      current.setUTCDate(current.getUTCDate() + 1);
     }
 
     return slots;
@@ -153,6 +153,6 @@ export class SlotEngineService {
 
   private dateTimeMs(date: Date, time: string): number {
     const [h, m] = time.split(':').map(Number);
-    return new Date(date.getFullYear(), date.getMonth(), date.getDate(), h, m).getTime();
+    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), h, m);
   }
 }

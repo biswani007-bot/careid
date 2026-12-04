@@ -1,11 +1,16 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
-  Calendar, Clock, AlertCircle, CheckCircle2, 
-  Save, RefreshCw, Shield, Sparkles, Filter
+  Calendar, Clock, AlertCircle, AlertTriangle, CheckCircle2, 
+  Save, RefreshCw, Shield, Sparkles, Filter, Plus, Edit3, Trash2, Eye, X
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { scheduleService, ScheduleFullDTO, WorkingHoursItem, GeneratedSlotDTO } from '@/services/scheduleService';
+import {
+  consultationServiceApi,
+  ConsultationServiceDTO,
+  ConsultationTypeValue,
+} from '@/services/consultationServiceApi';
 
 const DAYS_OF_WEEK = [
   { day: 1, name: 'Monday' },
@@ -16,6 +21,24 @@ const DAYS_OF_WEEK = [
   { day: 6, name: 'Saturday' },
   { day: 0, name: 'Sunday' },
 ];
+
+const formatSchedulingError = (err: any, defaultMsg: string): string => {
+  const status = err?.status || err?.statusCode || err?.response?.status;
+  const msg = err?.message || '';
+  if (status === 403 || msg.includes('403') || msg.includes('Forbidden')) {
+    return 'Authorization failure: Please verify your clinical role and credentials are fully activated.';
+  }
+  if (status === 401 || msg.includes('401') || msg.includes('Unauthorized')) {
+    return 'Your session has expired. Please log in again.';
+  }
+  if (status === 404 || msg.includes('404')) {
+    return 'The requested schedule or consultation service could not be found.';
+  }
+  if (status === 409 || msg.includes('409') || msg.includes('Conflict')) {
+    return msg || 'Schedule conflict: The selected time overlaps an existing slot, leave, or holiday.';
+  }
+  return msg || defaultMsg;
+};
 
 export const ScheduleManagementPage: React.FC = () => {
   const navigate = useNavigate();
@@ -44,6 +67,63 @@ export const ScheduleManagementPage: React.FC = () => {
   // Slots State
   const [slots, setSlots] = useState<GeneratedSlotDTO[]>([]);
   const [slotFilter, setSlotFilter] = useState<'ALL' | 'AVAILABLE' | 'BOOKED' | 'CANCELLED'>('ALL');
+  const [sourceFilter, setSourceFilter] = useState<'ALL' | 'MANUAL' | 'GENERATED'>('ALL');
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [slotsError, setSlotsError] = useState<string | null>(null);
+
+  // Manual Slot Modal State
+  const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const [editingSlot, setEditingSlot] = useState<GeneratedSlotDTO | null>(null);
+  const [viewingSlot, setViewingSlot] = useState<GeneratedSlotDTO | null>(null);
+  const [manualDate, setManualDate] = useState<string>(() => new Date().toISOString().split('T')[0]);
+  const [manualStartTime, setManualStartTime] = useState<string>('10:00');
+  const [manualEndTime, setManualEndTime] = useState<string>('10:30');
+  const [manualServiceId, setManualServiceId] = useState<string>('');
+  const [manualNotes, setManualNotes] = useState<string>('');
+  const [manualSaving, setManualSaving] = useState(false);
+  const [manualFormError, setManualFormError] = useState<string | null>(null);
+
+  // Consultation Services State
+  const [services, setServices] = useState<ConsultationServiceDTO[]>([]);
+  const [svcLoading, setSvcLoading] = useState(false);
+  const [svcSaving, setSvcSaving] = useState(false);
+  const [svcName, setSvcName] = useState('');
+  const [svcType, setSvcType] = useState<ConsultationTypeValue>('IN_PERSON');
+  const [svcDuration, setSvcDuration] = useState<number>(30);
+  const [svcPrice, setSvcPrice] = useState<string>('100.00');
+  const [svcCurrency, setSvcCurrency] = useState<string>('USD');
+  const [svcDescription, setSvcDescription] = useState<string>('');
+  const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
+
+  const loadServices = useCallback(async () => {
+    setSvcLoading(true);
+    try {
+      const list = await consultationServiceApi.listMyServices();
+      setServices(list);
+    } catch (err: any) {
+      console.warn('Unable to load consultation services:', err?.message);
+    } finally {
+      setSvcLoading(false);
+    }
+  }, []);
+
+  const refreshSlotsList = useCallback(async (scheduleId?: string) => {
+    setSlotsLoading(true);
+    setSlotsError(null);
+    try {
+      const today = new Date();
+      const fromDate = today.toISOString().split('T')[0];
+      const twoWeeks = new Date(today);
+      twoWeeks.setDate(today.getDate() + 14);
+      const toDate = twoWeeks.toISOString().split('T')[0];
+      const res = await scheduleService.listMySlots({ fromDate, toDate, scheduleId });
+      setSlots(res.slots);
+    } catch (err: any) {
+      setSlotsError(err?.message || 'Unable to load schedule slots.');
+    } finally {
+      setSlotsLoading(false);
+    }
+  }, []);
 
   // Load Initial Schedule
   const loadSchedule = useCallback(async () => {
@@ -52,7 +132,10 @@ export const ScheduleManagementPage: React.FC = () => {
     try {
       const list = await scheduleService.listSchedules();
       if (list.length > 0) {
-        const current = list.find((s) => s.doctorProfileId === user?.id) || null;
+        const current = list.find((s) => 
+          (user?.id && s.doctorProfileId === user.id) ||
+          (user?.userId && s.doctorProfileId === user.userId)
+        ) || null;
         if (current) {
           setSchedule(current);
           setSlotDuration(current.slotDurationMinutes || 30);
@@ -74,27 +157,98 @@ export const ScheduleManagementPage: React.FC = () => {
             setWorkingHours(merged);
           }
 
-          // Fetch current week slots
-          const today = new Date();
-          const fromDate = today.toISOString().split('T')[0];
-          const nextWeek = new Date(today);
-          nextWeek.setDate(today.getDate() + 7);
-          const toDate = nextWeek.toISOString().split('T')[0];
-          const generated = await scheduleService.getSlots(current.id, fromDate, toDate);
-          setSlots(generated);
+          await refreshSlotsList(current.id);
         }
       }
     } catch (err: any) {
       console.error('Failed to load schedule:', err);
-      setErrorMessage(err.message || 'Unable to load clinical schedule.');
+      setErrorMessage(formatSchedulingError(err, 'Unable to load clinical schedule.'));
     } finally {
       setIsLoading(false);
     }
-  }, [user?.id]);
+  }, [user?.id, user?.userId, refreshSlotsList]);
 
   useEffect(() => {
     loadSchedule();
-  }, [loadSchedule]);
+    loadServices();
+  }, [loadSchedule, loadServices]);
+
+  const handleSaveConsultationService = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!svcName.trim()) {
+      setErrorMessage('Consultation service name is required.');
+      return;
+    }
+    const parsedPrice = Number(svcPrice);
+    if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+      setErrorMessage('Consultation price must be a valid non-negative amount.');
+      return;
+    }
+    setSvcSaving(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const payload = {
+        name: svcName.trim(),
+        consultationType: svcType,
+        durationMinutes: Number(svcDuration),
+        price: Number(parsedPrice.toFixed(2)),
+        currency: svcCurrency.trim().toUpperCase() || 'USD',
+        description: svcDescription.trim() || undefined,
+      };
+      if (editingServiceId) {
+        await consultationServiceApi.updateService(editingServiceId, payload);
+        setSuccessMessage('Consultation service updated successfully.');
+      } else {
+        await consultationServiceApi.createService(payload);
+        setSuccessMessage('Consultation service created successfully.');
+      }
+      setEditingServiceId(null);
+      setSvcName('');
+      setSvcDescription('');
+      await loadServices();
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Failed to save consultation service.');
+    } finally {
+      setSvcSaving(false);
+    }
+  };
+
+  const handleEditConsultationService = (svc: ConsultationServiceDTO) => {
+    setEditingServiceId(svc.id);
+    setSvcName(svc.name);
+    setSvcType(svc.consultationType);
+    setSvcDuration(svc.durationMinutes);
+    setSvcPrice(svc.price.toFixed(2));
+    setSvcCurrency(svc.currency);
+    setSvcDescription(svc.description || '');
+  };
+
+  const handleToggleConsultationService = async (svc: ConsultationServiceDTO) => {
+    setErrorMessage(null);
+    try {
+      await consultationServiceApi.toggleStatus(svc.id, !svc.isActive);
+      await loadServices();
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Failed to update consultation service status.');
+    }
+  };
+
+  const handleDeleteConsultationService = async (svc: ConsultationServiceDTO) => {
+    setErrorMessage(null);
+    try {
+      await consultationServiceApi.deleteService(svc.id);
+      if (editingServiceId === svc.id) {
+        setEditingServiceId(null);
+        setSvcName('');
+        setSvcDescription('');
+      }
+      setSuccessMessage(`Consultation service "${svc.name}" deactivated.`);
+      await loadServices();
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Failed to delete consultation service.');
+    }
+  };
 
   const handleDayToggle = (day: number) => {
     setWorkingHours((prev) =>
@@ -108,16 +262,18 @@ export const ScheduleManagementPage: React.FC = () => {
     );
   };
 
-  const handleSaveSchedule = async () => {
+  const handleSaveSchedule = async (): Promise<ScheduleFullDTO | null> => {
     setIsSaving(true);
     setErrorMessage(null);
     setSuccessMessage(null);
     try {
       const todayStr = new Date().toISOString().split('T')[0];
+      const isVet = user?.workspaceType === 'VETERINARIAN' || user?.isVeterinarian;
+      const titlePrefix = user?.specialty || (isVet ? 'Veterinary' : 'Clinical');
       const payload = {
         ownerType: 'DOCTOR',
         doctorProfileId: user?.id,
-        title: `${user?.specialty || 'Clinical'} Outpatient Schedule`,
+        title: `${titlePrefix} Outpatient Schedule`,
         timezone,
         slotDurationMinutes: Number(slotDuration),
         bufferMinutes: Number(bufferMinutes),
@@ -143,10 +299,13 @@ export const ScheduleManagementPage: React.FC = () => {
       }
       setSchedule(saved);
       setSuccessMessage('Schedule and working hours saved successfully to PostgreSQL.');
+      await refreshSlotsList(saved.id);
       setTimeout(() => setSuccessMessage(null), 5000);
+      return saved;
     } catch (err: any) {
       console.error('Save schedule failed:', err);
-      setErrorMessage(err.message || 'Failed to save schedule changes.');
+      setErrorMessage(formatSchedulingError(err, 'Failed to save schedule changes.'));
+      return null;
     } finally {
       setIsSaving(false);
     }
@@ -168,20 +327,131 @@ export const ScheduleManagementPage: React.FC = () => {
       const toDate = nextWeek.toISOString().split('T')[0];
 
       const res = await scheduleService.generateSlots(schedule.id, { fromDate, toDate });
-      setSlots(res);
-      setSuccessMessage(`Successfully generated ${res.length} availability slots for the upcoming 14 days.`);
+      setSlots(res.slots);
+      setSuccessMessage(
+        `Generated ${res.generated} availability slots for the upcoming 14 days` +
+        (res.skipped > 0 ? ` (${res.skipped} overlapping manual/booked slots preserved).` : '.')
+      );
       setTimeout(() => setSuccessMessage(null), 5000);
     } catch (err: any) {
       console.error('Generate slots failed:', err);
-      setErrorMessage(err.message || 'Failed to generate availability slots.');
+      setErrorMessage(formatSchedulingError(err, 'Failed to generate availability slots.'));
     } finally {
       setIsGenerating(false);
     }
   };
 
+  const activeServices = services.filter((s) => s.isActive);
+  const selectedManualService = activeServices.find((s) => s.id === manualServiceId) || null;
+
+  const computeEndTime = (start: string, durationMins: number): string => {
+    const [hh, mm] = start.split(':').map(Number);
+    const total = (hh || 0) * 60 + (mm || 0) + durationMins;
+    const clamped = Math.min(total, 23 * 60 + 59);
+    return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+  };
+
+  const openCreateManualModal = () => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const defaultSvc = activeServices[0];
+    setEditingSlot(null);
+    setManualDate(tomorrow.toISOString().split('T')[0]);
+    setManualStartTime('10:00');
+    setManualServiceId(defaultSvc?.id || '');
+    setManualEndTime(computeEndTime('10:00', defaultSvc?.durationMinutes || 30));
+    setManualNotes('');
+    setManualFormError(null);
+    setIsManualModalOpen(true);
+  };
+
+  const openEditManualModal = (slot: GeneratedSlotDTO) => {
+    const svcId = slot.consultationServiceId || activeServices[0]?.id || '';
+    setEditingSlot(slot);
+    setManualDate(slot.slotDate);
+    setManualStartTime(slot.startTime);
+    setManualEndTime(slot.endTime);
+    setManualServiceId(svcId);
+    setManualNotes(slot.notes || '');
+    setManualFormError(null);
+    setIsManualModalOpen(true);
+  };
+
+  const handleSaveManualSlot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualServiceId) {
+      setManualFormError('Please select an active consultation service.');
+      return;
+    }
+    if (!manualDate || !manualStartTime || !manualEndTime) {
+      setManualFormError('Date, start time, and end time are required.');
+      return;
+    }
+    if (manualEndTime <= manualStartTime) {
+      setManualFormError('End time must be after start time.');
+      return;
+    }
+    setManualSaving(true);
+    setManualFormError(null);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    let targetScheduleId = schedule?.id;
+    if (!targetScheduleId) {
+      const saved = await handleSaveSchedule();
+      if (!saved?.id) {
+        setManualFormError('No active schedule configured. Please click "Save & Activate Weekly Schedule Now" above first.');
+        setManualSaving(false);
+        return;
+      }
+      targetScheduleId = saved.id;
+    }
+
+    try {
+      const payload = {
+        scheduleId: targetScheduleId,
+        slotDate: manualDate,
+        startTime: manualStartTime,
+        endTime: manualEndTime,
+        consultationServiceId: manualServiceId,
+        notes: manualNotes.trim() || undefined,
+      };
+      if (editingSlot) {
+        await scheduleService.updateManualSlot(editingSlot.id, payload);
+        setSuccessMessage('Manual slot updated successfully.');
+      } else {
+        await scheduleService.createManualSlot(payload);
+        setSuccessMessage('Manual appointment slot created successfully.');
+      }
+      setIsManualModalOpen(false);
+      await refreshSlotsList(targetScheduleId);
+    } catch (err: any) {
+      setManualFormError(err?.message || 'Unable to save manual slot.');
+    } finally {
+      setManualSaving(false);
+    }
+  };
+
+  const handleCancelSlot = async (slot: GeneratedSlotDTO) => {
+    if (slot.status === 'BOOKED') {
+      setErrorMessage('Booked slots cannot be cancelled here. Use the Appointments workflow.');
+      return;
+    }
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      await scheduleService.cancelManualSlot(slot.id, 'Cancelled by doctor from Schedule Monitor');
+      setSuccessMessage(`Slot ${slot.slotDate} ${slot.startTime}–${slot.endTime} cancelled.`);
+      await refreshSlotsList(schedule?.id);
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Failed to cancel slot.');
+    }
+  };
+
   const filteredSlots = slots.filter((s) => {
-    if (slotFilter === 'ALL') return true;
-    return s.status === slotFilter;
+    if (slotFilter !== 'ALL' && s.status !== slotFilter) return false;
+    if (sourceFilter !== 'ALL' && (s.source || 'GENERATED') !== sourceFilter) return false;
+    return true;
   });
 
   return (
@@ -229,10 +499,14 @@ export const ScheduleManagementPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
             <Calendar className="w-7 h-7 text-[#006666]" />
-            Clinic Schedule & Hours
+            {user?.workspaceType === 'VETERINARIAN' || user?.isVeterinarian
+              ? 'Veterinary Clinic Schedule & Availability'
+              : 'Clinic Schedule & Hours'}
           </h1>
           <p className="mt-1 text-sm text-gray-500">
-            Configure weekly clinical availability, consultation slot lengths, and AI-enabled slot utilization (CR-03, CR-04).
+            {user?.workspaceType === 'VETERINARIAN' || user?.isVeterinarian
+              ? 'Configure weekly companion animal consultation hours, booking buffers, and patient slots.'
+              : 'Configure weekly clinical availability, consultation slot lengths, and AI-enabled slot utilization (CR-03, CR-04).'}
           </p>
         </div>
         <div className="mt-4 sm:mt-0 flex items-center gap-3">
@@ -275,14 +549,27 @@ export const ScheduleManagementPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* Left 2 Cols: Weekly Working Hours */}
         <div className="lg:col-span-2 bg-white rounded-lg shadow-sm border border-gray-200 p-6 space-y-6">
-          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+          <div className="flex flex-wrap items-center justify-between border-b border-gray-100 pb-3 gap-2">
             <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
               <Clock className="w-5 h-5 text-gray-500" />
               Weekly Working Hours
             </h2>
-            <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full">
-              Timezone: {timezone}
-            </span>
+            <div className="flex items-center gap-2 flex-wrap">
+              {schedule && schedule.isActive ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  Active Clinical Schedule ({schedule.timezone || timezone})
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-600" />
+                  Schedule Not Saved / Inactive — Click &ldquo;Save Changes&rdquo; to Activate
+                </span>
+              )}
+              <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2.5 py-1 rounded-full">
+                Timezone: {timezone}
+              </span>
+            </div>
           </div>
 
           <div className="space-y-4">
@@ -436,25 +723,53 @@ export const ScheduleManagementPage: React.FC = () => {
 
       {/* Bottom Section: Slot Availability & Vacancy Table (CR-03) */}
       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between border-b border-gray-100 pb-4 gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between border-b border-gray-100 pb-4 gap-3">
           <div>
             <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
               <Calendar className="w-5 h-5 text-gray-500" />
-              Generated Slots & Vacancy Monitor
+              Generated Slots &amp; Vacancy Monitor
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Showing availability generated by the deterministic scheduling engine. Total slots: {slots.length}
+              Showing manual and generated consultation availability ({timezone}). Total slots: {slots.length}
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Filter className="w-4 h-4 text-gray-400" />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={openCreateManualModal}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold text-white bg-[#006666] hover:bg-[#005252] shadow-sm"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              + Create Manual Slot
+            </button>
+            <button
+              type="button"
+              onClick={() => refreshSlotsList(schedule?.id)}
+              disabled={slotsLoading}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium border border-gray-300 text-gray-700 hover:bg-gray-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${slotsLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            <Filter className="w-4 h-4 text-gray-400 ml-1" />
             <select
+              aria-label="Filter by slot source"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value as any)}
+              className="text-xs border-gray-300 rounded px-2.5 py-1.5 focus:ring-[#006666] focus:border-[#006666]"
+            >
+              <option value="ALL">All Sources</option>
+              <option value="MANUAL">Manual Only</option>
+              <option value="GENERATED">Generated Only</option>
+            </select>
+            <select
+              aria-label="Filter by slot status"
               value={slotFilter}
               onChange={(e) => setSlotFilter(e.target.value as any)}
               className="text-xs border-gray-300 rounded px-2.5 py-1.5 focus:ring-[#006666] focus:border-[#006666]"
             >
-              <option value="ALL">All Slots ({slots.length})</option>
+              <option value="ALL">All Statuses ({slots.length})</option>
               <option value="AVAILABLE">Vacant / Available</option>
               <option value="BOOKED">Booked</option>
               <option value="CANCELLED">Cancelled / Reusable</option>
@@ -462,9 +777,22 @@ export const ScheduleManagementPage: React.FC = () => {
           </div>
         </div>
 
-        {filteredSlots.length === 0 ? (
+        {slotsLoading ? (
+          <div className="text-center py-10 text-gray-500 text-sm">Loading schedule slots...</div>
+        ) : slotsError ? (
+          <div className="rounded-lg border border-red-200 bg-red-50 p-4 flex items-center justify-between text-sm text-red-700">
+            <span>{slotsError}</span>
+            <button
+              type="button"
+              onClick={() => refreshSlotsList(schedule?.id)}
+              className="px-3 py-1 rounded bg-white border border-red-300 text-xs font-semibold hover:bg-red-50"
+            >
+              Retry
+            </button>
+          </div>
+        ) : filteredSlots.length === 0 ? (
           <div className="text-center py-12 text-gray-400 text-sm">
-            No slots found for the selected filter. Click &ldquo;Generate 14-Day Slots&rdquo; above to build schedule availability.
+            No slots found for the selected filter. Use &ldquo;+ Create Manual Slot&rdquo; or &ldquo;Generate 14-Day Slots&rdquo; above.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -473,54 +801,486 @@ export const ScheduleManagementPage: React.FC = () => {
                 <tr>
                   <th className="px-4 py-3 text-left">Date</th>
                   <th className="px-4 py-3 text-left">Time Window</th>
+                  <th className="px-4 py-3 text-left">Consultation Service</th>
+                  <th className="px-4 py-3 text-left">Source</th>
                   <th className="px-4 py-3 text-left">Status</th>
-                  <th className="px-4 py-3 text-left">Capacity</th>
-                  <th className="px-4 py-3 text-right">Action</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {filteredSlots.slice(0, 20).map((slot) => (
-                  <tr key={slot.id} className="hover:bg-gray-50/50">
-                    <td className="px-4 py-3 font-medium text-gray-800">{slot.slotDate}</td>
-                    <td className="px-4 py-3 text-gray-600">
-                      {slot.startTime} – {slot.endTime}
+                {filteredSlots.slice(0, 50).map((slot) => {
+                  const isBooked = slot.status === 'BOOKED';
+                  const isCancelled = slot.status === 'CANCELLED';
+                  const canMutate = !isBooked && !isCancelled;
+                  const src = slot.source || 'GENERATED';
+                  return (
+                    <tr key={slot.id} className="hover:bg-gray-50/50">
+                      <td className="px-4 py-3 font-medium text-gray-800">{slot.slotDate}</td>
+                      <td className="px-4 py-3 text-gray-600">
+                        <div>{slot.startTime} – {slot.endTime}</div>
+                        <div className="text-xs text-gray-400">
+                          {slot.durationMinutes || 30} min · {slot.timezone || timezone}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-gray-700">
+                        {slot.consultationService ? (
+                          <div>
+                            <div className="font-medium text-gray-900">{slot.consultationService.name}</div>
+                            <div className="text-xs text-gray-500">
+                              {slot.consultationService.consultationType} · {slot.consultationService.currency}{' '}
+                              {Number(slot.consultationService.price).toFixed(2)}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-gray-400">Any active service</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${
+                            src === 'MANUAL'
+                              ? 'bg-purple-100 text-purple-800'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {src}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
+                            slot.status === 'AVAILABLE'
+                              ? 'bg-green-100 text-green-800'
+                              : slot.status === 'BOOKED'
+                              ? 'bg-blue-100 text-blue-800'
+                              : slot.status === 'CANCELLED'
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-gray-100 text-gray-800'
+                          }`}
+                        >
+                          {slot.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setViewingSlot(slot)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-gray-600 hover:text-gray-900"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          View
+                        </button>
+                        {canMutate ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditManualModal(slot)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[#006666] hover:underline"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCancelSlot(slot)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-red-600 hover:underline"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <span className="text-xs text-gray-400">
+                            {isBooked ? 'Booked (Use Appointments)' : 'Cancelled'}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            {filteredSlots.length > 50 && (
+              <div className="text-center pt-3 text-xs text-gray-500">
+                Showing first 50 of {filteredSlots.length} slots.
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Create / Edit Manual Slot Modal */}
+      {isManualModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-gray-200 w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+              <h3 className="text-base font-semibold text-gray-900">
+                {editingSlot ? 'Edit Appointment Slot' : 'Create Manual Appointment Slot'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsManualModalOpen(false)}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {activeServices.length === 0 ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 space-y-2 text-sm text-amber-900">
+                <p className="font-semibold">No active consultation services configured</p>
+                <p className="text-xs">
+                  Create and activate at least one service under Consultation Services &amp; Pricing before adding manual slots.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setIsManualModalOpen(false)}
+                  className="text-xs font-semibold text-[#006666] underline"
+                >
+                  Go to Consultation Services &amp; Pricing
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleSaveManualSlot} className="space-y-4">
+                {!schedule && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2 text-xs text-amber-900">
+                    <div className="flex items-center gap-1.5 font-bold">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Active Clinical Schedule Required</span>
+                    </div>
+                    <p className="text-[11px] text-amber-800 leading-relaxed">
+                      Manual appointment slots must belong to an active schedule. You have working hours configured that have not yet been activated in PostgreSQL.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={async () => {
+                        const saved = await handleSaveSchedule();
+                        if (saved) setManualFormError(null);
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold text-white bg-[#006666] hover:bg-[#005252] shadow-sm cursor-pointer"
+                    >
+                      <Save className={`w-3.5 h-3.5 ${isSaving ? 'animate-spin' : ''}`} />
+                      {isSaving ? 'Activating Schedule...' : 'Save & Activate Weekly Schedule Now'}
+                    </button>
+                  </div>
+                )}
+
+                {manualFormError && (
+                  <div className="rounded-md bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700">
+                    {manualFormError}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Consultation Service *
+                  </label>
+                  <select
+                    value={manualServiceId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setManualServiceId(nextId);
+                      const svc = activeServices.find((s) => s.id === nextId);
+                      if (svc) {
+                        setManualEndTime(computeEndTime(manualStartTime, svc.durationMinutes));
+                      }
+                    }}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    required
+                  >
+                    <option value="">Select consultation service...</option>
+                    {activeServices.map((svc) => (
+                      <option key={svc.id} value={svc.id}>
+                        {svc.name} ({svc.consultationType} · {svc.durationMinutes} min · {svc.currency} {Number(svc.price).toFixed(2)})
+                      </option>
+                    ))}
+                  </select>
+                  {selectedManualService && (
+                    <div className="mt-1.5 text-xs text-gray-600 bg-gray-50 rounded px-2.5 py-1.5 flex flex-wrap gap-3">
+                      <span>Mode: <strong>{selectedManualService.consultationType}</strong></span>
+                      <span>Duration: <strong>{selectedManualService.durationMinutes} min</strong></span>
+                      <span>Fee: <strong>{selectedManualService.currency} {Number(selectedManualService.price).toFixed(2)}</strong></span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Date *</label>
+                    <input
+                      type="date"
+                      value={manualDate}
+                      min={new Date().toISOString().split('T')[0]}
+                      onChange={(e) => setManualDate(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Start Time *</label>
+                    <input
+                      type="time"
+                      value={manualStartTime}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setManualStartTime(val);
+                        if (selectedManualService && val) {
+                          setManualEndTime(computeEndTime(val, selectedManualService.durationMinutes));
+                        }
+                      }}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">End Time *</label>
+                    <input
+                      type="time"
+                      value={manualEndTime}
+                      onChange={(e) => setManualEndTime(e.target.value)}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div className="text-xs text-gray-500">
+                  Schedule Timezone: <strong className="text-gray-700">{timezone}</strong>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Internal Notes (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={manualNotes}
+                    onChange={(e) => setManualNotes(e.target.value)}
+                    placeholder="e.g. Dedicated follow-up slot"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    maxLength={500}
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                  <button
+                    type="button"
+                    onClick={() => setIsManualModalOpen(false)}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={manualSaving}
+                    className="px-4 py-2 rounded-lg bg-[#006666] text-xs font-semibold text-white hover:bg-[#005252] disabled:opacity-60"
+                  >
+                    {manualSaving ? 'Saving...' : editingSlot ? 'Save Changes' : 'Create Manual Slot'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* View Slot Details Modal */}
+      {viewingSlot && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-gray-200 w-full max-w-md p-6 space-y-3 text-sm">
+            <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+              <h3 className="font-semibold text-gray-900">Slot Details</h3>
+              <button type="button" onClick={() => setViewingSlot(null)} className="text-gray-400 hover:text-gray-600">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="space-y-1.5 text-xs text-gray-700">
+              <div><strong>Date:</strong> {viewingSlot.slotDate}</div>
+              <div><strong>Time:</strong> {viewingSlot.startTime} – {viewingSlot.endTime} ({viewingSlot.timezone || timezone})</div>
+              <div><strong>Source:</strong> {viewingSlot.source || 'GENERATED'}</div>
+              <div><strong>Status:</strong> {viewingSlot.status}</div>
+              {viewingSlot.consultationService && (
+                <div>
+                  <strong>Service:</strong> {viewingSlot.consultationService.name} ({viewingSlot.consultationService.consultationType} · {viewingSlot.consultationService.durationMinutes} min · {viewingSlot.consultationService.currency} {Number(viewingSlot.consultationService.price).toFixed(2)})
+                </div>
+              )}
+              {viewingSlot.notes && <div><strong>Notes:</strong> {viewingSlot.notes}</div>}
+              {viewingSlot.statusReason && <div><strong>Status Reason:</strong> {viewingSlot.statusReason}</div>}
+            </div>
+            <div className="pt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setViewingSlot(null)}
+                className="px-4 py-1.5 rounded-lg bg-gray-100 text-xs font-semibold text-gray-700 hover:bg-gray-200"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Consultation Services & Pricing Configuration */}
+      <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold text-gray-900">Consultation Services &amp; Pricing</h2>
+            <p className="text-xs text-gray-500">
+              Configure the consultation types, durations, and fees shown to patients during booking.
+            </p>
+          </div>
+          {editingServiceId && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingServiceId(null);
+                setSvcName('');
+                setSvcDescription('');
+              }}
+              className="text-xs text-gray-600 hover:text-gray-900 underline self-start"
+            >
+              Cancel Edit
+            </button>
+          )}
+        </div>
+
+        <form onSubmit={handleSaveConsultationService} className="grid grid-cols-1 md:grid-cols-5 gap-3">
+          <input
+            type="text"
+            value={svcName}
+            onChange={(e) => setSvcName(e.target.value)}
+            placeholder="Service name (e.g. In-Person Consult)"
+            className="md:col-span-2 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            required
+          />
+          <select
+            value={svcType}
+            onChange={(e) => setSvcType(e.target.value as ConsultationTypeValue)}
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          >
+            <option value="IN_PERSON">In-Person</option>
+            <option value="VIDEO">Video</option>
+            <option value="AUDIO">Audio</option>
+            <option value="FOLLOW_UP">Follow-Up</option>
+            <option value="HOME_VISIT">Home Visit</option>
+            <option value="PROCEDURE_CONSULT">Procedure Consult</option>
+          </select>
+          <input
+            type="number"
+            min={5}
+            max={240}
+            value={svcDuration}
+            onChange={(e) => setSvcDuration(Number(e.target.value))}
+            placeholder="Minutes"
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
+            required
+          />
+          <div className="flex gap-2">
+            <input
+              type="number"
+              step="0.01"
+              min={0}
+              value={svcPrice}
+              onChange={(e) => setSvcPrice(e.target.value)}
+              placeholder="Price"
+              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              required
+            />
+            <input
+              type="text"
+              maxLength={10}
+              value={svcCurrency}
+              onChange={(e) => setSvcCurrency(e.target.value.toUpperCase())}
+              placeholder="USD"
+              className="w-20 rounded-lg border border-gray-300 px-2 py-2 text-sm uppercase"
+              required
+            />
+          </div>
+          <input
+            type="text"
+            value={svcDescription}
+            onChange={(e) => setSvcDescription(e.target.value)}
+            placeholder="Optional description of what this consultation includes"
+            className="md:col-span-4 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+          <button
+            type="submit"
+            disabled={svcSaving}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#006666] px-4 py-2 text-sm font-medium text-white hover:bg-[#005252] disabled:opacity-60"
+          >
+            <Save className="w-4 h-4" />
+            {svcSaving ? 'Saving...' : editingServiceId ? 'Update Service' : 'Add Service'}
+          </button>
+        </form>
+
+        {svcLoading ? (
+          <div className="text-sm text-gray-500 py-4">Loading consultation services...</div>
+        ) : services.length === 0 ? (
+          <div className="text-sm text-gray-500 py-4">
+            No consultation services configured yet. Add your first service above so patients can book with you.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-gray-200 text-sm">
+              <thead className="bg-gray-50 text-xs font-semibold text-gray-600 uppercase">
+                <tr>
+                  <th className="px-4 py-3 text-left">Service</th>
+                  <th className="px-4 py-3 text-left">Type</th>
+                  <th className="px-4 py-3 text-left">Duration</th>
+                  <th className="px-4 py-3 text-left">Fee</th>
+                  <th className="px-4 py-3 text-left">Status</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {services.map((svc) => (
+                  <tr key={svc.id} className="hover:bg-gray-50/50">
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-gray-900">{svc.name}</div>
+                      {svc.description && <div className="text-xs text-gray-500">{svc.description}</div>}
+                    </td>
+                    <td className="px-4 py-3 text-gray-700">{svc.consultationType}</td>
+                    <td className="px-4 py-3 text-gray-700">{svc.durationMinutes} min</td>
+                    <td className="px-4 py-3 font-medium text-gray-900">
+                      {svc.currency} {Number(svc.price).toFixed(2)}
                     </td>
                     <td className="px-4 py-3">
                       <span
                         className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${
-                          slot.status === 'AVAILABLE'
-                            ? 'bg-green-100 text-green-800'
-                            : slot.status === 'BOOKED'
-                            ? 'bg-blue-100 text-blue-800'
-                            : slot.status === 'CANCELLED'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-gray-100 text-gray-800'
+                          svc.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-700'
                         }`}
                       >
-                        {slot.status}
+                        {svc.isActive ? 'ACTIVE' : 'INACTIVE'}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-gray-500 text-xs">
-                      {slot.currentBookings} / {slot.maxCapacity}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      {slot.status === 'AVAILABLE' || slot.status === 'CANCELLED' ? (
-                        <span className="text-xs text-[#006666] font-medium hover:underline cursor-pointer">
-                          Ready for Patient Booking
-                        </span>
-                      ) : (
-                        <span className="text-xs text-gray-400">Reserved</span>
-                      )}
+                    <td className="px-4 py-3 text-right space-x-3">
+                      <button
+                        type="button"
+                        onClick={() => handleEditConsultationService(svc)}
+                        className="text-xs font-medium text-[#006666] hover:underline"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleConsultationService(svc)}
+                        className="text-xs font-medium text-gray-600 hover:underline"
+                      >
+                        {svc.isActive ? 'Deactivate' : 'Activate'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteConsultationService(svc)}
+                        className="text-xs font-medium text-red-600 hover:underline"
+                      >
+                        Delete
+                      </button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-            {filteredSlots.length > 20 && (
-              <div className="text-center pt-3 text-xs text-gray-500">
-                Showing first 20 of {filteredSlots.length} slots.
-              </div>
-            )}
           </div>
         )}
       </div>

@@ -1,16 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../data/appointments_repository.dart';
+import '../../data/appointments_service.dart';
+import '../../data/calendar_service.dart';
 import '../../domain/models/appointment_models.dart';
 
 /// Screen 6: Care ID - Appointment Confirmation (`20:29208`)
 class AppointmentConfirmationPage extends StatefulWidget {
   final PatientAppointment? appointment;
+  final Map<String, dynamic>? pet;
 
-  const AppointmentConfirmationPage({super.key, this.appointment});
+  const AppointmentConfirmationPage({super.key, this.appointment, this.pet});
 
   @override
   State<AppointmentConfirmationPage> createState() =>
@@ -20,13 +24,29 @@ class AppointmentConfirmationPage extends StatefulWidget {
 class _AppointmentConfirmationPageState
     extends State<AppointmentConfirmationPage> {
   late PatientAppointment _appointment;
+  Map<String, dynamic>? _pet;
   bool _calendarAdded = false;
+  AppointmentQrPass? _qrPass;
 
   @override
   void initState() {
     super.initState();
     _appointment = widget.appointment ??
         AppointmentsRepository.instance.getAppointments()[0];
+    _pet = widget.pet;
+    _loadQrPass();
+  }
+
+  Future<void> _loadQrPass() async {
+    if (_appointment.id.isEmpty) return;
+    try {
+      final res = await AppointmentsService.instance.getAppointmentQrPass(_appointment.id);
+      if (res.isSuccess && res.data != null && mounted) {
+        setState(() {
+          _qrPass = res.data;
+        });
+      }
+    } catch (_) {}
   }
 
   @override
@@ -35,6 +55,18 @@ class _AppointmentConfirmationPageState
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is PatientAppointment) {
       _appointment = args;
+      _loadQrPass();
+    } else if (args is Map) {
+      if (args['appointment'] is PatientAppointment) {
+        _appointment = args['appointment'] as PatientAppointment;
+        _loadQrPass();
+      }
+      if (args['pet'] is Map) {
+        _pet = Map<String, dynamic>.from(args['pet'] as Map);
+      }
+      if (args['petContext'] is Map) {
+        _pet = Map<String, dynamic>.from(args['petContext'] as Map);
+      }
     }
   }
 
@@ -245,9 +277,9 @@ class _AppointmentConfirmationPageState
         ),
         const SizedBox(height: 14),
         Text(
-          'Appointment Booked!',
+          _pet != null ? 'Veterinary Consultation Booked!' : 'Appointment Booked!',
           style: GoogleFonts.plusJakartaSans(
-            fontSize: 26,
+            fontSize: 24,
             fontWeight: FontWeight.w700,
             color: const Color(0xFF8B5CF6),
             letterSpacing: -0.7,
@@ -271,6 +303,16 @@ class _AppointmentConfirmationPageState
                   color: const Color(0xFF0B1C30),
                 ),
               ),
+              if (_pet != null) ...[
+                const TextSpan(text: ' for '),
+                TextSpan(
+                  text: '${_pet!['name']} (${_pet!['species']})',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF00696B),
+                  ),
+                ),
+              ],
               const TextSpan(text: '\nhas been confirmed and scheduled.'),
             ],
           ),
@@ -296,13 +338,17 @@ class _AppointmentConfirmationPageState
             children: [
               const Icon(Icons.tag, size: 14, color: Color(0xFF28006D)),
               const SizedBox(width: 6),
-              Text(
-                'CONFIRMATION ${_appointment.id}',
-                style: GoogleFonts.robotoMono(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF0B1C30),
-                  letterSpacing: 0.7,
+              Flexible(
+                child: Text(
+                  'CONFIRMATION ${_appointment.id}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.robotoMono(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                    letterSpacing: 0.5,
+                  ),
                 ),
               ),
             ],
@@ -338,21 +384,28 @@ class _AppointmentConfirmationPageState
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    const Icon(Icons.badge_outlined, size: 16, color: Color(0xFFE8DDFF)),
-                    const SizedBox(width: 8),
-                    Text(
-                      'DIGITAL CARE PASS',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFFE8DDFF),
-                        letterSpacing: 0.7,
+                Expanded(
+                  child: Row(
+                    children: [
+                      const Icon(Icons.badge_outlined, size: 16, color: Color(0xFFE8DDFF)),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          'DIGITAL CARE PASS',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFFE8DDFF),
+                            letterSpacing: 0.5,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                   decoration: BoxDecoration(
@@ -431,7 +484,9 @@ class _AppointmentConfirmationPageState
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Department of Cardiology',
+                            _appointment.doctor.specialty.isNotEmpty
+                                ? _appointment.doctor.specialty
+                                : 'Specialist Consultation',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
@@ -443,6 +498,33 @@ class _AppointmentConfirmationPageState
                     ),
                   ],
                 ),
+                if (_appointment.isVeterinary && (_appointment.pet != null || _pet != null)) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE8F5E9),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFA5D6A7)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.pets, size: 16, color: Color(0xFF2E7D32)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Patient: ${_appointment.pet?.name ?? _pet?['name'] ?? "Pet"} (${_appointment.pet?.species ?? _pet?['species'] ?? "Pet"}${(_appointment.pet?.breed?.isNotEmpty == true || _pet?['breed'] != null) ? " • " + (_appointment.pet?.breed ?? _pet?['breed']) : ""})',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF1B5E20),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 16),
 
                 // Bento Grid
@@ -475,7 +557,7 @@ class _AppointmentConfirmationPageState
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Thu, Nov ${_appointment.appointmentDate.day}, ${_appointment.appointmentDate.year}',
+                              _formatDate(_appointment.appointmentDate),
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
@@ -516,17 +598,23 @@ class _AppointmentConfirmationPageState
                             const SizedBox(height: 4),
                             Row(
                               children: [
-                                Text(
-                                  _appointment.timeSlot,
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF0B1C30),
+                                Flexible(
+                                  child: Text(
+                                    _appointment.timeSlot,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF0B1C30),
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  'EST',
+                                  _appointment.timezone?.isNotEmpty == true
+                                      ? (_appointment.timezone!.contains('/') ? _appointment.timezone!.split('/').last : _appointment.timezone!)
+                                      : 'Local',
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 11,
                                     color: const Color(0xFF494552),
@@ -559,7 +647,9 @@ class _AppointmentConfirmationPageState
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '${_appointment.doctor.clinic} • Heart Center',
+                              _appointment.doctor.clinic.isNotEmpty
+                                  ? _appointment.doctor.clinic
+                                  : 'CareID Partner Facility',
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w700,
@@ -567,7 +657,13 @@ class _AppointmentConfirmationPageState
                               ),
                             ),
                             Text(
-                              '4th Floor, Suite 400 • Check-in Kiosk 2',
+                              _appointment.facility?.formattedAddress?.isNotEmpty == true
+                                  ? _appointment.facility!.formattedAddress!
+                                  : (_appointment.facility?.streetAddress?.isNotEmpty == true
+                                      ? _appointment.facility!.streetAddress!
+                                      : (_appointment.doctor.address.isNotEmpty
+                                          ? _appointment.doctor.address
+                                          : 'CareID Clinical Center')),
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 12,
                                 color: const Color(0xFF494552),
@@ -591,21 +687,30 @@ class _AppointmentConfirmationPageState
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.medical_services_outlined,
-                              size: 16, color: Color(0xFF006E70)),
-                          const SizedBox(width: 8),
-                          Text(
-                            'In-Person Consultation',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFF006E70),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            const Icon(Icons.medical_services_outlined,
+                                size: 16, color: Color(0xFF006E70)),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                _appointment.consultationType.title.isNotEmpty
+                                    ? _appointment.consultationType.title
+                                    : 'In-Person Consultation',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF006E70),
+                                ),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
+                      const SizedBox(width: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                         decoration: BoxDecoration(
@@ -624,6 +729,84 @@ class _AppointmentConfirmationPageState
                     ],
                   ),
                 ),
+                const SizedBox(height: 12),
+
+                // Real Scannable QR Pass Container
+                GestureDetector(
+                  onTap: () {
+                    Navigator.of(context).pushNamed(
+                      AppRoutes.kioskPass,
+                      arguments: _appointment,
+                    );
+                  },
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF4FF),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFDCE9FF)),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 76,
+                          height: 76,
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: QrImageView(
+                            data: _qrPass?.verificationUrl ??
+                                _qrPass?.token ??
+                                _appointment.qrPassRef ??
+                                'http://10.0.2.2:3001/api/v1/qr/public/appointment/${_appointment.id}',
+                            version: QrVersions.auto,
+                            size: 68.0,
+                            eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: Color(0xFF28006D)),
+                            dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: Color(0xFF0B1C30)),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.qr_code_2, size: 15, color: Color(0xFF28006D)),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: Text(
+                                      'Digital Express Kiosk Pass',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFF0B1C30),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                'Tap to view full-screen kiosk pass for arrival',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11,
+                                  color: const Color(0xFF494552),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right, size: 20, color: Color(0xFF28006D)),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -640,14 +823,19 @@ class _AppointmentConfirmationPageState
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Arrival & Next Steps',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF0B1C30),
+            Expanded(
+              child: Text(
+                'Arrival & Next Steps',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF0B1C30),
+                ),
               ),
             ),
+            const SizedBox(width: 8),
             Text(
               'Step-by-step',
               style: GoogleFonts.plusJakartaSans(
@@ -676,7 +864,7 @@ class _AppointmentConfirmationPageState
           iconBg: const Color(0xFF00696B),
           title: 'Fast Arrival Registration',
           description:
-              'Present your Care ID Health Card QR at the Suite 400 kiosk for zero-wait registration.',
+              'Present your Care ID pass QR at ${_appointment.doctor.clinic.isNotEmpty ? _appointment.doctor.clinic : "the clinic"} kiosk or reception for zero-wait registration.',
         ),
         const SizedBox(height: 8),
 
@@ -731,20 +919,23 @@ class _AppointmentConfirmationPageState
                 ),
               ),
               GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _calendarAdded = !_calendarAdded;
-                  });
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        _calendarAdded
-                            ? 'Appointment added to device calendar!'
-                            : 'Removed from calendar.',
+                onTap: () async {
+                  final success = await CalendarService.addAppointmentToCalendar(_appointment);
+                  if (mounted) {
+                    setState(() {
+                      _calendarAdded = true;
+                    });
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          success
+                              ? 'Appointment added to your device calendar!'
+                              : 'Calendar event launched on your device.',
+                        ),
+                        duration: const Duration(seconds: 2),
                       ),
-                      duration: const Duration(seconds: 2),
-                    ),
-                  );
+                    );
+                  }
                 },
                 behavior: HitTestBehavior.opaque,
                 child: Container(
@@ -854,12 +1045,53 @@ class _AppointmentConfirmationPageState
   Widget _buildActionButtons() {
     return Column(
       children: [
+        if (_pet != null) ...[
+          GestureDetector(
+            onTap: () {
+              Navigator.of(context).pushNamedAndRemoveUntil(
+                AppRoutes.petRecords,
+                (route) => false,
+              );
+            },
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              width: double.infinity,
+              height: 48,
+              decoration: BoxDecoration(
+                color: const Color(0xFFDCE9FF),
+                borderRadius: BorderRadius.circular(9999),
+                border: Border.all(color: const Color(0xFF28006D).withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.pets, size: 18, color: Color(0xFF28006D)),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Back to Pet Records',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF28006D),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
+
         // Primary: View Appointment Details
         GestureDetector(
           onTap: () {
             Navigator.of(context).pushNamed(
               AppRoutes.appointmentDetails,
-              arguments: _appointment,
+              arguments: {
+                'appointment': _appointment,
+                if (_pet != null) 'pet': _pet,
+                if (_pet != null) 'petContext': _pet,
+              },
             );
           },
           behavior: HitTestBehavior.opaque,
@@ -884,15 +1116,19 @@ class _AppointmentConfirmationPageState
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
-                  'View Appointment Details',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
+                Flexible(
+                  child: Text(
+                    'View Appointment Details',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 const Icon(Icons.arrow_forward_rounded, size: 16, color: Colors.white),
               ],
             ),
@@ -930,5 +1166,13 @@ class _AppointmentConfirmationPageState
         ),
       ],
     );
+  }
+
+  String _formatDate(DateTime dt) {
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final dayName = days[(dt.weekday - 1) % 7];
+    final monthName = months[(dt.month - 1) % 12];
+    return '$dayName, $monthName ${dt.day}, ${dt.year}';
   }
 }

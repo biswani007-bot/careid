@@ -4,9 +4,11 @@ import { AppointmentService } from './application/use-cases/appointment.service'
 import { AppointmentRepository } from './infrastructure/database/appointment.repository';
 import { DatabaseModule } from '@database/database.module';
 import { ClearanceModule } from '@modules/clearance/clearance.module';
+import { NotificationsModule } from '@modules/notifications/notifications.module';
+import { DoctorModule } from '@modules/doctor/doctor.module';
 
 @Module({
-  imports: [DatabaseModule, ClearanceModule],
+  imports: [DatabaseModule, ClearanceModule, NotificationsModule, DoctorModule],
   controllers: [AppointmentController],
   providers: [
     AppointmentService,

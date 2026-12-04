@@ -1,9 +1,14 @@
 import 'dart:ui';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:care_id_patient_app/core/routing/app_routes.dart';
 import 'package:care_id_patient_app/core/widgets/care_id_bottom_nav_bar.dart';
+import 'package:care_id_patient_app/core/utils/document_picker_helper.dart';
+import 'package:care_id_patient_app/core/utils/document_capture_session_manager.dart';
+import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
+import 'package:care_id_patient_app/core/state/app_data_sync_manager.dart';
 
 /// Upload Medical Record - Refined Flow (Figma node 20:21451)
 class UploadMedicalRecordPage extends StatefulWidget {
@@ -27,6 +32,250 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
 
   // Selected document source: 0 = Scan Camera, 1 = Gallery, 2 = PDF / DICOM
   int _selectedDocumentSource = 0;
+
+  Uint8List? _pickedFileBytes;
+  String? _pickedFileName;
+  String? _pickedMimeType;
+  int? _pickedFileSize;
+  bool _isUploading = false;
+  bool _initializedFromArgs = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initializedFromArgs) {
+      _initializedFromArgs = true;
+      final args = ModalRoute.of(context)?.settings.arguments;
+      if (args is Map) {
+        if (args['fileBytes'] is Uint8List) {
+          _pickedFileBytes = args['fileBytes'] as Uint8List;
+          _pickedFileSize = _pickedFileBytes!.length;
+        } else if (args['fileBytes'] is List<int>) {
+          _pickedFileBytes = Uint8List.fromList(args['fileBytes'] as List<int>);
+          _pickedFileSize = _pickedFileBytes!.length;
+        }
+        if (args['filename'] is String) {
+          _pickedFileName = args['filename'] as String;
+        }
+        if (args['mimeType'] is String) {
+          _pickedMimeType = args['mimeType'] as String;
+        }
+        final cat = args['category']?.toString().trim().toUpperCase();
+        if (cat == 'DENTAL' || (cat?.startsWith('DENTAL') ?? false)) {
+          _selectedCategoryIndex = 1;
+        } else if (cat == 'VISION' ||
+            (cat?.startsWith('VISION') ?? false) ||
+            (cat?.startsWith('OPHTHAL') ?? false) ||
+            (cat?.startsWith('RETINAL') ?? false) ||
+            (cat?.startsWith('OPTICAL') ?? false)) {
+          _selectedCategoryIndex = 2;
+        } else if (cat == 'PET' ||
+            (cat?.startsWith('PET_') ?? false) ||
+            (cat?.contains('VETERINAR') ?? false)) {
+          _selectedCategoryIndex = 3;
+        } else if (cat == 'LAB_REPORT' ||
+            cat == 'LAB_RESULT' ||
+            cat == 'LABORATORY') {
+          _selectedCategoryIndex = 0;
+          _selectedSubcategories[0] = 'Lab Report';
+        } else if (cat == 'CLINICAL_NOTE' || cat == 'CLINICAL') {
+          _selectedCategoryIndex = 0;
+          _selectedSubcategories[0] = 'Clinical Note';
+        } else if (cat == 'GENERAL_MEDICAL' || cat == 'MEDICAL') {
+          _selectedCategoryIndex = 0;
+        }
+        if (args['subCategory'] is String) {
+          _selectedSubcategories[_selectedCategoryIndex] = args['subCategory'] as String;
+        }
+      }
+
+      // Check if low-memory activity destruction killed app during camera capture
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        final lostData = await DocumentPickerHelper.instance.retrieveLostData(
+          maxSizeBytes: DocumentPickerHelper.maxMedicalFileSizeBytes,
+        );
+        if (!mounted || lostData == null || lostData.document == null) return;
+        final doc = lostData.document!;
+        setState(() {
+          _pickedFileBytes = doc.bytes;
+          _pickedFileName = doc.name;
+          _pickedMimeType = doc.mimeType;
+          _pickedFileSize = doc.size;
+        });
+      });
+    }
+  }
+
+
+  String _resolveBackendCategory() {
+    switch (_selectedCategoryIndex) {
+      case 1:
+        return 'DENTAL';
+      case 2:
+        return 'VISION';
+      case 3:
+        return 'PET';
+      case 0:
+      default:
+        final sub = (_selectedSubcategories[0] ?? '').trim().toUpperCase();
+        if (sub == 'LAB REPORT') return 'LAB_REPORT';
+        if (sub == 'CLINICAL NOTE') return 'CLINICAL_NOTE';
+        return 'GENERAL_MEDICAL';
+    }
+  }
+
+  Future<void> _pickFileForCurrentSource() async {
+    final catName = _resolveBackendCategory();
+    final subCat = _selectedSubcategories[_selectedCategoryIndex];
+
+    DocumentPickerResult res;
+    if (_selectedDocumentSource == 0) {
+      await DocumentCaptureSessionManager.instance.savePendingSession(
+        category: catName,
+        subcategory: subCat,
+      );
+      res = await DocumentPickerHelper.instance.captureFromCamera(
+        maxSizeBytes: DocumentPickerHelper.maxMedicalFileSizeBytes,
+      );
+    } else if (_selectedDocumentSource == 1) {
+      res = await DocumentPickerHelper.instance.pickFromGallery(
+        maxSizeBytes: DocumentPickerHelper.maxMedicalFileSizeBytes,
+      );
+    } else {
+      res = await DocumentPickerHelper.instance.pickDocument(
+        maxSizeBytes: DocumentPickerHelper.maxMedicalFileSizeBytes,
+      );
+    }
+
+    if (!mounted) return;
+    if (res.isCancelled) {
+      if (_selectedDocumentSource == 0) {
+        await DocumentCaptureSessionManager.instance.clearSession();
+      }
+      return;
+    }
+    if (res.errorMessage != null) {
+      if (_selectedDocumentSource == 0) {
+        await DocumentCaptureSessionManager.instance.clearSession();
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.errorMessage!),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+      return;
+    }
+
+    if (res.document != null) {
+      final doc = res.document!;
+      setState(() {
+        _pickedFileBytes = doc.bytes;
+        _pickedFileName = doc.name;
+        _pickedMimeType = doc.mimeType;
+        _pickedFileSize = doc.size;
+      });
+
+      // If captured from camera, immediately show the dedicated preview screen!
+      if (_selectedDocumentSource == 0) {
+        await DocumentCaptureSessionManager.instance.savePendingSession(
+          category: catName,
+          subcategory: subCat,
+          imageBytes: doc.bytes,
+        );
+        if (!mounted) return;
+        Navigator.of(context).pushNamed(
+          AppRoutes.capturedDocumentPreview,
+          arguments: {
+            'imageBytes': doc.bytes,
+            'filename': doc.name,
+            'mimeType': doc.mimeType,
+            'category': catName,
+            'subCategory': subCat,
+          },
+        );
+        return;
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Document selected: ${res.document!.name}'),
+          backgroundColor: const Color(0xFF006971),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    }
+  }
+
+  Future<void> _proceedToUpload() async {
+    if (_pickedFileBytes == null || _pickedFileBytes!.isEmpty) {
+      await _pickFileForCurrentSource();
+      if (_pickedFileBytes == null) return;
+    }
+
+    setState(() {
+      _isUploading = true;
+    });
+
+    final categoryStr = _resolveBackendCategory();
+
+    final subCategory = _selectedSubcategories[_selectedCategoryIndex] ??
+        (_categories[_selectedCategoryIndex]['subcategories'] as List<String>).first;
+
+    final title = _pickedFileName != null && _pickedFileName!.isNotEmpty
+        ? _pickedFileName!
+        : '$subCategory Document';
+
+    // If user selected "Scan Camera" (source 0), route through Gemini AI OCR pipeline with review
+    if (_selectedDocumentSource == 0) {
+      if (!mounted) return;
+      setState(() {
+        _isUploading = false;
+      });
+      Navigator.of(context).pushNamed(
+        AppRoutes.ocrProcessingReport,
+        arguments: {
+          'fileBytes': _pickedFileBytes!,
+          'filename': _pickedFileName ?? 'scan_${DateTime.now().millisecondsSinceEpoch}.jpg',
+          'documentType': subCategory,
+          'subCategory': subCategory,
+          'category': categoryStr,
+          if (_pickedMimeType != null) 'mimeType': _pickedMimeType,
+        },
+      );
+      return;
+    }
+
+    // Existing "Upload PDF / Medical Image" (source 2) and Gallery (source 1) direct upload workflow remains unchanged
+    final res = await HealthRecordsService.instance.uploadRecordDirect(
+      title: title,
+      fileBytes: _pickedFileBytes!,
+      fileName: _pickedFileName ?? 'record_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      category: categoryStr,
+      recordType: subCategory,
+      mimeType: _pickedMimeType,
+      notes: 'Uploaded securely via CareID Vault',
+    );
+
+    if (!mounted) return;
+
+    setState(() {
+      _isUploading = false;
+    });
+
+    if (res.isSuccess) {
+      AppDataSyncManager.instance.notifyRecordsUpdated();
+      Navigator.of(context).pushReplacementNamed(AppRoutes.recordSavedSuccess);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.errorMessage ?? 'Failed to upload document. Please try again.'),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+    }
+  }
 
   final List<Map<String, dynamic>> _categories = [
     {
@@ -62,16 +311,6 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
       'subcategories': ['Vaccination', 'Vet Visit', 'Lab Test'],
     },
   ];
-
-  void _proceedToScanOrOcr() {
-    if (_selectedDocumentSource == 0) {
-      // Camera Scan flow
-      Navigator.of(context).pushNamed(AppRoutes.scanReports);
-    } else {
-      // Gallery or PDF direct to OCR processing
-      Navigator.of(context).pushNamed(AppRoutes.ocrProcessingReport);
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -145,6 +384,11 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
                   // Document Source Selection (Figma node 20:21582)
                   _buildDocumentSourceSection(),
 
+                  const SizedBox(height: 16),
+
+                  // Selected Document Preview Section
+                  _buildSelectedFileSection(),
+
                   const SizedBox(height: 20),
 
                   // Target Vault Preview Card (Figma node 20:21611)
@@ -155,19 +399,18 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
                   // Bottom Action CTA (Figma node 20:21621)
                   GestureDetector(
                     key: const Key('upload_continue_to_ocr_button'),
-                    onTap: _proceedToScanOrOcr,
+                    onTap: _isUploading ? null : _proceedToUpload,
                     behavior: HitTestBehavior.opaque,
                     child: Container(
                       width: double.infinity,
                       height: 56,
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
+                        gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [
-                            Color(0xFFA44CFF),
-                            Color(0xFF5B14B8),
-                          ],
+                          colors: _isUploading
+                              ? [const Color(0xFF7A7583), const Color(0xFF494552)]
+                              : [const Color(0xFFA44CFF), const Color(0xFF5B14B8)],
                         ),
                         borderRadius: BorderRadius.circular(9999),
                         boxShadow: const [
@@ -181,27 +424,70 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          const Icon(
-                            Icons.document_scanner_rounded,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Continue to AI OCR & Upload',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                              letterSpacing: 0.35,
+                          if (_isUploading) ...[
+                            const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          const Icon(
-                            Icons.arrow_forward_rounded,
-                            color: Colors.white,
-                            size: 16,
-                          ),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Encrypting & Uploading...',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                letterSpacing: 0.35,
+                              ),
+                            ),
+                          ] else if (_pickedFileBytes != null) ...[
+                            const Icon(
+                              Icons.cloud_upload_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Upload to Secure Vault',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                letterSpacing: 0.35,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.arrow_forward_rounded,
+                              color: Colors.white,
+                              size: 16,
+                            ),
+                          ] else ...[
+                            const Icon(
+                              Icons.file_upload_outlined,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Select File or Scan Document',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                                letterSpacing: 0.35,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            const Icon(
+                              Icons.arrow_forward_rounded,
+                              color: Colors.white,
+                              size: 16,
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -630,6 +916,7 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
                   setState(() {
                     _selectedDocumentSource = i;
                   });
+                  _pickFileForCurrentSource();
                 },
                 behavior: HitTestBehavior.opaque,
                 child: Container(
@@ -687,6 +974,133 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
           }),
         ),
       ],
+    );
+  }
+
+  /// Selected Document Preview Section
+  Widget _buildSelectedFileSection() {
+    if (_pickedFileBytes == null) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Icon(Icons.attach_file_rounded, color: Color(0xFF64748B), size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'No document attached yet',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF334155),
+                    ),
+                  ),
+                  Text(
+                    'Choose a source above to scan or attach',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      color: const Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final isPdf = _pickedFileName?.toLowerCase().endsWith('.pdf') ?? false;
+    final sizeKb = ((_pickedFileSize ?? _pickedFileBytes!.length) / 1024).toStringAsFixed(1);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF22C55E), width: 1.5),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0F22C55E),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: isPdf ? const Color(0xFFFEE2E2) : const Color(0xFFDCFCE7),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              isPdf ? Icons.picture_as_pdf_rounded : Icons.image_rounded,
+              color: isPdf ? const Color(0xFFDC2626) : const Color(0xFF16A34A),
+              size: 24,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _pickedFileName ?? 'Selected Document',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0F172A),
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$sizeKb KB • Ready for secure upload',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: const Color(0xFF16A34A),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: _pickFileForCurrentSource,
+            child: Text(
+              'Change',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF28006D),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

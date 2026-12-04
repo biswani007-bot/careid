@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/utils/country_code_helper.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../data/demo_patient_profile_store.dart';
 
@@ -19,7 +23,11 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
   late final TextEditingController _dobController;
   late final TextEditingController _genderController;
   late final TextEditingController _bloodGroupController;
-  late final TextEditingController _phoneController;
+
+  // Phone is split into a country selector + national number field
+  late final TextEditingController _nationalPhoneController;
+  CountryCodeItem _selectedCountry = CountryCodeHelper.byIso('US') ?? CountryCodeHelper.allCountries.first;
+
   late final TextEditingController _emailController;
   late final TextEditingController _addressController;
   late String _currentAvatar;
@@ -33,13 +41,32 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
     _nameController.addListener(() => setState(() {}));
   }
 
+  /// Parses a stored E.164 or display-format phone number into country + national number.
+  void _parseStoredPhone(String stored) {
+    if (stored.isEmpty) {
+      _nationalPhoneController = TextEditingController(text: '');
+      return;
+    }
+    // Try to infer country from stored E.164 / international number
+    final cleaned = stored.replaceAll(RegExp(r'\s+'), '');
+    final inferred = CountryCodeHelper.inferCountryFromE164(cleaned);
+    if (inferred != null) {
+      _selectedCountry = inferred;
+      final national = CountryCodeHelper.nationalNumberFromE164(cleaned, inferred);
+      _nationalPhoneController = TextEditingController(text: national);
+    } else {
+      // Stored as national format only — keep as-is with current selected country
+      _nationalPhoneController = TextEditingController(text: cleaned.replaceFirst('+', ''));
+    }
+  }
+
   void _populateFromStore() {
     final profile = DemoPatientProfileStore.instance.currentProfile;
     _nameController = TextEditingController(text: profile.fullName);
     _dobController = TextEditingController(text: profile.dateOfBirth);
     _genderController = TextEditingController(text: profile.gender);
     _bloodGroupController = TextEditingController(text: profile.bloodGroup);
-    _phoneController = TextEditingController(text: profile.mobile);
+    _parseStoredPhone(profile.mobile);
     _emailController = TextEditingController(text: profile.email);
     _addressController = TextEditingController(text: profile.address);
     _currentAvatar = profile.avatarAsset;
@@ -52,7 +79,18 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
     if (_dobController.text != profile.dateOfBirth) _dobController.text = profile.dateOfBirth;
     if (_genderController.text != profile.gender) _genderController.text = profile.gender;
     if (_bloodGroupController.text != profile.bloodGroup) _bloodGroupController.text = profile.bloodGroup;
-    if (_phoneController.text != profile.mobile) _phoneController.text = profile.mobile;
+    // Only update phone if the stored E.164 differs from what we'd produce
+    final currentE164 = '${_selectedCountry.dialCode}${_nationalPhoneController.text.replaceAll(RegExp(r'\D'), '')}';
+    if (profile.mobile.isNotEmpty && profile.mobile != currentE164) {
+      final inferred = CountryCodeHelper.inferCountryFromE164(profile.mobile);
+      if (inferred != null && mounted) {
+        setState(() {
+          _selectedCountry = inferred;
+          _nationalPhoneController.text =
+              CountryCodeHelper.nationalNumberFromE164(profile.mobile, inferred);
+        });
+      }
+    }
     if (_emailController.text != profile.email) _emailController.text = profile.email;
     if (_addressController.text != profile.address) _addressController.text = profile.address;
     if (_currentAvatar != profile.avatarAsset) {
@@ -69,7 +107,7 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
     _dobController.dispose();
     _genderController.dispose();
     _bloodGroupController.dispose();
-    _phoneController.dispose();
+    _nationalPhoneController.dispose();
     _emailController.dispose();
     _addressController.dispose();
     super.dispose();
@@ -77,12 +115,20 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
 
   void _discardChanges() {
     final saved = DemoPatientProfileStore.instance.currentProfile;
+    // Re-parse stored phone back to country + national number
+    final inferred = CountryCodeHelper.inferCountryFromE164(saved.mobile);
     setState(() {
       _nameController.text = saved.fullName;
       _dobController.text = saved.dateOfBirth;
       _genderController.text = saved.gender;
       _bloodGroupController.text = saved.bloodGroup;
-      _phoneController.text = saved.mobile;
+      if (inferred != null) {
+        _selectedCountry = inferred;
+        _nationalPhoneController.text =
+            CountryCodeHelper.nationalNumberFromE164(saved.mobile, inferred);
+      } else {
+        _nationalPhoneController.text = saved.mobile;
+      }
       _emailController.text = saved.email;
       _addressController.text = saved.address;
       _currentAvatar = saved.avatarAsset;
@@ -112,9 +158,16 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
     final dob = _dobController.text.trim();
     final gender = _genderController.text.trim();
     final bloodGroup = _bloodGroupController.text.trim();
-    final mobile = _phoneController.text.trim();
+    final nationalPhone = _nationalPhoneController.text.trim();
     final email = _emailController.text.trim();
     final address = _addressController.text.trim();
+
+    // Validate phone using libphonenumber via CountryCodeHelper
+    final phoneResult = CountryCodeHelper.normalizeAndValidate(
+      countryCode: _selectedCountry.dialCode,
+      rawMobile: nationalPhone,
+      isoCode: _selectedCountry.isoCode,
+    );
 
     String? error;
     if (name.isEmpty) {
@@ -127,13 +180,9 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
       error = 'Gender is required.';
     } else if (bloodGroup.isEmpty) {
       error = 'Blood Group is required.';
-    } else if (mobile.isEmpty) {
-      error = 'Mobile number is required.';
-    } else if (mobile.replaceAll(RegExp(r'[^0-9]'), '').length < 7) {
-      error = 'Please enter a valid mobile number (min 7 digits).';
-    } else if (email.isEmpty) {
-      error = 'Email address is required.';
-    } else if (!email.contains('@') || !email.contains('.')) {
+    } else if (!phoneResult.isValid) {
+      error = phoneResult.errorMessage ?? 'Please enter a valid mobile number for ${_selectedCountry.name}.';
+    } else if (email.isNotEmpty && (!email.contains('@') || !email.contains('.'))) {
       error = 'Please enter a valid email address.';
     } else if (address.isEmpty) {
       error = 'Address is required.';
@@ -170,13 +219,16 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
       _isSaving = true;
     });
 
+    // Always send E.164 to backend — prevents "phone must be a valid phone number"
+    final e164Phone = phoneResult.normalizedE164;
+
     final current = DemoPatientProfileStore.instance.currentProfile;
     final updated = current.copyWith(
       fullName: name,
       dateOfBirth: dob,
       gender: gender,
       bloodGroup: bloodGroup,
-      mobile: mobile,
+      mobile: e164Phone, // E.164 stored and sent to backend
       email: email,
       address: address,
       avatarAsset: _currentAvatar,
@@ -406,10 +458,10 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
 
   void _selectProfilePhoto() {
     final avatarOptions = [
-      'assets/images/bfd7567e81ca7834f0c16f9b7bd9f27a17ef5ae1.png',
       'assets/images/patient_avatar.png',
       'assets/images/user_avatar_sarah.png',
       'assets/images/doctor_sarah_jenkins.png',
+      'assets/images/bfd7567e81ca7834f0c16f9b7bd9f27a17ef5ae1.png',
     ];
     showModalBottomSheet(
       context: context,
@@ -446,11 +498,35 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
                 children: avatarOptions.map((asset) {
                   final isSelected = _currentAvatar == asset;
                   return GestureDetector(
-                    onTap: () {
-                      setState(() {
-                        _currentAvatar = asset;
-                      });
+                    onTap: () async {
                       Navigator.pop(ctx);
+                      try {
+                        final byteData = await rootBundle.load(asset);
+                        final bytes = byteData.buffer.asUint8List();
+                        final filename = asset.split('/').last;
+                        final res = await DemoPatientProfileStore.instance.uploadProfilePhotoBytes(
+                          fileBytes: bytes,
+                          filename: filename,
+                          mimeType: 'image/png',
+                        );
+                        if (res.isSuccess) {
+                          setState(() {
+                            _currentAvatar = DemoPatientProfileStore.instance.currentProfile.avatarAsset;
+                          });
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Profile photo updated successfully'),
+                                backgroundColor: Color(0xFF00696B),
+                              ),
+                            );
+                          }
+                        }
+                      } catch (e) {
+                        setState(() {
+                          _currentAvatar = asset;
+                        });
+                      }
                     },
                     child: Container(
                       padding: const EdgeInsets.all(3),
@@ -470,6 +546,56 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
                 }).toList(),
               ),
               const SizedBox(height: 20),
+              // Option to pick photo from device gallery
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(ctx);
+                    try {
+                      final picker = ImagePicker();
+                      final picked = await picker.pickImage(source: ImageSource.gallery, maxWidth: 800, maxHeight: 800);
+                      if (picked != null) {
+                        final bytes = await picked.readAsBytes();
+                        final filename = picked.name.isNotEmpty ? picked.name : 'avatar_${DateTime.now().millisecondsSinceEpoch}.png';
+                        final res = await DemoPatientProfileStore.instance.uploadProfilePhotoBytes(
+                          fileBytes: bytes,
+                          filename: filename,
+                          mimeType: 'image/png',
+                        );
+                        if (res.isSuccess) {
+                          setState(() {
+                            _currentAvatar = DemoPatientProfileStore.instance.currentProfile.avatarAsset;
+                          });
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Profile photo uploaded successfully'),
+                                backgroundColor: Color(0xFF00696B),
+                              ),
+                            );
+                          }
+                        }
+                      }
+                    } catch (_) {}
+                  },
+                  icon: const Icon(Icons.photo_library_outlined, color: Color(0xFF28006D), size: 18),
+                  label: Text(
+                    'Upload Photo from Device',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF28006D),
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    side: const BorderSide(color: Color(0xFF28006D), width: 1.2),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
             ],
           ),
         ),
@@ -655,21 +781,11 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
                 ],
               ),
               child: ClipOval(
-                child: Image.asset(
-                  _currentAvatar,
+                child: CareIDAvatarImage(
+                  avatarUrl: _currentAvatar,
+                  width: 96,
+                  height: 96,
                   fit: BoxFit.cover,
-                  errorBuilder: (ctx, err, stack) => Image.asset(
-                    'assets/images/patient_avatar.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (ctx, err, stack) => Container(
-                      color: const Color(0xFFEFF4FF),
-                      child: const Icon(
-                        Icons.person,
-                        size: 48,
-                        color: Color(0xFF28006D),
-                      ),
-                    ),
-                  ),
                 ),
               ),
             ),
@@ -766,30 +882,18 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
         ),
         const SizedBox(height: 16),
 
-        // Blood Group & Mobile
-        Row(
-          children: [
-            Expanded(
-              child: _buildInputField(
-                label: 'Blood Group',
-                icon: Icons.bloodtype_outlined,
-                controller: _bloodGroupController,
-                showDropdownIcon: true,
-                onTap: _selectBloodGroup,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: _buildInputField(
-                label: 'Mobile',
-                icon: Icons.phone_outlined,
-                controller: _phoneController,
-                showEditIcon: false,
-                keyboardType: TextInputType.phone,
-              ),
-            ),
-          ],
+        // Blood Group row (full width, mobile moved below)
+        _buildInputField(
+          label: 'Blood Group',
+          icon: Icons.bloodtype_outlined,
+          controller: _bloodGroupController,
+          showDropdownIcon: true,
+          onTap: _selectBloodGroup,
         ),
+        const SizedBox(height: 16),
+
+        // International Mobile field with country picker
+        _buildInternationalPhoneField(),
         const SizedBox(height: 16),
 
         // Email
@@ -981,6 +1085,121 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
                   ),
                 ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// International phone field: country flag+code selector on the left,
+  /// national number text field on the right.
+  Widget _buildInternationalPhoneField() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 6),
+          child: Text(
+            'Mobile',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: const Color(0xFF28006D),
+              letterSpacing: 0.28,
+            ),
+          ),
+        ),
+        Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFFCBC4D4)),
+          ),
+          child: Row(
+            children: [
+              // Country flag + dial code selector
+              GestureDetector(
+                onTap: () async {
+                  final result = await CountryCodeHelper.showCountryPickerSheet(
+                    context,
+                    currentIso: _selectedCountry.isoCode,
+                  );
+                  if (result != null && mounted) {
+                    setState(() {
+                      _selectedCountry = result;
+                    });
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+                  decoration: const BoxDecoration(
+                    border: Border(
+                      right: BorderSide(color: Color(0xFFCBC4D4), width: 1),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _selectedCountry.flag,
+                        style: const TextStyle(fontSize: 20),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _selectedCountry.dialCode,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF28006D),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: Color(0xFF494552),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              // National number text field
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                  child: TextField(
+                    controller: _nationalPhoneController,
+                    keyboardType: TextInputType.phone,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16,
+                      color: const Color(0xFF0B1C30),
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'National number',
+                      hintStyle: GoogleFonts.plusJakartaSans(
+                        color: const Color(0xFF9BA3B5),
+                        fontSize: 14,
+                      ),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Live hint: show which country is selected
+        Padding(
+          padding: const EdgeInsets.only(left: 8, top: 4),
+          child: Text(
+            '${_selectedCountry.name} — enter national number only',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 11,
+              color: const Color(0xFF9BA3B5),
+            ),
           ),
         ),
       ],

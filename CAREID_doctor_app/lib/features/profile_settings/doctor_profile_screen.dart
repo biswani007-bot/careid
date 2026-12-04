@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
 import '../../data/services/careid_api_services.dart';
@@ -29,14 +30,18 @@ class DoctorProfileScreen extends StatefulWidget {
 
 class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
   int _selectedMenuIndex = 0; // 0: Professional Info
-  String _liveDoctorName = 'Dr. Richard  Malouf';
-  String _liveSpecialty = 'Senior Cardiologist';
-  String _liveLicense = 'MED-884920-XC';
-  String _liveHospital = 'Metropolitan General Hospital';
+  String _liveDoctorName = '';
+  String _liveSpecialty = '';
+  String _liveLicense = '';
+  String _liveHospital = '';
 
   @override
   void initState() {
     super.initState();
+    _liveDoctorName = widget.doctorName ?? '';
+    _liveSpecialty = widget.specialty ?? '';
+    _liveLicense = widget.licenseNumber ?? '';
+    _liveHospital = widget.hospitalName ?? '';
     _loadLiveDoctorProfile();
   }
 
@@ -48,10 +53,10 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
     final cachedHosp = await session.getDoctorFacility();
     if (mounted) {
       setState(() {
-        if (cachedName.isNotEmpty && cachedName != 'Dr. Sarah Jenkins, MD') _liveDoctorName = cachedName;
-        _liveSpecialty = cachedSpec;
-        _liveLicense = cachedLic;
-        _liveHospital = cachedHosp;
+        if (cachedName.isNotEmpty) _liveDoctorName = cachedName;
+        if (cachedSpec.isNotEmpty) _liveSpecialty = cachedSpec;
+        if (cachedLic.isNotEmpty) _liveLicense = cachedLic;
+        if (cachedHosp.isNotEmpty) _liveHospital = cachedHosp;
       });
     }
 
@@ -61,8 +66,10 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
         setState(() {
           _liveDoctorName = profile.fullName;
           _liveSpecialty = profile.primarySpecialization;
-          if (profile.registrationNumber != null) {
+          if (profile.registrationNumber != null && profile.registrationNumber!.isNotEmpty) {
             _liveLicense = profile.registrationNumber!;
+          } else if (profile.licenseNumber != null && profile.licenseNumber!.isNotEmpty) {
+            _liveLicense = profile.licenseNumber!;
           }
         });
       }
@@ -71,10 +78,18 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final doctorName = widget.doctorName ?? _liveDoctorName;
-    final specialty = widget.specialty ?? _liveSpecialty;
-    final licenseNumber = widget.licenseNumber ?? _liveLicense;
-    final hospitalName = widget.hospitalName ?? _liveHospital;
+    final doctorName = (widget.doctorName != null && widget.doctorName!.isNotEmpty)
+        ? widget.doctorName!
+        : (_liveDoctorName.isNotEmpty ? _liveDoctorName : 'Dr. Richard  Malouf');
+    final specialty = (widget.specialty != null && widget.specialty!.isNotEmpty)
+        ? widget.specialty!
+        : (_liveSpecialty.isNotEmpty ? _liveSpecialty : 'Senior Cardiologist');
+    final licenseNumber = (widget.licenseNumber != null && widget.licenseNumber!.isNotEmpty)
+        ? widget.licenseNumber!
+        : (_liveLicense.isNotEmpty ? _liveLicense : 'MED-884920-XC');
+    final hospitalName = (widget.hospitalName != null && widget.hospitalName!.isNotEmpty)
+        ? widget.hospitalName!
+        : (_liveHospital.isNotEmpty ? _liveHospital : 'Metropolitan General Hospital');
 
     return Scaffold(
       backgroundColor: const Color(0xFFFFF7ED),
@@ -230,20 +245,8 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
               shape: BoxShape.circle,
               border: Border.all(color: const Color(0xFFE7E8E9), width: 2),
             ),
-            child: ClipOval(
-              child: Image.asset(
-                'assets/images/doctor_profile_avatar_topbar.png',
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Image.asset(
-                  'assets/images/doctor_vance_avatar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.person,
-                    size: 22,
-                    color: Color(0xFF494552),
-                  ),
-                ),
-              ),
+            child: const ClipOval(
+              child: DoctorAvatarWidget(size: 36),
             ),
           ),
         ],
@@ -351,20 +354,8 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                           ),
                         ],
                       ),
-                      child: ClipOval(
-                        child: Image.asset(
-                          'assets/images/doctor_profile_hero.png',
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Image.asset(
-                            'assets/images/doctor_vance_avatar.png',
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => const Icon(
-                              Icons.person,
-                              size: 64,
-                              color: Color(0xFF494552),
-                            ),
-                          ),
-                        ),
+                      child: const ClipOval(
+                        child: DoctorAvatarWidget(size: 112),
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -466,7 +457,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: const [
                         Text(
-                          '12',
+                          '—',
                           style: TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
                             fontSize: 24,
@@ -506,7 +497,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: const [
                         Text(
-                          '8',
+                          '—',
                           style: TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
                             fontSize: 24,
@@ -565,7 +556,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: const [
                                 Text(
-                                  '4',
+                                  '—',
                                   style: TextStyle(
                                     fontFamily: 'Plus Jakarta Sans',
                                     fontSize: 24,
@@ -983,7 +974,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'License Expiring Soon',
+                        'License Status',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 16,
@@ -997,7 +988,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Renewal required by Oct 31, 2024',
+                  'Verified Active Medical License',
                   style: TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 14,

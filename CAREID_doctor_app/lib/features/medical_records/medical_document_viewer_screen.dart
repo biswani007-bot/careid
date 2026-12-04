@@ -1,7 +1,11 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:printing/printing.dart';
 import '../../core/routes/app_routes.dart';
-import '../../data/mock_data.dart';
+import '../../core/services/session_service.dart';
 import '../../data/models/clinical_models.dart';
+import '../../data/services/careid_api_services.dart';
 
 /// Medical Document Viewer Screen
 /// Matches Figma Node 10:2244 ("Medical Document Viewer")
@@ -20,12 +24,94 @@ class _MedicalDocumentViewerScreenState
   late final TransformationController _transformationController;
   double _zoomLevel = 1.0;
   int _currentPage = 1;
-  final int _totalPages = 3;
+  final int _totalPages = 1;
+  String? _authToken;
+  String? _resolvedPatientName;
+  Uint8List? _pdfBytes;
+  bool _isLoadingPdf = false;
+  String? _pdfError;
+  bool _hasInitializedDoc = false;
 
   @override
   void initState() {
     super.initState();
     _transformationController = TransformationController();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_hasInitializedDoc) {
+      _hasInitializedDoc = true;
+      _initDocument();
+    }
+  }
+
+  Future<void> _initDocument() async {
+    final record = _resolveRecord(context);
+    final token = await SessionService().getAccessToken();
+    if (!mounted) return;
+    setState(() => _authToken = token);
+
+    if (record == null) return;
+
+    if (record.patientName != null && record.patientName!.isNotEmpty) {
+      setState(() => _resolvedPatientName = record.patientName);
+    } else if (record.patientId.isNotEmpty) {
+      try {
+        final pat = await DoctorService().getPatientById(record.patientId);
+        if (mounted && pat.isNotEmpty) {
+          final name = pat['fullName']?.toString() ??
+              [pat['firstName'], pat['lastName']]
+                  .where((e) => e != null && e.toString().isNotEmpty)
+                  .join(' ');
+          if (name.isNotEmpty) {
+            setState(() => _resolvedPatientName = name);
+          }
+        }
+      } catch (_) {}
+    }
+
+    final docUrl = record.documentUrl;
+    if (docUrl != null && docUrl.isNotEmpty && _isPdfRecord(record, docUrl)) {
+      await _loadPdfBytes(docUrl, token);
+    }
+  }
+
+  bool _isPdfRecord(MedicalRecordItem record, String docUrl) {
+    final mime = (record.mimeType ?? '').toLowerCase();
+    return mime.contains('pdf') || docUrl.toLowerCase().endsWith('.pdf');
+  }
+
+  Future<void> _loadPdfBytes(String docUrl, String? token) async {
+    setState(() {
+      _isLoadingPdf = true;
+      _pdfError = null;
+    });
+    try {
+      final resp = await http
+          .get(
+            Uri.parse(docUrl),
+            headers: {
+              if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 30));
+      if (!mounted) return;
+      if (resp.statusCode != 200) {
+        throw Exception('HTTP ${resp.statusCode} while loading document');
+      }
+      setState(() {
+        _pdfBytes = resp.bodyBytes;
+        _isLoadingPdf = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingPdf = false;
+        _pdfError = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   @override
@@ -73,16 +159,24 @@ class _MedicalDocumentViewerScreenState
     }
   }
 
-  MedicalRecordItem _resolveRecord(BuildContext context) {
+  MedicalRecordItem? _resolveRecord(BuildContext context) {
     if (widget.recordArg != null) return widget.recordArg!;
     final routeArg = ModalRoute.of(context)?.settings.arguments;
     if (routeArg is MedicalRecordItem) return routeArg;
-    return MockData.records[0];
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final record = _resolveRecord(context);
+    if (record == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Document Viewer')),
+        body: const Center(
+          child: Text('Original document unavailable: no record provided.'),
+        ),
+      );
+    }
 
     return Scaffold(
       body: Container(
@@ -294,9 +388,9 @@ class _MedicalDocumentViewerScreenState
                       ),
                       const SizedBox(height: 2),
 
-                      // Subtitle (Figma Node 10:2260)
+                      // Subtitle
                       Text(
-                        'Patient: Doe, John\n• Added Today',
+                        'Patient: ${_resolvedPatientName ?? record.patientName ?? 'Authorized Patient'}\n• ${record.date}',
                         style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 13,
@@ -475,15 +569,59 @@ class _MedicalDocumentViewerScreenState
   // Background: White, rounded: 8px, shadow: 0px 4px 24px rgba(0,0,0,0.08)
   // ==========================================
   Widget _buildDocumentSheet(MedicalRecordItem record) {
+    final docUrl = record.documentUrl;
+    if (!record.hasDocument || docUrl == null || docUrl.isEmpty) {
+      return _buildFallbackDocumentCard(
+        record,
+        reason: 'No attachment URL is linked to this medical record.',
+      );
+    }
+
+    if (_isPdfRecord(record, docUrl)) {
+      if (_isLoadingPdf) {
+        return const SizedBox(
+          width: 358,
+          height: 460,
+          child: Center(child: CircularProgressIndicator()),
+        );
+      }
+      if (_pdfError != null || _pdfBytes == null) {
+        return _buildFallbackDocumentCard(
+          record,
+          reason: _pdfError ?? 'Unable to load PDF document.',
+          onRetry: () => _loadPdfBytes(docUrl, _authToken),
+        );
+      }
+      return SizedBox(
+        width: 358,
+        height: 520,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: PdfPreview(
+            build: (_) async => _pdfBytes!,
+            canChangeOrientation: false,
+            canChangePageFormat: false,
+            allowPrinting: true,
+            allowSharing: true,
+            useActions: false,
+          ),
+        ),
+      );
+    }
+
+    final headers = (_authToken != null && _authToken!.isNotEmpty)
+        ? <String, String>{'Authorization': 'Bearer $_authToken'}
+        : null;
+
     return Container(
       width: 358,
-      height: 195.08,
+      constraints: const BoxConstraints(minHeight: 240, maxHeight: 540),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(8),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x14000000), // rgba(0,0,0,0.08)
+            color: Color(0x14000000),
             blurRadius: 24,
             offset: Offset(0, 4),
           ),
@@ -491,86 +629,78 @@ class _MedicalDocumentViewerScreenState
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: Image.asset(
-          'assets/images/medical_doc_lab_report.png',
-          width: 358,
-          height: 195.08,
-          fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) =>
-              _buildFallbackDocumentCard(record),
+        child: Image.network(
+          docUrl,
+          headers: headers,
+          fit: BoxFit.contain,
+          loadingBuilder: (context, child, progress) {
+            if (progress == null) return child;
+            return const SizedBox(
+              height: 260,
+              child: Center(child: CircularProgressIndicator()),
+            );
+          },
+          errorBuilder: (context, error, stackTrace) => _buildFallbackDocumentCard(
+            record,
+            reason: 'Failed to load original image (${error.toString()}).',
+            onRetry: () => setState(() {}),
+          ),
         ),
       ),
     );
   }
 
-  // Structured Fallback Lab Report Card
-  Widget _buildFallbackDocumentCard(MedicalRecordItem record) {
+  Widget _buildFallbackDocumentCard(
+    MedicalRecordItem record, {
+    String? reason,
+    VoidCallback? onRetry,
+  }) {
     return Container(
-      padding: const EdgeInsets.all(20),
-      color: Colors.white,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: const [
-              Text(
-                'MEDCOR CLINICAL LABS',
-                style: TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF006971),
-                ),
+      width: 358,
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.description_outlined,
+              size: 48,
+              color: Color(0xFF7A7583),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Original document unavailable.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF191C1D),
               ),
-              Text(
-                'LABORATORY REPORT',
-                style: TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF191C1D),
-                ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              reason ?? record.title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFF7A7583),
+              ),
+            ),
+            if (onRetry != null) ...[
+              const SizedBox(height: 14),
+              ElevatedButton(
+                onPressed: onRetry,
+                child: const Text('Retry'),
               ),
             ],
-          ),
-          const Divider(height: 16),
-          Text(
-            'Patient: Eliza R. Vance (ID: MCR-891724)',
-            style: const TextStyle(fontSize: 11, color: Color(0xFF494552)),
-          ),
-          Text(
-            'Date: 24 OCT 2023 • ${record.title}',
-            style: const TextStyle(fontSize: 11, color: Color(0xFF494552)),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8F9FA),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: const Color(0xFFCBC4D4)),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: const [
-                Text(
-                  'WBC: 6.8  (10^9/L)',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  'NORMAL',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF006971),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

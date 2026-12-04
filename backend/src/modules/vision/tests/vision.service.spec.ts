@@ -2,10 +2,13 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException, ForbiddenException, BadRequestException } from '@nestjs/common';
 import { VisionService } from '../vision.service';
 import { VisionRepository } from '../vision.repository';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
+import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
 describe('VisionService (Phase 22)', () => {
   let service: VisionService;
   let repo: jest.Mocked<VisionRepository>;
+  let accessService: { verifyAccess: jest.Mock };
 
   const mockPatient = {
     id: 'pat-123',
@@ -51,10 +54,15 @@ describe('VisionService (Phase 22)', () => {
       setArchived: jest.fn(),
     };
 
+    accessService = {
+      verifyAccess: jest.fn().mockResolvedValue({ isAuthorized: true, authSource: 'APPOINTMENT' }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         VisionService,
         { provide: VisionRepository, useValue: mockRepo },
+        { provide: DoctorPatientAccessService, useValue: accessService },
       ],
     }).compile();
 
@@ -117,6 +125,25 @@ describe('VisionService (Phase 22)', () => {
         service.getPatientVisionRecords('other-user', 'pat-123', []),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('should reject unauthorized doctor via DoctorPatientAccessService', async () => {
+      repo.findPatientProfile.mockResolvedValue(mockPatient as any);
+      accessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Access denied'));
+
+      await expect(
+        service.getPatientVisionRecords('unauth-doc', 'pat-123', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+      expect(accessService.verifyAccess).toHaveBeenCalledWith('unauth-doc', 'pat-123', ['DOCTOR'], {
+        requireFullAccess: true,
+      });
+    });
+
+    it('should reject veterinarian role from accessing human patient vision records', async () => {
+      repo.findPatientProfile.mockResolvedValue(mockPatient as any);
+      await expect(
+        service.getPatientVisionRecords('vet-user', 'pat-123', ['VETERINARIAN']),
+      ).rejects.toThrow(ForbiddenException);
+    });
   });
 
   describe('update & archive', () => {
@@ -141,6 +168,26 @@ describe('VisionService (Phase 22)', () => {
 
       const res = await service.setArchiveStatus('vis-001', true, 'user-doc', ['DOCTOR']);
       expect(res.isArchived).toBe(true);
+    });
+
+    it('should forward familyMemberId in setArchiveStatus and reject cross-subject clinician access', async () => {
+      const fmRecord = { ...mockVisionRecord, familyMemberId: 'fm-456' };
+      repo.findById.mockResolvedValue(fmRecord as any);
+      const scopedService = new VisionService(
+        repo,
+        accessService as any,
+        new ClinicalSubjectScopeService({} as any),
+      );
+
+      accessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Cross-subject access denied'));
+
+      await expect(
+        scopedService.setArchiveStatus('vis-001', true, 'user-doc', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+      expect(accessService.verifyAccess).toHaveBeenCalledWith('user-doc', 'pat-123', ['DOCTOR'], {
+        requireFullAccess: true,
+        familyMemberId: 'fm-456',
+      });
     });
   });
 });

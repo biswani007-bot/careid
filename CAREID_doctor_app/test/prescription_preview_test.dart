@@ -1,93 +1,131 @@
+import 'dart:convert';
+import 'package:careid_doctor/core/network/api_client.dart';
 import 'package:careid_doctor/core/routes/app_routes.dart';
 import 'package:careid_doctor/features/prescriptions/prescription_preview_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('PrescriptionPreviewScreen renders exact Figma elements',
-      (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({
+      'careid_doctor_access_token': 'test-token',
     });
-
-    await tester.pumpWidget(
-      MaterialApp(
-        routes: {
-          AppRoutes.dashboard: (context) =>
-              const Scaffold(body: Text('Dashboard View')),
-        },
-        home: const PrescriptionPreviewScreen(),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // Verify Title in App Bar
-    expect(find.text('Prescription Preview'), findsOneWidget);
-
-    // Verify Hospital and Doctor Header
-    expect(find.text('Metro General\nHospital'), findsOneWidget);
-    expect(find.text('123 Clinical Way, Medical\nDistrict, NY 10001'),
-        findsOneWidget);
-    expect(find.text('Phone: (555) 019-8273'), findsOneWidget);
-    expect(find.text('Dr. Sarah\nJenkins'), findsOneWidget);
-    expect(find.text('MD, Internal\nMedicine'), findsOneWidget);
-    expect(find.text('Reg. No:\nMED-7492-X'), findsOneWidget);
-
-    // Verify Patient Info Card
-    expect(find.text('PATIENT NAME'), findsOneWidget);
-    expect(find.text('John Doe'), findsOneWidget);
-    expect(find.text('AGE / SEX'), findsOneWidget);
-    expect(find.text('44 / M'), findsOneWidget);
-    expect(find.text('DATE'), findsOneWidget);
-    expect(find.text('Oct 24, 2023'), findsOneWidget);
-    expect(find.text('WEIGHT'), findsOneWidget);
-    expect(find.text('82 kg'), findsOneWidget);
-
-    // Verify Rx Section & Medications
-    expect(find.text('℞'), findsOneWidget);
-    expect(find.text('Medications'), findsOneWidget);
-    expect(find.text('1. Lisinopril 10mg'), findsOneWidget);
-    expect(find.text('Take 1 tablet by mouth daily in the morning.'),
-        findsOneWidget);
-    expect(find.text('30 Tablets'), findsOneWidget);
-    expect(find.text('0 Refills'), findsOneWidget);
-
-    expect(find.text('2. Metformin 500mg'), findsOneWidget);
-    expect(find.text('Take 1 tablet by mouth twice daily with meals.'),
-        findsOneWidget);
-    expect(find.text('60 Tablets'), findsOneWidget);
-    expect(find.text('2 Refills'), findsOneWidget);
-    expect(find.text('Oral'), findsNWidgets(2));
-
-    // Verify Footer
-    expect(find.text('Scan to\nverify'), findsOneWidget);
-    expect(find.text('S. Jenkins'), findsOneWidget);
-    expect(find.text('Dr. Sarah Jenkins'), findsOneWidget);
-    expect(find.text('Digitally Signed'), findsOneWidget);
-
-    // Verify Document Actions
-    expect(find.text('Document Actions'), findsOneWidget);
-    expect(find.text('Share PDF'), findsOneWidget);
-    expect(find.text('Print'), findsOneWidget);
-    expect(find.text('Send to Patient'), findsOneWidget);
-    expect(find.text('Save to Records'), findsOneWidget);
-
-    // Verify Primary Action Button
-    expect(find.text('Finalize & Sign'), findsOneWidget);
-
-    // Tap on Action Button (Share PDF) and verify snackbar
-    await tester.ensureVisible(find.text('Share PDF'));
-    await tester.tap(find.text('Share PDF'));
-    await tester.pump();
-    expect(find.text('Generating and sharing encrypted PDF...'), findsOneWidget);
-
-    // Tap Finalize & Sign and verify navigation
-    await tester.ensureVisible(find.text('Finalize & Sign'));
-    await tester.tap(find.text('Finalize & Sign'));
-    await tester.pumpAndSettle();
-    expect(find.text('Dashboard View'), findsOneWidget);
   });
+
+  tearDown(() {
+    ApiClient.testHttpClient = null;
+  });
+
+  testWidgets(
+    'PrescriptionPreviewScreen loads dependent prescription via family profile, shows clinicalSubjectName and verification state',
+    (WidgetTester tester) async {
+      final calledPaths = <String>[];
+      ApiClient.testHttpClient = MockClient((req) async {
+        calledPaths.add(req.url.path);
+        if (req.url.path.endsWith('/prescriptions/rx-dep-100')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'statusCode': 200,
+              'data': {
+                'id': 'rx-dep-100',
+                'title': 'Rx: Pediatric Allergy',
+                'patientProfileId': 'guard-100',
+                'bookingAccountId': 'guard-100',
+                'familyMemberId': 'fm-100',
+                'recipientType': 'FAMILY_MEMBER',
+                'clinicalSubjectName': 'Riya Mehta',
+                'clinicalSubjectRelationship': 'Daughter',
+                'guardianName': 'Aarav Mehta',
+                'status': 'ACTIVE',
+                'isVerified': true,
+                'verificationStatus': 'VERIFIED',
+                'facilityName': 'CareID Pediatric Clinic',
+                'doctorName': 'Dr. Kavita Rao',
+                'createdAt': '2026-12-03T09:00:00Z',
+                'items': [
+                  {
+                    'drugName': 'Cetirizine',
+                    'dosage': '5mg',
+                    'frequency': 'Once Daily',
+                    'durationDays': 7,
+                    'route': 'ORAL',
+                  },
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/doctors/clinical-subjects/family/fm-100/profile')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'statusCode': 200,
+              'data': {
+                'id': 'fm-100',
+                'fullName': 'Riya Mehta',
+                'gender': 'Female',
+                'dateOfBirth': '2018-04-12',
+                'relationship': 'Daughter',
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/doctors/me')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'statusCode': 200,
+              'data': {'id': 'doc-1', 'fullName': 'Dr. Kavita Rao', 'primarySpecialization': 'Pediatrics'},
+            }),
+            200,
+          );
+        }
+        return http.Response('{"success":false,"statusCode":404}', 404);
+      });
+
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          initialRoute: AppRoutes.prescriptionPreview,
+          onGenerateRoute: (settings) {
+            return MaterialPageRoute(
+              settings: const RouteSettings(
+                name: AppRoutes.prescriptionPreview,
+                arguments: {
+                  'prescriptionId': 'rx-dep-100',
+                  'patientProfileId': 'guard-100',
+                  'familyMemberId': 'fm-100',
+                  'recipientType': 'FAMILY_MEMBER',
+                },
+              ),
+              builder: (_) => const PrescriptionPreviewScreen(),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(calledPaths.any((p) => p.endsWith('/doctors/clinical-subjects/family/fm-100/profile')), isTrue);
+      expect(calledPaths.any((p) => p.contains('/doctors/patients/guard-100')), isFalse);
+      expect(find.text('Prescription Preview'), findsOneWidget);
+      expect(find.text('Riya Mehta'), findsOneWidget);
+      expect(find.text('FAMILY_MEMBER • Daughter'), findsOneWidget);
+      expect(find.text('Guardian: Aarav Mehta'), findsOneWidget);
+      expect(find.text('1. Cetirizine 5mg'), findsOneWidget);
+      expect(find.text('Verified'), findsOneWidget);
+      expect(find.text('Finalized & Verified'), findsOneWidget);
+    },
+  );
 }

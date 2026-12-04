@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import '../../../../core/network/api_client.dart';
+import '../../../../core/session/session_manager.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 import 'patient_profile_service.dart';
 
@@ -19,22 +20,24 @@ class PatientProfile {
   final String ciNumber;
   final bool isIceActive;
   final bool isInsuranceActive;
+  final bool isVerified;
 
   const PatientProfile({
     required this.fullName,
-    this.firstName = 'Sarah',
-    this.lastName = 'Jenkins',
+    this.firstName = '',
+    this.lastName = '',
     required this.dateOfBirth,
     required this.gender,
     required this.bloodGroup,
     required this.mobile,
     required this.email,
     required this.address,
-    this.avatarAsset = 'assets/images/bfd7567e81ca7834f0c16f9b7bd9f27a17ef5ae1.png',
-    this.patientId = '#HV-920512',
-    this.ciNumber = 'CI-882-0911',
-    this.isIceActive = true,
-    this.isInsuranceActive = true,
+    this.avatarAsset = '',
+    this.patientId = '',
+    this.ciNumber = '',
+    this.isIceActive = false,
+    this.isInsuranceActive = false,
+    this.isVerified = false,
   });
 
   PatientProfile copyWith({
@@ -52,6 +55,7 @@ class PatientProfile {
     String? ciNumber,
     bool? isIceActive,
     bool? isInsuranceActive,
+    bool? isVerified,
   }) {
     return PatientProfile(
       fullName: fullName ?? this.fullName,
@@ -68,6 +72,7 @@ class PatientProfile {
       ciNumber: ciNumber ?? this.ciNumber,
       isIceActive: isIceActive ?? this.isIceActive,
       isInsuranceActive: isInsuranceActive ?? this.isInsuranceActive,
+      isVerified: isVerified ?? this.isVerified,
     );
   }
 }
@@ -92,7 +97,7 @@ class DemoPatientProfileStore extends ChangeNotifier {
     mobile: '',
     email: '',
     address: '',
-    avatarAsset: 'assets/images/bfd7567e81ca7834f0c16f9b7bd9f27a17ef5ae1.png',
+    avatarAsset: '',
     patientId: '',
     ciNumber: '',
   );
@@ -167,6 +172,7 @@ class DemoPatientProfileStore extends ChangeNotifier {
   String get ciNumber => _currentProfile.ciNumber;
   bool get isIceActive => _currentProfile.isIceActive;
   bool get isInsuranceActive => _currentProfile.isInsuranceActive;
+  bool get isVerified => _currentProfile.isVerified;
 
   /// Loads profile from live backend if session is active
   Future<bool> loadProfile({bool forceRefresh = false}) async {
@@ -178,9 +184,54 @@ class DemoPatientProfileStore extends ChangeNotifier {
     return await loadFromBackend();
   }
 
+  /// Resets in-memory profile state (e.g. on logout or account switch)
+  void reset() {
+    _currentProfile = const PatientProfile(
+      fullName: '',
+      firstName: '',
+      lastName: '',
+      dateOfBirth: '',
+      gender: '',
+      bloodGroup: '',
+      mobile: '',
+      email: '',
+      address: '',
+      avatarAsset: '',
+      patientId: '',
+      ciNumber: '',
+    );
+    _knownAllergies = const [];
+    _chronicConditions = const [];
+    _emergencyContactName = '';
+    _emergencyContactRelationship = '';
+    _emergencyContactPhone = '';
+    _healthCardNumber = '';
+    _healthCardStatus = '';
+    _healthCardQrPayload = '';
+    _insuranceProvider = '';
+    _insurancePolicyNumber = '';
+    _insuranceStatus = '';
+    _totalRecordsCount = 0;
+    _medicalRecordsCount = 0;
+    _dentalRecordsCount = 0;
+    _visionRecordsCount = 0;
+    _unreadNotificationsCount = 0;
+    _memberSince = '';
+    _profileVisibility = 'PRIVATE';
+    _emailNotifications = true;
+    _smsNotifications = true;
+    _pushNotifications = true;
+    _lastError = null;
+    _isLoading = false;
+    _isSaving = false;
+    notifyListeners();
+    AppDataSyncManager.instance.notifyProfileUpdated();
+  }
+
   /// Pulls live patient profile from backend and updates centralized state
   Future<bool> loadFromBackend() async {
     _isLoading = true;
+    _lastError = null;
     notifyListeners();
 
     try {
@@ -192,9 +243,11 @@ class DemoPatientProfileStore extends ChangeNotifier {
         }
         final firstName = map['firstName']?.toString() ?? '';
         final lastName = map['lastName']?.toString() ?? '';
-        final fullName = '$firstName $lastName'.trim();
-        final rawDob = map['dateOfBirth']?.toString() ?? _currentProfile.dateOfBirth;
-        
+        final fullName = lastName.isNotEmpty ? '$firstName $lastName'.trim() : firstName;
+        final status = map['status']?.toString().toUpperCase() ?? '';
+        final isVerified = status == 'VERIFIED';
+        final rawDob = map['dateOfBirth']?.toString() ?? '';
+
         // Format DOB to DD/MM/YYYY if in YYYY-MM-DD or ISO timestamp
         final cleanDobRaw = rawDob.split('T').first.trim();
         String dob = cleanDobRaw;
@@ -206,12 +259,12 @@ class DemoPatientProfileStore extends ChangeNotifier {
         }
 
         // Format Gender
-        String gender = map['gender']?.toString() ?? _currentProfile.gender;
+        String gender = map['gender']?.toString() ?? '';
         if (gender.toUpperCase() == 'FEMALE') gender = 'Female';
         if (gender.toUpperCase() == 'MALE') gender = 'Male';
 
         // Format Blood Group
-        String bloodGroup = map['bloodGroup']?.toString() ?? _currentProfile.bloodGroup;
+        String bloodGroup = map['bloodGroup']?.toString() ?? '';
         if (bloodGroup == 'O_POSITIVE') bloodGroup = 'O+';
         if (bloodGroup == 'O_NEGATIVE') bloodGroup = 'O-';
         if (bloodGroup == 'A_POSITIVE') bloodGroup = 'A+';
@@ -221,12 +274,15 @@ class DemoPatientProfileStore extends ChangeNotifier {
         if (bloodGroup == 'AB_POSITIVE') bloodGroup = 'AB+';
         if (bloodGroup == 'AB_NEGATIVE') bloodGroup = 'AB-';
 
-        final phone = map['phone']?.toString() ?? _currentProfile.mobile;
-        final email = map['email']?.toString() ?? _currentProfile.email;
-        final id = map['id']?.toString() ?? _currentProfile.patientId;
-        final patientNum = map['patientNumber']?.toString() ?? '#HV-${id.substring(0, id.length > 8 ? 8 : id.length).toUpperCase()}';
+        final phone = (map['phone'] != null && map['phone'].toString().isNotEmpty)
+            ? map['phone'].toString()
+            : SessionManager.instance.phone;
+        final email = map['email']?.toString() ?? '';
+        final id = map['id']?.toString() ?? '';
+        final patientNum = map['patientNumber']?.toString() ??
+            (id.isNotEmpty ? '#HV-${id.substring(0, id.length > 8 ? 8 : id.length).toUpperCase()}' : '');
 
-        String address = _currentProfile.address;
+        String address = '';
         if (map['currentAddress'] is Map) {
           final addr = map['currentAddress'] as Map;
           final line1 = addr['line1']?.toString() ?? '';
@@ -234,6 +290,8 @@ class DemoPatientProfileStore extends ChangeNotifier {
           final state = addr['state']?.toString() ?? '';
           final combined = [line1, city, state].where((s) => s.isNotEmpty).join(', ');
           if (combined.isNotEmpty) address = combined;
+        } else if (map['address'] != null && map['address'].toString().isNotEmpty) {
+          address = map['address'].toString();
         } else if (map['addresses'] is List && (map['addresses'] as List).isNotEmpty) {
           final addr = (map['addresses'] as List).first;
           if (addr is Map) {
@@ -245,32 +303,32 @@ class DemoPatientProfileStore extends ChangeNotifier {
         }
 
         final photoUrl = map['photoUrl']?.toString();
-        final avatar = (photoUrl != null && photoUrl.isNotEmpty) ? photoUrl : _currentProfile.avatarAsset;
+        final avatar = (photoUrl != null && photoUrl.isNotEmpty) ? photoUrl : '';
 
-        if (map['knownAllergies'] is List) {
-          _knownAllergies = (map['knownAllergies'] as List)
-              .map((e) => e.toString())
-              .where((e) => e.trim().isNotEmpty)
-              .toList();
-        }
-        if (map['chronicConditions'] is List) {
-          _chronicConditions = (map['chronicConditions'] as List)
-              .map((e) => e.toString())
-              .where((e) => e.trim().isNotEmpty)
-              .toList();
-        }
-        if (map['profileVisibility'] != null) {
-          _profileVisibility = map['profileVisibility'].toString();
-        }
-        if (map['emailNotifications'] is bool) {
-          _emailNotifications = map['emailNotifications'] as bool;
-        }
-        if (map['smsNotifications'] is bool) {
-          _smsNotifications = map['smsNotifications'] as bool;
-        }
-        if (map['pushNotifications'] is bool) {
-          _pushNotifications = map['pushNotifications'] as bool;
-        }
+        _knownAllergies = (map['knownAllergies'] is List)
+            ? (map['knownAllergies'] as List)
+                .map((e) => e.toString())
+                .where((e) => e.trim().isNotEmpty)
+                .toList()
+            : const [];
+        _chronicConditions = (map['chronicConditions'] is List)
+            ? (map['chronicConditions'] as List)
+                .map((e) => e.toString())
+                .where((e) => e.trim().isNotEmpty)
+                .toList()
+            : const [];
+        _profileVisibility = map['profileVisibility']?.toString() ?? 'PRIVATE';
+        _emailNotifications = map['emailNotifications'] is bool
+            ? map['emailNotifications'] as bool
+            : true;
+        _smsNotifications = map['smsNotifications'] is bool
+            ? map['smsNotifications'] as bool
+            : true;
+        _pushNotifications = map['pushNotifications'] is bool
+            ? map['pushNotifications'] as bool
+            : true;
+
+        _memberSince = '';
         if (map['createdAt'] != null) {
           final parsedCreated = DateTime.tryParse(map['createdAt'].toString());
           if (parsedCreated != null) {
@@ -279,10 +337,10 @@ class DemoPatientProfileStore extends ChangeNotifier {
           }
         }
 
-        _currentProfile = _currentProfile.copyWith(
-          fullName: fullName.isNotEmpty ? fullName : _currentProfile.fullName,
-          firstName: firstName.isNotEmpty ? firstName : _currentProfile.firstName,
-          lastName: lastName.isNotEmpty ? lastName : _currentProfile.lastName,
+        _currentProfile = PatientProfile(
+          fullName: fullName,
+          firstName: firstName,
+          lastName: lastName,
           dateOfBirth: dob,
           gender: gender,
           bloodGroup: bloodGroup,
@@ -290,19 +348,27 @@ class DemoPatientProfileStore extends ChangeNotifier {
           email: email,
           address: address,
           patientId: patientNum,
-          ciNumber: 'CI-${id.substring(0, id.length > 3 ? 3 : id.length).toUpperCase()}-${id.substring(id.length > 4 ? id.length - 4 : 0).toUpperCase()}',
+          ciNumber: id.isNotEmpty
+              ? 'CI-${id.substring(0, id.length > 3 ? 3 : id.length).toUpperCase()}-${id.substring(id.length > 4 ? id.length - 4 : 0).toUpperCase()}'
+              : '',
           avatarAsset: avatar,
+          isVerified: isVerified,
         );
 
         await loadDashboardFromBackend(notify: false);
 
+        _lastError = null;
         _isLoading = false;
         notifyListeners();
         AppDataSyncManager.instance.notifyProfileUpdated();
         return true;
+      } else {
+        _lastError = res.errorMessage ?? 'Failed to load profile (HTTP ${res.statusCode})';
+        debugPrint('DemoPatientProfileStore.loadFromBackend failed: HTTP ${res.statusCode} - $_lastError');
       }
     } catch (e) {
       _lastError = e.toString();
+      debugPrint('DemoPatientProfileStore.loadFromBackend exception: $_lastError');
     }
 
     _isLoading = false;
@@ -443,13 +509,50 @@ class DemoPatientProfileStore extends ChangeNotifier {
     return res;
   }
 
+  /// Uploads profile photo file bytes directly to backend via multipart
+  Future<ApiResponse<dynamic>> uploadProfilePhotoBytes({
+    required List<int> fileBytes,
+    required String filename,
+    String mimeType = 'image/png',
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+
+    final res = await PatientProfileService.instance.uploadPhotoFile(
+      fileBytes: fileBytes,
+      filename: filename,
+      mimeType: mimeType,
+    );
+
+    if (res.isSuccess) {
+      await loadFromBackend();
+      _isLoading = false;
+      return res;
+    }
+
+    _isLoading = false;
+    _lastError = res.errorMessage;
+    notifyListeners();
+    return res;
+  }
+
   /// Centralized atomic save method for all profile sections
   Future<bool> saveCompleteProfile(PatientProfile profile) async {
     if (_isSaving) return false;
 
+    final previousProfile = _currentProfile;
+    final names = profile.fullName.trim().split(RegExp(r'\s+'));
+    final firstName = names.isNotEmpty ? names.first : (previousProfile.firstName.isNotEmpty ? previousProfile.firstName : '');
+    final lastName = names.length > 1 ? names.sublist(1).join(' ') : '';
+
+    final resolvedProfile = profile.copyWith(
+      firstName: firstName,
+      lastName: lastName,
+    );
+
     // Fast-path for unit tests to bypass external network calls
     if (isTestMode) {
-      _currentProfile = profile;
+      _currentProfile = resolvedProfile;
       _lastError = null;
       notifyListeners();
       AppDataSyncManager.instance.notifyProfileUpdated();
@@ -459,11 +562,6 @@ class DemoPatientProfileStore extends ChangeNotifier {
     _isSaving = true;
     _lastError = null;
     notifyListeners();
-
-    final previousProfile = _currentProfile;
-    final names = profile.fullName.trim().split(' ');
-    final firstName = names.isNotEmpty ? names.first : 'Sarah';
-    final lastName = names.length > 1 ? names.sublist(1).join(' ') : 'Jenkins';
 
     // Standardize DOB to YYYY-MM-DD for backend
     String backendDob = profile.dateOfBirth;
@@ -507,10 +605,12 @@ class DemoPatientProfileStore extends ChangeNotifier {
       }
 
       // Stage 2: Update contact details
+      // Requirement 6: Preserve existing registered phone numbers when the user edits unrelated fields
       final cleanPhone = profile.mobile.replaceAll(RegExp(r'\s+'), '');
+      final String? phoneToSend = (cleanPhone.isNotEmpty && cleanPhone.startsWith('+')) ? cleanPhone : null;
       final contactRes = await PatientProfileService.instance.updateContactDetails(
-        email: profile.email,
-        phone: cleanPhone,
+        email: profile.email.trim(),
+        phone: phoneToSend,
       );
 
       if (!contactRes.isSuccess) {
@@ -522,10 +622,10 @@ class DemoPatientProfileStore extends ChangeNotifier {
       }
 
       // Stage 3: Update residential address
-      final addressParts = profile.address.split(',').map((s) => s.trim()).toList();
-      final line1 = addressParts.isNotEmpty ? addressParts[0] : profile.address;
-      final city = addressParts.length > 1 ? addressParts[1] : 'San Francisco';
-      final state = addressParts.length > 2 ? addressParts[2] : 'CA';
+      final addressParts = profile.address.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+      final line1 = addressParts.isNotEmpty ? addressParts[0] : profile.address.trim();
+      final city = addressParts.length > 1 ? addressParts[1] : null;
+      final state = addressParts.length > 2 ? addressParts[2] : null;
 
       final addressRes = await PatientProfileService.instance.updateAddress(
         line1: line1,
@@ -577,24 +677,35 @@ class DemoPatientProfileStore extends ChangeNotifier {
       if (dashRes.isSuccess && dashRes.data != null) {
         final dash = dashRes.data!;
 
+        _healthCardNumber = '';
+        _healthCardStatus = '';
+        _healthCardQrPayload = '';
         if (dash['healthCard'] is Map) {
           final hc = dash['healthCard'] as Map;
-          _healthCardNumber = hc['cardNumber']?.toString() ?? _healthCardNumber;
-          _healthCardStatus = hc['status']?.toString() ?? _healthCardStatus;
-          _healthCardQrPayload = hc['qrPayload']?.toString() ?? _healthCardQrPayload;
+          _healthCardNumber = hc['cardNumber']?.toString() ?? '';
+          _healthCardStatus = hc['status']?.toString() ?? '';
+          _healthCardQrPayload = hc['qrPayload']?.toString() ?? '';
           if (_healthCardNumber.isNotEmpty) {
             _currentProfile = _currentProfile.copyWith(ciNumber: _healthCardNumber);
           }
         }
 
+        _insuranceProvider = '';
+        _insurancePolicyNumber = '';
+        _insuranceStatus = '';
         if (dash['activeInsurance'] is Map) {
           final ins = dash['activeInsurance'] as Map;
-          _insuranceProvider = ins['providerName']?.toString() ?? _insuranceProvider;
-          _insurancePolicyNumber = ins['policyNumber']?.toString() ?? _insurancePolicyNumber;
-          _insuranceStatus = ins['verificationStatus']?.toString() ?? _insuranceStatus;
+          _insuranceProvider = ins['providerName']?.toString() ?? '';
+          _insurancePolicyNumber = ins['policyNumber']?.toString() ?? '';
+          _insuranceStatus = ins['verificationStatus']?.toString() ?? '';
           _currentProfile = _currentProfile.copyWith(isInsuranceActive: true);
+        } else {
+          _currentProfile = _currentProfile.copyWith(isInsuranceActive: false);
         }
 
+        _emergencyContactName = '';
+        _emergencyContactRelationship = '';
+        _emergencyContactPhone = '';
         if (dash['emergencyContact'] is Map) {
           final ec = dash['emergencyContact'] as Map;
           _emergencyContactName = ec['name']?.toString() ?? '';
@@ -603,8 +714,14 @@ class DemoPatientProfileStore extends ChangeNotifier {
           _currentProfile = _currentProfile.copyWith(
             isIceActive: _emergencyContactName.isNotEmpty,
           );
+        } else {
+          _currentProfile = _currentProfile.copyWith(isIceActive: false);
         }
 
+        _totalRecordsCount = 0;
+        _medicalRecordsCount = 0;
+        _dentalRecordsCount = 0;
+        _visionRecordsCount = 0;
         if (dash['recordCounts'] is Map) {
           final rc = dash['recordCounts'] as Map;
           _totalRecordsCount = (rc['total'] as num?)?.toInt() ?? 0;
@@ -614,7 +731,7 @@ class DemoPatientProfileStore extends ChangeNotifier {
         }
 
         _unreadNotificationsCount =
-            (dash['unreadNotificationsCount'] as num?)?.toInt() ?? _unreadNotificationsCount;
+            (dash['unreadNotificationsCount'] as num?)?.toInt() ?? 0;
 
         if (notify) {
           notifyListeners();
@@ -655,10 +772,15 @@ class DemoPatientProfileStore extends ChangeNotifier {
 
   /// Clears profile upon logout
   void clearProfile() {
-    resetToDefault();
+    isTestMode = false;
+    reset();
   }
 
   void resetToDefault() {
+    if (!isTestMode) {
+      reset();
+      return;
+    }
     _knownAllergies = const [];
     _chronicConditions = const [];
     _emergencyContactName = '';
@@ -680,6 +802,9 @@ class DemoPatientProfileStore extends ChangeNotifier {
     _emailNotifications = true;
     _smsNotifications = true;
     _pushNotifications = true;
+    _lastError = null;
+    _isLoading = false;
+    _isSaving = false;
     _currentProfile = const PatientProfile(
       fullName: 'Sarah Jenkins',
       firstName: 'Sarah',
@@ -690,9 +815,12 @@ class DemoPatientProfileStore extends ChangeNotifier {
       mobile: '+1 234 567 890',
       email: 'sarah.j@email.com',
       address: '425 Clinical Way, Suite 200',
-      avatarAsset: 'assets/images/bfd7567e81ca7834f0c16f9b7bd9f27a17ef5ae1.png',
+      avatarAsset: '',
       patientId: '#HV-920512',
       ciNumber: 'CI-882-0911',
+      isIceActive: true,
+      isInsuranceActive: true,
+      isVerified: true,
     );
     notifyListeners();
     AppDataSyncManager.instance.notifyProfileUpdated();

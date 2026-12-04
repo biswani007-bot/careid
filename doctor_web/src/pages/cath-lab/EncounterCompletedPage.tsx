@@ -66,7 +66,7 @@ export const EncounterCompletedPage: React.FC = () => {
       ? `${locationState.encounterData.telemetry.cptCode} Coronary Catheterization`
       : locationState.procedureName || 'Diagnostic Left Heart Cath & Coronary Angiogram'
   );
-  const [facilityLabel, setFacilityLabel] = useState<string>('Cath Lab Suite');
+  const [facilityLabel, setFacilityLabel] = useState<string>(user?.organization || 'Clinical Facility');
   const [completedAtLabel, setCompletedAtLabel] = useState<string>(
     new Date().toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   );

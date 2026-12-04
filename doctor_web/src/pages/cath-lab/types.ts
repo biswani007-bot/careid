@@ -109,7 +109,7 @@ export const DEFAULT_CATH_LAB_DATA: CathLabContext = {
   primaryAccessDetail: '—',
   secondaryAccessSite: '—',
   secondaryAccessDetail: '—',
-  cathSuite: 'Cath Lab Suite',
+  cathSuite: 'Procedure Suite',
   fluoroscopyUnit: '—',
   contrastMedia: '—',
 

@@ -2,111 +2,220 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/session/session_manager.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
+import '../../../qr/data/qr_service.dart';
+import '../../data/google_wallet_service.dart';
 import '../../data/health_card_service.dart';
 
 /// Page 14: Smart Digital Health Card (Figma node 20:19873)
 ///
 /// Expanded full-credential view of the patient's Smart Digital Health Card.
 /// Reached by tapping "Add to Wallet" on the Home dashboard.
-/// Features:
-/// - Top App Bar with back navigation, user avatar, CareID logo, notification bell
-/// - High-fidelity Smart Health Card with 80x80 patient photo, Richard name, CI number,
-///   digital signature badge, 80x80 QR matrix, and authentic CareID ID fingerprint badge
-/// - Apple Wallet & Google Wallet one-tap integration action buttons
-/// - Patient Credentials bento grid with verified badge, DOB, O+ blood group,
-///   active insurance, emergency contact, known allergies, last-updated timestamp,
-///   and interactive "Refresh QR" action
-/// - Secondary actions: "Download PDF" and "Share QR Code"
-/// - "Encrypted Access" security banner
-/// - Persistent frosted bottom navigation bar
 class SmartDigitalHealthCardPage extends StatefulWidget {
-  const SmartDigitalHealthCardPage({super.key});
+  final String? familyMemberId;
+  final String? recipientType;
+  final Future<bool> Function(Uri uri, {LaunchMode mode})? urlLauncherOverride;
+
+  const SmartDigitalHealthCardPage({
+    super.key,
+    this.familyMemberId,
+    this.recipientType,
+    this.urlLauncherOverride,
+  });
 
   @override
   State<SmartDigitalHealthCardPage> createState() => _SmartDigitalHealthCardPageState();
 }
 
 class _SmartDigitalHealthCardPageState extends State<SmartDigitalHealthCardPage> {
-  String _lastUpdatedTime = 'Oct 24, 2023 • 14:22 PM';
+  late String _lastUpdatedTime;
   bool _isRefreshing = false;
+  bool _isWalletLoading = false;
+  String? _routeFamilyMemberId;
+  String? _routeRecipientType;
+  bool _didInitRouteArgs = false;
+
+  String? get _effectiveFamilyMemberId {
+    final direct = widget.familyMemberId?.trim() ?? '';
+    if (direct.isNotEmpty) return direct;
+    final fromRoute = _routeFamilyMemberId?.trim() ?? '';
+    return fromRoute.isNotEmpty ? fromRoute : null;
+  }
+
+  String get _effectiveRecipientType {
+    if (_effectiveFamilyMemberId != null) return 'FAMILY_MEMBER';
+    final direct = widget.recipientType?.trim().toUpperCase() ?? '';
+    if (direct == 'FAMILY_MEMBER') return 'FAMILY_MEMBER';
+    final fromRoute = _routeRecipientType?.trim().toUpperCase() ?? '';
+    if (fromRoute == 'FAMILY_MEMBER') return 'FAMILY_MEMBER';
+    return 'SELF';
+  }
 
   @override
   void initState() {
     super.initState();
-    DemoPatientProfileStore.instance.loadFromBackend();
-    HealthCardService.instance.getHealthCards();
+    _lastUpdatedTime = _formatCurrentTimestamp();
+    if (!DemoPatientProfileStore.instance.isTestMode && SessionManager.instance.isAuthenticated) {
+      DemoPatientProfileStore.instance.loadFromBackend();
+      HealthCardService.instance.getHealthCards();
+      QrService.instance.getMyQr();
+    }
   }
 
-  void _onRefreshQr() {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didInitRouteArgs) return;
+    _didInitRouteArgs = true;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map) {
+      final fid = (args['familyMemberId'] ?? args['id'])?.toString().trim();
+      final rt = args['recipientType']?.toString().trim();
+      if (fid != null && fid.isNotEmpty) {
+        _routeFamilyMemberId = fid;
+      }
+      if (rt != null && rt.isNotEmpty) {
+        _routeRecipientType = rt;
+      }
+      if (!DemoPatientProfileStore.instance.isTestMode &&
+          SessionManager.instance.isAuthenticated &&
+          _effectiveFamilyMemberId != null) {
+        QrService.instance.getFamilyQr(_effectiveFamilyMemberId!);
+      }
+    }
+  }
+
+  static String _formatCurrentTimestamp([DateTime? dt]) {
+    final now = dt ?? DateTime.now();
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final monthStr = months[now.month - 1];
+    final hour12 = now.hour == 0 ? 12 : (now.hour > 12 ? now.hour - 12 : now.hour);
+    final ampm = now.hour >= 12 ? 'PM' : 'AM';
+    return '$monthStr ${now.day}, ${now.year} • ${hour12.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} $ampm';
+  }
+
+  void _showSnack(String message, {Color backgroundColor = const Color(0xFF0B1C30)}) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          message,
+          style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+        ),
+        backgroundColor: backgroundColor,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  Future<void> _onRefreshQr() async {
+    if (_isRefreshing) return;
     setState(() => _isRefreshing = true);
-    Future.delayed(const Duration(milliseconds: 600), () {
-      if (mounted) {
-        final now = DateTime.now();
-        final formatted =
-            'Oct ${now.day}, ${now.year} • ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} ${now.hour >= 12 ? 'PM' : 'AM'}';
-        setState(() {
-          _lastUpdatedTime = formatted;
-          _isRefreshing = false;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Digital QR signature refreshed successfully',
-              style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
-            ),
-            backgroundColor: const Color(0xFF28006D),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 2),
-          ),
+    try {
+      final memberId = _effectiveFamilyMemberId;
+      final qrFuture = memberId != null
+          ? QrService.instance.getFamilyQr(memberId)
+          : QrService.instance.getMyQr();
+      await Future.wait([
+        qrFuture,
+        HealthCardService.instance.getHealthCards(),
+        DemoPatientProfileStore.instance.loadFromBackend(),
+      ]);
+      if (!mounted) return;
+      final qrRes = await qrFuture;
+      if (!mounted) return;
+      setState(() {
+        _lastUpdatedTime = _formatCurrentTimestamp();
+        _isRefreshing = false;
+      });
+      if (qrRes.isSuccess) {
+        _showSnack(
+          'Digital QR status refreshed.',
+          backgroundColor: const Color(0xFF28006D),
+        );
+      } else {
+        _showSnack(
+          qrRes.errorMessage ?? 'Unable to refresh QR status.',
+          backgroundColor: const Color(0xFFBA1A1A),
         );
       }
-    });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isRefreshing = false);
+      _showSnack(
+        'Unable to refresh QR status: $e',
+        backgroundColor: const Color(0xFFBA1A1A),
+      );
+    }
   }
 
-  void _onWalletAction(String walletName) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Adding Smart Health Card to $walletName...',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
-        ),
-        backgroundColor: const Color(0xFF0B1C30),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
+  Future<void> _onWalletAction(String walletName) async {
+    if (walletName == 'Apple Wallet') {
+      _showSnack('Apple Wallet is not available on this device.');
+      return;
+    }
 
-  void _onDownloadPdf() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Downloading official CareID Medical Credential PDF...',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
-        ),
-        backgroundColor: const Color(0xFF3F1D8B),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
+    if (_isWalletLoading) return;
+    setState(() => _isWalletLoading = true);
+    _showSnack('Preparing Google Wallet pass...');
 
-  void _onShareQr() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Opening Secure Share Options...',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
-        ),
-        backgroundColor: const Color(0xFF006971),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 1),
-      ),
-    );
+    try {
+      final response = await GoogleWalletService.instance.createSaveLink(
+        familyMemberId: _effectiveFamilyMemberId,
+        recipientType: _effectiveRecipientType,
+      );
+      if (!mounted) return;
+
+      final result = response.data;
+      if (response.isSuccess && result != null && result.hasValidSaveUrl) {
+        final uri = Uri.parse(result.saveUrl);
+        final launcher = widget.urlLauncherOverride ??
+            ((Uri u, {LaunchMode mode = LaunchMode.externalApplication}) =>
+                launchUrl(u, mode: mode));
+        final launched = await launcher(uri, mode: LaunchMode.externalApplication);
+        if (!mounted) return;
+        setState(() => _isWalletLoading = false);
+
+        if (launched) {
+          final blocker = result.blocker;
+          final msg = (result.walletApiVerified == false &&
+                  blocker != null &&
+                  blocker.isNotEmpty)
+              ? 'Google Wallet opened. Note: $blocker'
+              : 'Google Wallet opened. Complete or view your pass in Google Wallet.';
+          _showSnack(msg, backgroundColor: const Color(0xFF006971));
+        } else {
+          _showSnack(
+            'Unable to open Google Wallet on this device. Ensure Google Wallet or a browser is available.',
+            backgroundColor: const Color(0xFFBA1A1A),
+          );
+        }
+      } else {
+        setState(() => _isWalletLoading = false);
+        final blockerMsg = result?.blocker;
+        final msg = (blockerMsg != null && blockerMsg.isNotEmpty)
+            ? blockerMsg
+            : (response.errorMessage ?? 'Google Wallet pass generation failed.');
+        _showSnack(msg, backgroundColor: const Color(0xFFBA1A1A));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isWalletLoading = false);
+      _showSnack(
+        'Unable to connect to Google Wallet service: $e',
+        backgroundColor: const Color(0xFFBA1A1A),
+      );
+    }
   }
 
   @override
@@ -144,11 +253,6 @@ class _SmartDigitalHealthCardPageState extends State<SmartDigitalHealthCardPage>
 
                         // Patient Credentials Bento Grid
                         _buildPatientCredentialsCard(profile),
-
-                        const SizedBox(height: 20),
-
-                        // Secondary Quick Actions (Download PDF & Share QR Code)
-                        _buildSecondaryActions(),
 
                         const SizedBox(height: 16),
 
@@ -264,23 +368,12 @@ class _SmartDigitalHealthCardPageState extends State<SmartDigitalHealthCardPage>
                             border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
                           ),
                           child: ClipOval(
-                            child: (p.avatarAsset.startsWith('http'))
-                                ? Image.network(
-                                    p.avatarAsset,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => Image.asset(
-                                      'assets/images/patient_avatar.png',
-                                      fit: BoxFit.cover,
-                                    ),
-                                  )
-                                : Image.asset(
-                                    p.avatarAsset.isNotEmpty ? p.avatarAsset : 'assets/images/patient_avatar.png',
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => Image.asset(
-                                      'assets/images/patient_avatar.png',
-                                      fit: BoxFit.cover,
-                                    ),
-                                  ),
+                            child: CareIDAvatarImage(
+                              avatarUrl: p.avatarAsset,
+                              width: 40,
+                              height: 40,
+                              fit: BoxFit.cover,
+                            ),
                           ),
                         ),
                         Positioned(
@@ -415,23 +508,12 @@ class _SmartDigitalHealthCardPageState extends State<SmartDigitalHealthCardPage>
                           ],
                         ),
                         child: ClipOval(
-                          child: (p.avatarAsset.startsWith('http'))
-                              ? Image.network(
-                                  p.avatarAsset,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Image.asset(
-                                    'assets/images/patient_avatar.png',
-                                    fit: BoxFit.cover,
-                                  ),
-                                )
-                              : Image.asset(
-                                  p.avatarAsset.isNotEmpty ? p.avatarAsset : 'assets/images/patient_avatar.png',
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Image.asset(
-                                    'assets/images/patient_avatar.png',
-                                    fit: BoxFit.cover,
-                                  ),
-                                ),
+                          child: CareIDAvatarImage(
+                            avatarUrl: p.avatarAsset,
+                            width: 80,
+                            height: 80,
+                            fit: BoxFit.cover,
+                          ),
                         ),
                       ),
 
@@ -442,19 +524,26 @@ class _SmartDigitalHealthCardPageState extends State<SmartDigitalHealthCardPage>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              p.firstName.isNotEmpty ? p.firstName : (p.fullName.isNotEmpty ? p.fullName.split(' ').first : 'Richard'),
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 44,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                                letterSpacing: -1.2,
-                                height: 1.1,
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                p.fullName.isNotEmpty
+                                    ? p.fullName
+                                    : (p.firstName.isNotEmpty ? p.firstName : 'Not provided'),
+                                maxLines: 1,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 36,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                  letterSpacing: -1.0,
+                                  height: 1.1,
+                                ),
                               ),
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              p.ciNumber.isNotEmpty ? p.ciNumber : 'CI-882-0911',
+                              p.ciNumber.isNotEmpty ? p.ciNumber : 'Not provided',
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w500,
@@ -529,12 +618,49 @@ class _SmartDigitalHealthCardPageState extends State<SmartDigitalHealthCardPage>
                             ),
                           ],
                         ),
-                        child: Center(
-                          child: SvgPicture.asset(
-                            'assets/icons/home_qr_code.svg',
-                            width: 68,
-                            height: 68,
-                          ),
+                        child: ListenableBuilder(
+                          listenable: Listenable.merge([
+                            QrService.instance,
+                            DemoPatientProfileStore.instance,
+                          ]),
+                          builder: (context, _) {
+                            final memberId = _effectiveFamilyMemberId;
+                            final qr = memberId != null
+                                ? QrService.instance.cachedFamilyQrFor(memberId)
+                                : QrService.instance.cachedQrMe;
+                            final qrPayload = (qr != null && qr.isActiveAndUsable)
+                                ? (qr.effectivePayload ?? '')
+                                : (memberId == null
+                                    ? DemoPatientProfileStore
+                                        .instance.healthCardQrPayload
+                                        .trim()
+                                    : '');
+                            if (qrPayload.isNotEmpty) {
+                              return QrImageView(
+                                key: const Key('smart_card_live_qr_image'),
+                                data: qrPayload,
+                                version: QrVersions.auto,
+                                size: 68,
+                                padding: EdgeInsets.zero,
+                                backgroundColor: Colors.white,
+                                eyeStyle: const QrEyeStyle(
+                                  eyeShape: QrEyeShape.square,
+                                  color: Colors.black,
+                                ),
+                                dataModuleStyle: const QrDataModuleStyle(
+                                  dataModuleShape: QrDataModuleShape.square,
+                                  color: Colors.black,
+                                ),
+                              );
+                            }
+                            return const Center(
+                              child: Icon(
+                                Icons.qr_code_2_rounded,
+                                size: 42,
+                                color: Color(0xFF28006D),
+                              ),
+                            );
+                          },
                         ),
                       ),
 
@@ -916,125 +1042,6 @@ class _SmartDigitalHealthCardPageState extends State<SmartDigitalHealthCardPage>
             fontSize: 15,
             fontWeight: FontWeight.w700,
             color: valueColor,
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Secondary Quick Actions (Download PDF & Share QR Code)
-  Widget _buildSecondaryActions() {
-    return Column(
-      children: [
-        // Download PDF
-        GestureDetector(
-          onTap: _onDownloadPdf,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFCBC4D4)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x08000000),
-                  blurRadius: 6,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF3F1D8B).withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Center(
-                    child: SvgPicture.asset(
-                      'assets/icons/download_pdf_doc.svg',
-                      width: 20,
-                      height: 20,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    'Download PDF',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF0B1C30),
-                    ),
-                  ),
-                ),
-                SvgPicture.asset(
-                  'assets/icons/card_chevron_right.svg',
-                  width: 8,
-                  height: 12,
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        const SizedBox(height: 12),
-
-        // Share QR Code
-        GestureDetector(
-          onTap: _onShareQr,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFCBC4D4)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x08000000),
-                  blurRadius: 6,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF75F2FE).withValues(alpha: 0.20),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Center(
-                    child: SvgPicture.asset(
-                      'assets/icons/share_qr_nodes.svg',
-                      width: 18,
-                      height: 20,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    'Share QR Code',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF0B1C30),
-                    ),
-                  ),
-                ),
-                SvgPicture.asset(
-                  'assets/icons/card_chevron_right.svg',
-                  width: 8,
-                  height: 12,
-                ),
-              ],
-            ),
           ),
         ),
       ],

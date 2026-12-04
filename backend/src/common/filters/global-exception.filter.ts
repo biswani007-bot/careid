@@ -3,6 +3,7 @@ import { Request, Response } from 'express';
 import { ApiErrorResponse } from '../interfaces/api-response.interface';
 import { Logger } from 'nestjs-pino';
 import { Prisma } from '@prisma/client';
+import { redactSensitiveUrl } from '../utils/log-redaction.util';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -18,6 +19,8 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Internal Server Error';
     let errorName = 'InternalServerError';
+    let code: string | undefined;
+    let errorCode: string | undefined;
 
     if (exception instanceof HttpException) {
       status = exception.getStatus();
@@ -25,6 +28,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       errorName = exception.name;
       if (status < 500) {
         message = typeof resPayload === 'object' && resPayload.message ? resPayload.message : exception.message;
+        if (typeof resPayload === 'object' && resPayload !== null) {
+          code = resPayload.code || resPayload.errorCode;
+          errorCode = resPayload.errorCode || resPayload.code;
+        }
       } else {
         message = isProduction
           ? 'An unexpected internal server error occurred.'
@@ -50,13 +57,15 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       message = isProduction ? 'An internal server error occurred.' : exception.message;
     }
 
+    const sanitizedPath = redactSensitiveUrl(request.url);
+
     // Standard safe server-side diagnostics without logging tokens, cookies, or clinical payloads
     this.logger.error({
       msg: 'Exception caught by filter',
       error: exception instanceof Error ? exception.name : errorName,
       message: exception instanceof Error ? exception.message : String(exception),
       statusCode: status,
-      path: request.url,
+      path: sanitizedPath,
       method: request.method,
       exception: exception instanceof Error ? { stack: exception.stack } : exception,
     });
@@ -65,10 +74,12 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       success: false,
       statusCode: status,
       error: errorName,
+      ...(code ? { code } : {}),
+      ...(errorCode ? { errorCode } : {}),
       message,
       meta: {
         timestamp: new Date().toISOString(),
-        path: request.url,
+        path: sanitizedPath,
         traceId: (request.headers['x-trace-id'] as string) || undefined,
       },
     };

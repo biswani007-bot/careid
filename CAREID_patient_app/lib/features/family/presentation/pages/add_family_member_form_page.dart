@@ -1,8 +1,10 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../../../core/utils/document_picker_helper.dart';
 
 /// Page 40: Add Family Member - Form (Figma node 20:22023)
 /// Exact implementation matching Figma node 20:22023
@@ -22,6 +24,10 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
 
   String _selectedRelationship = 'Child / Minor';
   String? _uploadedFileName;
+  int? _uploadedFileSize;
+  Uint8List? _uploadedFileBytes;
+  String? _uploadedFileMime;
+  bool _initializedFromArgs = false;
 
   final List<String> _relationshipOptions = [
     'Child / Minor',
@@ -32,6 +38,29 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
   ];
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initializedFromArgs) {
+      _initializedFromArgs = true;
+      final args = ModalRoute.of(context)?.settings.arguments;
+      if (args is Map<String, dynamic>) {
+        if (args['name'] != null) _fullNameController.text = args['name'].toString();
+        if (args['dob'] != null) _dobController.text = args['dob'].toString();
+        if (args['ssn'] != null) _ssnController.text = args['ssn'].toString();
+        if (args['phone'] != null) _phoneController.text = args['phone'].toString();
+        if (args['notes'] != null) _notesController.text = args['notes'].toString();
+        if (args['relationship'] != null && _relationshipOptions.contains(args['relationship'])) {
+          _selectedRelationship = args['relationship'].toString();
+        }
+        if (args['document'] != null) _uploadedFileName = args['document'].toString();
+        if (args['documentSize'] is int) _uploadedFileSize = args['documentSize'] as int;
+        if (args['documentBytes'] is Uint8List) _uploadedFileBytes = args['documentBytes'] as Uint8List;
+        if (args['documentMime'] != null) _uploadedFileMime = args['documentMime'].toString();
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _fullNameController.dispose();
     _dobController.dispose();
@@ -39,6 +68,64 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
     _phoneController.dispose();
     _notesController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickSupportingDocument() async {
+    final result = await DocumentPickerHelper.instance.pickDocument(
+      maxSizeBytes: 5 * 1024 * 1024, // 5 MB maximum
+      allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg'],
+    );
+
+    if (result.isCancelled) return;
+
+    if (result.errorMessage != null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.errorMessage!,
+            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    if (result.document != null) {
+      setState(() {
+        _uploadedFileName = result.document!.name;
+        _uploadedFileSize = result.document!.size;
+        _uploadedFileBytes = result.document!.bytes;
+        _uploadedFileMime = result.document!.mimeType;
+      });
+
+      if (!mounted) return;
+      final sizeFormatted = result.document!.size > 1024 * 1024
+          ? '${(result.document!.size / (1024 * 1024)).toStringAsFixed(2)} MB'
+          : '${(result.document!.size / 1024).toStringAsFixed(1)} KB';
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Attached ${result.document!.name} ($sizeFormatted)',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+          ),
+          backgroundColor: const Color(0xFF006971),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  void _removeSupportingDocument() {
+    setState(() {
+      _uploadedFileName = null;
+      _uploadedFileSize = null;
+      _uploadedFileBytes = null;
+      _uploadedFileMime = null;
+    });
   }
 
   void _onContinue() {
@@ -65,6 +152,9 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
       'phone': _phoneController.text.trim(),
       'notes': _notesController.text.trim(),
       'document': _uploadedFileName,
+      'documentSize': _uploadedFileSize,
+      'documentBytes': _uploadedFileBytes,
+      'documentMime': _uploadedFileMime,
     };
 
     Navigator.of(context).pushNamed(
@@ -474,34 +564,50 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
   }
 
   Widget _buildDocumentUploadCard() {
+    final bool hasDoc = _uploadedFileName != null;
+    final int sizeBytes = _uploadedFileSize ?? 0;
+    final String sizeFormatted = sizeBytes > 1024 * 1024
+        ? '${(sizeBytes / (1024 * 1024)).toStringAsFixed(2)} MB'
+        : (sizeBytes > 0 ? '${(sizeBytes / 1024).toStringAsFixed(1)} KB' : 'PDF / Image');
+
+    final bool isPdf = (_uploadedFileName ?? '').toLowerCase().endsWith('.pdf');
+
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: const Color(0xFFEFF4FF).withValues(alpha: 0.5),
+        color: hasDoc
+            ? const Color(0xFFF0FDF4)
+            : const Color(0xFFEFF4FF).withValues(alpha: 0.5),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: const Color(0xFFCBC4D4).withValues(alpha: 0.5),
+          color: hasDoc ? const Color(0xFF86EFAC) : const Color(0xFFCBC4D4).withValues(alpha: 0.5),
           style: BorderStyle.solid,
           width: 1.5,
         ),
       ),
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(20),
       child: Column(
         children: [
           Container(
             width: 48,
             height: 48,
-            decoration: const BoxDecoration(
-              color: Color(0xFFE5EEFF),
+            decoration: BoxDecoration(
+              color: hasDoc ? const Color(0xFFDCFCE7) : const Color(0xFFE5EEFF),
               shape: BoxShape.circle,
             ),
-            child: const Center(
-              child: Icon(Icons.upload_file_rounded, color: Color(0xFF28006D), size: 24),
+            child: Center(
+              child: Icon(
+                hasDoc
+                    ? (isPdf ? Icons.picture_as_pdf_rounded : Icons.image_rounded)
+                    : Icons.upload_file_rounded,
+                color: hasDoc ? const Color(0xFF16A34A) : const Color(0xFF28006D),
+                size: 24,
+              ),
             ),
           ),
           const SizedBox(height: 12),
           Text(
-            'Supporting Documents',
+            hasDoc ? 'Supporting Document Attached' : 'Supporting Documents',
             style: GoogleFonts.plusJakartaSans(
               fontSize: 16,
               fontWeight: FontWeight.w700,
@@ -509,44 +615,98 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
             ),
           ),
           const SizedBox(height: 4),
-          Text(
-            'Upload birth certificate or legal\nguardianship papers (Max 5MB)',
-            textAlign: TextAlign.center,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 13,
-              color: const Color(0xFF494552),
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 12),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFD3E4FE),
-              foregroundColor: const Color(0xFF006971),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            ),
-            onPressed: () {
-              setState(() {
-                _uploadedFileName = 'birth_certificate_leo.pdf';
-              });
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Attached birth_certificate_leo.pdf',
-                      style: GoogleFonts.plusJakartaSans(fontSize: 13)),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            },
-            child: Text(
-              _uploadedFileName ?? 'Browse Files',
+          if (!hasDoc)
+            Text(
+              'Upload birth certificate or legal\nguardianship papers (Max 5MB)',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                color: const Color(0xFF494552),
+                height: 1.4,
+              ),
+            )
+          else ...[
+            Text(
+              _uploadedFileName!,
+              textAlign: TextAlign.center,
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,
+                color: const Color(0xFF16A34A),
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              sizeFormatted,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                color: const Color(0xFF494552),
               ),
             ),
-          ),
+          ],
+          const SizedBox(height: 14),
+          if (!hasDoc)
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFD3E4FE),
+                foregroundColor: const Color(0xFF006971),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+              ),
+              onPressed: _pickSupportingDocument,
+              icon: const Icon(Icons.file_upload_outlined, size: 18),
+              label: Text(
+                'Browse Files',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            )
+          else
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFF006971)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  ),
+                  onPressed: _pickSupportingDocument,
+                  icon: const Icon(Icons.refresh_rounded, size: 16, color: Color(0xFF006971)),
+                  label: Text(
+                    'Replace',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF006971),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFBA1A1A)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  ),
+                  onPressed: _removeSupportingDocument,
+                  icon: const Icon(Icons.delete_outline_rounded, size: 16, color: Color(0xFFBA1A1A)),
+                  label: Text(
+                    'Remove',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFFBA1A1A),
+                    ),
+                  ),
+                ),
+              ],
+            ),
         ],
       ),
     );

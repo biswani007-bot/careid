@@ -1,0 +1,2276 @@
+{
+  "mode": "dry_run",
+  "serial": "efe59a450606",
+  "tier": "all",
+  "baseline_resolution": "720x1520",
+  "target_resolution": "720x1520",
+  "total_scenarios": 27,
+  "total_steps": 95,
+  "tier_counts": {
+    "1": 8,
+    "2": 8,
+    "3": 6,
+    "4": 5
+  },
+  "coordinate_validations": {
+    "login_phone_field": {
+      "baseline_720x1520": [
+        360,
+        740
+      ],
+      "scaled": [
+        360,
+        740
+      ],
+      "labels": [
+        "Phone",
+        "Doctor ID",
+        "Mobile"
+      ]
+    },
+    "login_send_otp_btn": {
+      "baseline_720x1520": [
+        360,
+        900
+      ],
+      "scaled": [
+        360,
+        900
+      ],
+      "labels": [
+        "Send OTP",
+        "Request OTP",
+        "Continue"
+      ]
+    },
+    "otp_digits_start": {
+      "baseline_720x1520": [
+        140,
+        620
+      ],
+      "scaled": [
+        140,
+        620
+      ],
+      "labels": [
+        "OTP",
+        "Verification Code"
+      ]
+    },
+    "otp_verify_btn": {
+      "baseline_720x1520": [
+        360,
+        820
+      ],
+      "scaled": [
+        360,
+        820
+      ],
+      "labels": [
+        "Verify",
+        "Verify OTP",
+        "Confirm"
+      ]
+    },
+    "auth_success_continue_btn": {
+      "baseline_720x1520": [
+        360,
+        1260
+      ],
+      "scaled": [
+        360,
+        1260
+      ],
+      "labels": [
+        "Continue to Dashboard",
+        "Continue"
+      ]
+    },
+    "bottom_nav_home": {
+      "baseline_720x1520": [
+        95,
+        1445
+      ],
+      "scaled": [
+        95,
+        1445
+      ],
+      "labels": [
+        "Home"
+      ]
+    },
+    "bottom_nav_patients": {
+      "baseline_720x1520": [
+        195,
+        1445
+      ],
+      "scaled": [
+        195,
+        1445
+      ],
+      "labels": [
+        "Patients"
+      ]
+    },
+    "bottom_nav_qr": {
+      "baseline_720x1520": [
+        360,
+        1410
+      ],
+      "scaled": [
+        360,
+        1410
+      ],
+      "labels": [
+        "Scan QR",
+        "QR"
+      ]
+    },
+    "bottom_nav_schedule": {
+      "baseline_720x1520": [
+        525,
+        1445
+      ],
+      "scaled": [
+        525,
+        1445
+      ],
+      "labels": [
+        "Schedule"
+      ]
+    },
+    "bottom_nav_profile": {
+      "baseline_720x1520": [
+        625,
+        1445
+      ],
+      "scaled": [
+        625,
+        1445
+      ],
+      "labels": [
+        "Profile"
+      ]
+    },
+    "patient_search_input": {
+      "baseline_720x1520": [
+        360,
+        250
+      ],
+      "scaled": [
+        360,
+        250
+      ],
+      "labels": [
+        "Search patients",
+        "Search"
+      ]
+    },
+    "patient_first_card": {
+      "baseline_720x1520": [
+        360,
+        460
+      ],
+      "scaled": [
+        360,
+        460
+      ],
+      "labels": [
+        "Patient"
+      ]
+    },
+    "patient_second_card": {
+      "baseline_720x1520": [
+        360,
+        660
+      ],
+      "scaled": [
+        360,
+        660
+      ],
+      "labels": [
+        "Patient"
+      ]
+    },
+    "patient_profile_view_health_records": {
+      "baseline_720x1520": [
+        360,
+        1420
+      ],
+      "scaled": [
+        360,
+        1420
+      ],
+      "labels": [
+        "View Health Records"
+      ]
+    },
+    "timeline_search_input": {
+      "baseline_720x1520": [
+        310,
+        285
+      ],
+      "scaled": [
+        310,
+        285
+      ],
+      "labels": [
+        "Search records",
+        "Search"
+      ]
+    },
+    "timeline_filter_icon": {
+      "baseline_720x1520": [
+        645,
+        285
+      ],
+      "scaled": [
+        645,
+        285
+      ],
+      "labels": [
+        "Filter",
+        "Filter records"
+      ]
+    },
+    "timeline_first_record_card": {
+      "baseline_720x1520": [
+        360,
+        560
+      ],
+      "scaled": [
+        360,
+        560
+      ],
+      "labels": [
+        "Record"
+      ]
+    },
+    "timeline_second_record_card": {
+      "baseline_720x1520": [
+        360,
+        800
+      ],
+      "scaled": [
+        360,
+        800
+      ],
+      "labels": [
+        "Record"
+      ]
+    },
+    "timeline_retry_btn": {
+      "baseline_720x1520": [
+        360,
+        900
+      ],
+      "scaled": [
+        360,
+        900
+      ],
+      "labels": [
+        "Retry",
+        "Try Again"
+      ]
+    },
+    "chip_all_records": {
+      "baseline_720x1520": [
+        110,
+        380
+      ],
+      "scaled": [
+        110,
+        380
+      ],
+      "labels": [
+        "All Records"
+      ]
+    },
+    "chip_medical": {
+      "baseline_720x1520": [
+        275,
+        380
+      ],
+      "scaled": [
+        275,
+        380
+      ],
+      "labels": [
+        "Medical"
+      ]
+    },
+    "chip_dental": {
+      "baseline_720x1520": [
+        410,
+        380
+      ],
+      "scaled": [
+        410,
+        380
+      ],
+      "labels": [
+        "Dental"
+      ]
+    },
+    "chip_vision": {
+      "baseline_720x1520": [
+        540,
+        380
+      ],
+      "scaled": [
+        540,
+        380
+      ],
+      "labels": [
+        "Vision"
+      ]
+    },
+    "chip_pet": {
+      "baseline_720x1520": [
+        650,
+        380
+      ],
+      "scaled": [
+        650,
+        380
+      ],
+      "labels": [
+        "Pet"
+      ]
+    },
+    "chip_clinical_notes": {
+      "baseline_720x1520": [
+        460,
+        380
+      ],
+      "scaled": [
+        460,
+        380
+      ],
+      "labels": [
+        "Clinical Notes"
+      ]
+    },
+    "chip_lab_reports": {
+      "baseline_720x1520": [
+        620,
+        380
+      ],
+      "scaled": [
+        620,
+        380
+      ],
+      "labels": [
+        "Lab Reports"
+      ]
+    },
+    "filter_apply_btn": {
+      "baseline_720x1520": [
+        480,
+        1390
+      ],
+      "scaled": [
+        480,
+        1390
+      ],
+      "labels": [
+        "Apply Filters"
+      ]
+    },
+    "filter_clear_all_btn": {
+      "baseline_720x1520": [
+        180,
+        1390
+      ],
+      "scaled": [
+        180,
+        1390
+      ],
+      "labels": [
+        "Clear All"
+      ]
+    },
+    "filter_close_btn": {
+      "baseline_720x1520": [
+        650,
+        320
+      ],
+      "scaled": [
+        650,
+        320
+      ],
+      "labels": [
+        "Close"
+      ]
+    },
+    "details_open_full_doc_btn": {
+      "baseline_720x1520": [
+        360,
+        560
+      ],
+      "scaled": [
+        360,
+        560
+      ],
+      "labels": [
+        "Open Full Document"
+      ]
+    },
+    "details_view_pdf_btn": {
+      "baseline_720x1520": [
+        360,
+        480
+      ],
+      "scaled": [
+        360,
+        480
+      ],
+      "labels": [
+        "View PDF Document"
+      ]
+    },
+    "details_add_addendum_btn": {
+      "baseline_720x1520": [
+        360,
+        1120
+      ],
+      "scaled": [
+        360,
+        1120
+      ],
+      "labels": [
+        "Add Addendum"
+      ]
+    },
+    "details_share_btn": {
+      "baseline_720x1520": [
+        585,
+        112
+      ],
+      "scaled": [
+        585,
+        112
+      ],
+      "labels": [
+        "Share"
+      ]
+    },
+    "details_first_prev_report": {
+      "baseline_720x1520": [
+        360,
+        1180
+      ],
+      "scaled": [
+        360,
+        1180
+      ],
+      "labels": [
+        "Previous Reports"
+      ]
+    },
+    "details_back_btn": {
+      "baseline_720x1520": [
+        64,
+        112
+      ],
+      "scaled": [
+        64,
+        112
+      ],
+      "labels": [
+        "Back",
+        "Navigate up"
+      ]
+    },
+    "viewer_preview_btn": {
+      "baseline_720x1520": [
+        240,
+        260
+      ],
+      "scaled": [
+        240,
+        260
+      ],
+      "labels": [
+        "Preview"
+      ]
+    },
+    "viewer_download_btn": {
+      "baseline_720x1520": [
+        555,
+        260
+      ],
+      "scaled": [
+        555,
+        260
+      ],
+      "labels": [
+        "Download"
+      ]
+    },
+    "viewer_print_btn": {
+      "baseline_720x1520": [
+        635,
+        260
+      ],
+      "scaled": [
+        635,
+        260
+      ],
+      "labels": [
+        "Print"
+      ]
+    },
+    "viewer_next_page_btn": {
+      "baseline_720x1520": [
+        440,
+        1360
+      ],
+      "scaled": [
+        440,
+        1360
+      ],
+      "labels": [
+        "Next",
+        "Next page"
+      ]
+    },
+    "viewer_prev_page_btn": {
+      "baseline_720x1520": [
+        280,
+        1360
+      ],
+      "scaled": [
+        280,
+        1360
+      ],
+      "labels": [
+        "Previous",
+        "Previous page"
+      ]
+    },
+    "viewer_zoom_in_btn": {
+      "baseline_720x1520": [
+        560,
+        1360
+      ],
+      "scaled": [
+        560,
+        1360
+      ],
+      "labels": [
+        "Zoom in"
+      ]
+    },
+    "viewer_back_btn": {
+      "baseline_720x1520": [
+        64,
+        104
+      ],
+      "scaled": [
+        64,
+        104
+      ],
+      "labels": [
+        "Back",
+        "Navigate up"
+      ]
+    },
+    "addendum_text_input": {
+      "baseline_720x1520": [
+        360,
+        520
+      ],
+      "scaled": [
+        360,
+        520
+      ],
+      "labels": [
+        "Enter addendum",
+        "Addendum"
+      ]
+    },
+    "addendum_submit_btn": {
+      "baseline_720x1520": [
+        360,
+        1360
+      ],
+      "scaled": [
+        360,
+        1360
+      ],
+      "labels": [
+        "Save Addendum",
+        "Submit Addendum",
+        "Save"
+      ]
+    }
+  },
+  "scenarios": [
+    {
+      "scenario_id": "T1-F1-03",
+      "tier": 1,
+      "feature_area": "F1-PERSIST-PARITY",
+      "title": "Doctor OTP Authentication on Redmi 8A",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T1-F1-03-S1",
+          "action": "launch_app",
+          "description": "Launch Doctor App to login screen",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell am start -n com.careid.doctor/.MainActivity",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F1-03-S2",
+          "action": "tap",
+          "description": "Focus doctor phone input",
+          "target_key": "login_phone_field",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 740",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F1-03-S3",
+          "action": "input_text",
+          "description": "Enter doctor phone number",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input text <REDACTED_PHONE>",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F1-03-S4",
+          "action": "tap",
+          "description": "Tap Send OTP",
+          "target_key": "login_send_otp_btn",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 900",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F1-03-S5",
+          "action": "tap",
+          "description": "Focus OTP field",
+          "target_key": "otp_digits_start",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 140 620",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F1-03-S6",
+          "action": "input_text",
+          "description": "Enter 6-digit OTP",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input text 123456",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F1-03-S7",
+          "action": "tap",
+          "description": "Tap Verify OTP",
+          "target_key": "otp_verify_btn",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 820",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F1-03-S8",
+          "action": "tap",
+          "description": "Continue to Dashboard",
+          "target_key": "auth_success_continue_btn",
+          "expected_labels": [],
+          "screenshot_slug": "otp_login_dashboard",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 1260",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F1-03-S8_otp_login_dashboard.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T1-F4-01",
+      "tier": 1,
+      "feature_area": "F4-PATIENT-SCOPING-ZERO-MOCKS",
+      "title": "Patients -> Select Patient A -> Patient Profile -> View Health Records",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T1-F4-01-S1",
+          "action": "tap",
+          "description": "Open Patients directory tab",
+          "target_key": "bottom_nav_patients",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 195 1445",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F4-01-S2",
+          "action": "tap",
+          "description": "Focus patient search box",
+          "target_key": "patient_search_input",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 250",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F4-01-S3",
+          "action": "input_text",
+          "description": "Search for Patient A",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input text 3896bc97-bd3b-40ae-80c1-0cc0455ca3a4",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F4-01-S4",
+          "action": "tap",
+          "description": "Select Patient A card to open Patient Profile",
+          "target_key": "patient_first_card",
+          "expected_labels": [],
+          "screenshot_slug": "patient_a_profile",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 460",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F4-01-S4_patient_a_profile.png"
+          ]
+        },
+        {
+          "step_id": "T1-F4-01-S5",
+          "action": "tap",
+          "description": "Tap View Health Records on Patient Profile",
+          "target_key": "patient_profile_view_health_records",
+          "expected_labels": [],
+          "screenshot_slug": "patient_a_health_records",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 1420",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F4-01-S5_patient_a_health_records.png"
+          ]
+        },
+        {
+          "step_id": "T1-F4-01-S6",
+          "action": "assert_no_mocks",
+          "description": "Verify no hardcoded mock strings in Timeline UI",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T1-F3-01",
+      "tier": 1,
+      "feature_area": "F3-CATEGORIES-PAGINATION",
+      "title": "All 7 Health Record Category Chips Verification",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T1-F3-01-S1",
+          "action": "tap",
+          "description": "Select All Records chip",
+          "target_key": "chip_all_records",
+          "expected_labels": [
+            "All Records"
+          ],
+          "screenshot_slug": "cat_all_records",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 110 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F3-01-S1_cat_all_records.png"
+          ]
+        },
+        {
+          "step_id": "T1-F3-01-S2",
+          "action": "tap",
+          "description": "Select Medical chip",
+          "target_key": "chip_medical",
+          "expected_labels": [
+            "Medical"
+          ],
+          "screenshot_slug": "cat_medical",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 275 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F3-01-S2_cat_medical.png"
+          ]
+        },
+        {
+          "step_id": "T1-F3-01-S3",
+          "action": "tap",
+          "description": "Select Dental chip",
+          "target_key": "chip_dental",
+          "expected_labels": [
+            "Dental"
+          ],
+          "screenshot_slug": "cat_dental",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 410 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F3-01-S3_cat_dental.png"
+          ]
+        },
+        {
+          "step_id": "T1-F3-01-S4",
+          "action": "tap",
+          "description": "Select Vision chip",
+          "target_key": "chip_vision",
+          "expected_labels": [
+            "Vision"
+          ],
+          "screenshot_slug": "cat_vision",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 540 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F3-01-S4_cat_vision.png"
+          ]
+        },
+        {
+          "step_id": "T1-F3-01-S5",
+          "action": "swipe",
+          "description": "Scroll category chip strip horizontally to reveal Pet, Clinical Notes, Lab Reports",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input swipe 640 380 140 380 300",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F3-01-S6",
+          "action": "tap",
+          "description": "Select Pet chip (verifying authorized or R1 restricted state)",
+          "target_key": "chip_pet",
+          "expected_labels": [
+            "Pet"
+          ],
+          "screenshot_slug": "cat_pet",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 650 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F3-01-S6_cat_pet.png"
+          ]
+        },
+        {
+          "step_id": "T1-F3-01-S7",
+          "action": "tap",
+          "description": "Select Clinical Notes chip",
+          "target_key": "chip_clinical_notes",
+          "expected_labels": [
+            "Clinical Notes"
+          ],
+          "screenshot_slug": "cat_clinical_notes",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 460 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F3-01-S7_cat_clinical_notes.png"
+          ]
+        },
+        {
+          "step_id": "T1-F3-01-S8",
+          "action": "tap",
+          "description": "Select Lab Reports chip",
+          "target_key": "chip_lab_reports",
+          "expected_labels": [
+            "Lab Reports"
+          ],
+          "screenshot_slug": "cat_lab_reports",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 620 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F3-01-S8_cat_lab_reports.png"
+          ]
+        },
+        {
+          "step_id": "T1-F3-01-S9",
+          "action": "assert_no_mocks",
+          "description": "Assert no mock dental/vision/lab/patient strings appear across category views",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T1-F5-01",
+      "tier": 1,
+      "feature_area": "F5-SEARCH-FILTER-SORT",
+      "title": "Timeline Search Query Filtering",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T1-F5-01-S1",
+          "action": "tap",
+          "description": "Focus Timeline search field",
+          "target_key": "timeline_search_input",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 310 285",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F5-01-S2",
+          "action": "input_text",
+          "description": "Enter search keyword 'PDF'",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "timeline_search_results",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input text PDF",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F5-01-S2_timeline_search_results.png"
+          ]
+        },
+        {
+          "step_id": "T1-F5-01-S3",
+          "action": "assert_no_mocks",
+          "description": "Verify search results contain zero hardcoded mock strings",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T1-F5-02",
+      "tier": 1,
+      "feature_area": "F5-SEARCH-FILTER-SORT",
+      "title": "FilterRecordsBottomSheet Filters (Record Type, Date Range, Facility)",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T1-F5-02-S1",
+          "action": "tap",
+          "description": "Open FilterRecordsBottomSheet",
+          "target_key": "timeline_filter_icon",
+          "expected_labels": [
+            "RECORD TYPE",
+            "DATE RANGE",
+            "FACILITY",
+            "Apply Filters",
+            "Clear All"
+          ],
+          "screenshot_slug": "filter_bottom_sheet",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 645 285",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F5-02-S1_filter_bottom_sheet.png"
+          ]
+        },
+        {
+          "step_id": "T1-F5-02-S2",
+          "action": "tap",
+          "description": "Tap Clear All in FilterRecordsBottomSheet",
+          "target_key": "filter_clear_all_btn",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 180 1390",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F5-02-S3",
+          "action": "tap",
+          "description": "Tap Apply Filters",
+          "target_key": "filter_apply_btn",
+          "expected_labels": [],
+          "screenshot_slug": "filter_applied_timeline",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 480 1390",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F5-02-S3_filter_applied_timeline.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T1-F6-01",
+      "tier": 1,
+      "feature_area": "F6-DETAILS-METADATA",
+      "title": "Record Details Metadata & 'Not available' Fallbacks",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T1-F6-01-S1",
+          "action": "tap",
+          "description": "Tap first record card to open MedicalRecordDetailsScreen",
+          "target_key": "timeline_first_record_card",
+          "expected_labels": [],
+          "screenshot_slug": "record_details_top",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 560",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F6-01-S1_record_details_top.png"
+          ]
+        },
+        {
+          "step_id": "T1-F6-01-S2",
+          "action": "assert_no_mocks",
+          "description": "Verify absence of Lipid Panel / Atorvastatin / MEDCOR CLINICAL LABS / Doe, John",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F6-01-S3",
+          "action": "swipe",
+          "description": "Scroll down Record Details to inspect metadata, findings, and Not available fallbacks",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "record_details_metadata",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input swipe 360 1200 360 420 350",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F6-01-S3_record_details_metadata.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T1-F7-01",
+      "tier": 1,
+      "feature_area": "F7-VIEWER-DOWNLOAD-PRINT",
+      "title": "Document Viewer Actions: View PDF Document / Open Full Document / Preview / Download / Print",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T1-F7-01-S1",
+          "action": "tap",
+          "description": "Tap Open Full Document / View PDF Document",
+          "target_key": "details_open_full_doc_btn",
+          "expected_labels": [],
+          "screenshot_slug": "document_viewer_open",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 560",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F7-01-S1_document_viewer_open.png"
+          ]
+        },
+        {
+          "step_id": "T1-F7-01-S2",
+          "action": "tap",
+          "description": "Trigger Preview mode",
+          "target_key": "viewer_preview_btn",
+          "expected_labels": [],
+          "screenshot_slug": "document_viewer_preview",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 240 260",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F7-01-S2_document_viewer_preview.png"
+          ]
+        },
+        {
+          "step_id": "T1-F7-01-S3",
+          "action": "tap",
+          "description": "Advance PDF page if multi-page",
+          "target_key": "viewer_next_page_btn",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 440 1360",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F7-01-S4",
+          "action": "tap",
+          "description": "Tap Download button for original bytes",
+          "target_key": "viewer_download_btn",
+          "expected_labels": [],
+          "screenshot_slug": "document_viewer_download",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 555 260",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F7-01-S4_document_viewer_download.png"
+          ]
+        },
+        {
+          "step_id": "T1-F7-01-S5",
+          "action": "tap",
+          "description": "Tap Print button",
+          "target_key": "viewer_print_btn",
+          "expected_labels": [],
+          "screenshot_slug": "document_viewer_print",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 635 260",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F7-01-S5_document_viewer_print.png"
+          ]
+        },
+        {
+          "step_id": "T1-F7-01-S6",
+          "action": "tap",
+          "description": "Return from Document Viewer to Record Details",
+          "target_key": "viewer_back_btn",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 64 104",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T1-F8-01",
+      "tier": 1,
+      "feature_area": "F8-HISTORY-REGRESSION",
+      "title": "Previous Reports Scoped History & Navigation",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T1-F8-01-S1",
+          "action": "tap",
+          "description": "Return to Timeline from first record",
+          "target_key": "details_back_btn",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 64 112",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F8-01-S2",
+          "action": "tap",
+          "description": "Open second record card",
+          "target_key": "timeline_second_record_card",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 800",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T1-F8-01-S3",
+          "action": "swipe",
+          "description": "Scroll down to Previous Reports section",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "previous_reports_section",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input swipe 360 1220 360 380 350",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F8-01-S3_previous_reports_section.png"
+          ]
+        },
+        {
+          "step_id": "T1-F8-01-S4",
+          "action": "tap",
+          "description": "Tap first Previous Reports entry",
+          "target_key": "details_first_prev_report",
+          "expected_labels": [],
+          "screenshot_slug": "previous_report_opened",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 1180",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T1-F8-01-S4_previous_report_opened.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T2-F2-04",
+      "tier": 2,
+      "feature_area": "F2-AUTHZ-ISOLATION",
+      "title": "401 Expired Session Path A (Inline Error) & Path B (/login Redirect) with Safe Restore",
+      "requires_guard": "shared_prefs_401",
+      "steps": [
+        {
+          "step_id": "T2-F2-04-S1",
+          "action": "inject_401_path_a",
+          "description": "Backup FlutterSharedPreferences.xml, inject expired access_token + empty refresh_token, launch app",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "401_path_a_inline_error",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell run-as com.careid.doctor cat shared_prefs/FlutterSharedPreferences.xml",
+            "adb -s efe59a450606 shell am force-stop com.careid.doctor",
+            "adb -s efe59a450606 shell run-as com.careid.doctor sh -c 'cat > shared_prefs/FlutterSharedPreferences.xml'",
+            "adb -s efe59a450606 shell am start -n com.careid.doctor/.MainActivity",
+            "adb -s efe59a450606 shell run-as com.careid.doctor sh -c 'cat > shared_prefs/FlutterSharedPreferences.xml'  # finally restore",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T2-F2-04-S1_401_path_a_inline_error.png"
+          ]
+        },
+        {
+          "step_id": "T2-F2-04-S2",
+          "action": "inject_401_path_b",
+          "description": "Inject expired access_token + invalid refresh_token, verify redirect to /login, then restore XML",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "401_path_b_login_redirect",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell run-as com.careid.doctor cat shared_prefs/FlutterSharedPreferences.xml",
+            "adb -s efe59a450606 shell am force-stop com.careid.doctor",
+            "adb -s efe59a450606 shell run-as com.careid.doctor sh -c 'cat > shared_prefs/FlutterSharedPreferences.xml'",
+            "adb -s efe59a450606 shell am start -n com.careid.doctor/.MainActivity",
+            "adb -s efe59a450606 shell run-as com.careid.doctor sh -c 'cat > shared_prefs/FlutterSharedPreferences.xml'  # finally restore",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T2-F2-04-S2_401_path_b_login_redirect.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T2-F2-05",
+      "tier": 2,
+      "feature_area": "F2-AUTHZ-ISOLATION",
+      "title": "Network Disconnect Error State & Retry Recovery via ReverseTunnelGuard",
+      "requires_guard": "reverse_tunnel",
+      "steps": [
+        {
+          "step_id": "T2-F2-05-S1",
+          "action": "reverse_offline_retry",
+          "description": "Remove adb reverse tcp:3001 -> trigger network error -> restore tunnel -> tap Retry",
+          "target_key": "timeline_retry_btn",
+          "expected_labels": [],
+          "screenshot_slug": "network_error_retry_recovery",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 reverse --remove tcp:3001",
+            "adb -s efe59a450606 reverse tcp:3001 tcp:3001  # finally restore",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T2-F2-05-S1_network_error_retry_recovery.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T2-F3-02",
+      "tier": 2,
+      "feature_area": "F3-CATEGORIES-PAGINATION",
+      "title": "Empty Category Renders Genuine Empty State Without Leakage",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T2-F3-02-S1",
+          "action": "tap",
+          "description": "Tap Pet / sparse category chip",
+          "target_key": "chip_pet",
+          "expected_labels": [],
+          "screenshot_slug": "empty_category_no_leakage",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 650 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T2-F3-02-S1_empty_category_no_leakage.png"
+          ]
+        },
+        {
+          "step_id": "T2-F3-02-S2",
+          "action": "assert_no_mocks",
+          "description": "Ensure no fallback mock records appear in empty category",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T2-F3-05",
+      "tier": 2,
+      "feature_area": "F3-CATEGORIES-PAGINATION",
+      "title": "Rapid Category Chip Switching Consistency",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T2-F3-05-S1",
+          "action": "tap",
+          "description": "Rapid tap Dental chip",
+          "target_key": "chip_dental",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 410 380",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T2-F3-05-S2",
+          "action": "tap",
+          "description": "Rapid tap Vision chip",
+          "target_key": "chip_vision",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 540 380",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T2-F3-05-S3",
+          "action": "tap",
+          "description": "Rapid tap Medical chip",
+          "target_key": "chip_medical",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 275 380",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T2-F3-05-S4",
+          "action": "tap",
+          "description": "Settle on All Records chip",
+          "target_key": "chip_all_records",
+          "expected_labels": [],
+          "screenshot_slug": "rapid_chip_switch_settled",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 110 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T2-F3-05-S4_rapid_chip_switch_settled.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T2-F4-02",
+      "tier": 2,
+      "feature_area": "F4-PATIENT-SCOPING-ZERO-MOCKS",
+      "title": "Missing / Unselected Patient Guard & Zero Mock Fallback",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T2-F4-02-S1",
+          "action": "start_route",
+          "description": "Open /medical-records with empty patientId via warm intent",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "missing_patient_guard",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell am start -n com.careid.doctor/.MainActivity --es route /medical-records --es args <json>",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T2-F4-02-S1_missing_patient_guard.png"
+          ]
+        },
+        {
+          "step_id": "T2-F4-02-S2",
+          "action": "assert_no_mocks",
+          "description": "Verify Eleanor Thompson / mock records do not render",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T2-F6-02",
+      "tier": 2,
+      "feature_area": "F6-DETAILS-METADATA",
+      "title": "Missing Metadata Fields Render 'Not available'",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T2-F6-02-S1",
+          "action": "tap",
+          "description": "Open Record Details",
+          "target_key": "timeline_first_record_card",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 560",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T2-F6-02-S2",
+          "action": "assert_screen",
+          "description": "Verify missing metadata fields render 'Not available'",
+          "target_key": null,
+          "expected_labels": [
+            "Not available"
+          ],
+          "screenshot_slug": "metadata_not_available",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T2-F6-02-S2_metadata_not_available.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T2-F7-02",
+      "tier": 2,
+      "feature_area": "F7-VIEWER-DOWNLOAD-PRINT",
+      "title": "Missing Attachment 404 Error State in Document Viewer",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T2-F7-02-S1",
+          "action": "start_route",
+          "description": "Navigate to Document Viewer with missing attachment URL",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "viewer_404_error_state",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell am start -n com.careid.doctor/.MainActivity --es route /document-viewer --es args <json>",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T2-F7-02-S1_viewer_404_error_state.png"
+          ]
+        },
+        {
+          "step_id": "T2-F7-02-S2",
+          "action": "assert_no_mocks",
+          "description": "Ensure viewer does not fall back to mock chart or Doe, John",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T2-F8-02",
+      "tier": 2,
+      "feature_area": "F8-HISTORY-REGRESSION",
+      "title": "Previous Reports Inaccessible/Deleted Guard & Stale _p1 Purge",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T2-F8-02-S1",
+          "action": "swipe",
+          "description": "Scroll Record Details to Previous Reports",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input swipe 360 1220 360 380 350",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T2-F8-02-S2",
+          "action": "assert_no_mocks",
+          "description": "Confirm Lipid Panel / Jun 12, 2023 / Jan 05, 2023 mock reports are absent",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "previous_reports_purged",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T2-F8-02-S2_previous_reports_purged.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T3-PAIR-01",
+      "tier": 3,
+      "feature_area": "F3-CATEGORIES-PAGINATION",
+      "title": "Combined Search + Category Chip Filtering",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T3-PAIR-01-S1",
+          "action": "tap",
+          "description": "Select Medical category chip",
+          "target_key": "chip_medical",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 275 380",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-01-S2",
+          "action": "tap",
+          "description": "Focus search input",
+          "target_key": "timeline_search_input",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 310 285",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-01-S3",
+          "action": "input_text",
+          "description": "Enter combined search query",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "pair_search_plus_category",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input text Report",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T3-PAIR-01-S3_pair_search_plus_category.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T3-PAIR-02",
+      "tier": 3,
+      "feature_area": "F5-SEARCH-FILTER-SORT",
+      "title": "FilterRecordsBottomSheet + Category Chip Pairwise",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T3-PAIR-02-S1",
+          "action": "tap",
+          "description": "Select All Records chip",
+          "target_key": "chip_all_records",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 110 380",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-02-S2",
+          "action": "tap",
+          "description": "Open FilterRecordsBottomSheet",
+          "target_key": "timeline_filter_icon",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 645 285",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-02-S3",
+          "action": "tap",
+          "description": "Apply Filters",
+          "target_key": "filter_apply_btn",
+          "expected_labels": [],
+          "screenshot_slug": "pair_filter_plus_category",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 480 1390",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T3-PAIR-02-S3_pair_filter_plus_category.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T3-PAIR-03",
+      "tier": 3,
+      "feature_area": "F4-PATIENT-SCOPING-ZERO-MOCKS",
+      "title": "Patient A -> Patient B Switching & History Isolation",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T3-PAIR-03-S1",
+          "action": "tap",
+          "description": "Return to Patients directory",
+          "target_key": "bottom_nav_patients",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 195 1445",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-03-S2",
+          "action": "tap",
+          "description": "Focus patient search",
+          "target_key": "patient_search_input",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 250",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-03-S3",
+          "action": "input_text",
+          "description": "Search Patient B",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input text fe398232-7c19-49af-adc0-ec26d71d8aec",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-03-S4",
+          "action": "tap",
+          "description": "Select Patient B profile",
+          "target_key": "patient_first_card",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 460",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-03-S5",
+          "action": "tap",
+          "description": "Open Patient B Health Records",
+          "target_key": "patient_profile_view_health_records",
+          "expected_labels": [],
+          "screenshot_slug": "patient_b_isolated_records",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 1420",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T3-PAIR-03-S5_patient_b_isolated_records.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T3-PAIR-05",
+      "tier": 3,
+      "feature_area": "F7-VIEWER-DOWNLOAD-PRINT",
+      "title": "Timeline vs Record Details Document Viewer Actions",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T3-PAIR-05-S1",
+          "action": "tap",
+          "description": "Open Record Details",
+          "target_key": "timeline_first_record_card",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 560",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-05-S2",
+          "action": "tap",
+          "description": "Open Full Document from Details",
+          "target_key": "details_open_full_doc_btn",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 560",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-05-S3",
+          "action": "tap",
+          "description": "Verify Download inside Viewer",
+          "target_key": "viewer_download_btn",
+          "expected_labels": [],
+          "screenshot_slug": "pair_viewer_actions",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 555 260",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T3-PAIR-05-S3_pair_viewer_actions.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T3-PAIR-07",
+      "tier": 3,
+      "feature_area": "F6-DETAILS-METADATA",
+      "title": "Add Addendum & Details Refresh",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T3-PAIR-07-S1",
+          "action": "swipe",
+          "description": "Scroll Record Details to Add Addendum CTA",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input swipe 360 1200 360 400 350",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-07-S2",
+          "action": "tap",
+          "description": "Open Add Addendum screen",
+          "target_key": "details_add_addendum_btn",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 1120",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-07-S3",
+          "action": "tap",
+          "description": "Focus addendum text input",
+          "target_key": "addendum_text_input",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 520",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-07-S4",
+          "action": "input_text",
+          "description": "Type addendum clinical note",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input text Follow-up reviewed on Redmi 8A E2E",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-07-S5",
+          "action": "tap",
+          "description": "Submit addendum and return to refreshed Record Details",
+          "target_key": "addendum_submit_btn",
+          "expected_labels": [],
+          "screenshot_slug": "pair_addendum_refreshed",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 1360",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T3-PAIR-07-S5_pair_addendum_refreshed.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T3-PAIR-09",
+      "tier": 3,
+      "feature_area": "F3-CATEGORIES-PAGINATION",
+      "title": "Category Switch + Search Clear & Re-query",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T3-PAIR-09-S1",
+          "action": "tap",
+          "description": "Select Lab Reports chip",
+          "target_key": "chip_lab_reports",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 620 380",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T3-PAIR-09-S2",
+          "action": "tap",
+          "description": "Return to All Records chip",
+          "target_key": "chip_all_records",
+          "expected_labels": [],
+          "screenshot_slug": "pair_category_reset",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 110 380",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T3-PAIR-09-S2_pair_category_reset.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T4-RW-01",
+      "tier": 4,
+      "feature_area": "F1-PERSIST-PARITY",
+      "title": "Full Patient Upload -> Redmi 8A Health Records Lifecycle",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T4-RW-01-S1",
+          "action": "tap",
+          "description": "Navigate to Patients tab",
+          "target_key": "bottom_nav_patients",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 195 1445",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T4-RW-01-S2",
+          "action": "tap",
+          "description": "Select Patient A",
+          "target_key": "patient_first_card",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 460",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T4-RW-01-S3",
+          "action": "tap",
+          "description": "Open Patient A Health Records Timeline",
+          "target_key": "patient_profile_view_health_records",
+          "expected_labels": [],
+          "screenshot_slug": "rw01_timeline",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 1420",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T4-RW-01-S3_rw01_timeline.png"
+          ]
+        },
+        {
+          "step_id": "T4-RW-01-S4",
+          "action": "assert_no_mocks",
+          "description": "Audit Timeline XML for zero mock strings",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T4-RW-02",
+      "tier": 4,
+      "feature_area": "F7-VIEWER-DOWNLOAD-PRINT",
+      "title": "Clinical Document Review, Preview, Download & Print",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T4-RW-02-S1",
+          "action": "tap",
+          "description": "Open Record Details",
+          "target_key": "timeline_first_record_card",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 560",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T4-RW-02-S2",
+          "action": "tap",
+          "description": "Open Full Document",
+          "target_key": "details_open_full_doc_btn",
+          "expected_labels": [],
+          "screenshot_slug": "rw02_viewer",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 560",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T4-RW-02-S2_rw02_viewer.png"
+          ]
+        },
+        {
+          "step_id": "T4-RW-02-S3",
+          "action": "tap",
+          "description": "Download original bytes",
+          "target_key": "viewer_download_btn",
+          "expected_labels": [],
+          "screenshot_slug": "rw02_download",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 555 260",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T4-RW-02-S3_rw02_download.png"
+          ]
+        },
+        {
+          "step_id": "T4-RW-02-S4",
+          "action": "tap",
+          "description": "Launch Print sheet",
+          "target_key": "viewer_print_btn",
+          "expected_labels": [],
+          "screenshot_slug": "rw02_print",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 635 260",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T4-RW-02-S4_rw02_print.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T4-RW-03",
+      "tier": 4,
+      "feature_area": "F6-DETAILS-METADATA",
+      "title": "Record Details Metadata Completeness, Addendum & Previous Reports",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T4-RW-03-S1",
+          "action": "tap",
+          "description": "Return to Record Details",
+          "target_key": "viewer_back_btn",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 64 104",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T4-RW-03-S2",
+          "action": "swipe",
+          "description": "Scroll to Previous Reports & Add Addendum",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "rw03_details_history",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell input swipe 360 1200 360 400 350",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T4-RW-03-S2_rw03_details_history.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T4-RW-04",
+      "tier": 4,
+      "feature_area": "F2-AUTHZ-ISOLATION",
+      "title": "Multi-Patient Switching & Strict Security Barriers",
+      "requires_guard": "none",
+      "steps": [
+        {
+          "step_id": "T4-RW-04-S1",
+          "action": "tap",
+          "description": "Open Patients directory",
+          "target_key": "bottom_nav_patients",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 195 1445",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T4-RW-04-S2",
+          "action": "tap",
+          "description": "Select Patient B",
+          "target_key": "patient_second_card",
+          "expected_labels": [],
+          "screenshot_slug": null,
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 660",
+            "adb -s efe59a450606 logcat -d -v time"
+          ]
+        },
+        {
+          "step_id": "T4-RW-04-S3",
+          "action": "tap",
+          "description": "View Patient B Health Records",
+          "target_key": "patient_profile_view_health_records",
+          "expected_labels": [],
+          "screenshot_slug": "rw04_patient_b_records",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell uiautomator dump --compressed /sdcard/uidump_e2e.xml",
+            "adb -s efe59a450606 shell input tap 360 1420",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T4-RW-04-S3_rw04_patient_b_records.png"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario_id": "T4-RW-05",
+      "tier": 4,
+      "feature_area": "F2-AUTHZ-ISOLATION",
+      "title": "Resilience & Protected Workflow Recovery Guard",
+      "requires_guard": "reverse_tunnel",
+      "steps": [
+        {
+          "step_id": "T4-RW-05-S1",
+          "action": "reverse_offline_retry",
+          "description": "Disconnect tcp:3001, verify error state, restore tunnel, tap Retry",
+          "target_key": "timeline_retry_btn",
+          "expected_labels": [],
+          "screenshot_slug": "rw05_offline_retry",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 reverse --remove tcp:3001",
+            "adb -s efe59a450606 reverse tcp:3001 tcp:3001  # finally restore",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T4-RW-05-S1_rw05_offline_retry.png"
+          ]
+        },
+        {
+          "step_id": "T4-RW-05-S2",
+          "action": "inject_401_path_a",
+          "description": "Verify 401 Path A inline error and clean SharedPreferences restoration",
+          "target_key": null,
+          "expected_labels": [],
+          "screenshot_slug": "rw05_401_recovery",
+          "adb_commands": [
+            "adb -s efe59a450606 logcat -c",
+            "adb -s efe59a450606 shell run-as com.careid.doctor cat shared_prefs/FlutterSharedPreferences.xml",
+            "adb -s efe59a450606 shell am force-stop com.careid.doctor",
+            "adb -s efe59a450606 shell run-as com.careid.doctor sh -c 'cat > shared_prefs/FlutterSharedPreferences.xml'",
+            "adb -s efe59a450606 shell am start -n com.careid.doctor/.MainActivity",
+            "adb -s efe59a450606 shell run-as com.careid.doctor sh -c 'cat > shared_prefs/FlutterSharedPreferences.xml'  # finally restore",
+            "adb -s efe59a450606 logcat -d -v time",
+            "adb -s efe59a450606 shell dumpsys window",
+            "adb -s efe59a450606 exec-out screencap -p > d:\\careid\\CAREID_doctor_app\\audit_reports\\HEALTH_RECORDS_017\\evidence\\T4-RW-05-S2_rw05_401_recovery.png"
+          ]
+        }
+      ]
+    }
+  ]
+}

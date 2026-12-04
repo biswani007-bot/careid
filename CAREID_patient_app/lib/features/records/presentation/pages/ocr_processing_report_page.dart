@@ -5,6 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:care_id_patient_app/core/routing/app_routes.dart';
 import 'package:care_id_patient_app/core/widgets/care_id_bottom_nav_bar.dart';
+import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
 import '../../../insurance/data/insurance_service.dart';
 
 /// OCR Processing - Report (Figma node 20:32321)
@@ -49,19 +50,27 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
     final args = ModalRoute.of(context)?.settings.arguments;
     if (!_isProcessing) {
       _isProcessing = true;
-      if (args is Map<String, dynamic> && args['jobId'] != null) {
+      if (args is Map && args['jobId'] != null) {
         _jobId = args['jobId'].toString();
         _startRealJobPolling(_jobId!);
-      } else if (args is Map<String, dynamic> && args['attachmentId'] != null) {
+      } else if (args is Map && args['attachmentId'] != null) {
         _submitLiveOcrJobForAttachment(
           args['attachmentId'].toString(),
-          args['documentType']?.toString() ?? 'LAB_REPORT',
+          (args['documentType'] ?? args['subCategory'])?.toString() ?? 'LAB_REPORT',
         );
-      } else if (args is Map<String, dynamic> && args['fileBytes'] is List<int>) {
+      } else if (args is Map && args['fileBytes'] is List<int>) {
+        final explicitCat = args['category']?.toString();
+        final resolvedDocType =
+            (args['documentType'] ?? args['subCategory'])?.toString() ??
+                (explicitCat != null && explicitCat.trim().isNotEmpty
+                    ? explicitCat
+                    : 'LAB_REPORT');
         _processMedicalFileBytes(
           args['fileBytes'] as List<int>,
           args['filename']?.toString() ?? 'report.png',
-          args['documentType']?.toString() ?? 'LAB_REPORT',
+          resolvedDocType,
+          explicitCategory: explicitCat,
+          mimeType: args['mimeType']?.toString(),
         );
       } else {
         setState(() {
@@ -72,31 +81,133 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
     }
   }
 
-  Future<void> _processMedicalFileBytes(List<int> bytes, String filename, String docType) async {
+  Future<void> _processMedicalFileBytes(
+    List<int> bytes,
+    String filename,
+    String docType, {
+    String? explicitCategory,
+    String? mimeType,
+  }) async {
     setState(() {
       _pollErrorMessage = null;
       _hasNoDocument = false;
     });
 
-    final res = await InsuranceService.instance.scanInsuranceCard(
-      fileBytes: bytes,
-      filename: filename,
-    );
+    final upperCat = (explicitCategory ?? '').trim().toUpperCase();
+    final upperDoc = docType.trim().toUpperCase();
+
+    final isDental = upperCat == 'DENTAL' ||
+        upperCat.startsWith('DENTAL_') ||
+        upperDoc.contains('DENTAL');
+    final isVision = upperCat == 'VISION' ||
+        upperCat.startsWith('VISION_') ||
+        upperCat.startsWith('OPHTHAL') ||
+        upperCat.startsWith('RETINAL') ||
+        upperCat.startsWith('OPTICAL') ||
+        upperDoc.contains('VISION') ||
+        upperDoc.contains('OPTOMETRY') ||
+        upperDoc.contains('RETINAL') ||
+        upperDoc.contains('GLASSES') ||
+        upperDoc.contains('VISUAL ACUITY');
+    final isPet = upperCat == 'PET' ||
+        upperCat.startsWith('PET_') ||
+        upperCat.contains('VETERINAR') ||
+        upperDoc.contains('PET') ||
+        upperDoc.contains('VET');
+    final isLabReport = !isDental &&
+        !isVision &&
+        !isPet &&
+        (upperCat == 'LAB_REPORT' ||
+            upperCat == 'LAB_RESULT' ||
+            upperCat == 'LABORATORY' ||
+            upperDoc.contains('LAB'));
+    final isClinicalNote = !isDental &&
+        !isVision &&
+        !isPet &&
+        !isLabReport &&
+        (upperCat == 'CLINICAL_NOTE' ||
+            upperCat == 'CLINICAL' ||
+            upperDoc.contains('CLINICAL NOTE') ||
+            upperDoc.contains('CLINICAL_NOTE'));
+
+    final resolvedCategory = isVision
+        ? 'VISION'
+        : (isDental
+            ? 'DENTAL'
+            : (isPet
+                ? 'PET'
+                : (isLabReport
+                    ? 'LAB_REPORT'
+                    : (isClinicalNote ? 'CLINICAL_NOTE' : 'GENERAL_MEDICAL'))));
+
+    final res = isDental
+        ? await HealthRecordsService.instance.extractDentalRecordOcr(
+            fileBytes: bytes,
+            fileName: filename,
+            mimeType: mimeType,
+          )
+        : (isVision
+            ? await HealthRecordsService.instance.extractVisionRecordOcr(
+                fileBytes: bytes,
+                fileName: filename,
+                mimeType: mimeType,
+              )
+            : await HealthRecordsService.instance.extractHealthRecordOcr(
+                fileBytes: bytes,
+                fileName: filename,
+                mimeType: mimeType,
+              ));
 
     if (!mounted) return;
 
     if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
-      final data = res.data!;
-      final Map<String, dynamic> extractedData = {
-        'ocrId': data['ocrId'],
-        'documentType': docType,
-        'confidence': data['confidence'],
-        'engine': data['engine'] ?? 'PP-OCRv4-Mobile-CPU',
-        'isSimulated': data['isSimulated'] ?? false,
-      };
-      if (data['extractedData'] is Map) {
-        extractedData.addAll(Map<String, dynamic>.from(data['extractedData'] as Map));
+      final raw = res.data!;
+      final data = (raw['data'] is Map ? raw['data'] as Map : raw);
+
+      String formattedNotes = data['summaryText'] ?? 'Extracted via CareID Gemini AI OCR';
+      if (isVision) {
+        final List<String> visionDetails = [];
+        if (data['rightEyeSphere'] != null || data['rightEyeCylinder'] != null || data['rightEyeAxis'] != null) {
+          visionDetails.add('OD (Right Eye): SPH ${data['rightEyeSphere'] ?? '-'} | CYL ${data['rightEyeCylinder'] ?? '-'} | AXIS ${data['rightEyeAxis'] ?? '-'}');
+        }
+        if (data['leftEyeSphere'] != null || data['leftEyeCylinder'] != null || data['leftEyeAxis'] != null) {
+          visionDetails.add('OS (Left Eye): SPH ${data['leftEyeSphere'] ?? '-'} | CYL ${data['leftEyeCylinder'] ?? '-'} | AXIS ${data['leftEyeAxis'] ?? '-'}');
+        }
+        if (data['addPower'] != null) visionDetails.add('ADD: ${data['addPower']}');
+        if (data['pupillaryDistance'] != null) visionDetails.add('PD: ${data['pupillaryDistance']}');
+        if (data['prism'] != null) visionDetails.add('PRISM: ${data['prism']}');
+        if (visionDetails.isNotEmpty) {
+          formattedNotes = '${visionDetails.join('\n')}\n\n$formattedNotes';
+        }
       }
+
+      final Map<String, dynamic> extractedData = {
+        'documentType': data['documentType'] ?? docType,
+        'category': resolvedCategory,
+        'confidence': data['confidence'] ?? 0.95,
+        'engine': raw['engine'] ?? 'Google-Gemini-AI',
+        'isSimulated': false,
+        'title': data['title'] ??
+            (isVision
+                ? 'Vision Prescription'
+                : (isDental
+                    ? 'Dental Document'
+                    : (isPet ? 'Pet Veterinary Record' : '$docType Report'))),
+        'documentDate': data['documentDate'],
+        'attendingDoctor': data['prescribingDoctor'] ?? data['attendingDoctor'] ?? data['dentistName'] ?? data['providerOrFacility'],
+        'facilityName': data['providerOrFacility'] ?? data['clinicName'] ?? data['clinicOrOptometrist'],
+        'documentedDiagnosis': data['documentedDiagnosis'],
+        'vitals': data['vitals'],
+        'symptoms': data['symptoms'],
+        'medications': data['medications'],
+        'laboratoryInvestigations': data['laboratoryInvestigations'] ?? data['clinicalMeasurements'],
+        'advisedInvestigations': data['advisedInvestigations'],
+        'clinicalNotes': formattedNotes,
+        'ocrJobId': data['ocrJobId'],
+        'fileBytes': bytes,
+        'filename': filename,
+        'mimeType': mimeType ?? 'image/jpeg',
+      };
 
       Future.delayed(const Duration(milliseconds: 400), () {
         if (mounted) {
@@ -108,10 +219,12 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
       });
     } else {
       setState(() {
-        _pollErrorMessage = res.errorMessage ?? 'Failed to process document with live OCR engine.';
+        _pollErrorMessage = res.errorMessage ?? 'Failed to process document with Gemini AI OCR.';
       });
     }
   }
+
+
 
   void _submitLiveOcrJobForAttachment(String attachmentId, String docType) async {
     setState(() {

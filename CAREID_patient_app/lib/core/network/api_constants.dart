@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 class ApiConstants {
   ApiConstants._();
 
-  static const String localBackendUrl = 'http://127.0.0.1:3000/api/v1';
+  static const String localBackendUrl = 'http://127.0.0.1:3001/api/v1';
   static const String hostedBackendUrl = 'https://360api.vnvision.in/api/v1';
 
   /// Compile-time flags to explicitly control target environment:
@@ -21,8 +21,8 @@ class ApiConstants {
   }
 
   // API Call Timeouts (Strict compliance with guidelines)
-  static const Duration connectTimeout = Duration(seconds: 15);
-  static const Duration receiveTimeout = Duration(seconds: 30);
+  static const Duration connectTimeout = Duration(seconds: 10);
+  static const Duration receiveTimeout = Duration(seconds: 15);
   static const Duration fileDownloadTimeout = Duration(seconds: 15);
 
   // Staging Test Defaults

@@ -151,7 +151,9 @@ export const VeterinaryDashboardPage: React.FC = () => {
               <span>Veterinary Clinical Workspace</span>
             </span>
             <span className="text-xs text-[#79747e]">•</span>
-            <span className="text-xs text-[#79747e]">Dr. {user?.fullName || 'Veterinarian'}</span>
+            <span className="text-xs text-[#79747e]">
+              {user?.fullName?.startsWith('Dr.') ? user.fullName : `Dr. ${user?.fullName || 'Veterinarian'}`}
+            </span>
           </div>
           <h1 className="text-2xl font-bold text-[#191c1d]">Companion Animal Clinical Overview</h1>
           <p className="text-sm text-[#494552] mt-0.5">
@@ -160,6 +162,14 @@ export const VeterinaryDashboardPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => navigate('/settings/schedule')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white text-[#006971] border border-[#006971]/30 text-xs font-semibold hover:bg-[#006971]/5 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#006971] focus:ring-offset-2"
+          >
+            <Calendar className="size-4" />
+            <span>Manage Schedule</span>
+          </button>
           <button
             type="button"
             onClick={() => navigate('/veterinary/pets')}

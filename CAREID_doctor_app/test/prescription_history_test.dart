@@ -1,96 +1,155 @@
+import 'dart:convert';
+import 'package:careid_doctor/core/network/api_client.dart';
 import 'package:careid_doctor/core/routes/app_routes.dart';
+import 'package:careid_doctor/data/models/clinical_models.dart';
 import 'package:careid_doctor/features/prescriptions/prescription_history_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('PrescriptionHistoryScreen renders exact Figma node 10:4820 components',
-      (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
+  const dependentPatient = Patient(
+    id: 'fm-hist-001',
+    name: 'Riya Mehta',
+    age: 8,
+    gender: 'Female',
+    bloodGroup: 'A+',
+    careId: 'CARE-DEP-08',
+    clinicalSubjectType: 'FAMILY_MEMBER',
+    clinicalSubjectId: 'fm-hist-001',
+    familyMemberId: 'fm-hist-001',
+    bookingAccountId: 'guard-hist-001',
+    guardianName: 'Aarav Mehta',
+    relationship: 'Daughter',
+  );
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({
+      'careid_doctor_access_token': 'test-token',
     });
-
-    await tester.pumpWidget(
-      MaterialApp(
-        routes: {
-          AppRoutes.dashboard: (context) =>
-              const Scaffold(body: Text('Dashboard View')),
-          AppRoutes.prescriptionPreview: (context) =>
-              const Scaffold(body: Text('Prescription Preview View')),
-          AppRoutes.prescriptionBuilder: (context) =>
-              const Scaffold(body: Text('Prescription Builder View')),
-          AppRoutes.appointmentsOverview: (context) =>
-              const Scaffold(body: Text('Appointments Overview View')),
-          AppRoutes.doctorProfile: (context) =>
-              const Scaffold(body: Text('Doctor Profile View')),
-          AppRoutes.cameraPermission: (context) =>
-              const Scaffold(body: Text('Camera Permission View')),
-        },
-        home: const PrescriptionHistoryScreen(),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // 1. Verify Top App Bar
-    expect(find.text('Prescription History'), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
-    expect(find.byIcon(Icons.notifications_none_outlined), findsOneWidget);
-
-    // 2. Verify Search Bar
-    expect(find.text('Search medications...'), findsOneWidget);
-    expect(find.byIcon(Icons.search), findsOneWidget);
-
-    // 3. Verify Filter Pills
-    expect(find.text('Active'), findsAtLeastNWidgets(1));
-    expect(find.text('Completed'), findsAtLeastNWidgets(1));
-    expect(find.text('Cancelled'), findsOneWidget);
-
-    // 4. Verify Active Item (Lisinopril 10mg) is displayed initially
-    expect(find.text('Lisinopril 10mg'), findsOneWidget);
-    expect(find.text('Sep 12, 2023'), findsOneWidget);
-    expect(find.textContaining('daily for blood pressure'), findsOneWidget);
-    expect(find.textContaining('Dr. Sarah Jenkins (Cardiology)'), findsOneWidget);
-    expect(find.text('Repeat'), findsAtLeastNWidgets(1));
-    expect(find.text('View Details'), findsAtLeastNWidgets(1));
-
-    // 5. Verify Bottom Navigation Shell
-    expect(find.text('Home'), findsOneWidget);
-    expect(find.text('Patients'), findsOneWidget);
-    expect(find.text('Schedule'), findsOneWidget);
-    expect(find.text('Profile'), findsOneWidget);
-    expect(find.byIcon(Icons.qr_code_scanner_rounded), findsOneWidget);
-
-    // 6. Test Filtering: Tap "Completed" filter
-    await tester.tap(find.text('Completed').first);
-    await tester.pumpAndSettle();
-
-    // Now Amoxicillin 500mg should be visible
-    expect(find.text('Amoxicillin 500mg'), findsOneWidget);
-    expect(find.text('Jul 05, 2023'), findsOneWidget);
-    expect(find.textContaining('three times daily for 7 days'), findsOneWidget);
-    expect(find.textContaining('Dr. Mark Owen (Primary Care)'), findsOneWidget);
-
-    // 7. Test Search Bar: Enter query
-    await tester.enterText(find.byType(TextField), 'Amoxicillin');
-    await tester.pumpAndSettle();
-    expect(find.text('Amoxicillin 500mg'), findsOneWidget);
-
-    // Clear search
-    await tester.enterText(find.byType(TextField), 'NonExistentDrug');
-    await tester.pumpAndSettle();
-    expect(find.text('No prescriptions found'), findsOneWidget);
-
-    // Clear text
-    await tester.enterText(find.byType(TextField), '');
-    await tester.tap(find.text('Active').first);
-    await tester.pumpAndSettle();
-
-    // 8. Test Navigation: Tap "View Details"
-    await tester.tap(find.text('View Details').first);
-    await tester.pumpAndSettle();
-    expect(find.text('Prescription Preview View'), findsOneWidget);
   });
+
+  tearDown(() {
+    ApiClient.testHttpClient = null;
+  });
+
+  testWidgets(
+    'PrescriptionHistoryScreen fetches dependent prescriptions via family endpoint and forwards Repeat/View Details args',
+    (WidgetTester tester) async {
+      final calledPaths = <String>[];
+      Object? previewArgs;
+      Object? builderArgs;
+
+      ApiClient.testHttpClient = MockClient((req) async {
+        calledPaths.add(req.url.path);
+        if (req.url.path.endsWith('/doctors/clinical-subjects/family/fm-hist-001/prescriptions')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'statusCode': 200,
+              'data': [
+                {
+                  'id': 'rx-fm-1',
+                  'patientProfileId': 'guard-hist-001',
+                  'familyMemberId': 'fm-hist-001',
+                  'recipientType': 'FAMILY_MEMBER',
+                  'clinicalSubjectName': 'Riya Mehta',
+                  'status': 'ACTIVE',
+                  'createdAt': '2026-12-01T10:00:00Z',
+                  'doctor': {'fullName': 'Dr. Kavita Rao'},
+                  'items': [
+                    {
+                      'id': 'item-1',
+                      'drugName': 'Cetirizine',
+                      'dosage': '5mg',
+                      'frequency': 'Once Daily (OD)',
+                      'durationDays': 7,
+                      'route': 'ORAL',
+                      'instructions': 'At bedtime',
+                    },
+                  ],
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/doctors/patients/guard-hist-001')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'statusCode': 200,
+              'data': {
+                'id': 'guard-hist-001',
+                'fullName': 'Aarav Mehta',
+                'familyMembers': [
+                  {'id': 'fm-hist-001', 'fullName': 'Riya Mehta', 'relationship': 'Daughter'},
+                ],
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{"success":true,"statusCode":200,"data":[]}', 200);
+      });
+
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          initialRoute: AppRoutes.prescriptionHistory,
+          onGenerateRoute: (settings) {
+            if (settings.name == AppRoutes.prescriptionPreview) {
+              previewArgs = settings.arguments;
+              return MaterialPageRoute(
+                builder: (_) => const Scaffold(body: Text('Prescription Preview View')),
+              );
+            }
+            if (settings.name == AppRoutes.prescriptionBuilder) {
+              builderArgs = settings.arguments;
+              return MaterialPageRoute(
+                builder: (_) => const Scaffold(body: Text('Prescription Builder View')),
+              );
+            }
+            return MaterialPageRoute(
+              settings: RouteSettings(name: AppRoutes.prescriptionHistory, arguments: dependentPatient),
+              builder: (_) => const PrescriptionHistoryScreen(),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        calledPaths.any((p) => p.endsWith('/doctors/clinical-subjects/family/fm-hist-001/prescriptions')),
+        isTrue,
+      );
+      expect(find.text('Prescription History'), findsOneWidget);
+      expect(find.text('CLINICAL SUBJECT'), findsOneWidget);
+      expect(find.text('Cetirizine 5mg'), findsOneWidget);
+      expect(find.textContaining('Dr. Kavita Rao'), findsOneWidget);
+
+      await tester.tap(find.text('View Details').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Prescription Preview View'), findsOneWidget);
+      expect((previewArgs as Map)['familyMemberId'], 'fm-hist-001');
+      expect((previewArgs as Map)['recipientType'], 'FAMILY_MEMBER');
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Repeat').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Prescription Builder View'), findsOneWidget);
+      expect((builderArgs as Map)['familyMemberId'], 'fm-hist-001');
+      expect((builderArgs as Map)['repeatItems'], isNotEmpty);
+    },
+  );
 }

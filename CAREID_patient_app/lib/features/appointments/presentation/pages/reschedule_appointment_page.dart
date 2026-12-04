@@ -870,7 +870,7 @@ class _RescheduleAppointmentPageState extends State<RescheduleAppointmentPage> {
                 ),
                 const SizedBox(width: 4),
                 Text(
-                  'EST (UTC-5)',
+                  'Local Time',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     fontWeight: FontWeight.w400,

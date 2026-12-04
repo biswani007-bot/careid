@@ -805,7 +805,7 @@ export class ClearanceService {
         }
       } catch {}
 
-      structuredSafetyHolds = dbHolds.map((h) => {
+      structuredSafetyHolds = dbHolds.map((h: any) => {
         const declaredByName = h.declaringUser?.doctorProfile?.fullName
           ? `${h.declaringUser.doctorProfile.fullName}, MD`
           : 'Attending Clinician';

@@ -169,6 +169,14 @@ class MockAppointmentsRepository {
 
   List<PatientAppointment> _appointments = [];
 
+  /// Clears user-scoped mock/cached appointment state on logout or account switch.
+  void reset() {
+    isTestMode = false;
+    _appointments = [];
+    _isInitializedFromBackend = false;
+    AppDataSyncManager.instance.notifyAppointmentsUpdated();
+  }
+
   List<Doctor> getDoctors({String category = 'All', String query = ''}) {
     if (simulateEmpty) return [];
     return _doctors.where((doc) {

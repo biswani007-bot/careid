@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/session/session_cleanup.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../../auth/data/auth_service.dart';
 import '../../../notifications/data/notifications_service.dart';
 import '../../data/demo_patient_profile_store.dart';
+import '../../data/patient_export_service.dart';
+import '../../data/patient_profile_service.dart';
 
 /// Screen 81: Security & Privacy Controls
 /// Node ID: 20:24805
@@ -17,17 +23,92 @@ class SecurityPrivacyControlsPage extends StatefulWidget {
 
 class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPage> {
   bool _faceIdEnabled = true;
-  bool _ipadRevoked = false;
   bool _emailNotifications = true;
   bool _smsNotifications = true;
   bool _pushNotifications = true;
   String _profileVisibility = 'PRIVATE';
   bool _isUpdatingPrefs = false;
+  List<Map<String, dynamic>> _activeSessions = [];
+  bool _isLoadingSessions = false;
+  bool _isRevokingSession = false;
 
   @override
   void initState() {
     super.initState();
     _loadPreferences();
+    _loadActiveSessions();
+  }
+
+  Future<void> _loadActiveSessions() async {
+    setState(() => _isLoadingSessions = true);
+    final res = await AuthService.instance.getActiveSessions();
+    if (!mounted) return;
+    setState(() {
+      _isLoadingSessions = false;
+      if (res.isSuccess && res.data != null) {
+        _activeSessions = res.data!;
+      }
+    });
+  }
+
+  Future<void> _revokeSession(String sessionId, String deviceName) async {
+    setState(() => _isRevokingSession = true);
+    final res = await AuthService.instance.revokeSession(sessionId);
+    if (!mounted) return;
+    setState(() => _isRevokingSession = false);
+
+    if (res.isSuccess) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Session for $deviceName revoked successfully.',
+            style: GoogleFonts.plusJakartaSans(color: Colors.white),
+          ),
+          backgroundColor: const Color(0xFF006D76),
+        ),
+      );
+      _loadActiveSessions();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res.errorMessage ?? 'Failed to revoke session.',
+            style: GoogleFonts.plusJakartaSans(color: Colors.white),
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    }
+  }
+
+  Future<void> _revokeAllOtherSessions() async {
+    setState(() => _isRevokingSession = true);
+    final res = await AuthService.instance.revokeOtherSessions();
+    if (!mounted) return;
+    setState(() => _isRevokingSession = false);
+
+    if (res.isSuccess) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'All other sessions revoked successfully.',
+            style: GoogleFonts.plusJakartaSans(color: Colors.white),
+          ),
+          backgroundColor: const Color(0xFF006D76),
+        ),
+      );
+      _loadActiveSessions();
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res.errorMessage ?? 'Failed to revoke other sessions.',
+            style: GoogleFonts.plusJakartaSans(color: Colors.white),
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    }
   }
 
   Future<void> _loadPreferences() async {
@@ -233,21 +314,6 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  void _revokeSession() {
-    setState(() {
-      _ipadRevoked = true;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'iPad Air session revoked.',
-          style: GoogleFonts.plusJakartaSans(),
-        ),
-        duration: const Duration(seconds: 2),
       ),
     );
   }
@@ -753,17 +819,37 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Text(
-            'SESSION MANAGEMENT',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: const Color(0xFF494552),
-              letterSpacing: 0.8,
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 8),
+              child: Text(
+                'SESSION MANAGEMENT',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF494552),
+                  letterSpacing: 0.8,
+                ),
+              ),
             ),
-          ),
+            if (_activeSessions.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(right: 4, bottom: 8),
+                child: InkWell(
+                  onTap: _isRevokingSession ? null : _revokeAllOtherSessions,
+                  child: Text(
+                    'Revoke All Others',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFFBA1A1A),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
         Container(
           width: double.infinity,
@@ -782,145 +868,149 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
               ),
             ],
           ),
-          child: Column(
-            children: [
-              // Device 1: iPhone 15 Pro
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF4FF),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: const Color(0xFFCBC4D4).withOpacity(0.5),
+          child: _isLoadingSessions
+              ? const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: CircularProgressIndicator(color: Color(0xFF28006D)),
                   ),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.smartphone_rounded,
-                      size: 22,
-                      color: Color(0xFF28006D),
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'iPhone 15 Pro',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: const Color(0xFF0B1C30),
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF75F2FE),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  'Current',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: const Color(0xFF006D76),
-                                  ),
-                                ),
-                              ),
-                            ],
+                )
+              : _activeSessions.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: Text(
+                          'No active sessions found.',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            color: const Color(0xFF494552),
                           ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'London, UK • Active now',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 14,
-                              color: const Color(0xFF494552),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              if (!_ipadRevoked) ...[
-                const SizedBox(height: 12),
-                // Device 2: iPad Air
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: const Color(0xFFCBC4D4).withOpacity(0.5),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.tablet_mac_rounded,
-                        size: 22,
-                        color: Color(0xFF28006D),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  'iPad Air',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                    color: const Color(0xFF0B1C30),
-                                  ),
-                                ),
-                                InkWell(
-                                  onTap: _revokeSession,
-                                  child: Text(
-                                    'Revoke',
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: const Color(0xFFBA1A1A),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Manchester, UK • 2 days ago',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 14,
-                                color: const Color(0xFF494552),
-                              ),
-                            ),
-                          ],
                         ),
                       ),
-                    ],
+                    )
+                  : Column(
+                      children: [
+                        for (int i = 0; i < _activeSessions.length; i++) ...[
+                          if (i > 0) const SizedBox(height: 12),
+                          _buildSessionItemRow(_activeSessions[i], isFirst: i == 0),
+                        ],
+                      ],
+                    ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSessionItemRow(Map<String, dynamic> session, {required bool isFirst}) {
+    final sessionId = session['id']?.toString() ?? '';
+    final userAgent = session['userAgent']?.toString() ?? 'Unknown Device';
+    final ipAddress = session['ipAddress']?.toString() ?? '127.0.0.1';
+    final createdAtRaw = session['createdAt']?.toString();
+    String formattedTime = 'Active now';
+    if (createdAtRaw != null) {
+      final parsed = DateTime.tryParse(createdAtRaw);
+      if (parsed != null) {
+        formattedTime = 'Started ${parsed.month}/${parsed.day} ${parsed.hour.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')}';
+      }
+    }
+
+    String deviceName = 'Mobile Device';
+    IconData deviceIcon = Icons.smartphone_rounded;
+    if (userAgent.toLowerCase().contains('android')) {
+      deviceName = 'Android Device';
+      deviceIcon = Icons.phone_android_rounded;
+    } else if (userAgent.toLowerCase().contains('iphone') || userAgent.toLowerCase().contains('ios')) {
+      deviceName = 'iPhone';
+      deviceIcon = Icons.smartphone_rounded;
+    } else if (userAgent.toLowerCase().contains('ipad')) {
+      deviceName = 'iPad';
+      deviceIcon = Icons.tablet_mac_rounded;
+    } else if (userAgent.toLowerCase().contains('windows') || userAgent.toLowerCase().contains('macintosh') || userAgent.toLowerCase().contains('linux')) {
+      deviceName = 'Web Browser';
+      deviceIcon = Icons.laptop_mac_rounded;
+    }
+
+    final isCurrent = isFirst;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isCurrent ? const Color(0xFFEFF4FF) : Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFFCBC4D4).withOpacity(0.5),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            deviceIcon,
+            size: 22,
+            color: const Color(0xFF28006D),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      deviceName,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF0B1C30),
+                      ),
+                    ),
+                    if (isCurrent)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF75F2FE),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'Current',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF006D76),
+                          ),
+                        ),
+                      )
+                    else
+                      InkWell(
+                        onTap: _isRevokingSession ? null : () => _revokeSession(sessionId, deviceName),
+                        child: Text(
+                          'Revoke',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFBA1A1A),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$ipAddress • $formattedTime',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    color: const Color(0xFF494552),
                   ),
                 ),
               ],
-            ],
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -995,16 +1085,50 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
               ),
               const SizedBox(height: 14),
               InkWell(
-                onTap: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Preparing your encrypted medical vault export package...',
-                        style: GoogleFonts.plusJakartaSans(),
-                      ),
-                      backgroundColor: const Color(0xFF006D76),
+                onTap: () async {
+                  showDialog(
+                    context: context,
+                    barrierDismissible: false,
+                    builder: (_) => const Center(
+                      child: CircularProgressIndicator(color: Color(0xFF28006D)),
                     ),
                   );
+                  final exportResult = await PatientExportService.instance.generatePatientDataExportZip();
+                  if (!context.mounted) return;
+                  Navigator.of(context).pop(); // Close loading
+
+                  if (exportResult.isSuccess && exportResult.filePath != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Export generated: ${exportResult.fileName}',
+                          style: GoogleFonts.plusJakartaSans(fontSize: 13),
+                        ),
+                        backgroundColor: const Color(0xFF006D76),
+                        behavior: SnackBarBehavior.floating,
+                        action: SnackBarAction(
+                          label: 'Share',
+                          textColor: Colors.amber,
+                          onPressed: () {
+                            SharePlus.instance.share(
+                              ShareParams(
+                                files: [XFile(exportResult.filePath!, mimeType: 'application/zip')],
+                                subject: 'CareID Patient Medical Vault Export',
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    );
+                    await OpenFilex.open(exportResult.filePath!);
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(exportResult.errorMessage ?? 'Failed to generate patient data export.'),
+                        backgroundColor: const Color(0xFFBA1A1A),
+                      ),
+                    );
+                  }
                 },
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1241,7 +1365,220 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
             ],
           ),
         ),
+
+        const SizedBox(height: 16),
+
+        // Danger Zone: Delete Account Card
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: const Color(0xFFBA1A1A).withOpacity(0.3),
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withOpacity(0.04),
+                blurRadius: 4,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFDAD6),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.delete_forever_rounded,
+                  color: Color(0xFFBA1A1A),
+                  size: 24,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Delete Account',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFFBA1A1A),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'Permanently deactivate your CareID account, revoke all doctor sharing consents, and invalidate active sessions. This action cannot be undone.',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 14,
+                  height: 1.4,
+                  color: const Color(0xFF494552),
+                ),
+              ),
+              const SizedBox(height: 14),
+              InkWell(
+                onTap: _showDeleteAccountConfirmationDialog,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'Request Account Deletion',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFFBA1A1A),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    const Icon(
+                      Icons.arrow_forward_rounded,
+                      size: 16,
+                      color: Color(0xFFBA1A1A),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
+    );
+  }
+
+  void _showDeleteAccountConfirmationDialog() {
+    final confirmController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          'Delete CareID Account?',
+          style: GoogleFonts.plusJakartaSans(
+            fontWeight: FontWeight.bold,
+            color: const Color(0xFFBA1A1A),
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'This will immediately revoke all sessions, terminate active doctor access grants, and deactivate your patient records.',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 14,
+                color: const Color(0xFF494552),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Type "DELETE" below to confirm:',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF0B1C30),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: confirmController,
+              decoration: InputDecoration(
+                hintText: 'DELETE',
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(
+              'Cancel',
+              style: GoogleFonts.plusJakartaSans(
+                color: const Color(0xFF494552),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFBA1A1A),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () async {
+              if (confirmController.text.trim() != 'DELETE') {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Please type DELETE to confirm.',
+                      style: GoogleFonts.plusJakartaSans(),
+                    ),
+                    backgroundColor: const Color(0xFFBA1A1A),
+                  ),
+                );
+                return;
+              }
+              Navigator.of(ctx).pop();
+
+              showDialog(
+                context: context,
+                barrierDismissible: false,
+                builder: (_) => const Center(
+                  child: CircularProgressIndicator(color: Color(0xFFBA1A1A)),
+                ),
+              );
+
+              final res = await PatientProfileService.instance.deleteAccount();
+              if (!mounted) return;
+              Navigator.of(context).pop(); // dismiss loading
+
+              if (res.isSuccess) {
+                SessionCleanup.clearAllUserCaches();
+                if (!mounted) return;
+                Navigator.of(context).pushNamedAndRemoveUntil(
+                  AppRoutes.login,
+                  (route) => false,
+                );
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Account deleted successfully.',
+                      style: GoogleFonts.plusJakartaSans(color: Colors.white),
+                    ),
+                    backgroundColor: const Color(0xFF006D76),
+                  ),
+                );
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      res.errorMessage ?? 'Failed to delete account.',
+                      style: GoogleFonts.plusJakartaSans(color: Colors.white),
+                    ),
+                    backgroundColor: const Color(0xFFBA1A1A),
+                  ),
+                );
+              }
+            },
+            child: Text(
+              'Delete Account',
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.bold,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

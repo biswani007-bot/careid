@@ -17,9 +17,19 @@ import {
   ArrowLeft,
   Activity,
   Layers,
+  Eye,
+  Loader2,
 } from 'lucide-react';
 import { patientService, MedicalRecord, PatientProfileDetail } from '@/services/patientService';
 import { dashboardService, DoctorProfile } from '@/services/dashboardService';
+import { authService } from '@/services/authService';
+import { RecordErrorBoundary } from '@/components/shared/RecordErrorBoundary';
+import { ClinicalRecordPrintView } from './ClinicalRecordPrintView';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import {
+  appendSubjectQueryParams,
+  resolveSubjectFromSearchParams,
+} from '@/utils/clinicalSubject';
 
 function cleanClinicalText(val?: string | null): string | null {
   if (!val) return null;
@@ -54,19 +64,33 @@ function getFormatBadge(mimeType?: string, fileName?: string): string {
   return 'EHR';
 }
 
-export const RecordDetailPage: React.FC = () => {
+const RecordDetailContent: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
-  const patientIdParam = searchParams.get('patientId');
+  const { selectedSubject } = useClinicalSubject();
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    searchParams,
+    undefined,
+    selectedSubject
+  );
+  const patientIdParam = resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || null;
+  const familyMemberIdParam = resolvedSubject.familyMemberId;
+  const recipientTypeParam = resolvedSubject.recipientType;
 
   const [zoomLevel, setZoomLevel] = useState(100);
   const [record, setRecord] = useState<MedicalRecord | null>(null);
   const [patient, setPatient] = useState<PatientProfileDetail | null>(null);
   const [doctorProfile, setDoctorProfile] = useState<DoctorProfile | null>(null);
   const [selectedAttachmentIndex, setSelectedAttachmentIndex] = useState<number>(0);
+  const [viewMode, setViewMode] = useState<'clinical' | 'attachment'>('clinical');
+  const [attachmentBlobUrl, setAttachmentBlobUrl] = useState<string | null>(null);
+  const [isAttachmentLoading, setIsAttachmentLoading] = useState<boolean>(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [isPreparingPrint, setIsPreparingPrint] = useState<boolean>(false);
+  const [printError, setPrintError] = useState<string | null>(null);
 
   const isClinicalRoute = window.location.pathname.includes('/records/clinical');
 
@@ -86,18 +110,29 @@ export const RecordDetailPage: React.FC = () => {
       let rec: MedicalRecord | null = null;
       let targetPatientId = patientIdParam;
 
-      if (!targetPatientId) {
+      if (!targetPatientId && !familyMemberIdParam) {
         const recent = patientService.getRecentlyViewed();
-        if (recent.length > 0 && recent[0].id) {
-          targetPatientId = recent[0].id;
+        if (recent.length > 0) {
+          targetPatientId = recent[0].bookingAccountId || recent[0].patientProfileId || recent[0].id;
         }
       }
 
+      const subjectOptions = familyMemberIdParam
+        ? { familyMemberId: familyMemberIdParam, recipientType: 'FAMILY_MEMBER' as const }
+        : { recipientType: recipientTypeParam };
+
       if (id && id !== 'clinical') {
-        rec = await patientService.getMedicalRecordById(id, targetPatientId || undefined);
-      } else if (targetPatientId) {
+        rec = await patientService.getMedicalRecordById(
+          id,
+          targetPatientId || (familyMemberIdParam ? `family:${familyMemberIdParam}` : undefined),
+          subjectOptions
+        );
+      } else if (targetPatientId || familyMemberIdParam) {
         // Clinical Reports route: find latest clinical consultation / progress note
-        const records = await patientService.getPatientMedicalRecords(targetPatientId);
+        const records = await patientService.getPatientMedicalRecords(
+          targetPatientId || (familyMemberIdParam ? `family:${familyMemberIdParam}` : ''),
+          subjectOptions
+        );
         rec =
           records.find(
             (r) =>
@@ -120,11 +155,13 @@ export const RecordDetailPage: React.FC = () => {
 
       setRecord(rec);
 
-      // 3. Resolve associated patient profile
-      const finalPatientId =
-        targetPatientId ||
-        rec.patientProfileId ||
-        (rec as unknown as Record<string, unknown>).patientId;
+      // 3. Resolve associated patient/dependent profile
+      const resolvedFmId = familyMemberIdParam || rec.familyMemberId || null;
+      const finalPatientId = resolvedFmId
+        ? `family:${resolvedFmId}`
+        : targetPatientId ||
+          rec.patientProfileId ||
+          (rec as unknown as Record<string, unknown>).patientId;
 
       if (finalPatientId && typeof finalPatientId === 'string') {
         try {
@@ -143,11 +180,75 @@ export const RecordDetailPage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [id, patientIdParam, isClinicalRoute]);
+  }, [id, patientIdParam, familyMemberIdParam, recipientTypeParam, isClinicalRoute]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  // Attachments Handling - declared unconditionally before any early returns to satisfy React Hook rules
+  const attachments = Array.isArray(record?.attachments) ? record.attachments : [];
+  const activeAttachment =
+    attachments.length > 0
+      ? attachments[Math.min(selectedAttachmentIndex, attachments.length - 1)]
+      : null;
+
+  // Authenticated binary attachment fetch - hook called unconditionally on every render
+  useEffect(() => {
+    let active = true;
+    let url: string | null = null;
+    if (!activeAttachment?.storageUrl) {
+      setAttachmentBlobUrl(null);
+      setIsAttachmentLoading(false);
+      return;
+    }
+
+    const storageUrl = activeAttachment.storageUrl;
+    if (storageUrl.startsWith('data:') || storageUrl.startsWith('blob:')) {
+      setAttachmentBlobUrl(storageUrl);
+      return;
+    }
+
+    setIsAttachmentLoading(true);
+    setAttachmentError(null);
+
+    const envUrl =
+      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
+      'http://localhost:3001/api/v1';
+    const baseUrl = envUrl.replace(/\/+$/, '');
+    const fullUrl = storageUrl.startsWith('http')
+      ? storageUrl
+      : `${baseUrl}/${storageUrl.replace(/^\/+/, '')}`;
+
+    const token = authService.getAccessToken();
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+
+    fetch(fullUrl, { headers })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        if (active) {
+          url = URL.createObjectURL(blob);
+          setAttachmentBlobUrl(url);
+          setIsAttachmentLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          console.warn('[RecordDetail] Attachment fetch error:', err);
+          setAttachmentError('Failed to stream file from secure storage');
+          setIsAttachmentLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [activeAttachment?.storageUrl]);
 
   if (isLoading) {
     return (
@@ -188,7 +289,17 @@ export const RecordDetailPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => navigate('/records')}
+            onClick={() =>
+              navigate(
+                patientIdParam || familyMemberIdParam
+                  ? appendSubjectQueryParams('/records', {
+                      patientId: patientIdParam,
+                      familyMemberId: familyMemberIdParam,
+                      recipientType: familyMemberIdParam ? 'FAMILY_MEMBER' : 'SELF',
+                    })
+                  : '/records'
+              )
+            }
             className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="size-3.5" />
@@ -240,13 +351,6 @@ export const RecordDetailPage: React.FC = () => {
       })
     : 'Recent';
 
-  // Attachments Handling
-  const attachments = Array.isArray(record.attachments) ? record.attachments : [];
-  const activeAttachment =
-    attachments.length > 0
-      ? attachments[Math.min(selectedAttachmentIndex, attachments.length - 1)]
-      : null;
-
   const docName = activeAttachment?.fileName || `${record.title.replace(/\s+/g, '_')}.pdf`;
   const formatBadge = getFormatBadge(activeAttachment?.mimeType, activeAttachment?.fileName);
 
@@ -282,10 +386,78 @@ export const RecordDetailPage: React.FC = () => {
   const isPreliminary = record.status === 'PRELIMINARY';
   const isArchived = record.status === 'ARCHIVED';
 
+  const handleDownloadAttachment = () => {
+    if (attachmentBlobUrl) {
+      const link = document.createElement('a');
+      link.href = attachmentBlobUrl;
+      link.download = activeAttachment?.originalName || activeAttachment?.fileName || 'document';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } else {
+      window.print();
+    }
+  };
+
+  const handlePrintSummary = async () => {
+    setPrintError(null);
+
+    // If attachment is an image, verify it has loaded and decoded into memory
+    if (isAttachmentImage && activeAttachment?.storageUrl) {
+      if (attachmentError) {
+        setPrintError(
+          'Cannot print: The original uploaded clinical image failed to load. Please retry loading the attachment first.'
+        );
+        return;
+      }
+
+      if (isAttachmentLoading || !attachmentBlobUrl) {
+        setPrintError(
+          'The clinical image is still loading from secure vault storage. Please wait a moment and try again.'
+        );
+        return;
+      }
+
+      try {
+        setIsPreparingPrint(true);
+        await new Promise<void>((resolve, reject) => {
+          const img = new Image();
+          img.src = attachmentBlobUrl;
+          if (typeof img.decode === 'function') {
+            img.decode().then(resolve).catch(reject);
+          } else {
+            img.onload = () => resolve();
+            img.onerror = () => reject(new Error('Image failed to decode for print.'));
+          }
+        });
+      } catch (err) {
+        console.error('[PrintSummary] Image decode error:', err);
+        setPrintError('The uploaded image could not be decoded for printing. Please retry.');
+        setIsPreparingPrint(false);
+        return;
+      } finally {
+        setIsPreparingPrint(false);
+      }
+    }
+
+    // Small delay to allow state changes to settle before triggering print dialog
+    setTimeout(() => {
+      window.print();
+    }, 50);
+  };
+
+  const isAttachmentImage =
+    activeAttachment?.mimeType?.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif)$/i.test(activeAttachment?.fileName || '');
+  const isAttachmentPdf =
+    activeAttachment?.mimeType?.includes('pdf') ||
+    /\.pdf$/i.test(activeAttachment?.fileName || '');
+
   return (
-    <div className="w-full space-y-4" data-node-id="1:5719">
+    <>
+      <div data-print-hide="true" className="w-full space-y-4 print:hidden" data-node-id="1:5719">
       {/* 1. Document Viewer Top Bar (Figma node 1:5721) */}
-      <div className="bg-white border border-[#cbc4d4] rounded-xl px-4 py-2.5 flex items-center justify-between gap-4 shadow-sm">
+      <div className="bg-white border border-[#cbc4d4] rounded-xl px-4 py-2.5 flex items-center justify-between gap-4 shadow-sm flex-wrap">
         <div className="flex items-center gap-2.5">
           <div className="size-7 rounded bg-purple-100 text-[#5b14b8] flex items-center justify-center font-bold text-xs uppercase">
             {formatBadge}
@@ -301,6 +473,35 @@ export const RecordDetailPage: React.FC = () => {
             ) : null}
           </div>
         </div>
+
+        {/* View Mode Toggle when attachments exist */}
+        {attachments.length > 0 && (
+          <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode('clinical')}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors cursor-pointer ${
+                viewMode === 'clinical'
+                  ? 'bg-white text-[#28006d] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Clinical Report
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('attachment')}
+              className={`px-3 py-1 rounded-md font-semibold transition-colors cursor-pointer flex items-center gap-1.5 ${
+                viewMode === 'attachment'
+                  ? 'bg-white text-[#28006d] shadow-2xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Eye className="size-3" />
+              <span>Original Document</span>
+            </button>
+          </div>
+        )}
 
         {/* Action Controls on Document Bar */}
         <div className="flex items-center gap-2">
@@ -335,13 +536,7 @@ export const RecordDetailPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => {
-              if (activeAttachment?.storageUrl) {
-                window.open(activeAttachment.storageUrl, '_blank');
-              } else {
-                window.print();
-              }
-            }}
+            onClick={handleDownloadAttachment}
             className="p-2 rounded-lg bg-white border border-slate-200 text-[#494552] hover:bg-slate-50 transition-colors cursor-pointer"
             title="Download / Print"
           >
@@ -357,7 +552,56 @@ export const RecordDetailPage: React.FC = () => {
           aria-label="Document Viewer Canvas"
           className="lg:col-span-7 bg-[#f3f4f5] border border-[#cbc4d4] rounded-2xl p-6 shadow-sm overflow-hidden flex flex-col items-center justify-center min-h-[680px]"
         >
-          {/* White Paper Canvas */}
+          {viewMode === 'attachment' && activeAttachment ? (
+            /* Original Document Attachment View */
+            <div className="w-full flex flex-col items-center justify-center space-y-4">
+              {isAttachmentLoading ? (
+                <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-500">
+                  <Loader2 className="size-8 animate-spin text-[#28006d]" />
+                  <span className="text-xs font-semibold">Streaming authentic file from secure storage...</span>
+                </div>
+              ) : attachmentError ? (
+                <div className="p-6 bg-white rounded-xl border border-rose-200 text-center space-y-2">
+                  <AlertCircle className="size-6 text-rose-600 mx-auto" />
+                  <p className="text-xs text-rose-700 font-semibold">{attachmentError}</p>
+                </div>
+              ) : isAttachmentImage && attachmentBlobUrl ? (
+                <div className="overflow-auto max-h-[700px] w-full flex items-center justify-center p-2 bg-white rounded-xl shadow-inner border border-slate-200">
+                  <img
+                    src={attachmentBlobUrl}
+                    alt={activeAttachment.fileName}
+                    className="max-w-none transition-transform duration-150 rounded"
+                    style={{
+                      transform: `scale(${zoomLevel / 100})`,
+                      transformOrigin: 'center center',
+                    }}
+                  />
+                </div>
+              ) : isAttachmentPdf && attachmentBlobUrl ? (
+                <div className="w-full h-[700px] bg-white rounded-xl shadow border border-slate-200 overflow-hidden">
+                  <iframe
+                    src={attachmentBlobUrl}
+                    title={activeAttachment.fileName}
+                    className="w-full h-full border-none"
+                  />
+                </div>
+              ) : (
+                <div className="p-8 bg-white rounded-xl border border-slate-200 text-center space-y-3">
+                  <FileText className="size-10 text-[#5b14b8] mx-auto" />
+                  <p className="text-sm font-bold text-slate-900">{activeAttachment.fileName}</p>
+                  <p className="text-xs text-slate-500">{activeAttachment.mimeType} • {formatFileSize(activeAttachment.fileSize)}</p>
+                  <button
+                    type="button"
+                    onClick={handleDownloadAttachment}
+                    className="px-4 py-2 bg-[#28006d] text-white rounded-lg text-xs font-semibold hover:bg-[#3f1d8b]"
+                  >
+                    Download Document
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            /* White Paper Canvas */
           <div
             className="w-full bg-white border border-slate-200 rounded-xl p-8 shadow-md space-y-6 text-xs text-[#191c1d] transition-transform"
             style={{ transform: `scale(${zoomLevel / 100})`, transformOrigin: 'top center' }}
@@ -621,6 +865,7 @@ export const RecordDetailPage: React.FC = () => {
               End of Record. Verified through CareID Cryptographic Clinical Registry.
             </div>
           </div>
+          )}
         </div>
 
         {/* Right Column (40%, Span 5): Clinical Findings & Actions (Figma node 1:5842) */}
@@ -747,14 +992,29 @@ export const RecordDetailPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                const targetPatientId = patientIdParam || record.patientProfileId;
-                if (targetPatientId) {
-                  navigate(`/treatment-offers/new/step-1?patientId=${encodeURIComponent(targetPatientId)}`, {
-                    state: {
-                      patientId: targetPatientId,
-                      recordId: record.id,
-                    },
-                  });
+                const targetGuardianId =
+                  patientIdParam || patient?.bookingAccountId || patient?.patientProfileId || record.patientProfileId;
+                const targetFmId = familyMemberIdParam || record.familyMemberId || null;
+                if (targetGuardianId || targetFmId) {
+                  navigate(
+                    appendSubjectQueryParams('/treatment-offers/new/step-1', {
+                      patientId: targetGuardianId,
+                      bookingAccountId: targetGuardianId,
+                      familyMemberId: targetFmId,
+                      recipientType: targetFmId ? 'FAMILY_MEMBER' : 'SELF',
+                      clinicalSubjectType: targetFmId ? 'FAMILY_MEMBER' : 'SELF',
+                      clinicalSubjectId: targetFmId || targetGuardianId,
+                    }),
+                    {
+                      state: {
+                        patientId: targetGuardianId,
+                        bookingAccountId: targetGuardianId,
+                        familyMemberId: targetFmId,
+                        recipientType: targetFmId ? 'FAMILY_MEMBER' : 'SELF',
+                        recordId: record.id,
+                      },
+                    }
+                  );
                 } else {
                   navigate('/treatment-offers/new/step-1');
                 }
@@ -765,16 +1025,23 @@ export const RecordDetailPage: React.FC = () => {
               <span>Start Consultation</span>
             </button>
 
+            {printError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-2 print:hidden">
+                <span>{printError}</span>
+                <button
+                  type="button"
+                  onClick={() => setPrintError(null)}
+                  className="text-xs font-bold text-rose-900 hover:underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
-                onClick={() => {
-                  if (activeAttachment?.storageUrl) {
-                    window.open(activeAttachment.storageUrl, '_blank');
-                  } else {
-                    window.print();
-                  }
-                }}
+                onClick={handleDownloadAttachment}
                 className="h-10 px-3 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5 shadow-sm focus:outline-none cursor-pointer"
               >
                 <Download className="size-3.5 text-[#494552]" />
@@ -783,18 +1050,59 @@ export const RecordDetailPage: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => window.print()}
-                className="h-10 px-3 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5 shadow-sm focus:outline-none cursor-pointer"
+                onClick={handlePrintSummary}
+                disabled={isPreparingPrint || isAttachmentLoading}
+                className="h-10 px-3 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors flex items-center justify-center gap-1.5 shadow-sm focus:outline-none cursor-pointer disabled:opacity-50"
               >
-                <Printer className="size-3.5 text-[#494552]" />
-                <span>Print Summary</span>
+                {isPreparingPrint ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin text-[#5b14b8]" />
+                    <span>Preparing...</span>
+                  </>
+                ) : (
+                  <>
+                    <Printer className="size-3.5 text-[#494552]" />
+                    <span>Print Summary</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
         </div>
       </div>
     </div>
+
+    {/* Dedicated A4 Clinical Print View - Visible strictly during @media print */}
+    <ClinicalRecordPrintView
+      record={record}
+      patient={patient}
+      patientName={patientName}
+      patientNumber={patientNumber}
+      doctorProfile={doctorProfile}
+      physicianName={physicianName}
+      hospitalName={hospitalName}
+      chiefComplaint={chiefComplaint}
+      clinicalNotes={clinicalNotes}
+      treatmentPlan={treatmentPlan}
+      followUpInstructions={followUpInstructions}
+      activeAttachment={activeAttachment}
+      attachments={attachments}
+      selectedAttachmentIndex={selectedAttachmentIndex}
+      attachmentBlobUrl={attachmentBlobUrl}
+      isAttachmentImage={isAttachmentImage}
+      isAttachmentPdf={isAttachmentPdf}
+      isAttachmentLoading={isAttachmentLoading}
+      attachmentError={attachmentError}
+      dateFormatted={dateFormatted}
+    />
+  </>
   );
 };
+
+export const RecordDetailPage: React.FC = () => (
+  <RecordErrorBoundary>
+    <RecordDetailContent />
+  </RecordErrorBoundary>
+);
 
 export default RecordDetailPage;

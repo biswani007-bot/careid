@@ -1,6 +1,8 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { resolveProfileRoute, resolveSubjectFromSearchParams } from '@/utils/clinicalSubject';
 
 export interface BreadcrumbItem {
   label: string;
@@ -23,6 +25,8 @@ const ROUTE_LABEL_MAP: Record<string, string> = {
   referrals: 'Referrals',
   reports: 'Clinical Reports',
   'treatment-offers': 'Treatment Lifecycle',
+  'clinical-subjects': 'Patients',
+  family: 'Family Member',
   settings: 'Settings',
   notifications: 'Notification Center',
   veterinary: 'Veterinary Workspace',
@@ -31,19 +35,33 @@ const ROUTE_LABEL_MAP: Record<string, string> = {
 
 export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items }) => {
   const location = useLocation();
+  const { selectedSubject } = useClinicalSubject();
 
   // Derive breadcrumbs from path if items not provided
   const derivedItems: BreadcrumbItem[] = React.useMemo(() => {
     if (items && items.length > 0) return items;
 
+    const searchParams = new URLSearchParams(location.search);
+    const resolvedSubject = resolveSubjectFromSearchParams(searchParams, undefined, selectedSubject);
+    const dynamicProfileHref =
+      resolvedSubject.patientProfileId || resolvedSubject.familyMemberId
+        ? resolveProfileRoute(resolvedSubject.patientProfileId, resolvedSubject.familyMemberId)
+        : undefined;
+
     // Direct Figma frame breadcrumb alignments
     if (location.pathname === '/records') {
-      return [
+      const trail: BreadcrumbItem[] = [
         { label: 'Dashboard', href: '/dashboard' },
         { label: 'Patients', href: '/patients' },
-        { label: 'Patient Profile', href: '/patients/HV-884-291' },
-        { label: 'Medical Records' },
       ];
+      if (dynamicProfileHref) {
+        trail.push({
+          label: resolvedSubject.isFamilyMember ? 'Family Member Profile' : 'Patient Profile',
+          href: dynamicProfileHref,
+        });
+      }
+      trail.push({ label: 'Medical Records' });
+      return trail;
     }
     if (location.pathname === '/records/labs' || location.pathname.startsWith('/records/labs/')) {
       return [
@@ -54,8 +72,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items }) => {
     if (location.pathname === '/records/imaging' || location.pathname.startsWith('/records/imaging/')) {
       return [
         { label: 'Reports', href: '/reports' },
-        { label: 'Imaging', href: '/records/imaging' },
-        { label: 'MRI Brain W/WO Contrast' },
+        { label: 'Imaging' },
       ];
     }
     if (location.pathname === '/records/prescriptions') {
@@ -104,19 +121,20 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items }) => {
         { label: 'Reports' },
       ];
     }
-    const urlPatientId = new URLSearchParams(location.search).get('patientId')?.trim();
+    const urlPatientId = searchParams.get('patientId')?.trim();
+    const urlFamilyMemberId = searchParams.get('familyMemberId')?.trim();
     const navState = location.state as { patientName?: string; patientCid?: string; patientId?: string } | undefined;
     const isNavStateMatchingUrl =
       !urlPatientId || (navState?.patientId && navState.patientId.toLowerCase() === urlPatientId.toLowerCase());
     const patientLabel =
       isNavStateMatchingUrl && navState?.patientName
         ? `${navState.patientName}${navState.patientCid ? ` (${navState.patientCid})` : ''}`
-        : 'Patient Context';
-    const patientHref = urlPatientId
-      ? `/patients/${urlPatientId}`
+        : selectedSubject?.displayName || 'Patient Context';
+    const patientHref = urlPatientId || urlFamilyMemberId
+      ? resolveProfileRoute(urlPatientId, urlFamilyMemberId)
       : navState?.patientId
-        ? `/patients/${navState.patientId}`
-        : '/treatment-offers';
+        ? resolveProfileRoute(navState.patientId, urlFamilyMemberId)
+        : dynamicProfileHref || '/treatment-offers';
 
     if (location.pathname.startsWith('/treatment-offers/new')) {
       return [
@@ -170,10 +188,19 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items }) => {
     effectiveSegments.forEach((segment, index) => {
       accumulatedPath += `/${segment}`;
       const isLast = index === effectiveSegments.length - 1;
+      const isFamilyProfileSegment =
+        index === 2 &&
+        effectiveSegments[0] === 'clinical-subjects' &&
+        effectiveSegments[1] === 'family';
+      if (index === 1 && effectiveSegments[0] === 'clinical-subjects' && segment === 'family') {
+        return;
+      }
       const label =
         index === 1 && effectiveSegments[0] === 'patients'
           ? 'Patient Profile'
-          : ROUTE_LABEL_MAP[segment] || segment.charAt(0).toUpperCase() + segment.slice(1);
+          : isFamilyProfileSegment
+            ? 'Family Member Profile'
+            : ROUTE_LABEL_MAP[segment] || segment.charAt(0).toUpperCase() + segment.slice(1);
 
       trail.push({
         label,
@@ -182,7 +209,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items }) => {
     });
 
     return trail;
-  }, [items, location.pathname, location.search, location.state]);
+  }, [items, location.pathname, location.search, location.state, selectedSubject]);
 
   if (
     derivedItems.length === 0 ||
@@ -193,7 +220,7 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items }) => {
   }
 
   return (
-    <nav aria-label="Breadcrumb" className="mb-4 text-base font-normal text-[#494552]">
+    <nav aria-label="Breadcrumb" className="mb-4 text-base font-normal text-[#494552] print:hidden no-print">
       <ol className="flex items-center gap-2 flex-wrap">
         {derivedItems.map((item, index) => {
           const isLast = index === derivedItems.length - 1;

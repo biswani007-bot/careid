@@ -1,19 +1,138 @@
-import { Injectable } from '@nestjs/common';
-import { DatabaseService } from '@database/database.service';
+import { Injectable, Inject } from '@nestjs/common';
+import { DatabaseService } from '../../../../database/database.service';
 import { IQrRepository } from '../../domain/repositories/qr.repository.interface';
 import {
   QrCodeEntity,
   QrHistoryEntity,
   QrScanLogEntity,
   QrAuditLogEntity,
+  PatientIdentityProfileEntity,
+  FamilyMemberIdentityEntity,
+  QrSharedFieldsConfig,
 } from '../../domain/entities/qr.entity';
+
+const VALID_ENTITY_TYPES = [
+  'HEALTH_CARD',
+  'MEDICAL_RECORD',
+  'MEDICAL_REPORT',
+  'INSURANCE',
+  'IMMUNISATION',
+  'DOCTOR_ID',
+  'FACILITY_ID',
+  'STAFF_ID',
+  'EMERGENCY_CARD',
+  'CUSTOM',
+  'PATIENT_IDENTITY',
+  'DEPENDENT_IDENTITY',
+  'APPOINTMENT',
+];
+
+const PATIENT_IDENTITY_PROFILE_SELECT = {
+  id: true,
+  userId: true,
+  patientNumber: true,
+  firstName: true,
+  lastName: true,
+  dateOfBirth: true,
+  gender: true,
+  bloodGroup: true,
+  address: true,
+  currentAddressLine1: true,
+  currentAddressLine2: true,
+  currentCity: true,
+  currentState: true,
+  currentDistrict: true,
+  currentPostalCode: true,
+  currentCountry: true,
+  photoUrl: true,
+  photoKey: true,
+  qrSharingEnabled: true,
+  qrSharedFields: true,
+  qrPreferencesUpdatedAt: true,
+  user: {
+    select: {
+      phone: true,
+      email: true,
+      status: true,
+    },
+  },
+} as const;
 
 @Injectable()
 export class QrRepository implements IQrRepository {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(@Inject(DatabaseService) private readonly db: DatabaseService | any) {}
+
+  private withClient(client: any): QrRepository {
+    return client === this.db ? this : new QrRepository(client);
+  }
+
+  async runInTransaction<T>(fn: (txRepo: IQrRepository) => Promise<T>, lockProfileId?: string): Promise<T> {
+    if (typeof this.db?.$transaction === 'function') {
+      return this.db.$transaction(async (tx: any) => {
+        if (lockProfileId && typeof tx?.$executeRaw === 'function') {
+          await tx.$executeRaw`SELECT id FROM "patient_profiles" WHERE id = ${lockProfileId} FOR UPDATE`;
+        }
+        return fn(this.withClient(tx));
+      });
+    }
+    return fn(this);
+  }
 
   async findProfileByUserId(userId: string) {
     return this.db.patientProfile.findUnique({ where: { userId }, select: { id: true } });
+  }
+
+  async findPatientIdentityProfileByUserId(userId: string): Promise<PatientIdentityProfileEntity | null> {
+    return (await this.db.patientProfile.findUnique({
+      where: { userId },
+      select: PATIENT_IDENTITY_PROFILE_SELECT,
+    })) as unknown as PatientIdentityProfileEntity | null;
+  }
+
+  async findPatientIdentityProfileById(profileId: string): Promise<PatientIdentityProfileEntity | null> {
+    return (await this.db.patientProfile.findUnique({
+      where: { id: profileId },
+      select: PATIENT_IDENTITY_PROFILE_SELECT,
+    })) as unknown as PatientIdentityProfileEntity | null;
+  }
+
+  async findFamilyMemberForGuardian(familyMemberId: string): Promise<FamilyMemberIdentityEntity | null> {
+    if (!this.db.familyMember?.findUnique) return null;
+    return (await this.db.familyMember.findUnique({
+      where: { id: familyMemberId },
+      select: {
+        id: true,
+        patientProfileId: true,
+        fullName: true,
+        relationship: true,
+        relationshipType: true,
+        phone: true,
+        status: true,
+        archivedAt: true,
+        patientProfile: {
+          select: PATIENT_IDENTITY_PROFILE_SELECT,
+        },
+      },
+    })) as unknown as FamilyMemberIdentityEntity | null;
+  }
+
+  async updatePatientQrPreferences(
+    profileId: string,
+    data: {
+      qrSharingEnabled: boolean;
+      qrSharedFields: QrSharedFieldsConfig;
+      qrPreferencesUpdatedAt: Date;
+    },
+  ): Promise<PatientIdentityProfileEntity> {
+    return (await this.db.patientProfile.update({
+      where: { id: profileId },
+      data: {
+        qrSharingEnabled: data.qrSharingEnabled,
+        qrSharedFields: data.qrSharedFields as any,
+        qrPreferencesUpdatedAt: data.qrPreferencesUpdatedAt,
+      },
+      select: PATIENT_IDENTITY_PROFILE_SELECT,
+    })) as unknown as PatientIdentityProfileEntity;
   }
 
   async createQr(data: any): Promise<QrCodeEntity> {
@@ -22,23 +141,32 @@ export class QrRepository implements IQrRepository {
         entityId: data.entityId,
         entityType: data.entityType as any,
         ownerId: data.ownerId,
+        ...(data.familyMemberId !== undefined ? { familyMemberId: data.familyMemberId } : {}),
         token: data.token,
+        ...(data.tokenHash !== undefined ? { tokenHash: data.tokenHash } : {}),
+        ...(data.encryptedToken !== undefined ? { encryptedToken: data.encryptedToken } : {}),
+        ...(data.tokenPreview !== undefined ? { tokenPreview: data.tokenPreview } : {}),
+        ...(data.environment !== undefined ? { environment: data.environment as any } : {}),
         signature: data.signature,
         status: data.status || 'ACTIVE',
-        version: 1,
+        version: data.version || 1,
         nonce: data.nonce,
         checksum: data.checksum || null,
         expiresAt: new Date(data.expiresAt),
       },
     });
 
+    const isIdentityQr =
+      data.skipHistoryToken === true ||
+      data.entityType === 'PATIENT_IDENTITY' ||
+      data.entityType === 'DEPENDENT_IDENTITY';
     await this.createHistory({
       qrCodeId: created.id,
       action: 'GENERATED',
-      newToken: data.token,
+      newToken: isIdentityQr ? (data.tokenPreview || undefined) : data.token,
       newStatus: 'ACTIVE',
-      reason: 'Initial QR identity generation',
-      performedBy: data.ownerId,
+      reason: data.historyReason || 'Initial QR identity generation',
+      performedBy: data.performedBy || data.ownerId,
     });
 
     return created as unknown as QrCodeEntity;
@@ -59,10 +187,16 @@ export class QrRepository implements IQrRepository {
     })) as unknown as QrCodeEntity | null;
   }
 
+  async findQrByTokenHash(tokenHash: string): Promise<QrCodeEntity | null> {
+    if (!tokenHash || typeof tokenHash !== 'string') return null;
+    return (await this.db.qrCode.findUnique({
+      where: { tokenHash },
+    })) as unknown as QrCodeEntity | null;
+  }
+
   async findQrByEntity(entityId: string, entityType: string): Promise<QrCodeEntity | null> {
-    const validEntityTypes = ['HEALTH_CARD', 'MEDICAL_RECORD', 'MEDICAL_REPORT', 'INSURANCE', 'IMMUNISATION', 'DOCTOR_ID', 'FACILITY_ID', 'STAFF_ID', 'EMERGENCY_CARD', 'CUSTOM'];
     const upperType = entityType ? entityType.toUpperCase() : '';
-    if (!validEntityTypes.includes(upperType)) return null;
+    if (!VALID_ENTITY_TYPES.includes(upperType)) return null;
     return (await this.db.qrCode.findFirst({
       where: { entityId, entityType: upperType as any, isDeleted: false },
       orderBy: { createdAt: 'desc' },
@@ -70,11 +204,10 @@ export class QrRepository implements IQrRepository {
   }
 
   async findQrsByOwner(ownerId: string, entityType?: string): Promise<QrCodeEntity[]> {
-    const validEntityTypes = ['HEALTH_CARD', 'MEDICAL_RECORD', 'MEDICAL_REPORT', 'INSURANCE', 'IMMUNISATION', 'DOCTOR_ID', 'FACILITY_ID', 'STAFF_ID', 'EMERGENCY_CARD', 'CUSTOM'];
     let normalizedType: string | undefined;
     if (entityType) {
       const upper = entityType.toUpperCase();
-      if (!validEntityTypes.includes(upper)) return [];
+      if (!VALID_ENTITY_TYPES.includes(upper)) return [];
       normalizedType = upper;
     }
 
@@ -88,22 +221,102 @@ export class QrRepository implements IQrRepository {
     })) as unknown as QrCodeEntity[];
   }
 
+  async findActiveIdentityQr(ownerId: string, environment: 'LOCAL' | 'LIVE'): Promise<QrCodeEntity | null> {
+    return (await this.db.qrCode.findFirst({
+      where: {
+        ownerId,
+        entityType: 'PATIENT_IDENTITY' as any,
+        environment: environment as any,
+        status: 'ACTIVE',
+        isDeleted: false,
+      },
+      orderBy: { createdAt: 'desc' },
+    })) as unknown as QrCodeEntity | null;
+  }
+
+  async findLatestIdentityQr(ownerId: string, environment: 'LOCAL' | 'LIVE'): Promise<QrCodeEntity | null> {
+    return (await this.db.qrCode.findFirst({
+      where: {
+        ownerId,
+        entityType: 'PATIENT_IDENTITY' as any,
+        environment: environment as any,
+        isDeleted: false,
+      },
+      orderBy: { createdAt: 'desc' },
+    })) as unknown as QrCodeEntity | null;
+  }
+
+  async findActiveDependentQr(
+    ownerId: string,
+    familyMemberId: string,
+    environment: 'LOCAL' | 'LIVE',
+  ): Promise<QrCodeEntity | null> {
+    return (await this.db.qrCode.findFirst({
+      where: {
+        ownerId,
+        familyMemberId,
+        entityType: 'DEPENDENT_IDENTITY' as any,
+        environment: environment as any,
+        status: 'ACTIVE',
+        isDeleted: false,
+      },
+      orderBy: { createdAt: 'desc' },
+    })) as unknown as QrCodeEntity | null;
+  }
+
+  async findLatestDependentQr(
+    ownerId: string,
+    familyMemberId: string,
+    environment: 'LOCAL' | 'LIVE',
+  ): Promise<QrCodeEntity | null> {
+    return (await this.db.qrCode.findFirst({
+      where: {
+        ownerId,
+        familyMemberId,
+        entityType: 'DEPENDENT_IDENTITY' as any,
+        environment: environment as any,
+        isDeleted: false,
+      },
+      orderBy: { createdAt: 'desc' },
+    })) as unknown as QrCodeEntity | null;
+  }
+
+  async findQrsByDependent(
+    ownerId: string,
+    familyMemberId: string,
+    entityType = 'DEPENDENT_IDENTITY',
+  ): Promise<QrCodeEntity[]> {
+    return (await this.db.qrCode.findMany({
+      where: {
+        ownerId,
+        familyMemberId,
+        entityType: entityType as any,
+        isDeleted: false,
+      },
+      orderBy: { createdAt: 'desc' },
+    })) as unknown as QrCodeEntity[];
+  }
+
   async updateQr(id: string, data: any): Promise<QrCodeEntity> {
     return (await this.db.qrCode.update({
       where: { id },
       data: {
-        token: data.token || undefined,
-        signature: data.signature || undefined,
-        status: data.status as any || undefined,
-        version: data.version || undefined,
-        nonce: data.nonce || undefined,
-        checksum: data.checksum || undefined,
-        expiresAt: data.expiresAt ? new Date(data.expiresAt) : undefined,
-        rotatedAt: data.rotatedAt || undefined,
-        revokedAt: data.revokedAt || undefined,
-        revocationReason: data.revocationReason || undefined,
-        isDeleted: data.isDeleted ?? undefined,
-        deletedAt: data.deletedAt || undefined,
+        token: data.token !== undefined ? data.token : undefined,
+        tokenHash: data.tokenHash !== undefined ? data.tokenHash : undefined,
+        encryptedToken: data.encryptedToken !== undefined ? data.encryptedToken : undefined,
+        tokenPreview: data.tokenPreview !== undefined ? data.tokenPreview : undefined,
+        environment: data.environment !== undefined ? (data.environment as any) : undefined,
+        signature: data.signature !== undefined ? data.signature : undefined,
+        status: data.status !== undefined ? (data.status as any) : undefined,
+        version: data.version !== undefined ? data.version : undefined,
+        nonce: data.nonce !== undefined ? data.nonce : undefined,
+        checksum: data.checksum !== undefined ? data.checksum : undefined,
+        expiresAt: data.expiresAt !== undefined ? (data.expiresAt ? new Date(data.expiresAt) : null) : undefined,
+        rotatedAt: data.rotatedAt !== undefined ? data.rotatedAt : undefined,
+        revokedAt: data.revokedAt !== undefined ? data.revokedAt : undefined,
+        revocationReason: data.revocationReason !== undefined ? data.revocationReason : undefined,
+        isDeleted: data.isDeleted !== undefined ? data.isDeleted : undefined,
+        deletedAt: data.deletedAt !== undefined ? data.deletedAt : undefined,
       },
     })) as unknown as QrCodeEntity;
   }
@@ -167,6 +380,9 @@ export class QrRepository implements IQrRepository {
     entityType: string;
     verifierUserId?: string;
     validationResult: string;
+    accessOutcome?: string;
+    disclosedFields?: string[];
+    viewerIdentity?: string;
     failureReason?: string;
     deviceInfo?: string;
     ipAddress?: string;
@@ -180,6 +396,9 @@ export class QrRepository implements IQrRepository {
         entityType: data.entityType as any,
         verifierUserId: data.verifierUserId || null,
         validationResult: data.validationResult,
+        accessOutcome: data.accessOutcome || null,
+        disclosedFields: data.disclosedFields !== undefined ? (data.disclosedFields as any) : undefined,
+        viewerIdentity: data.viewerIdentity || null,
         failureReason: data.failureReason || null,
         deviceInfo: data.deviceInfo || null,
         ipAddress: data.ipAddress || null,
@@ -202,6 +421,32 @@ export class QrRepository implements IQrRepository {
       orderBy: { scannedAt: 'desc' },
       take: 50,
     })) as unknown as QrScanLogEntity[];
+  }
+
+  async findIdentityScanHistory(patientProfileId: string, limit = 100) {
+    const where = {
+      entityId: patientProfileId,
+      entityType: 'PATIENT_IDENTITY' as any,
+    };
+
+    const [items, total] = await Promise.all([
+      this.db.qrScanLog.findMany({
+        where,
+        include: {
+          qrCode: {
+            select: {
+              status: true,
+              tokenPreview: true,
+            },
+          },
+        },
+        orderBy: { scannedAt: 'desc' },
+        take: limit,
+      }),
+      this.db.qrScanLog.count({ where }),
+    ]);
+
+    return { items, total };
   }
 
   async createAuditLog(data: {
@@ -235,7 +480,7 @@ export class QrRepository implements IQrRepository {
           by: ['entityType'],
           _count: { id: true },
         });
-        scansGroup.forEach((g) => {
+        scansGroup.forEach((g: any) => {
           scansByEntity[g.entityType] = g._count.id;
         });
       } catch (err) {

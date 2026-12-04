@@ -18,6 +18,7 @@ import { PatientProfilePage } from '@/pages/patients/PatientProfilePage';
 import { PatientRegistrationPage } from '@/pages/patients/PatientRegistrationPage';
 import { MedicalRecordsPage } from '@/pages/records/MedicalRecordsPage';
 import { RecordDetailPage } from '@/pages/records/RecordDetailPage';
+import { RecordRouteErrorElement } from '@/components/shared/RecordErrorBoundary';
 import { PrescriptionsPage } from '@/pages/records/PrescriptionsPage';
 import { LabReportPage } from '@/pages/records/LabReportPage';
 import { RadiologyViewerPage } from '@/pages/records/RadiologyViewerPage';
@@ -282,6 +283,22 @@ const router = createBrowserRouter([
         element: <PatientProfilePage />,
       },
       {
+        path: '/clinical-subjects/family/:familyMemberId',
+        element: <PatientProfilePage />,
+      },
+      {
+        path: '/clinical-subjects/family/:familyMemberId/history',
+        element: <PatientMedicalHistoryPage />,
+      },
+      {
+        path: '/clinical-subjects/family/:familyMemberId/vitals',
+        element: <PatientVitalsDiagnosticsPage />,
+      },
+      {
+        path: '/clinical-subjects/family/:familyMemberId/financing',
+        element: <InsuranceFinancingHubPage />,
+      },
+      {
         path: '/patients/:id/financing',
         element: <InsuranceFinancingHubPage />,
       },
@@ -292,6 +309,10 @@ const router = createBrowserRouter([
       {
         path: '/patients/:id/vitals',
         element: <PatientVitalsDiagnosticsPage />,
+      },
+      {
+        path: '/appointments/:id',
+        element: <AppointmentDetailsPage />,
       },
 
       // 3. Medical Records
@@ -310,10 +331,12 @@ const router = createBrowserRouter([
       {
         path: '/records/clinical',
         element: <RecordDetailPage />,
+        errorElement: <RecordRouteErrorElement />,
       },
       {
         path: '/records/clinical/:id',
         element: <RecordDetailPage />,
+        errorElement: <RecordRouteErrorElement />,
       },
       {
         path: '/records/labs',
@@ -334,6 +357,7 @@ const router = createBrowserRouter([
       {
         path: '/records/:id',
         element: <RecordDetailPage />,
+        errorElement: <RecordRouteErrorElement />,
       },
       {
         path: '/records/pathology',

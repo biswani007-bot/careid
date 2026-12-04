@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import {
   Video,
   Check,
@@ -21,11 +21,25 @@ import {
   X,
   Loader2,
   MessageSquare,
+  Pill,
+  Download,
+  AlertCircle,
+  ExternalLink,
+  Send,
+  Share2,
+  Phone,
 } from 'lucide-react';
 import { usePatientProfile, usePatientAvatar } from '@/hooks/usePatients';
 import { patientService, calculateAge } from '@/services/patientService';
-import patientAvatarHero from '@/assets/avatars/patient-avatar-hero.png';
-import patientAvatarMale from '@/assets/avatars/patient-avatar-male.png';
+import { useAuth } from '@/context/AuthContext';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
+import { prescriptionService, BackendPrescription } from '@/services/prescriptionService';
+import { NewMedicationOrderModal } from '@/components/shared/NewMedicationOrderModal';
+import {
+  appendSubjectQueryParams,
+  resolveProfileRoute,
+} from '@/utils/clinicalSubject';
 
 function formatDobAndAge(dob?: string | null, gender?: string | null): string {
   if (!dob || !dob.trim() || dob === 'null' || dob === 'undefined') {
@@ -57,10 +71,67 @@ function formatDobAndAge(dob?: string | null, gender?: string | null): string {
 
 export const PatientProfilePage: React.FC = () => {
   const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
+  const { id, familyMemberId } = useParams<{ id?: string; familyMemberId?: string }>();
+  const [searchParams] = useSearchParams();
+  const { setSelectedSubject } = useClinicalSubject();
+  const resolvedProfileId = familyMemberId ? `family:${familyMemberId}` : id;
 
-  const { patient, isLoading, error, refetch } = usePatientProfile(id);
+  const { patient, isLoading, error, refetch } = usePatientProfile(resolvedProfileId);
   const avatarSrc = usePatientAvatar(patient?.photoUrl, patient?.gender);
+  const [avatarError, setAvatarError] = useState(false);
+  const [isCopied, setIsCopied] = useState(false);
+
+  const activeFamilyMemberId = familyMemberId || patient?.familyMemberId || null;
+  const isFamilySubject = Boolean(activeFamilyMemberId);
+  const guardianOrSelfId =
+    patient?.bookingAccountId ||
+    patient?.patientProfileId ||
+    searchParams.get('patientProfileId') ||
+    searchParams.get('bookingAccountId') ||
+    (!activeFamilyMemberId ? patient?.id || id || '' : '');
+  const clinicalSubjectType: 'SELF' | 'FAMILY_MEMBER' = isFamilySubject
+    ? 'FAMILY_MEMBER'
+    : 'SELF';
+  const clinicalSubjectId = isFamilySubject
+    ? activeFamilyMemberId || patient?.id || ''
+    : guardianOrSelfId;
+
+  useEffect(() => {
+    if (!patient) return;
+    setSelectedSubject({
+      subjectType: isFamilySubject ? 'FAMILY_MEMBER' : 'PATIENT',
+      clinicalSubjectType,
+      clinicalSubjectId: clinicalSubjectId || patient.id,
+      patientProfileId: guardianOrSelfId || patient.id,
+      bookingAccountId: guardianOrSelfId || patient.id,
+      familyMemberId: activeFamilyMemberId,
+      displayName: patient.displayName || patient.fullName,
+      bookingUserName: patient.bookingUserName,
+      relationship: patient.relationship || null,
+      consentStatus: patient.consentStatus || null,
+    });
+  }, [
+    patient,
+    isFamilySubject,
+    clinicalSubjectType,
+    clinicalSubjectId,
+    guardianOrSelfId,
+    activeFamilyMemberId,
+    setSelectedSubject,
+  ]);
+
+  const patientInitials = useMemo(() => {
+    if (!patient?.fullName) return 'PT';
+    const parts = patient.fullName.trim().split(/\s+/);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return patient.fullName.slice(0, 2).toUpperCase();
+  }, [patient?.fullName]);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [patient?.id, avatarSrc]);
 
   // Clinical Alerts & Conditions Editing State
   const [isEditingAlerts, setIsEditingAlerts] = useState(false);
@@ -75,6 +146,69 @@ export const PatientProfilePage: React.FC = () => {
   const triggerToast = (msg: string) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3500);
+  };
+
+  const { user } = useAuth();
+  const [prescriptions, setPrescriptions] = useState<BackendPrescription[]>([]);
+  const [isLoadingPrescriptions, setIsLoadingPrescriptions] = useState<boolean>(true);
+  const [prescriptionsError, setPrescriptionsError] = useState<string | null>(null);
+  const [isPrescribeModalOpen, setIsPrescribeModalOpen] = useState<boolean>(false);
+  const [downloadingRxId, setDownloadingRxId] = useState<string | null>(null);
+
+  const loadPrescriptions = useCallback(
+    async (
+      patientId: string,
+      fmId?: string | null,
+      recipientType?: 'SELF' | 'FAMILY_MEMBER'
+    ) => {
+      const targetId = patientId || (fmId ? `family:${fmId}` : '');
+      if (!targetId) return;
+      setIsLoadingPrescriptions(true);
+      setPrescriptionsError(null);
+      try {
+        const list = await prescriptionService.getPatientPrescriptions(
+          targetId,
+          fmId,
+          recipientType || (fmId ? 'FAMILY_MEMBER' : 'SELF')
+        );
+        setPrescriptions(list);
+      } catch (err: unknown) {
+        setPrescriptionsError(
+          err instanceof Error ? err.message : 'Failed to load patient prescriptions'
+        );
+      } finally {
+        setIsLoadingPrescriptions(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (patient?.id || activeFamilyMemberId) {
+      loadPrescriptions(
+        guardianOrSelfId || (activeFamilyMemberId ? `family:${activeFamilyMemberId}` : ''),
+        activeFamilyMemberId,
+        clinicalSubjectType
+      );
+    }
+  }, [patient?.id, guardianOrSelfId, activeFamilyMemberId, clinicalSubjectType, loadPrescriptions]);
+
+  const activePrescriptionsCount = useMemo(() => {
+    return prescriptions.filter((p) => p.status === 'ACTIVE' || p.status === 'OPEN').length;
+  }, [prescriptions]);
+
+  const handleDownloadPdf = async (rxId: string) => {
+    if (!rxId) return;
+    try {
+      setDownloadingRxId(rxId);
+      triggerToast('Generating official prescription PDF...');
+      await prescriptionService.downloadPrescriptionPdf(rxId);
+      triggerToast('Prescription PDF downloaded successfully.');
+    } catch (err: unknown) {
+      triggerToast(`Download error: ${err instanceof Error ? err.message : 'Failed to download prescription PDF'}`);
+    } finally {
+      setDownloadingRxId(null);
+    }
   };
 
   const handleOpenAlertsModal = () => {
@@ -98,8 +232,8 @@ export const PatientProfilePage: React.FC = () => {
       setIsEditingAlerts(false);
       triggerToast('Clinical alerts & conditions updated successfully.');
       refetch();
-    } catch (err: any) {
-      setAlertsError(err?.message || 'Failed to update clinical alerts.');
+    } catch (err: unknown) {
+      setAlertsError(err instanceof Error ? err.message : 'Failed to update clinical alerts.');
     } finally {
       setIsSavingAlerts(false);
     }
@@ -250,104 +384,200 @@ export const PatientProfilePage: React.FC = () => {
   const emergencyPhone =
     patient.emergencyContact?.phone || patient.phone || '—';
 
+  const subjectQueryPayload = {
+    patientId: guardianOrSelfId || undefined,
+    bookingAccountId: guardianOrSelfId || undefined,
+    familyMemberId: activeFamilyMemberId,
+    recipientType: clinicalSubjectType,
+    clinicalSubjectType,
+    clinicalSubjectId: clinicalSubjectId || undefined,
+  };
+
   return (
-    <div className="w-full space-y-6" data-node-id="1:473">
+    <div className="w-full max-w-full overflow-x-hidden space-y-6" data-node-id="1:473">
+      <ClinicalPatientSelector
+        onSelect={(subj) => {
+          navigate(
+            resolveProfileRoute(
+              subj.bookingAccountId || subj.patientProfileId,
+              subj.familyMemberId
+            )
+          );
+        }}
+      />
+
       {/* 12-Column Main Workspace Grid (Figma node 1:509) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left / Main Content Column (Span 9) (Figma node 1:510) */}
-        <div className="lg:col-span-9 flex flex-col gap-4">
+        <div className="lg:col-span-9 min-w-0 flex flex-col gap-5">
           {/* 1. Patient Header Card (Figma node 1:511) */}
-          <div className="bg-white border border-[#cbc4d4] rounded-xl p-[21px] shadow-sm relative overflow-hidden flex flex-col sm:flex-row gap-6 items-start">
+          <div className="bg-white border border-[#cbc4d4] rounded-2xl p-5 sm:p-6 shadow-sm relative overflow-hidden flex flex-col gap-5">
             {/* Decorative Corner Overlay (Figma node 1:512) */}
             <div
-              className="absolute -top-16 -right-16 size-32 rounded-bl-full bg-[#28006d]/5 pointer-events-none"
+              className="absolute -top-16 -right-16 size-36 rounded-bl-full bg-[#28006d]/5 pointer-events-none"
               aria-hidden="true"
             />
 
-            {/* Patient Avatar with Verified Badge (Figma node 1:513) */}
-            <div className="relative shrink-0">
-              <div className="size-24 rounded-full border-4 border-[#f8f9fa] shadow-sm overflow-hidden bg-slate-100">
-                <img
-                  src={avatarSrc}
-                  alt={patient.fullName}
-                  className="size-full object-cover"
-                  onError={(e) => {
-                    const target = e.currentTarget;
-                    const fallback =
-                      patient.gender?.toLowerCase() === 'female'
-                        ? patientAvatarHero
-                        : patientAvatarMale;
-                    if (target.src !== fallback) {
-                      target.src = fallback;
-                    }
-                  }}
-                />
+            {/* SECTION 1: Patient Identity (Avatar + Name + CareID + Status + Phone) */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5 min-w-0">
+              {/* Patient Avatar with Verified Badge (Figma node 1:513) */}
+              <div className="relative shrink-0 self-start sm:self-center">
+                <div className="size-20 sm:size-24 rounded-full border-4 border-[#f8f9fa] shadow-sm overflow-hidden bg-slate-100 flex items-center justify-center">
+                  {!avatarError && patient.photoUrl && avatarSrc ? (
+                    <img
+                      src={avatarSrc}
+                      alt={patient.fullName}
+                      className="size-full object-cover"
+                      onError={() => setAvatarError(true)}
+                    />
+                  ) : (
+                    <div className="size-full bg-gradient-to-br from-[#28006d] to-[#5b14b8] text-white font-bold text-xl sm:text-2xl flex items-center justify-center">
+                      {patientInitials}
+                    </div>
+                  )}
+                </div>
+                <div
+                  className="absolute -bottom-1 -right-1 size-6 sm:size-7 rounded-full bg-[#dcfce7] border-2 border-white shadow-sm flex items-center justify-center text-[#15803d]"
+                  title="Verified Identity"
+                >
+                  <Check className="size-3.5 sm:size-4 stroke-[2.5]" aria-hidden="true" />
+                </div>
               </div>
-              <div
-                className="absolute -bottom-1 -right-1 size-7 rounded-full bg-[#dcfce7] border-2 border-[#f8f9fa] shadow-sm flex items-center justify-center text-[#15803d]"
-                title="Verified Identity"
-              >
-                <Check className="size-4 stroke-[2.5]" aria-hidden="true" />
+
+              {/* Identity Info: Name, CareID, Phone, Status */}
+              <div className="min-w-0 flex-1 space-y-2">
+                <h1 className="text-xl sm:text-2xl lg:text-[28px] font-bold text-[#191c1d] leading-tight break-words">
+                  {patient.fullName}
+                </h1>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+                  {patient.patientNumber && (
+                    <span className="bg-[#3f1d8b]/15 text-[#28006d] font-semibold rounded-md px-2.5 py-0.5 tracking-wide">
+                      #{patient.patientNumber}
+                    </span>
+                  )}
+                  <span
+                    className={`font-semibold rounded-full px-2.5 py-0.5 text-xs border ${
+                      isFamilySubject
+                        ? 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                        : 'bg-slate-100 text-slate-700 border-slate-200'
+                    }`}
+                  >
+                    {isFamilySubject
+                      ? `Family Member${patient.relationship ? ` (${patient.relationship})` : ''}`
+                      : 'Self'}
+                  </span>
+                  {isFamilySubject && patient.bookingUserName && (
+                    <span className="text-xs text-[#494552] bg-slate-100 px-2.5 py-0.5 rounded-full">
+                      Booked by: {patient.bookingUserName}
+                    </span>
+                  )}
+                  <span className="bg-[#76f1ff]/30 text-[#006971] font-medium rounded-full px-2.5 py-0.5 flex items-center gap-1.5 text-xs">
+                    <span className="size-1.5 rounded-full bg-[#006971]" />
+                    <span>{patient.profileStatus || 'Active'}</span>
+                  </span>
+                  {patient.phone && (
+                    <span className="inline-flex items-center gap-1 text-xs text-[#494552] bg-slate-100 font-medium px-2 py-0.5 rounded-md">
+                      <Phone className="size-3 text-slate-500" />
+                      <span>{patient.phone}</span>
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
-            {/* Patient Header Details & Actions (Figma node 1:518) */}
-            <div className="flex-1 min-w-0 w-full">
-              {/* Top Row: Name + Badges + Buttons */}
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 pb-2">
-                <div className="space-y-1">
-                  <h1 className="text-2xl sm:text-[32px] font-semibold text-[#191c1d] leading-tight">
-                    {patient.fullName}
-                  </h1>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="bg-[#3f1d8b]/20 text-[#28006d] text-sm font-medium tracking-[0.1px] rounded px-2 py-0.5">
-                      {patient.patientNumber}
-                    </span>
-                    <span className="bg-[#76f1ff]/30 text-[#006971] text-xs font-medium tracking-[0.5px] rounded-full px-2 py-0.5 flex items-center gap-1">
-                      <span className="size-1.5 rounded-full bg-[#006971]" />
-                      <span>{patient.profileStatus || 'Active'}</span>
-                    </span>
-                  </div>
-                </div>
+            {/* SECTION 2: Responsive Action Buttons in Dedicated Row / Grid */}
+            <div className="pt-2 border-t border-slate-100">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5">
+                {/* 1. Share Profile */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (navigator.clipboard) {
+                      navigator.clipboard.writeText(window.location.href);
+                      setIsCopied(true);
+                      setTimeout(() => setIsCopied(false), 2000);
+                    }
+                  }}
+                  className="col-span-1 sm:w-auto h-10 px-3.5 py-2 border border-[#28006d]/30 hover:border-[#28006d] text-[#28006d] hover:bg-purple-50/80 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#28006d]/30 cursor-pointer"
+                  title="Copy secure link to patient profile"
+                >
+                  {isCopied ? (
+                    <>
+                      <Check className="size-4 shrink-0 text-[#15803d]" />
+                      <span className="text-[#15803d]">Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Share2 className="size-4 shrink-0" aria-hidden="true" />
+                      <span>Share Profile</span>
+                    </>
+                  )}
+                </button>
 
-                {/* Header Action Buttons (Figma node 1:530) */}
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (navigator.clipboard) {
-                        navigator.clipboard.writeText(window.location.href);
-                      }
-                    }}
-                    className="border border-[#28006d] hover:bg-purple-50 text-[#28006d] text-sm font-medium rounded-lg px-[17px] py-[9px] transition-colors focus:outline-none focus:ring-2 focus:ring-[#28006d]"
-                  >
-                    Share Profile
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetId = patient?.id || id;
-                      if (targetId) {
-                        navigate(`/communication/chat?patientId=${encodeURIComponent(targetId)}`);
-                      } else {
-                        navigate('/communication/chat');
-                      }
-                    }}
-                    className="border border-[#006971] hover:bg-teal-50 text-[#006971] text-sm font-medium rounded-lg px-3.5 py-[9px] flex items-center gap-1.5 transition-colors focus:outline-none focus:ring-2 focus:ring-[#006971]"
-                    title="Send a secure clinical message to this patient"
-                  >
-                    <MessageSquare className="size-4" aria-hidden="true" />
-                    <span>Message Patient</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetId = patient?.id || id;
-                      if (targetId) {
-                        const parsedAge = patient?.dateOfBirth ? calculateAge(patient.dateOfBirth) : null;
-                        navigate(`/treatment-offers/new/step-1?patientId=${encodeURIComponent(targetId)}`, {
+                {/* 2. Message Patient */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (guardianOrSelfId || activeFamilyMemberId) {
+                      navigate(appendSubjectQueryParams('/communication/chat', subjectQueryPayload));
+                    } else {
+                      navigate('/communication/chat');
+                    }
+                  }}
+                  className="col-span-1 sm:w-auto h-10 px-3.5 py-2 border border-[#006971]/30 hover:border-[#006971] text-[#006971] hover:bg-teal-50/80 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#006971]/30 cursor-pointer"
+                  title="Send a secure clinical message to this patient"
+                >
+                  <MessageSquare className="size-4 shrink-0" aria-hidden="true" />
+                  <span>Message Patient</span>
+                </button>
+
+                {/* 3. + Create Referral */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (guardianOrSelfId || activeFamilyMemberId) {
+                      navigate(appendSubjectQueryParams('/referrals/new', subjectQueryPayload));
+                    } else {
+                      navigate('/referrals/new');
+                    }
+                  }}
+                  className="col-span-1 sm:w-auto h-10 px-3.5 py-2 border border-[#5b14b8]/40 hover:border-[#5b14b8] text-[#5b14b8] hover:bg-purple-50 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 cursor-pointer"
+                  title="Create a clinical specialist or facility referral for this patient"
+                >
+                  <Send className="size-4 shrink-0" aria-hidden="true" />
+                  <span>+ Create Referral</span>
+                </button>
+
+                {/* 4. + Prescribe Medicine */}
+                <button
+                  type="button"
+                  onClick={() => setIsPrescribeModalOpen(true)}
+                  className="col-span-1 sm:w-auto h-10 px-3.5 py-2 bg-[#006971] hover:bg-[#005259] text-white rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-1.5 shadow-xs focus:outline-none focus:ring-2 focus:ring-[#006971]/40 cursor-pointer"
+                  title="Issue an authorized electronic medication order for this patient"
+                >
+                  <Pill className="size-4 shrink-0" aria-hidden="true" />
+                  <span>+ Prescribe Medicine</span>
+                </button>
+
+                {/* 5. Start Consultation */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (guardianOrSelfId || activeFamilyMemberId) {
+                      const parsedAge = patient?.dateOfBirth ? calculateAge(patient.dateOfBirth) : null;
+                      navigate(
+                        appendSubjectQueryParams('/treatment-offers/new/step-1', subjectQueryPayload),
+                        {
                           state: {
-                            patientId: targetId,
+                            patientId: guardianOrSelfId,
+                            bookingAccountId: guardianOrSelfId,
+                            familyMemberId: activeFamilyMemberId,
+                            recipientType: clinicalSubjectType,
+                            clinicalSubjectType,
+                            clinicalSubjectId,
+                            relationship: patient.relationship || undefined,
+                            bookingUserName: patient.bookingUserName || undefined,
                             patientName: patient?.fullName,
                             patientCid: patient?.patientNumber || (patient as unknown as { mrn?: string })?.mrn,
                             patientGender: patient?.gender,
@@ -359,62 +589,64 @@ export const PatientProfilePage: React.FC = () => {
                               ? `Insured (${patient.insurancePolicy.providerName})`
                               : undefined,
                           },
-                        });
-                      } else {
-                        navigate('/treatment-offers/new/step-1');
-                      }
-                    }}
-                    className="bg-[#28006d] hover:bg-[#3f1d8b] text-white text-sm font-medium rounded-lg px-4 py-[9px] flex items-center gap-2 shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[#28006d]"
-                  >
-                    <Video className="size-4" aria-hidden="true" />
-                    <span>Start Consult</span>
-                  </button>
-                </div>
+                        }
+                      );
+                    } else {
+                      navigate('/treatment-offers/new/step-1');
+                    }
+                  }}
+                  className="col-span-2 sm:col-span-1 sm:w-auto h-10 px-4 py-2 bg-[#28006d] hover:bg-[#3f1d8b] text-white rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-xs focus:outline-none focus:ring-2 focus:ring-[#28006d]/40 cursor-pointer"
+                  title="Initiate clinical consultation workflow"
+                >
+                  <Video className="size-4 shrink-0" aria-hidden="true" />
+                  <span>Start Consultation</span>
+                </button>
+              </div>
+            </div>
+
+            {/* SECTION 3: Demographics Information Grid */}
+            <div className="border-t border-[#cbc4d4]/60 pt-4 mt-1 grid grid-cols-2 sm:grid-cols-4 gap-4 sm:gap-6">
+              {/* Age / Gender / DOB */}
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-[#494552] uppercase tracking-wider">
+                  Age / Gender / DOB
+                </p>
+                <p className="text-sm font-medium text-[#191c1d] leading-snug">
+                  {formatDobAndAge(patient.dateOfBirth, patient.gender)}
+                </p>
               </div>
 
-              {/* Horizontal Demographics Row (Figma node 1:538) */}
-              <div className="border-t border-[#cbc4d4]/50 pt-4 mt-2 grid grid-cols-2 sm:grid-cols-4 gap-4">
-                {/* Age / Gender / DOB */}
-                <div>
-                  <p className="text-xs font-medium text-[#494552] tracking-[0.5px]">
-                    Age / Gender / DOB
-                  </p>
-                  <p className="text-sm font-medium text-[#191c1d] mt-0.5 leading-snug">
-                    {formatDobAndAge(patient.dateOfBirth, patient.gender)}
-                  </p>
-                </div>
+              {/* Blood Group */}
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-[#494552] uppercase tracking-wider">
+                  Blood Group
+                </p>
+                <p className="text-sm font-medium text-[#4c0010] flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-[#ba1a1a]" />
+                  <span>{patient.bloodGroup || 'Not specified'}</span>
+                </p>
+              </div>
 
-                {/* Blood Group */}
-                <div>
-                  <p className="text-xs font-medium text-[#494552] tracking-[0.5px]">
-                    Blood Group
-                  </p>
-                  <p className="text-sm font-medium text-[#4c0010] mt-0.5 flex items-center gap-1">
-                    <span className="size-2 rounded-full bg-[#ba1a1a]" />
-                    <span>{patient.bloodGroup || 'Not specified'}</span>
-                  </p>
-                </div>
+              {/* Primary Physician */}
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-[#494552] uppercase tracking-wider">
+                  Primary Physician
+                </p>
+                <p className="text-sm font-medium text-[#191c1d]">
+                  {(patient as unknown as { primaryPhysician?: { fullName?: string } }).primaryPhysician?.fullName ||
+                    (user?.fullName ? (user.fullName.startsWith('Dr.') ? user.fullName : `Dr. ${user.fullName}`) : 'Attending Physician')}
+                </p>
+              </div>
 
-                {/* Primary Physician */}
-                <div>
-                  <p className="text-xs font-medium text-[#494552] tracking-[0.5px]">
-                    Primary Physician
-                  </p>
-                  <p className="text-sm font-medium text-[#191c1d] mt-0.5">
-                    Attending Physician
-                  </p>
-                </div>
-
-                {/* Insurance Status */}
-                <div>
-                  <p className="text-xs font-medium text-[#494552] tracking-[0.5px]">
-                    Insurance Status
-                  </p>
-                  <p className="text-sm font-medium text-[#15803d] mt-0.5 flex items-center gap-1">
-                    <Check className="size-3.5 stroke-[2.5]" aria-hidden="true" />
-                    <span>{insuranceLabel}</span>
-                  </p>
-                </div>
+              {/* Insurance Status */}
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-[#494552] uppercase tracking-wider">
+                  Insurance Status
+                </p>
+                <p className="text-sm font-medium text-[#15803d] flex items-center gap-1.5">
+                  <Check className="size-3.5 stroke-[2.5]" aria-hidden="true" />
+                  <span>{insuranceLabel}</span>
+                </p>
               </div>
             </div>
           </div>
@@ -487,16 +719,16 @@ export const PatientProfilePage: React.FC = () => {
           {/* 3. Current Vitals Card (Figma node 1:583) */}
           <div className="bg-white border border-[#cbc4d4] rounded-xl p-[21px] shadow-sm space-y-4">
             {/* Vitals Header */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <Activity className="size-5 text-[#28006d]" aria-hidden="true" />
                 <h2 className="text-xl font-semibold text-[#191c1d]">
                   Current Vitals
                 </h2>
               </div>
-              <div className="flex items-center gap-1.5 text-xs font-medium text-[#494552] tracking-[0.5px]">
-                <Clock className="size-3.5" aria-hidden="true" />
-                <span>Last Updated: {patient.vitals?.lastUpdated || 'No recent telemetry recorded'}</span>
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[#494552] tracking-[0.5px] min-w-0">
+                <Clock className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Last Updated: {patient.vitals?.lastUpdated || 'No recent telemetry recorded'}</span>
               </div>
             </div>
 
@@ -606,10 +838,186 @@ export const PatientProfilePage: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Prescriptions & Medication History Card */}
+          <div className="bg-white border border-[#cbc4d4] rounded-xl p-[21px] shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#cbc4d4]">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="size-8 rounded-lg bg-teal-50 border border-teal-200 text-[#006971] flex items-center justify-center shrink-0">
+                  <Pill className="size-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h2 className="text-base font-semibold text-[#191c1d]">
+                      Prescriptions &amp; Medication History
+                    </h2>
+                    <span className="bg-[#76f1ff]/30 text-[#006971] text-xs font-semibold px-2 py-0.5 rounded-full shrink-0">
+                      {prescriptions.length} Total • {activePrescriptionsCount} Active
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#494552]">
+                    Verified medication orders issued by CareID clinicians
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0 self-start sm:self-center">
+                <button
+                  type="button"
+                  onClick={() => setIsPrescribeModalOpen(true)}
+                  className="bg-[#006971] hover:bg-[#005259] text-white text-xs font-semibold rounded-lg px-3 py-1.5 flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer"
+                >
+                  <Plus className="size-3.5 stroke-[2.5]" />
+                  <span>Prescribe Medicine</span>
+                </button>
+                <Link
+                  to={appendSubjectQueryParams('/records/prescriptions', subjectQueryPayload)}
+                  className="border border-[#cbc4d4] hover:bg-slate-50 text-[#191c1d] text-xs font-semibold rounded-lg px-3 py-1.5 flex items-center gap-1 transition-colors"
+                >
+                  <span>Full Records</span>
+                  <ExternalLink className="size-3 text-[#494552]" />
+                </Link>
+              </div>
+            </div>
+
+            {/* Prescriptions Content */}
+            {isLoadingPrescriptions ? (
+              <div className="py-10 flex flex-col items-center justify-center text-slate-400 gap-2">
+                <Loader2 className="size-6 animate-spin text-[#006971]" />
+                <span className="text-xs font-medium">Loading clinical prescriptions from secure backend...</span>
+              </div>
+            ) : prescriptionsError ? (
+              <div className="p-4 bg-rose-50 border border-rose-200 rounded-lg flex items-center justify-between text-xs text-rose-700">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="size-4 shrink-0" />
+                  <span>{prescriptionsError}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    loadPrescriptions(
+                      guardianOrSelfId || (activeFamilyMemberId ? `family:${activeFamilyMemberId}` : ''),
+                      activeFamilyMemberId,
+                      clinicalSubjectType
+                    )
+                  }
+                  className="underline font-semibold hover:text-rose-900"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : prescriptions.length === 0 ? (
+              <div className="py-8 px-4 text-center rounded-lg border border-dashed border-[#cbc4d4] bg-[#f8f9fa] space-y-3">
+                <div className="mx-auto size-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">
+                  <Pill className="size-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-[#191c1d]">No prescriptions recorded for this patient</p>
+                  <p className="text-xs text-[#494552] max-w-md mx-auto">
+                    This patient has no active or archived medication orders in CareID. Use the Prescribe Medicine button to issue a new medication order.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsPrescribeModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#006971] hover:bg-[#005259] text-white text-xs font-semibold transition-colors cursor-pointer shadow-xs"
+                >
+                  <Plus className="size-3.5 stroke-[2.5]" />
+                  <span>Prescribe First Medication</span>
+                </button>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {prescriptions.map((rx) => {
+                  const isActive = rx.status === 'ACTIVE' || rx.status === 'OPEN';
+                  const rawItem = rx.items?.[0];
+                  const primaryMed = rx.medications?.[0] || (rawItem ? {
+                    name: rawItem.drugName || '',
+                    dosage: rawItem.dosage || '',
+                    frequency: rawItem.frequency || '',
+                    duration: rawItem.durationDays ? `${rawItem.durationDays} days` : undefined,
+                    instructions: rawItem.instructions,
+                  } : undefined);
+                  const displayTitle = rx.title || primaryMed?.name || rx.notes || rx.diagnosisCode || 'Prescription Order';
+                  return (
+                    <div
+                      key={rx.id}
+                      className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/80 rounded-lg px-2 -mx-2 transition-colors"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-sm text-[#191c1d]">
+                            {displayTitle}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                              isActive
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                            }`}
+                          >
+                            {rx.status}
+                          </span>
+                          {rx.pickupReminderEnabled && (
+                            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-purple-50 text-[#5b14b8] border border-purple-200">
+                              Pickup Reminder Active
+                            </span>
+                          )}
+                        </div>
+
+                        {/* Dosage & Instructions */}
+                        <div className="text-xs text-[#494552] flex flex-wrap items-center gap-x-3 gap-y-1">
+                          {primaryMed ? (
+                            <>
+                              <span><strong>Dosage:</strong> {primaryMed.dosage || 'Standard'}</span>
+                              <span>•</span>
+                              <span><strong>Frequency:</strong> {primaryMed.frequency || 'Once daily'}</span>
+                              {primaryMed.duration && (
+                                <>
+                                  <span>•</span>
+                                  <span><strong>Duration:</strong> {primaryMed.duration}</span>
+                                </>
+                              )}
+                            </>
+                          ) : (
+                            <span>{rx.description || rx.notes || 'Clinical regimen as directed'}</span>
+                          )}
+                        </div>
+
+                        <div className="text-[11px] text-[#7a7583] flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">
+                          <span>Prescribed: {rx.createdAt ? new Date(rx.createdAt).toLocaleDateString() : 'N/A'}</span>
+                          <span>•</span>
+                          <span className="truncate max-w-[180px]">Doctor: {rx.doctorName || rx.prescribedBy || 'Attending Physician'}</span>
+                        </div>
+                      </div>
+
+                      {/* Action buttons */}
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                        <button
+                          type="button"
+                          disabled={downloadingRxId === rx.id}
+                          onClick={() => handleDownloadPdf(rx.id)}
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                          title="Download official PDF prescription document"
+                        >
+                          {downloadingRxId === rx.id ? (
+                            <Loader2 className="size-3.5 animate-spin text-[#006971]" />
+                          ) : (
+                            <Download className="size-3.5" />
+                          )}
+                          <span>PDF</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Right Sidebar Panel (Span 3) (Figma node 1:636) */}
-        <div className="lg:col-span-3">
+        <div className="lg:col-span-3 min-w-0">
           {/* Quick Facts Card (Figma node 1:637) */}
           <div className="bg-white border border-[#cbc4d4] rounded-xl p-[21px] shadow-sm space-y-4">
             <h2 className="text-base font-semibold text-[#191c1d] pb-[9px] border-b border-[#cbc4d4]">
@@ -647,7 +1055,7 @@ export const PatientProfilePage: React.FC = () => {
                     <User className="size-3.5" aria-hidden="true" />
                   </div>
                   <span className="text-sm text-[#191c1d]">
-                    Care Team RN
+                    {(patient as unknown as { assignedNurse?: string }).assignedNurse || 'Unassigned'}
                   </span>
                 </div>
               </div>
@@ -658,7 +1066,7 @@ export const PatientProfilePage: React.FC = () => {
                   Primary Hospital
                 </p>
                 <p className="text-sm text-[#191c1d]">
-                  {patient.currentCity ? `${patient.currentCity} Medical Center` : 'CareID Health Center'}
+                  {patient.currentCity ? `${patient.currentCity} Medical Center` : (user?.organization || 'Not specified')}
                 </p>
               </div>
             </div>
@@ -669,7 +1077,9 @@ export const PatientProfilePage: React.FC = () => {
       {/* Primary Action CTA Button (Figma node 1:662) */}
       <button
         type="button"
-        onClick={() => navigate(`/patients/${patient.id}/financing`)}
+        onClick={() =>
+          navigate(resolveProfileRoute(guardianOrSelfId || patient.id, activeFamilyMemberId, 'financing'))
+        }
         className="w-full h-12 rounded-full bg-gradient-to-b from-[#a44cff] to-[#5b14b8] hover:opacity-95 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-[0px_4px_6px_-1px_rgba(63,29,139,0.3),0px_2px_4px_-2px_rgba(63,29,139,0.3)] transition-all focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
       >
         <ShieldAlert className="size-4" aria-hidden="true" />
@@ -856,6 +1266,45 @@ export const PatientProfilePage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* New Medication Order Modal */}
+      {patient && (
+        <NewMedicationOrderModal
+          isOpen={isPrescribeModalOpen}
+          onClose={() => setIsPrescribeModalOpen(false)}
+          patient={{
+            id: patient.id,
+            patientProfileId: guardianOrSelfId || patient.id,
+            bookingAccountId: guardianOrSelfId || patient.id,
+            familyMemberId: activeFamilyMemberId,
+            recipientType: clinicalSubjectType,
+            clinicalSubjectType,
+            clinicalSubjectId: clinicalSubjectId || patient.id,
+            relationship: patient.relationship || null,
+            bookingUserName: patient.bookingUserName,
+            fullName: patient.fullName,
+            patientNumber: patient.patientNumber,
+            phone: patient.phoneNumber || patient.phone,
+            knownAllergies: patient.knownAllergies,
+            dateOfBirth: patient.dateOfBirth,
+            gender: patient.gender,
+          }}
+          facilityName={user?.organization || undefined}
+          doctorDisplayName={user?.fullName || 'Dr. Attending'}
+          onSuccess={(created) => {
+            if (guardianOrSelfId || activeFamilyMemberId || patient?.id) {
+              loadPrescriptions(
+                guardianOrSelfId ||
+                  (activeFamilyMemberId ? `family:${activeFamilyMemberId}` : patient.id),
+                activeFamilyMemberId,
+                clinicalSubjectType
+              );
+            }
+            setIsPrescribeModalOpen(false);
+            triggerToast(`Prescription order for ${created.title} created successfully.`);
+          }}
+        />
       )}
 
       {/* Toast Notification */}

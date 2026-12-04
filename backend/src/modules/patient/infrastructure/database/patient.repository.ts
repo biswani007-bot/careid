@@ -10,17 +10,20 @@ export class PatientRepository implements IPatientRepository {
   async findProfileByUserId(userId: string): Promise<PatientProfileEntity | null> {
     const profile = await this.db.patientProfile.findUnique({
       where: { userId },
+      include: { user: true },
     });
-    if (profile) return profile as PatientProfileEntity;
+    if (profile) return profile as unknown as PatientProfileEntity;
     return (await this.db.patientProfile.findUnique({
       where: { id: userId },
-    })) as PatientProfileEntity | null;
+      include: { user: true },
+    })) as unknown as PatientProfileEntity | null;
   }
 
   async findProfileById(profileId: string): Promise<PatientProfileEntity | null> {
     return (await this.db.patientProfile.findUnique({
       where: { id: profileId },
-    })) as PatientProfileEntity | null;
+      include: { user: true },
+    })) as unknown as PatientProfileEntity | null;
   }
 
   async createProfile(userId: string, data: Partial<PatientProfileEntity>): Promise<PatientProfileEntity> {
@@ -96,15 +99,27 @@ export class PatientRepository implements IPatientRepository {
     if (data.expiryDate) {
       updateData.expiryDate = new Date(data.expiryDate);
     }
+    const existing = await this.findInsurancePolicyByProfileId(profileId);
+    if (!existing) {
+      return await this.createInsurancePolicy(profileId, data);
+    }
     return await this.db.insurancePolicy.update({
-      where: { patientProfileId: profileId },
+      where: { id: existing.id },
       data: updateData,
     });
   }
 
   async findInsurancePolicyByProfileId(profileId: string): Promise<any | null> {
-    return await this.db.insurancePolicy.findUnique({
-      where: { patientProfileId: profileId },
+    return await this.db.insurancePolicy.findFirst({
+      where: {
+        patientProfileId: profileId,
+        isDeleted: false,
+        status: { not: 'ARCHIVED' },
+      },
+      orderBy: [
+        { isPrimary: { sort: 'desc', nulls: 'last' } },
+        { createdAt: 'desc' },
+      ],
     });
   }
 
@@ -191,7 +206,11 @@ export class PatientRepository implements IPatientRepository {
     });
   }
 
-  async getDashboardAggregates(profileId: string, userId: string): Promise<any> {
+  async getDashboardAggregates(
+    profileId: string,
+    userId: string,
+    familyMemberId: string | null = null,
+  ): Promise<any> {
     const [
       healthCard,
       insurancePolicy,
@@ -204,19 +223,31 @@ export class PatientRepository implements IPatientRepository {
         where: { patientProfileId: profileId },
       }),
       this.db.insurancePolicy.findFirst({
-        where: { patientProfileId: profileId, isDeleted: false },
-        orderBy: { createdAt: 'desc' },
+        where: {
+          patientProfileId: profileId,
+          isDeleted: false,
+          status: { not: 'ARCHIVED' },
+        },
+        orderBy: [
+          { isPrimary: { sort: 'desc', nulls: 'last' } },
+          { createdAt: 'desc' },
+        ],
       }),
       this.db.emergencyContact.findUnique({
         where: { patientProfileId: profileId },
       }),
       this.db.medicalRecord.findMany({
-        where: { patientProfileId: profileId, isDeleted: false },
+        where: {
+          patientProfileId: profileId,
+          isDeleted: false,
+          familyMemberId,
+        },
         include: { encounters: true },
       }),
       this.db.appointment.findMany({
         where: {
           patientProfileId: profileId,
+          familyMemberId,
           appointmentDate: { gte: new Date() },
           status: { notIn: ['CANCELLED', 'NO_SHOW'] },
         },
@@ -333,6 +364,64 @@ export class PatientRepository implements IPatientRepository {
           : null,
       })),
       unreadNotificationsCount,
+    };
+  }
+
+  async deletePatientAccount(userId: string): Promise<{ success: boolean; message: string }> {
+    const profile = await this.findProfileByUserId(userId);
+    const profileId = profile?.id;
+
+    await this.db.$transaction(async (tx) => {
+      // 1. Invalidate all user sessions
+      await tx.userSession.deleteMany({
+        where: { userId },
+      });
+
+      // 2. Invalidate refresh tokens
+      await tx.refreshToken.deleteMany({
+        where: { userId },
+      });
+
+      // 3. Withdraw active consents
+      if (profileId) {
+        await tx.securityConsentRecord.updateMany({
+          where: { patientId: profileId, isDeleted: false },
+          data: {
+            status: 'WITHDRAWN',
+            withdrawnAt: new Date(),
+          },
+        });
+
+        // 4. Soft-delete / mark inactive profile
+        await tx.patientProfile.update({
+          where: { id: profileId },
+          data: {
+            status: 'INACTIVE',
+          },
+        });
+      }
+
+      // 5. Block the user
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          status: 'BLOCKED',
+        },
+      });
+
+      // 6. Record audit log
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'ACCOUNT_SELF_DELETION',
+          details: 'Patient requested account deletion and data deactivation',
+        },
+      });
+    });
+
+    return {
+      success: true,
+      message: 'Account successfully deactivated and sessions revoked',
     };
   }
 }

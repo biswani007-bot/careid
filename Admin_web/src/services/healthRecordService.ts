@@ -870,8 +870,11 @@ export async function fetchAttachmentBinary(
 
   // 2. Try fetching from local application stream endpoint (/api/v1/attachments/file/:filename)
   try {
-    const localUrl = `/api/v1/attachments/file/${encodeURIComponent(fileName)}`;
-    const localRes = await fetch(localUrl, { method: 'GET', headers: { Accept: '*/*' } });
+    const token = getStoredAccessToken();
+    const localHeaders: Record<string, string> = { Accept: '*/*' };
+    if (token) localHeaders['Authorization'] = `Bearer ${token}`;
+    const localUrl = `/api/v1/attachments/file/${encodeURIComponent(fileName)}${token ? `?token=${encodeURIComponent(token)}` : ''}`;
+    const localRes = await fetch(localUrl, { method: 'GET', headers: localHeaders });
     if (localRes.ok) {
       const rawBlob = await localRes.blob();
       if (rawBlob.size > 0) {

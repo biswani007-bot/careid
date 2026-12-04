@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import {
   AlertCircle,
-  ArrowLeft,
+  ArrowRight,
   Check,
   Contrast,
   Download,
@@ -12,37 +12,156 @@ import {
   RotateCcw,
   RotateCw,
   Scan,
+  Search,
   Sparkles,
+  User,
   ZoomIn,
   ZoomOut,
+  Maximize2,
+  ExternalLink,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { patientService, MedicalRecord, PatientProfileDetail } from '@/services/patientService';
+import { patientService, MedicalRecord, PatientProfileDetail, MedicalAttachment } from '@/services/patientService';
 import { reportService } from '@/services/reportService';
 import { authService } from '@/services/authService';
 import { usePatientList } from '@/hooks/usePatients';
+import { ImagingRecordPrintView } from './ImagingRecordPrintView';
 
-const PRESET_CONFIG: Record<
-  'brain' | 'bone' | 'lung' | 'soft',
-  { label: string; wl: number; ww: number; filterClass: string }
-> = {
-  brain: { label: 'Brain', wl: 40, ww: 80, filterClass: 'contrast-[1.25] brightness-100' },
-  bone: { label: 'Bone', wl: 500, ww: 2000, filterClass: 'contrast-[1.8] brightness-125 grayscale' },
-  lung: { label: 'Lung', wl: -600, ww: 1500, filterClass: 'contrast-[1.5] brightness-90' },
-  soft: { label: 'Soft', wl: 50, ww: 350, filterClass: 'contrast-[1.1] brightness-105' },
-};
+/**
+ * Validates whether a MedicalRecord is genuinely classified as a radiology / diagnostic imaging study.
+ * Excludes non-imaging records (lab reports, blood counts, vaccines, family supporting documents, prescriptions).
+ */
+export function isImagingRecord(rec: MedicalRecord): boolean {
+  if (!rec) return false;
 
-function getStudyModality(rec: MedicalRecord): string {
+  const complaintLower = (rec.chiefComplaint || '').toLowerCase();
+  const titleLower = (rec.title || '').toLowerCase();
+
+  // Exclude explicit non-imaging categories
+  if (
+    complaintLower.includes('family supporting') ||
+    titleLower.includes('family supporting') ||
+    complaintLower.includes('vaccin') ||
+    titleLower.includes('vaccin') ||
+    complaintLower.includes('prescription') ||
+    titleLower.includes('prescription') ||
+    complaintLower.includes('lab report') ||
+    complaintLower.includes('blood count') ||
+    complaintLower.includes('biomarker') ||
+    complaintLower.includes('metabolic') ||
+    complaintLower.includes('lipid panel') ||
+    complaintLower.includes('optometry report') ||
+    complaintLower.includes('soap note') ||
+    titleLower.includes('soap note') ||
+    titleLower.includes('consultation note') ||
+    titleLower.includes('surgical history')
+  ) {
+    return false;
+  }
+
+  // 1. Explicit attachment category in backend
+  const hasImagingAttachmentCategory = rec.attachments?.some((a) => {
+    const cat = (a.category || '').toUpperCase();
+    return (
+      cat === 'RADIOLOGY' ||
+      cat === 'DICOM' ||
+      cat === 'DENTAL_IMAGING' ||
+      cat === 'DENTAL_XRAY'
+    );
+  });
+  if (hasImagingAttachmentCategory) return true;
+
+  // 2. Explicit imaging modalities / diagnostic categories
+  const imagingKeywords = [
+    'radiology',
+    'imaging',
+    'x-ray',
+    'xray',
+    'radiograph',
+    'dental x-ray',
+    'panoramic x-ray',
+    'mri',
+    'magnetic resonance',
+    'ct scan',
+    'computed tomography',
+    'ultrasound',
+    'sonogram',
+    'sonography',
+    'mammogram',
+    'mammography',
+    'fluoroscopy',
+    'angiograph',
+    'angiogram',
+    'catheterization',
+    'pet scan',
+    'positron emission',
+    'scintigraphy',
+    'retinal scan',
+    'diagnostic imaging',
+  ];
+
+  const matchesKeyword = imagingKeywords.some((kw) => {
+    return (
+      complaintLower.includes(kw) ||
+      titleLower.includes(kw) ||
+      rec.attachments?.some((a) => {
+        const fn = (a.originalName || a.fileName || '').toLowerCase();
+        return fn.includes(kw);
+      })
+    );
+  });
+
+  return matchesKeyword;
+}
+
+/**
+ * Resolves the genuine clinical modality of an imaging record.
+ * Returns 'Modality not specified' if no specific modality can be determined from authentic metadata.
+ */
+export function getStudyModality(rec: MedicalRecord): string {
   const text = `${rec.title || ''} ${rec.chiefComplaint || ''} ${rec.clinicalNotes || ''}`.toLowerCase();
-  if (text.includes('mri') || text.includes('magnetic resonance')) return 'Magnetic Resonance Imaging (MRI)';
-  if (text.includes('ct') || text.includes('computed tomography')) return 'Computed Tomography (CT)';
-  if (text.includes('fluoroscopy')) return 'Fluoroscopy / Digital Angiography';
-  if (text.includes('angiograph') || text.includes('catheterization')) return 'Cardiovascular Angiography';
-  if (text.includes('x-ray') || text.includes('radiograph') || text.includes('chest')) return 'Digital Radiography (X-Ray)';
-  if (text.includes('ultrasound') || text.includes('sonogram') || text.includes('echo')) return 'Diagnostic Ultrasound (US)';
-  if (text.includes('pet') || text.includes('positron')) return 'Positron Emission Tomography (PET)';
-  if (rec.attachments?.some((a) => a.category?.toUpperCase().includes('RADIO'))) return 'Diagnostic Radiology';
-  return 'Diagnostic Imaging';
+  const attNames = (rec.attachments || [])
+    .map((a) => `${a.originalName || ''} ${a.fileName || ''} ${a.category || ''}`)
+    .join(' ')
+    .toLowerCase();
+  const allText = `${text} ${attNames}`;
+
+  if (allText.includes('mri') || allText.includes('magnetic resonance')) {
+    return 'Magnetic Resonance Imaging (MRI)';
+  }
+  if (allText.includes('ct scan') || allText.includes('computed tomography')) {
+    return 'Computed Tomography (CT)';
+  }
+  if (allText.includes('fluoroscopy')) {
+    return 'Fluoroscopy / Digital Angiography';
+  }
+  if (allText.includes('angiograph') || allText.includes('angiogram') || allText.includes('catheterization')) {
+    return 'Cardiovascular Angiography';
+  }
+  if (allText.includes('dental x-ray') || allText.includes('panoramic x-ray')) {
+    return 'Dental Radiography (X-Ray)';
+  }
+  if (allText.includes('chest x-ray') || allText.includes('x-ray') || allText.includes('xray') || allText.includes('radiograph')) {
+    return 'Digital Radiography (X-Ray)';
+  }
+  if (allText.includes('ultrasound') || allText.includes('sonogram') || allText.includes('echo') || allText.includes('sonography')) {
+    return 'Diagnostic Ultrasound (US)';
+  }
+  if (allText.includes('mammogram') || allText.includes('mammography')) {
+    return 'Mammography';
+  }
+  if (allText.includes('pet scan') || allText.includes('positron')) {
+    return 'Positron Emission Tomography (PET)';
+  }
+  if (allText.includes('retinal scan')) {
+    return 'Retinal Imaging Scan';
+  }
+  if (rec.attachments?.some((a) => a.category?.toUpperCase() === 'RADIOLOGY')) {
+    return 'Diagnostic Radiology';
+  }
+
+  // Strictly truthful fallback: never invent a modality
+  return 'Modality not specified';
 }
 
 export const RadiologyViewerPage: React.FC = () => {
@@ -50,222 +169,254 @@ export const RadiologyViewerPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const patientIdParam = searchParams.get('patientId') || searchParams.get('id');
+  const activePatientId = patientIdParam ? patientIdParam.trim() : undefined;
 
+  // Search state for patient directory selector
+  const [patientSearchTerm, setPatientSearchTerm] = useState('');
+  const {
+    patients: searchablePatients,
+    isLoading: isSearchPatientsLoading,
+    error: searchPatientsError,
+  } = usePatientList({
+    q: patientSearchTerm.trim() || undefined,
+    limit: 25,
+  });
+
+  // Viewer image state
   const [zoomLevel, setZoomLevel] = useState(100);
+  const [rotation, setRotation] = useState(0);
   const [contrastInverted, setContrastInverted] = useState(false);
-  const [activePreset, setActivePreset] = useState<'brain' | 'bone' | 'lung' | 'soft'>('brain');
   const [isReviewed, setIsReviewed] = useState(false);
   const [isReviewing, setIsReviewing] = useState(false);
 
+  // Clinical data state
   const [record, setRecord] = useState<MedicalRecord | null>(null);
   const [allImagingRecords, setAllImagingRecords] = useState<MedicalRecord[]>([]);
   const [patient, setPatient] = useState<PatientProfileDetail | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [loadedImageUrl, setLoadedImageUrl] = useState<string | null>(null);
-  const [isImageLoading, setIsImageLoading] = useState<boolean>(false);
+  // Authenticated file streaming state
+  const [loadedBlobUrl, setLoadedBlobUrl] = useState<string | null>(null);
+  const [isAttachmentLoading, setIsAttachmentLoading] = useState<boolean>(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
-  const { patients: patientList, isLoading: isListLoading } = usePatientList({ limit: 1 });
-  const activePatientId = patientIdParam || (patientList.length > 0 ? patientList[0].id : undefined);
+  // Ref to track active request and prevent stale async race conditions
+  const activeRequestIdRef = useRef<number>(0);
+  const blobUrlRef = useRef<string | null>(null);
 
-  // Synchronize URL search params once active patient ID is resolved
-  useEffect(() => {
-    if (!patientIdParam && activePatientId) {
-      setSearchParams({ patientId: activePatientId }, { replace: true });
+  // Revoke object URL helper
+  const cleanUpBlobUrl = useCallback(() => {
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current);
+      blobUrlRef.current = null;
     }
-  }, [patientIdParam, activePatientId, setSearchParams]);
+    setLoadedBlobUrl(null);
+  }, []);
 
-  const awaitingListResolution = !activePatientId && isListLoading;
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      cleanUpBlobUrl();
+    };
+  }, [cleanUpBlobUrl]);
 
+  // Handle explicit patient change
+  const handleChangePatient = useCallback(() => {
+    activeRequestIdRef.current++;
+    cleanUpBlobUrl();
+    setRecord(null);
+    setAllImagingRecords([]);
+    setPatient(null);
+    setError(null);
+    setZoomLevel(100);
+    setRotation(0);
+    setContrastInverted(false);
+    setSearchParams({});
+    navigate('/records/imaging', { replace: true });
+  }, [cleanUpBlobUrl, navigate, setSearchParams]);
+
+  // Fetch imaging studies for active patient
   const fetchRadiologyData = useCallback(async () => {
     if (!activePatientId) {
-      setError('No active patient selected for radiology review.');
+      setRecord(null);
+      setAllImagingRecords([]);
+      setPatient(null);
+      cleanUpBlobUrl();
       setIsLoading(false);
       return;
     }
 
+    const currentRequestId = ++activeRequestIdRef.current;
     setIsLoading(true);
     setError(null);
+    cleanUpBlobUrl();
+
     try {
-      if (id) {
-        const rec = await patientService.getMedicalRecordById(id, patientIdParam || activePatientId);
-        setRecord(rec);
-        const pId = rec.patientProfileId || patientIdParam || activePatientId;
-        if (!pId) {
-          throw new Error('No patient identifier associated with this radiology study.');
-        }
-        const p = await patientService.getPatientById(pId);
-        if (!p || (!p.id && !p.patientNumber && !p.firstName && !p.fullName)) {
-          throw new Error('Patient demographic profile could not be resolved.');
-        }
-        setPatient(p);
+      // 1. Fetch authorized patient demographics and verify authorization
+      const patientData = await patientService.getPatientById(activePatientId);
+      if (currentRequestId !== activeRequestIdRef.current) return;
 
-        // Fetch surrounding patient records for multi-study navigation without blocking
-        patientService
-          .getPatientMedicalRecords(pId)
-          .then((recs) => {
-            const imagingList = recs.filter(
-              (r) =>
-                r.attachments?.some(
-                  (a) => a.category?.toLowerCase().includes('radio') || a.mimeType?.startsWith('image/')
-                ) ||
-                r.title.toLowerCase().includes('mri') ||
-                r.title.toLowerCase().includes('ct') ||
-                r.title.toLowerCase().includes('x-ray') ||
-                r.title.toLowerCase().includes('radiograph') ||
-                r.title.toLowerCase().includes('fluoroscopy') ||
-                r.title.toLowerCase().includes('angiograph') ||
-                r.title.toLowerCase().includes('ultrasound') ||
-                r.title.toLowerCase().includes('catheterization')
-            );
-            setAllImagingRecords(imagingList.length > 0 ? imagingList : recs);
-          })
-          .catch(() => {});
-      } else {
-        const [p, records] = await Promise.all([
-          patientService.getPatientById(activePatientId),
-          patientService.getPatientMedicalRecords(activePatientId),
-        ]);
-
-        if (!p || (!p.id && !p.patientNumber && !p.firstName && !p.fullName)) {
-          throw new Error('Patient demographic profile could not be resolved.');
-        }
-        setPatient(p);
-
-        const imagingList = records.filter(
-          (r) =>
-            r.attachments?.some(
-              (a) => a.category?.toLowerCase().includes('radio') || a.mimeType?.startsWith('image/')
-            ) ||
-            r.title.toLowerCase().includes('mri') ||
-            r.title.toLowerCase().includes('ct') ||
-            r.title.toLowerCase().includes('x-ray') ||
-            r.title.toLowerCase().includes('radiograph') ||
-            r.title.toLowerCase().includes('fluoroscopy') ||
-            r.title.toLowerCase().includes('angiograph') ||
-            r.title.toLowerCase().includes('ultrasound') ||
-            r.title.toLowerCase().includes('catheterization')
-        );
-
-        setAllImagingRecords(imagingList.length > 0 ? imagingList : records);
-
-        // Prefer imaging record with attachments, then imaging record, then first record
-        const preferredRec =
-          imagingList.find((r) => r.attachments && r.attachments.length > 0) ||
-          imagingList[0] ||
-          records[0];
-
-        setRecord(preferredRec || null);
+      if (!patientData || (!patientData.id && !patientData.patientNumber && !patientData.firstName && !patientData.fullName)) {
+        throw new Error('Authorized patient profile could not be found or access is not authorized.');
       }
+      setPatient(patientData);
+
+      // 2. Fetch patient's medical records
+      const rawRecords = await patientService.getPatientMedicalRecords(activePatientId, {
+        limit: 100,
+        includeArchived: true,
+      });
+      if (currentRequestId !== activeRequestIdRef.current) return;
+
+      // 3. Strictly filter for authentic imaging studies
+      const imagingStudies = rawRecords.filter(isImagingRecord);
+      setAllImagingRecords(imagingStudies);
+
+      if (imagingStudies.length === 0) {
+        setRecord(null);
+        setIsLoading(false);
+        return;
+      }
+
+      // 4. Select active study: prefer requested id, then study with attachments, then first study
+      let targetRecord: MedicalRecord | undefined;
+      if (id) {
+        targetRecord = imagingStudies.find((r) => r.id === id);
+      }
+      if (!targetRecord) {
+        targetRecord = imagingStudies.find((r) => r.attachments && r.attachments.length > 0) || imagingStudies[0];
+      }
+
+      setRecord(targetRecord || null);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to retrieve radiology study.');
+      if (currentRequestId !== activeRequestIdRef.current) return;
+      setError(err instanceof Error ? err.message : 'Failed to retrieve patient imaging studies.');
     } finally {
-      setIsLoading(false);
+      if (currentRequestId === activeRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, [id, activePatientId, patientIdParam]);
+  }, [activePatientId, id, cleanUpBlobUrl]);
 
+  // Trigger fetch when active patient changes
   useEffect(() => {
-    if (awaitingListResolution) {
-      return;
-    }
     fetchRadiologyData();
-  }, [fetchRadiologyData, awaitingListResolution]);
+  }, [fetchRadiologyData]);
 
-  // Synchronize initial review state with authentic record status
+  // Synchronize review state with genuine backend record verification
   useEffect(() => {
     if (record) {
-      const isFinal =
-        record.status === 'FINAL' ||
-        record.status === 'VERIFIED' ||
-        Boolean(record.isVerified);
-      setIsReviewed(isFinal);
+      const isVerified = record.isVerified === true || record.status === 'VERIFIED';
+      setIsReviewed(isVerified);
     }
   }, [record]);
 
-  // Check attachments
-  const imageAttachment = useMemo(() => {
-    return record?.attachments?.find(
+  // Determine active attachment and file types
+  const activeAttachment = useMemo<MedicalAttachment | null>(() => {
+    if (!record?.attachments || record.attachments.length === 0) return null;
+    // Prefer image or pdf attachment
+    const img = record.attachments.find(
       (a) => a.mimeType?.startsWith('image/') || a.fileName?.match(/\.(png|jpe?g|webp|gif|bmp)$/i)
     );
-  }, [record]);
-
-  const nonImageAttachment = useMemo(() => {
-    return record?.attachments?.find(
-      (a) => !a.mimeType?.startsWith('image/') && !a.fileName?.match(/\.(png|jpe?g|webp|gif|bmp)$/i)
+    if (img) return img;
+    const pdf = record.attachments.find(
+      (a) => a.mimeType === 'application/pdf' || a.fileName?.toLowerCase().endsWith('.pdf')
     );
+    if (pdf) return pdf;
+    return record.attachments[0];
   }, [record]);
 
-  const primaryAttachment = imageAttachment || nonImageAttachment || record?.attachments?.[0];
+  const isAttachmentImage = useMemo(() => {
+    if (!activeAttachment) return false;
+    return Boolean(
+      activeAttachment.mimeType?.startsWith('image/') ||
+      activeAttachment.fileName?.match(/\.(png|jpe?g|webp|gif|bmp)$/i)
+    );
+  }, [activeAttachment]);
 
-  // Fetch authentic binary image attachment if present
+  const isAttachmentPdf = useMemo(() => {
+    if (!activeAttachment) return false;
+    return Boolean(
+      activeAttachment.mimeType === 'application/pdf' ||
+      activeAttachment.fileName?.toLowerCase().endsWith('.pdf')
+    );
+  }, [activeAttachment]);
+
+  // Authenticated binary file streaming
   useEffect(() => {
     let active = true;
-    let blobUrl: string | null = null;
+    cleanUpBlobUrl();
+    setAttachmentError(null);
 
-    if (!imageAttachment?.storageUrl) {
-      setLoadedImageUrl(null);
-      setIsImageLoading(false);
+    if (!activeAttachment?.storageUrl) {
+      setIsAttachmentLoading(false);
       return;
     }
 
-    const storageUrl = imageAttachment.storageUrl;
+    const storageUrl = activeAttachment.storageUrl;
     if (storageUrl.startsWith('data:') || storageUrl.startsWith('blob:')) {
-      setLoadedImageUrl(storageUrl);
-      setIsImageLoading(false);
+      setLoadedBlobUrl(storageUrl);
+      setIsAttachmentLoading(false);
       return;
     }
 
-    setIsImageLoading(true);
+    setIsAttachmentLoading(true);
     const envUrl =
       (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
-      'https://360api.vnvision.in';
+      'http://localhost:3001';
     const baseUrl = envUrl.replace(/\/+$/, '');
-    const fullUrl = storageUrl.startsWith('http')
-      ? storageUrl
-      : `${baseUrl}/${storageUrl.replace(/^\/+/, '')}`;
+    const cleanPath = storageUrl.replace(/^\/+/, '');
+    const fullUrl = storageUrl.startsWith('http') ? storageUrl : `${baseUrl}/${cleanPath}`;
 
     const token = authService.getAccessToken();
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { Accept: '*/*' };
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    fetch(fullUrl, { headers })
+    // Append token to URL as fallback for binary queries
+    const urlWithToken = token
+      ? `${fullUrl}${fullUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+      : fullUrl;
+
+    fetch(urlWithToken, { headers })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to stream attachment`);
         const blob = await res.blob();
         if (active) {
-          blobUrl = URL.createObjectURL(blob);
-          setLoadedImageUrl(blobUrl);
-          setIsImageLoading(false);
+          const url = URL.createObjectURL(blob);
+          blobUrlRef.current = url;
+          setLoadedBlobUrl(url);
+          setIsAttachmentLoading(false);
         }
       })
       .catch((err) => {
         if (active) {
-          console.warn('[RadiologyViewer] Image fetch error:', err);
-          // Strictly authentic: never fallback to mock image; keep null to show real empty/document state
-          setLoadedImageUrl(null);
-          setIsImageLoading(false);
+          console.warn('[RadiologyViewer] Attachment fetch error:', err);
+          setAttachmentError(err instanceof Error ? err.message : 'Failed to load attachment binary.');
+          setLoadedBlobUrl(null);
+          setIsAttachmentLoading(false);
         }
       });
 
     return () => {
       active = false;
-      if (blobUrl) {
-        URL.revokeObjectURL(blobUrl);
-      }
     };
-  }, [imageAttachment?.storageUrl]);
+  }, [activeAttachment, cleanUpBlobUrl]);
 
+  // Viewer controls
   const handleZoomIn = () => setZoomLevel((prev) => Math.min(prev + 25, 300));
   const handleZoomOut = () => setZoomLevel((prev) => Math.max(prev - 25, 50));
+  const handleRotateCw = () => setRotation((prev) => (prev + 90) % 360);
+  const handleRotateCcw = () => setRotation((prev) => (prev - 90 + 360) % 360);
   const handleReset = () => {
     setZoomLevel(100);
+    setRotation(0);
     setContrastInverted(false);
-    setActivePreset('brain');
   };
 
+  // Mark reviewed action
   const handleMarkReviewed = async () => {
     if (!record?.id || isReviewing) return;
     setIsReviewing(true);
@@ -278,38 +429,40 @@ export const RadiologyViewerPage: React.FC = () => {
         record.clinicalNotes
       );
       const updated = res?.data as MedicalRecord | undefined;
-      setRecord((prev) => (prev ? {
-        ...prev,
-        status: updated?.status || 'FINAL',
-        isVerified: true,
-        clinicalNotes: updated?.clinicalNotes ?? prev.clinicalNotes,
-      } : prev));
+      setRecord((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: updated?.status || 'VERIFIED',
+              isVerified: true,
+              clinicalNotes: updated?.clinicalNotes ?? prev.clinicalNotes,
+            }
+          : prev
+      );
       setIsReviewed(true);
     } catch (err) {
       console.error('[RadiologyViewer] Mark reviewed failed:', err);
-      // Still show review verified optimistically
-      setIsReviewed(true);
     } finally {
       setIsReviewing(false);
     }
   };
 
+  // Download actual attachment
   const handleDownloadAttachment = async () => {
-    if (!primaryAttachment?.storageUrl) return;
+    if (!activeAttachment?.storageUrl) return;
     try {
       const envUrl =
         (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
-        'https://360api.vnvision.in';
+        'http://localhost:3001';
       const baseUrl = envUrl.replace(/\/+$/, '');
-      const fullUrl = primaryAttachment.storageUrl.startsWith('http')
-        ? primaryAttachment.storageUrl
-        : `${baseUrl}/${primaryAttachment.storageUrl.replace(/^\/+/, '')}`;
+      const cleanPath = activeAttachment.storageUrl.replace(/^\/+/, '');
+      const fullUrl = activeAttachment.storageUrl.startsWith('http')
+        ? activeAttachment.storageUrl
+        : `${baseUrl}/${cleanPath}`;
 
       const token = authService.getAccessToken();
       const headers: Record<string, string> = {};
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
+      if (token) headers['Authorization'] = `Bearer ${token}`;
 
       const res = await fetch(fullUrl, { headers });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -317,7 +470,7 @@ export const RadiologyViewerPage: React.FC = () => {
       const downloadUrl = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = downloadUrl;
-      link.download = primaryAttachment.originalName || primaryAttachment.fileName || 'diagnostic_study_file';
+      link.download = activeAttachment.originalName || activeAttachment.fileName || 'imaging_document';
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -327,10 +480,120 @@ export const RadiologyViewerPage: React.FC = () => {
     }
   };
 
-  if (isLoading || (!activePatientId && isListLoading)) {
+  // --------------------------------------------------------------------------
+  // VIEW 1: PATIENT SELECTOR (When no patientId is in URL)
+  // --------------------------------------------------------------------------
+  if (!activePatientId) {
+    return (
+      <div className="w-full space-y-6">
+        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-6 shadow-sm space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#e1e3e4]">
+            <div className="space-y-1">
+              <h2 className="text-xl font-bold text-[#191c1d] flex items-center gap-2">
+                <User className="size-5 text-[#28006d]" />
+                <span>Select Patient to View Imaging Records</span>
+              </h2>
+              <p className="text-xs text-[#494552]">
+                CareID requires an explicit clinical patient context. Select a patient from your authorized clinical registry to view radiographic and diagnostic imaging records.
+              </p>
+            </div>
+          </div>
+
+          {/* Search Bar */}
+          <div className="relative">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#7a7583]" />
+            <input
+              type="text"
+              value={patientSearchTerm}
+              onChange={(e) => setPatientSearchTerm(e.target.value)}
+              placeholder="Search patients by name, CareID (e.g. PT-...), or phone number..."
+              className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-[#cbc4d4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#28006d] transition-all"
+            />
+          </div>
+
+          {/* Patient Directory */}
+          {isSearchPatientsLoading ? (
+            <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
+              <Loader2 className="size-6 animate-spin text-[#28006d]" />
+              <span className="text-xs font-medium">Searching patient directory...</span>
+            </div>
+          ) : searchPatientsError ? (
+            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-center gap-2">
+              <AlertCircle className="size-4 shrink-0" />
+              <span>{searchPatientsError}</span>
+            </div>
+          ) : searchablePatients.length === 0 ? (
+            <div className="py-10 text-center text-slate-500 space-y-2 border border-dashed border-[#cbc4d4] rounded-xl">
+              <User className="size-8 mx-auto text-slate-300" />
+              <p className="text-sm font-semibold text-[#191c1d]">No patients found matching your search</p>
+              <p className="text-xs text-[#7a7583]">Try a different search term or clear the search input.</p>
+            </div>
+          ) : (
+            <div className="divide-y divide-[#e1e3e4] border border-[#e1e3e4] rounded-xl overflow-hidden">
+              {searchablePatients.map((p) => (
+                <div
+                  key={p.id}
+                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="size-10 rounded-full bg-[#3f1d8b]/10 text-[#28006d] font-bold text-sm flex items-center justify-center shrink-0">
+                      {p.fullName ? p.fullName.slice(0, 2).toUpperCase() : 'PT'}
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-sm text-[#191c1d]">{p.fullName}</span>
+                        <span className="bg-[#3f1d8b]/15 text-[#28006d] text-xs font-semibold px-2 py-0.5 rounded">
+                          #{p.patientNumber || p.id.slice(0, 8)}
+                        </span>
+                      </div>
+                      <div className="text-xs text-[#494552] flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
+                        <span>Phone: {p.phone || 'N/A'}</span>
+                        <span>•</span>
+                        <span>Gender: {p.gender || 'N/A'}</span>
+                        {p.dateOfBirth && (
+                          <>
+                            <span>•</span>
+                            <span>DOB: {String(p.dateOfBirth).substring(0, 10)}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                    <Link
+                      to={`/patients/${p.id}`}
+                      className="px-3 py-1.5 rounded-lg border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors"
+                    >
+                      View Profile
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchParams({ patientId: p.id });
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg bg-[#28006d] hover:bg-[#3f1d8b] text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
+                    >
+                      <span>Select Patient</span>
+                      <ArrowRight className="size-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // VIEW 2: LOADING SKELETON
+  // --------------------------------------------------------------------------
+  if (isLoading) {
     return (
       <div className="w-full space-y-4 animate-pulse">
-        <div className="h-14 bg-white border border-[#cbc4d4] rounded-xl" />
+        <div className="h-16 bg-white border border-[#cbc4d4] rounded-2xl" />
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-7 bg-[#0b0f19] rounded-2xl min-h-[500px]" />
           <div className="lg:col-span-5 space-y-4">
@@ -342,122 +605,104 @@ export const RadiologyViewerPage: React.FC = () => {
     );
   }
 
+  // --------------------------------------------------------------------------
+  // VIEW 3: ERROR STATE (Invalid Patient or Unauthorized)
+  // --------------------------------------------------------------------------
   if (error) {
     return (
       <div className="w-full max-w-xl mx-auto py-16 text-center space-y-4">
         <div className="size-16 rounded-full bg-rose-50 text-[#ba1a1a] mx-auto flex items-center justify-center">
           <AlertCircle className="size-8" />
         </div>
-        <h2 className="text-xl font-bold text-slate-900">Radiology Study Unavailable</h2>
-        <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
+        <h2 className="text-xl font-bold text-slate-900">Patient Imaging Unavailable</h2>
+        <div className="p-3.5 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
           {error}
         </div>
         <div className="flex items-center justify-center gap-3 pt-2">
           <button
             type="button"
-            onClick={fetchRadiologyData}
-            className="px-4 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+            onClick={handleChangePatient}
+            className="px-4 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
           >
-            <RotateCw className="size-3.5" />
-            <span>Retry Query</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              navigate(activePatientId ? `/records?patientId=${encodeURIComponent(activePatientId)}` : '/records')
-            }
-            className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <ArrowLeft className="size-3.5" />
-            <span>Return to Medical Records</span>
+            <User className="size-3.5" />
+            <span>Select Another Patient</span>
           </button>
         </div>
       </div>
     );
   }
 
-  if (!patient) {
-    return (
-      <div className="w-full max-w-xl mx-auto py-16 text-center space-y-4">
-        <div className="size-16 rounded-full bg-rose-50 text-[#ba1a1a] mx-auto flex items-center justify-center">
-          <AlertCircle className="size-8" />
-        </div>
-        <h2 className="text-xl font-bold text-slate-900">Radiology Study Unavailable</h2>
-        <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
-          Patient demographic profile is unavailable.
-        </div>
-        <div className="flex items-center justify-center gap-3 pt-2">
-          <button
-            type="button"
-            onClick={fetchRadiologyData}
-            className="px-4 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <RotateCw className="size-3.5" />
-            <span>Retry Query</span>
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              navigate(activePatientId ? `/records?patientId=${encodeURIComponent(activePatientId)}` : '/records')
-            }
-            className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            <ArrowLeft className="size-3.5" />
-            <span>Return to Medical Records</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  if (!record) {
-    return (
-      <div className="w-full max-w-xl mx-auto py-16 text-center space-y-4">
-        <div className="size-16 rounded-full bg-slate-100 text-slate-500 mx-auto flex items-center justify-center">
-          <FileText className="size-8" />
-        </div>
-        <h2 className="text-xl font-bold text-slate-900">No Radiology Studies Found</h2>
-        <p className="text-xs text-slate-500 max-w-md mx-auto">
-          No verified radiographic or DICOM imaging studies found for this clinical record.
-        </p>
-        <button
-          type="button"
-          onClick={() =>
-            navigate(activePatientId ? `/records?patientId=${encodeURIComponent(activePatientId)}` : '/records')
-          }
-          className="px-5 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <ArrowLeft className="size-3.5" />
-          <span>Return to Medical Records</span>
-        </button>
-      </div>
-    );
-  }
-
-  const recPatient = (record as unknown as {
-    patient?: {
-      firstName?: string;
-      lastName?: string;
-      fullName?: string;
-      patientNumber?: string;
-      mrn?: string;
-    };
-  })?.patient;
-
+  // Demographics formatting
   const patientName =
-    patient.fullName?.trim() ||
-    [patient.firstName, patient.lastName].filter(Boolean).join(' ').trim() ||
-    recPatient?.fullName?.trim() ||
-    [recPatient?.firstName, recPatient?.lastName].filter(Boolean).join(' ').trim() ||
+    patient?.fullName?.trim() ||
+    [patient?.firstName, patient?.lastName].filter(Boolean).join(' ').trim() ||
     'Authorized Patient';
 
-  const patientNumber =
-    patient.patientNumber ||
-    recPatient?.patientNumber ||
-    recPatient?.mrn ||
-    record.patientProfileId ||
-    'PT-CAREID';
+  const patientNumber = patient?.patientNumber || activePatientId || 'PT-CAREID';
 
+  // --------------------------------------------------------------------------
+  // VIEW 4: EMPTY STATE (Patient has no genuine imaging records)
+  // --------------------------------------------------------------------------
+  if (!record || allImagingRecords.length === 0) {
+    return (
+      <div className="w-full space-y-6">
+        {/* Patient Summary Header Bar */}
+        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="size-10 rounded-full bg-[#3f1d8b]/10 text-[#28006d] font-bold text-sm flex items-center justify-center shrink-0">
+              {patientName.slice(0, 2).toUpperCase()}
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-bold text-[#191c1d]">{patientName}</span>
+                <span className="bg-[#3f1d8b]/15 text-[#28006d] text-xs font-semibold px-2 py-0.5 rounded">
+                  #{patientNumber}
+                </span>
+              </div>
+              <p className="text-xs text-[#7a7583]">
+                {patient?.phone ? `Phone: ${patient.phone}` : 'Active Clinical Record'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleChangePatient}
+            className="h-9 px-3.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-semibold text-slate-700 transition-colors flex items-center gap-1.5 focus:outline-none cursor-pointer self-start sm:self-center"
+          >
+            <User className="size-3.5" />
+            <span>Change Patient</span>
+          </button>
+        </div>
+
+        {/* Empty Records Box */}
+        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-12 text-center space-y-4 max-w-2xl mx-auto shadow-sm">
+          <div className="size-16 rounded-2xl bg-purple-50 text-[#5b14b8] mx-auto flex items-center justify-center border border-purple-100">
+            <Scan className="size-8" />
+          </div>
+          <div className="space-y-1.5">
+            <h2 className="text-lg font-bold text-slate-900">No imaging records found for this patient.</h2>
+            <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+              This patient has no recorded radiographic, DICOM, or diagnostic imaging studies in their CareID health record.
+            </p>
+          </div>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={handleChangePatient}
+              className="px-5 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <User className="size-3.5" />
+              <span>Select Another Patient</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Active study metadata
+  const studyModality = getStudyModality(record);
   const studyDate = record.createdAt
     ? new Date(record.createdAt).toLocaleDateString(undefined, {
         month: 'short',
@@ -466,179 +711,263 @@ export const RadiologyViewerPage: React.FC = () => {
       })
     : 'Recent';
 
-  const studyModality = getStudyModality(record);
-
+  // --------------------------------------------------------------------------
+  // VIEW 5: ACTIVE IMAGING VIEWER WORKSPACE
+  // --------------------------------------------------------------------------
   return (
     <div className="w-full space-y-4" data-node-id="1:3203">
-      {/* 1. Header with Study Information & Action Controls (Figma node 1:3219) */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-2 border-b border-[#e1e3e4]">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="text-[#5b14b8] font-bold text-lg">❖</span>
-            <h1 className="text-2xl sm:text-3xl font-bold text-[#191c1d]">
-              {record.title}
-            </h1>
-            <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-purple-100 text-[#5b14b8]">
-              {record.status}
-            </span>
+      {/* 1. Header Bar: Patient Identification, Change Patient & Action Buttons */}
+      <div className="bg-white border border-[#cbc4d4] rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 print:hidden">
+        {/* Patient Demographics & Change Patient */}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="size-11 rounded-full bg-[#3f1d8b]/10 text-[#28006d] font-bold text-sm flex items-center justify-center shrink-0">
+            {patientName.slice(0, 2).toUpperCase()}
           </div>
-          <p className="text-xs text-[#7a7583]">
-            Pt: {patientName} (ID: {patientNumber}) • Date: {studyDate} • Attending Staff
-          </p>
-
-          {/* Multiple Study Switcher if patient has multiple studies */}
-          {allImagingRecords.length > 1 && (
-            <div className="flex items-center gap-1.5 pt-1.5 overflow-x-auto text-xs no-scrollbar">
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider shrink-0 mr-1">
-                Studies ({allImagingRecords.length}):
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="font-bold text-base text-[#191c1d] truncate">{patientName}</span>
+              <span className="bg-[#3f1d8b]/15 text-[#28006d] text-xs font-semibold px-2 py-0.5 rounded">
+                #{patientNumber}
               </span>
-              {allImagingRecords.slice(0, 6).map((s) => (
+              <span className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-medium">
+                {patient?.profileStatus || 'Active Profile'}
+              </span>
+            </div>
+            <div className="text-xs text-[#7a7583] flex items-center gap-2 mt-0.5">
+              <span>DOB: {patient?.dateOfBirth ? String(patient.dateOfBirth).substring(0, 10) : 'N/A'}</span>
+              <span>•</span>
+              <span>Phone: {patient?.phone || 'N/A'}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Action Buttons: Change Patient, Print, Download, Mark Reviewed */}
+        <div className="flex items-center gap-2 shrink-0 flex-wrap self-start md:self-center">
+          <button
+            type="button"
+            onClick={handleChangePatient}
+            className="h-9 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-semibold text-slate-700 transition-colors flex items-center gap-1.5 focus:outline-none cursor-pointer"
+            title="Switch to another patient"
+          >
+            <User className="size-3.5" />
+            <span>Change Patient</span>
+          </button>
+
+          {activeAttachment && (
+            <button
+              type="button"
+              onClick={handleDownloadAttachment}
+              className="h-9 px-3 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors flex items-center gap-1.5 shadow-xs focus:outline-none cursor-pointer"
+              title="Download original authorized attachment"
+            >
+              <Download className="size-3.5 text-[#494552]" />
+              <span>Download Original</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="h-9 px-3.5 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors flex items-center gap-1.5 shadow-xs focus:outline-none cursor-pointer"
+            title="Print diagnostic clinical imaging summary"
+          >
+            <Printer className="size-3.5 text-[#494552]" />
+            <span>Print</span>
+          </button>
+
+          {/* Review Verified Badge / Mark Reviewed Button */}
+          {isReviewed ? (
+            <div className="h-9 px-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-1.5 shadow-xs">
+              <Check className="size-3.5 text-emerald-600 stroke-[2.5]" />
+              <span>Review Verified</span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleMarkReviewed}
+              disabled={isReviewing}
+              className="h-9 px-4 rounded-lg bg-[#28006d] hover:bg-[#3f1d8b] text-white text-xs font-semibold transition-all shadow-xs flex items-center gap-1.5 focus:outline-none cursor-pointer disabled:opacity-50"
+            >
+              {isReviewing ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="size-3.5" />
+              )}
+              <span>{isReviewing ? 'Verifying...' : 'Mark Reviewed'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 2. Study Switcher Bar (when patient has multiple imaging studies) */}
+      {allImagingRecords.length > 1 && (
+        <div className="bg-white border border-[#cbc4d4] rounded-xl p-3 shadow-xs flex items-center gap-2 overflow-x-auto print:hidden">
+          <span className="text-xs font-bold text-slate-700 uppercase tracking-wider shrink-0 mr-1">
+            Studies ({allImagingRecords.length}):
+          </span>
+          <div className="flex items-center gap-2">
+            {allImagingRecords.map((s) => {
+              const isSelected = record.id === s.id;
+              const sModality = getStudyModality(s);
+              return (
                 <button
                   key={s.id}
                   type="button"
                   onClick={() => {
                     setRecord(s);
-                    navigate(
-                      `/records/imaging/${s.id}?patientId=${encodeURIComponent(activePatientId || '')}`,
-                      { replace: true }
-                    );
+                    navigate(`/records/imaging/${s.id}?patientId=${encodeURIComponent(activePatientId)}`, {
+                      replace: true,
+                    });
                   }}
                   className={cn(
-                    'px-2.5 py-1 rounded-md text-xs font-medium transition-colors shrink-0 cursor-pointer',
-                    record.id === s.id
-                      ? 'bg-purple-100 text-[#5b14b8] font-semibold border border-purple-200'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border border-transparent'
+                    'px-3 py-1.5 rounded-lg text-xs font-medium transition-all shrink-0 cursor-pointer flex items-center gap-1.5 border',
+                    isSelected
+                      ? 'bg-purple-50 text-[#5b14b8] font-bold border-purple-300 shadow-xs'
+                      : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
                   )}
                 >
-                  {s.title.length > 28 ? `${s.title.slice(0, 28)}...` : s.title}
+                  <Scan className="size-3" />
+                  <span className="truncate max-w-[200px]">{s.title}</span>
+                  <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/80 border border-slate-200 text-slate-600">
+                    {sModality}
+                  </span>
                 </button>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
         </div>
+      )}
 
-        <div className="flex items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="h-10 px-4 rounded-lg bg-white border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-50 transition-colors flex items-center gap-1.5 shadow-sm focus:outline-none cursor-pointer"
-          >
-            <Printer className="size-4 text-[#494552]" aria-hidden="true" />
-            <span>Print</span>
-          </button>
-
-          {/* Canonical Primary Action Button (Figma node 1:40) */}
-          <button
-            type="button"
-            onClick={handleMarkReviewed}
-            disabled={isReviewing}
-            className={cn(
-              'h-10 px-5 rounded-lg text-white text-xs font-semibold transition-all shadow-sm flex items-center gap-1.5 focus:outline-none cursor-pointer',
-              isReviewed
-                ? 'bg-emerald-600 hover:bg-emerald-700'
-                : 'bg-gradient-to-b from-[#a44cff] to-[#5b14b8] hover:opacity-95',
-              isReviewing && 'opacity-75 cursor-not-allowed'
-            )}
-          >
-            {isReviewing ? (
-              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-            ) : isReviewed ? (
-              <Check className="size-3.5" aria-hidden="true" />
-            ) : (
-              <Sparkles className="size-3.5" aria-hidden="true" />
-            )}
-            <span>
-              {isReviewing ? 'Verifying...' : isReviewed ? 'Review Verified' : 'Mark Reviewed'}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* 2. Main Two-Column Viewport: Left DICOM Canvas / Right Diagnostic Findings */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: High-Contrast Medical Image Viewer (Figma node 1:3244) */}
+      {/* 3. Main Two-Column Viewport: Left Viewer Canvas / Right Clinical Findings */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start print:hidden">
+        {/* Left Column: Image/PDF Viewer Canvas */}
         <div className="lg:col-span-7 bg-[#0b0f19] rounded-2xl border border-slate-800 p-4 shadow-xl flex flex-col gap-3 overflow-hidden text-slate-300">
-          {/* Workstation Toolbar (Figma node 1:3274) */}
+          {/* Authentic Toolbar (Zoom, Rotate, Invert, Fit to Screen) */}
           <div className="flex items-center justify-between gap-2 p-2 bg-slate-900/90 rounded-xl border border-slate-800 text-xs">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={handleZoomIn}
-                className="p-1.5 hover:bg-slate-800 rounded transition-colors text-slate-300 cursor-pointer"
-                title="Zoom In"
-              >
-                <ZoomIn className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={handleZoomOut}
-                className="p-1.5 hover:bg-slate-800 rounded transition-colors text-slate-300 cursor-pointer"
-                title="Zoom Out"
-              >
-                <ZoomOut className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setContrastInverted((prev) => !prev)}
-                className={cn(
-                  'p-1.5 rounded transition-colors cursor-pointer',
-                  contrastInverted
-                    ? 'bg-purple-900/60 text-purple-200'
-                    : 'hover:bg-slate-800 text-slate-300'
+            {isAttachmentImage ? (
+              <>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleZoomIn}
+                    className="p-1.5 hover:bg-slate-800 rounded transition-colors text-slate-300 cursor-pointer"
+                    title="Zoom In (+25%)"
+                  >
+                    <ZoomIn className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleZoomOut}
+                    className="p-1.5 hover:bg-slate-800 rounded transition-colors text-slate-300 cursor-pointer"
+                    title="Zoom Out (-25%)"
+                  >
+                    <ZoomOut className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRotateCcw}
+                    className="p-1.5 hover:bg-slate-800 rounded transition-colors text-slate-300 cursor-pointer"
+                    title="Rotate Counter-Clockwise (-90°)"
+                  >
+                    <RotateCcw className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRotateCw}
+                    className="p-1.5 hover:bg-slate-800 rounded transition-colors text-slate-300 cursor-pointer"
+                    title="Rotate Clockwise (+90°)"
+                  >
+                    <RotateCw className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setContrastInverted((prev) => !prev)}
+                    className={cn(
+                      'p-1.5 rounded transition-colors cursor-pointer',
+                      contrastInverted
+                        ? 'bg-purple-900/60 text-purple-200'
+                        : 'hover:bg-slate-800 text-slate-300'
+                    )}
+                    title="Invert Colors / High Contrast"
+                  >
+                    <Contrast className="size-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReset}
+                    className="p-1.5 hover:bg-slate-800 rounded transition-colors text-slate-300 cursor-pointer"
+                    title="Reset View / Fit to Screen"
+                  >
+                    <Maximize2 className="size-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400">
+                  {rotation !== 0 && <span>ROT: {rotation}°</span>}
+                  <span>ZOOM: {zoomLevel}%</span>
+                </div>
+              </>
+            ) : isAttachmentPdf ? (
+              <div className="flex items-center justify-between w-full text-xs text-slate-300 px-2 py-0.5">
+                <span className="font-semibold flex items-center gap-1.5 text-purple-300">
+                  <FileText className="size-4" />
+                  <span>Authenticated PDF Document Preview</span>
+                </span>
+                {loadedBlobUrl && (
+                  <a
+                    href={loadedBlobUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-purple-400 hover:text-purple-300 underline"
+                  >
+                    <span>Open in New Tab</span>
+                    <ExternalLink className="size-3" />
+                  </a>
                 )}
-                title="Invert LUT / Contrast"
-              >
-                <Contrast className="size-4" />
-              </button>
-              <button
-                type="button"
-                onClick={handleReset}
-                className="p-1.5 hover:bg-slate-800 rounded transition-colors text-slate-300 cursor-pointer"
-                title="Reset View"
-              >
-                <RotateCcw className="size-4" />
-              </button>
-            </div>
-
-            {/* Presets */}
-            <div className="flex items-center gap-1 bg-slate-950/80 p-0.5 rounded-lg border border-slate-800 text-[11px]">
-              {(['brain', 'bone', 'lung', 'soft'] as const).map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => setActivePreset(preset)}
-                  className={cn(
-                    'px-2.5 py-1 rounded capitalize font-medium transition-colors cursor-pointer',
-                    activePreset === preset
-                      ? 'bg-[#5b14b8] text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  )}
-                >
-                  {preset}
-                </button>
-              ))}
-            </div>
-
-            <span className="font-mono text-[11px] text-slate-400 px-2">{zoomLevel}%</span>
+              </div>
+            ) : (
+              <div className="text-xs text-slate-400 px-2 py-0.5">
+                <span>Diagnostic Study Telemetry</span>
+              </div>
+            )}
           </div>
 
-          {/* Imaging Viewport Area */}
+          {/* Viewport Area */}
           <div className="relative aspect-4/3 w-full bg-black rounded-xl overflow-hidden flex items-center justify-center border border-slate-900">
-            {isImageLoading ? (
+            {isAttachmentLoading ? (
               <div className="flex flex-col items-center justify-center gap-2 text-slate-400">
                 <Loader2 className="size-7 animate-spin text-purple-400" />
                 <span className="text-xs font-mono">Loading Diagnostic Imaging Stream...</span>
               </div>
-            ) : loadedImageUrl ? (
+            ) : attachmentError ? (
+              <div className="p-6 text-center text-rose-400 space-y-2">
+                <AlertCircle className="size-7 mx-auto" />
+                <p className="text-xs">{attachmentError}</p>
+                <button
+                  type="button"
+                  onClick={fetchRadiologyData}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-white"
+                >
+                  Retry Loading
+                </button>
+              </div>
+            ) : isAttachmentImage && loadedBlobUrl ? (
               <img
-                src={loadedImageUrl}
+                src={loadedBlobUrl}
                 alt={record.title}
                 className={cn(
-                  'max-h-full max-w-full object-contain transition-all duration-150 select-none',
-                  PRESET_CONFIG[activePreset].filterClass,
-                  contrastInverted && 'invert brightness-125 contrast-150'
+                  'max-h-full max-w-full object-contain transition-transform duration-150 select-none',
+                  contrastInverted && 'invert brightness-110 contrast-125'
                 )}
-                style={{ transform: `scale(${zoomLevel / 100})` }}
+                style={{
+                  transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
+                }}
+              />
+            ) : isAttachmentPdf && loadedBlobUrl ? (
+              <iframe
+                src={loadedBlobUrl}
+                title="Clinical PDF Preview"
+                className="size-full rounded-xl bg-white"
               />
             ) : (
               <div className="flex flex-col items-center justify-center p-8 text-center max-w-md space-y-3 z-10">
@@ -647,64 +976,50 @@ export const RadiologyViewerPage: React.FC = () => {
                 </div>
                 <div className="space-y-1">
                   <h3 className="text-sm font-semibold text-slate-200">
-                    No Renderable Imaging Scan Attached
+                    {activeAttachment ? 'Document Attachment Available' : 'No Renderable Imaging Scan Attached'}
                   </h3>
                   <p className="text-xs text-slate-400 leading-relaxed">
-                    {primaryAttachment
-                      ? 'This diagnostic study contains document/record attachments without a standard web image or DICOM preview.'
-                      : 'No radiographic or DICOM imaging file is attached to this diagnostic study in the database.'}
+                    {activeAttachment
+                      ? `This study includes attachment '${activeAttachment.originalName || activeAttachment.fileName}' (${activeAttachment.mimeType}). Download original file to view.`
+                      : 'No radiographic or digital imaging file is attached to this diagnostic study in the database.'}
                   </p>
                 </div>
-                {primaryAttachment && (
-                  <div className="w-full bg-slate-900/90 border border-slate-800 rounded-xl p-3 flex items-center justify-between text-left">
-                    <div className="min-w-0 pr-2">
-                      <div className="text-xs font-medium text-slate-200 truncate">
-                        {primaryAttachment.originalName || primaryAttachment.fileName}
-                      </div>
-                      <div className="text-[11px] text-slate-400">
-                        {primaryAttachment.mimeType} • {(primaryAttachment.fileSize / 1024).toFixed(1)} KB
-                      </div>
-                    </div>
-                    {primaryAttachment.storageUrl && (
-                      <button
-                        type="button"
-                        onClick={handleDownloadAttachment}
-                        className="px-3 py-1.5 rounded-lg bg-purple-900/60 hover:bg-purple-800 text-purple-200 text-xs font-medium transition-colors shrink-0 cursor-pointer flex items-center gap-1"
-                      >
-                        <Download className="size-3.5" />
-                        <span>Download</span>
-                      </button>
-                    )}
-                  </div>
+                {activeAttachment && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadAttachment}
+                    className="px-4 py-2 rounded-xl bg-purple-900/60 hover:bg-purple-800 text-purple-200 text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+                  >
+                    <Download className="size-3.5" />
+                    <span>Download Original File</span>
+                  </button>
                 )}
               </div>
             )}
 
-            {/* Top-Left OSD (On-Screen Display) */}
+            {/* Top-Left OSD (Patient ID & Study Title) */}
             <div className="absolute top-3 left-3 bg-black/60 backdrop-blur-xs px-2.5 py-1.5 rounded text-[11px] font-mono text-emerald-400 space-y-0.5 pointer-events-none z-20">
-              <div>ID: {patientNumber}</div>
+              <div>ID: #{patientNumber}</div>
               <div>STUDY: {record.title.slice(0, 24)}</div>
             </div>
 
             {/* Bottom-Right OSD */}
             <div className="absolute bottom-3 right-3 bg-black/60 backdrop-blur-xs px-2.5 py-1.5 rounded text-[11px] font-mono text-slate-400 space-y-0.5 text-right pointer-events-none z-20">
-              <div>
-                WL: {PRESET_CONFIG[activePreset].wl} / WW: {PRESET_CONFIG[activePreset].ww}
-              </div>
-              <div>ZOOM: {zoomLevel}%</div>
+              <div>MODALITY: {studyModality}</div>
+              <div>DATE: {studyDate}</div>
             </div>
           </div>
         </div>
 
-        {/* Right Column: Diagnostic Bento Findings & Clinical Interpretation (Figma node 1:3245) */}
+        {/* Right Column: Diagnostic Bento Findings & Clinical Interpretation */}
         <div className="lg:col-span-5 space-y-4">
-          {/* Card 1: Diagnostic Impressions (Figma node 1:3300) */}
+          {/* Card 1: Diagnostic Impressions */}
           <div className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm space-y-3">
             <h2 className="text-sm font-bold text-[#191c1d]">Diagnostic Impressions</h2>
             <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-100 text-xs text-slate-800 leading-relaxed whitespace-pre-line">
               {record.clinicalNotes ||
                 record.chiefComplaint ||
-                'No definitive acute radiographic anomalies observed. Correlate with active clinical presentation.'}
+                'Diagnostic imaging study recorded. No acute anomalies noted; correlate clinically.'}
             </div>
           </div>
 
@@ -723,6 +1038,12 @@ export const RadiologyViewerPage: React.FC = () => {
             <h2 className="text-sm font-bold text-[#191c1d]">Study Specifications</h2>
             <div className="space-y-2">
               <div className="flex justify-between py-1 border-b border-slate-50">
+                <span className="text-[#7a7583]">Study Title</span>
+                <span className="font-semibold text-[#191c1d] text-right truncate max-w-[200px]">
+                  {record.title}
+                </span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-[#7a7583]">Modality</span>
                 <span className="font-semibold text-[#191c1d]">{studyModality}</span>
               </div>
@@ -734,14 +1055,34 @@ export const RadiologyViewerPage: React.FC = () => {
                 <span className="text-[#7a7583]">Patient</span>
                 <span className="font-semibold text-[#191c1d]">{patientName}</span>
               </div>
-              <div className="flex justify-between py-1">
+              <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-[#7a7583]">Archival Status</span>
                 <span className="font-semibold text-emerald-700">{record.status || 'FINAL'}</span>
+              </div>
+              <div className="flex justify-between py-1">
+                <span className="text-[#7a7583]">Attachment</span>
+                <span className="font-mono text-slate-700 truncate max-w-[200px]">
+                  {activeAttachment?.originalName || activeAttachment?.fileName || 'None'}
+                </span>
               </div>
             </div>
           </div>
         </div>
       </div>
+
+      {/* 4. Dedicated Print View (Rendered strictly during @media print) */}
+      <ImagingRecordPrintView
+        record={record}
+        patient={patient}
+        patientName={patientName}
+        patientNumber={patientNumber}
+        modality={studyModality}
+        studyDate={studyDate}
+        activeAttachment={activeAttachment}
+        attachmentBlobUrl={loadedBlobUrl}
+        isAttachmentImage={isAttachmentImage}
+        isAttachmentPdf={isAttachmentPdf}
+      />
     </div>
   );
 };

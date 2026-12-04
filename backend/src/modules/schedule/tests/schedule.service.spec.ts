@@ -34,7 +34,11 @@ const mockBaseSchedule = {
 const mockRepo = {
   createSchedule: jest.fn(),
   findScheduleById: jest.fn(),
-  findDoctorProfileByUserId: jest.fn().mockResolvedValue({ id: 'doctor-uuid-1', userId: mockUserId }),
+  findDoctorProfileByUserId: jest.fn().mockResolvedValue({
+    id: 'doctor-uuid-1',
+    userId: mockUserId,
+    verificationStatus: 'VERIFIED',
+  }),
   findSchedules: jest.fn(),
   updateSchedule: jest.fn(),
   softDeleteSchedule: jest.fn(),
@@ -85,6 +89,7 @@ describe('ScheduleService', () => {
 
   describe('createSchedule', () => {
     it('should create schedule profile with working hours and audit log', async () => {
+      mockRepo.findSchedules.mockResolvedValue([]);
       mockRepo.createSchedule.mockResolvedValue(mockBaseSchedule);
       mockRepo.upsertWorkingHours.mockResolvedValue([]);
       mockRepo.createAuditLog.mockResolvedValue({});

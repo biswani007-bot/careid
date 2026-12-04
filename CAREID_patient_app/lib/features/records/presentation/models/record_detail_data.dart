@@ -3,11 +3,19 @@ class RecordAttachment {
   final String name;
   final String meta;
   final bool isPdf;
+  final String? id;
+  final String? filename;
+  final String? mimeType;
+  final String? fileUrl;
 
   const RecordAttachment({
     required this.name,
     required this.meta,
     this.isPdf = true,
+    this.id,
+    this.filename,
+    this.mimeType,
+    this.fileUrl,
   });
 }
 
@@ -39,6 +47,7 @@ class RecordDetailData {
   final String observationsDate;
   final String verificationId;
   final String id;
+  final bool isFamilySupportingDocument;
 
   String get recordDate => serviceDate;
   String get hospital => providerClinic;
@@ -70,7 +79,14 @@ class RecordDetailData {
     required this.observationsDate,
     this.verificationId = '#VIS-512-094',
     this.id = '',
+    this.isFamilySupportingDocument = false,
   });
+
+  bool get effectiveIsFamilySupportingDocument =>
+      isFamilySupportingDocument ||
+      category.toLowerCase().contains('supporting') ||
+      recordType.toLowerCase().contains('supporting') ||
+      title.toLowerCase().contains('supporting document');
 
   /// Factory corresponding directly to Screenshot 2 (Dental X-Ray).
   factory RecordDetailData.dentalXRay({String? patientName}) {
@@ -198,15 +214,30 @@ class RecordDetailData {
     final title = json['title']?.toString() ?? 'Clinical Health Record';
     final subCat = json['subCategory']?.toString() ?? '';
     final rawCat = json['category']?.toString() ?? 'Medical';
+    final rawUpper = rawCat.trim().toUpperCase();
+    final subUpper = subCat.trim().toUpperCase();
     String category = rawCat;
-    if (subCat.toUpperCase() == 'CONSULTATION') {
-      category = 'Consultation';
-    } else if (rawCat.toUpperCase() == 'GENERAL_MEDICAL') {
-      category = 'Medical';
-    } else if (rawCat.toUpperCase().contains('DENT')) {
+    if (rawUpper.contains('DENT')) {
       category = 'Dental';
-    } else if (rawCat.toUpperCase().contains('OPT') || rawCat.toUpperCase().contains('VIS')) {
+    } else if (rawUpper.contains('OPT') || rawUpper.contains('VIS')) {
       category = 'Vision';
+    } else if (rawUpper == 'PET' ||
+        rawUpper.startsWith('PET_') ||
+        rawUpper.contains('VETERINAR')) {
+      category = 'Pet';
+    } else if (rawUpper == 'LAB_REPORT' ||
+        rawUpper == 'LAB_RESULT' ||
+        rawUpper == 'LABORATORY') {
+      category = 'Lab Report';
+    } else if (rawUpper == 'CLINICAL_NOTE' ||
+        rawUpper == 'CLINICAL' ||
+        rawUpper == 'SOAP' ||
+        rawUpper == 'PROGRESS_NOTE') {
+      category = 'Clinical Note';
+    } else if (rawUpper == 'CONSULTATION' || subUpper == 'CONSULTATION') {
+      category = 'Consultation';
+    } else if (rawUpper == 'GENERAL_MEDICAL' || rawUpper == 'MEDICAL') {
+      category = 'Medical';
     }
 
     final recordType = json['recordType']?.toString() ??
@@ -223,14 +254,26 @@ class RecordDetailData {
         '';
     final serviceDate = rawDate.isNotEmpty ? rawDate.split('T').first : 'Recent';
 
-    final doctor = firstEncounter?['providerName']?.toString() ??
-        json['attendingDoctor']?.toString() ??
-        json['doctor']?.toString() ??
-        'Attending Clinician';
+    final rawDoctorName = firstEncounter?['providerName']?.toString() ??
+        (json['attendingDoctor'] is Map
+            ? (json['attendingDoctor']['name'] ?? json['attendingDoctor']['fullName'])?.toString()
+            : json['attendingDoctor']?.toString()) ??
+        json['doctor']?.toString();
+    final hasRealDoctor = rawDoctorName != null &&
+        rawDoctorName.trim().isNotEmpty &&
+        rawDoctorName.toLowerCase() != 'null';
 
-    final clinic = firstEncounter?['facilityName']?.toString() ??
+    final rawFacilityName = firstEncounter?['facilityName']?.toString() ??
         json['facilityName']?.toString() ??
-        'CareID Partner Clinic';
+        json['hospital']?.toString();
+    final hasRealFacility = rawFacilityName != null &&
+        rawFacilityName.trim().isNotEmpty &&
+        rawFacilityName.toLowerCase() != 'null';
+
+    final bool isPatientUploaded = !hasRealDoctor && json['doctorId'] == null;
+
+    final doctor = hasRealDoctor ? rawDoctorName! : 'Uploaded by Patient';
+    final clinic = hasRealFacility ? rawFacilityName! : 'CareID Personal Health Vault';
 
     final diagnoses = json['diagnoses'] is List ? json['diagnoses'] as List : const [];
     final firstDiag = diagnoses.isNotEmpty && diagnoses.first is Map
@@ -240,7 +283,7 @@ class RecordDetailData {
         json['chiefComplaint']?.toString() ??
         json['diagnosis']?.toString() ??
         json['summary']?.toString() ??
-        'Clinical Evaluation';
+        (isPatientUploaded ? 'Patient Uploaded Document' : 'Clinical Evaluation');
 
     final notesParts = <String>[];
     if (json['clinicalNotes'] != null && json['clinicalNotes'].toString().trim().isNotEmpty) {
@@ -251,7 +294,10 @@ class RecordDetailData {
     }
     final observations = notesParts.isNotEmpty
         ? notesParts.join('\n\n')
-        : (json['observations']?.toString() ?? 'Clinical record verified in CareID Vault.');
+        : (json['observations']?.toString() ??
+            (isPatientUploaded
+                ? 'Document uploaded by patient and stored in CareID Vault.'
+                : 'Clinical record verified in CareID Vault.'));
 
     final rawAttachments = json['attachments'];
     final List<RecordAttachment> attachments = [];
@@ -271,11 +317,21 @@ class RecordDetailData {
                   ? '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
                   : '${(sizeBytes / 1024).ceil()} KB')
               : 'Verified';
+          final storageUrl = att['storageUrl']?.toString() ?? att['fileUrl']?.toString() ?? att['url']?.toString();
+          final attFileName = att['fileName']?.toString() ?? att['filename']?.toString();
+          final effectiveUrl = storageUrl ?? (attFileName != null ? '/api/v1/attachments/file/$attFileName' : null);
+
           attachments.add(
             RecordAttachment(
               name: originalName,
-              meta: '$sizeStr • CareID Certified Clinical Asset',
+              meta: isPatientUploaded
+                  ? '$sizeStr • Patient Vault Document'
+                  : '$sizeStr • CareID Clinical Document',
               isPdf: isPdf,
+              id: att['id']?.toString(),
+              filename: attFileName,
+              mimeType: mime,
+              fileUrl: effectiveUrl,
             ),
           );
         }
@@ -292,17 +348,31 @@ class RecordDetailData {
       );
     }
 
-    final initials = doctor
-        .split(' ')
-        .where((s) => s.isNotEmpty && !s.contains('.'))
-        .take(2)
-        .map((s) => s[0])
-        .join()
-        .toUpperCase();
+    String previewImg = '';
+    if (attachments.isNotEmpty) {
+      final firstAtt = attachments.first;
+      if (!firstAtt.isPdf && (firstAtt.fileUrl != null && firstAtt.fileUrl!.isNotEmpty)) {
+        previewImg = firstAtt.fileUrl!;
+      }
+    }
+
+    final initials = isPatientUploaded
+        ? 'PU'
+        : doctor
+            .split(' ')
+            .where((s) => s.isNotEmpty && !s.contains('.'))
+            .take(2)
+            .map((s) => s[0])
+            .join()
+            .toUpperCase();
     final rawId = json['id']?.toString() ?? '';
     final shortId = rawId.isNotEmpty
         ? rawId.substring(0, rawId.length > 10 ? 10 : rawId.length).toUpperCase()
         : 'REC-2026';
+
+    final patientIdDisplay = (json['patientId']?.toString().startsWith('CID-') ?? false)
+        ? json['patientId']!.toString()
+        : 'CID-${shortId.replaceAll(RegExp(r'[^A-Z0-9]'), '')}';
 
     return RecordDetailData(
       title: title,
@@ -311,21 +381,19 @@ class RecordDetailData {
       serviceDate: serviceDate,
       lastAccessed: 'Synced',
       patientName: patientName ?? 'Patient',
-      patientId: json['patientProfileId']?.toString() ??
-          json['patientId']?.toString() ??
-          '',
+      patientId: patientIdDisplay,
       primaryDiagnosis: diagnosis,
       providerName: doctor,
-      providerLicense: 'CareID Verified Provider',
+      providerLicense: isPatientUploaded ? 'Self-Managed Patient Document' : 'CareID Verified Provider',
       providerSpecialty: recordType,
-      providerSubSpecialty: json['status']?.toString() ?? 'Clinical Record',
-      providerInitials: initials.isNotEmpty ? initials : 'MD',
+      providerSubSpecialty: json['status']?.toString() ?? (isPatientUploaded ? 'Self-Managed' : 'Clinical Record'),
+      providerInitials: hasRealDoctor && initials.isNotEmpty ? initials : (isPatientUploaded ? 'PT' : (initials.isNotEmpty ? initials : 'MD')),
       providerClinic: clinic,
       providerSuite: clinic,
-      previewImage: 'assets/images/dental_panoramic_xray.png',
-      previewTag: 'Clinical Record',
-      previewBadge: 'Care ID',
-      previewExportTag: 'AUTHENTICATED CLINICAL EXPORT',
+      previewImage: previewImg,
+      previewTag: attachments.first.isPdf ? 'PDF Report' : 'Image Scan',
+      previewBadge: isPatientUploaded ? 'Patient Upload' : 'Care ID',
+      previewExportTag: isPatientUploaded ? 'PATIENT UPLOAD' : 'AUTHENTICATED RECORD',
       previewCode: shortId,
       attachments: attachments,
       doctorObservations: observations,
@@ -371,10 +439,10 @@ class RecordDetailData {
       providerInitials: 'RX',
       providerClinic: 'CareID Pharmacy Network',
       providerSuite: 'Read-Only Prescription Record',
-      previewImage: 'assets/images/prescription_attachment_sample.png',
-      previewTag: 'Rx Document',
+      previewImage: '',
+      previewTag: 'Digital Rx',
       previewBadge: 'Care ID',
-      previewExportTag: 'E-PRESCRIPTION (READ ONLY)',
+      previewExportTag: 'DIGITAL PRESCRIPTION RECORD',
       previewCode: 'RX-$shortId',
       attachments: [
         RecordAttachment(

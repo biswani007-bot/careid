@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/routes/app_routes.dart';
-import '../../data/mock_data.dart';
+import '../../core/services/session_service.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/models/clinical_models.dart';
+import '../../data/services/careid_api_services.dart';
 
 /// Exact implementation of Figma Node 10:1346
 /// "Patient Summary - Quick Review"
@@ -16,83 +18,279 @@ class PatientSummaryScreen extends StatefulWidget {
 }
 
 class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
-  static const Patient _defaultEleanorPatient = Patient(
-    id: 'p-eleanor-thompson',
-    name: 'Eleanor Thompson',
-    age: 42,
-    gender: 'Female',
-    bloodGroup: 'B+',
-    careId: '8829-4410-X',
-    isCritical: false,
-    queueStatus: 'in_progress',
-    scheduledTime: '10:30 AM',
-    primaryComplaint: 'Hypertension & Type 2 Diabetes Management',
-    allergies: ['Penicillin', 'Latex', 'Peanuts'],
-    chronicConditions: ['Hypertension', 'Type 2 Diabetes'],
-    avatarUrl: 'assets/images/patient_eleanor_summary.png',
-  );
+  Patient? _livePatient;
+  Map<String, dynamic>? _patientDetail;
+  Map<String, dynamic>? _latestVitals;
+  List<Map<String, dynamic>> _medications = [];
+  Map<String, dynamic>? _insurance;
+  String _doctorName = 'Dr. Attending Physician';
+  bool _isLoading = false;
+  String? _loadedSubjectKey;
 
-  String _getAvatarImage(Patient patient) {
-    if (patient.avatarUrl != null && patient.avatarUrl!.isNotEmpty) {
-      return patient.avatarUrl!;
-    }
-    final lower = patient.name.toLowerCase();
-    if (lower.contains('eleanor') || lower.contains('thompson')) {
-      return 'assets/images/patient_eleanor_summary.png';
-    } else if (lower.contains('elena') || lower.contains('rodriguez')) {
-      return 'assets/images/patient_elena_rodriguez.png';
-    } else if (lower.contains('sarah')) {
-      return 'assets/images/patient_sarah_jenkins.png';
-    } else if (lower.contains('arthur')) {
-      return 'assets/images/patient_arthur.png';
-    }
-    return 'assets/images/patient_eleanor_summary.png';
+  @override
+  void initState() {
+    super.initState();
+    _loadDoctorInfo();
   }
 
-  Patient _resolvePatient(BuildContext context) {
+  Future<void> _loadDoctorInfo() async {
+    final name = await SessionService().getDoctorName();
+    if (name.isNotEmpty && mounted) {
+      setState(() {
+        _doctorName = name;
+      });
+    }
+  }
+
+  String _subjectKeyFor(Patient p) =>
+      '${p.isFamilyMember ? 'FAMILY_MEMBER' : 'SELF'}:${p.resolvedBookingAccountId}:${p.familyMemberId ?? 'SELF'}';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final patient = _resolvePatient(context);
+    if (patient == null) {
+      _livePatient = null;
+      _loadedSubjectKey = null;
+      return;
+    }
+    final key = _subjectKeyFor(patient);
+    if (_loadedSubjectKey != key) {
+      _loadedSubjectKey = key;
+      _livePatient = patient;
+      _patientDetail = null;
+      _latestVitals = null;
+      _medications = [];
+      _insurance = null;
+      _loadPatientData(patient);
+    }
+  }
+
+  Future<void> _loadPatientData(Patient patient) async {
+    if (patient.id.isNotEmpty && !patient.id.startsWith('p-figma')) {
+      setState(() => _isLoading = true);
+      try {
+        final docService = DoctorService();
+        final isFamily = patient.isFamilyMember;
+        final fmId = patient.familyMemberId ?? '';
+
+        Map<String, dynamic> detail = {};
+        List<Map<String, dynamic>> vitalsList = [];
+        List<Map<String, dynamic>> prescList = [];
+        List<Map<String, dynamic>> insList = [];
+
+        if (isFamily && fmId.isNotEmpty) {
+          final results = await Future.wait([
+            docService
+                .getFamilyClinicalSubjectProfile(fmId)
+                .catchError((_) => <String, dynamic>{}),
+            docService
+                .getFamilyClinicalSubjectVitals(fmId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+            docService
+                .getFamilyClinicalSubjectPrescriptions(fmId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+          ]);
+          detail = results[0] as Map<String, dynamic>;
+          vitalsList = results[1] as List<Map<String, dynamic>>;
+          prescList = results[2] as List<Map<String, dynamic>>;
+        } else {
+          final bookingId = patient.resolvedBookingAccountId;
+          final results = await Future.wait([
+            docService
+                .getPatientById(bookingId)
+                .catchError((_) => <String, dynamic>{}),
+            docService
+                .getPatientVitals(bookingId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+            docService
+                .getPatientPrescriptions(bookingId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+            docService
+                .getPatientInsuranceCards(bookingId)
+                .catchError((_) => <Map<String, dynamic>>[]),
+          ]);
+          detail = results[0] as Map<String, dynamic>;
+          vitalsList = results[1] as List<Map<String, dynamic>>;
+          prescList = results[2] as List<Map<String, dynamic>>;
+          insList = results[3] as List<Map<String, dynamic>>;
+        }
+
+        if (mounted) {
+          // Flatten active medications from prescriptions
+          final List<Map<String, dynamic>> activeMeds = [];
+          for (final presc in prescList) {
+            final items = (presc['medications'] as List?) ?? (presc['items'] as List?);
+            if (items != null) {
+              for (final it in items) {
+                if (it is Map<String, dynamic>) {
+                  activeMeds.add(it);
+                }
+              }
+            }
+          }
+
+          setState(() {
+            _patientDetail = detail.isNotEmpty ? detail : null;
+            _latestVitals = vitalsList.isNotEmpty ? vitalsList.first : null;
+            _medications = activeMeds;
+            _insurance = insList.isNotEmpty ? insList.first : null;
+            _isLoading = false;
+          });
+        }
+        return;
+      } catch (_) {}
+    }
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
+  }
+
+  String? _getAuthorizedPhotoUrl(Patient patient) {
+    if (_patientDetail != null) {
+      final photo = _patientDetail!['photoUrl'] ??
+          _patientDetail!['profilePhotoUrl'] ??
+          _patientDetail!['avatarUrl'] ??
+          _patientDetail!['photoKey'];
+      final resolved = PatientAvatarHelper.resolvePhotoUrl(photo?.toString());
+      if (resolved != null) return resolved;
+    }
+    return PatientAvatarHelper.resolvePhotoUrl(patient.avatarUrl);
+  }
+
+  int? _calculateAge(Patient patient) {
+    DateTime? dob;
+    if (_patientDetail != null && _patientDetail!['dateOfBirth'] != null) {
+      dob = DateTime.tryParse(_patientDetail!['dateOfBirth'].toString());
+    }
+    if (dob != null) {
+      final today = DateTime.now();
+      int age = today.year - dob.year;
+      if (today.month < dob.month || (today.month == dob.month && today.day < dob.day)) {
+        age--;
+      }
+      return age >= 0 ? age : null;
+    }
+    if (patient.age > 0) return patient.age;
+    return null;
+  }
+
+  Patient? _resolvePatient(BuildContext context) {
     if (widget.patientArg != null) return widget.patientArg!;
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is Patient) {
       return args;
-    } else if (args is String) {
-      try {
-        return MockData.patients.firstWhere(
-          (p) =>
-              p.id.toLowerCase() == args.toLowerCase() ||
-              p.careId.toLowerCase() == args.toLowerCase() ||
-              p.name.toLowerCase() == args.toLowerCase(),
-          orElse: () => _defaultEleanorPatient,
-        );
-      } catch (_) {
-        return _defaultEleanorPatient;
-      }
+    } else if (args is String && args.isNotEmpty) {
+      return Patient(
+        id: args,
+        name: 'CareID Patient',
+        age: 0,
+        gender: 'Not Specified',
+        bloodGroup: '',
+        careId: '',
+      );
     } else if (args is Map) {
       if (args['patient'] is Patient) {
         return args['patient'] as Patient;
-      } else if (args['id'] is String) {
-        final id = args['id'] as String;
-        try {
-          return MockData.patients.firstWhere(
-            (p) =>
-                p.id.toLowerCase() == id.toLowerCase() ||
-                p.careId.toLowerCase() == id.toLowerCase(),
-            orElse: () => _defaultEleanorPatient,
-          );
-        } catch (_) {
-          return _defaultEleanorPatient;
-        }
+      }
+      final fmId = args['familyMemberId']?.toString();
+      final subjType = (args['clinicalSubjectType'] ??
+              args['recipientType'] ??
+              ((fmId != null && fmId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF'))
+          .toString()
+          .toUpperCase();
+      final isFam = subjType == 'FAMILY_MEMBER' || (fmId != null && fmId.isNotEmpty);
+      final bookingId = (args['bookingAccountId'] ??
+              args['patientProfileId'] ??
+              (!isFam ? args['id'] : null))
+          ?.toString();
+      final id = (args['clinicalSubjectId'] ?? (isFam ? fmId : bookingId) ?? args['id'])?.toString() ?? '';
+      if (id.isNotEmpty) {
+        return Patient(
+          id: id,
+          name: (args['clinicalSubjectName'] ?? args['patientName'] ?? args['fullName'] ?? 'CareID Patient').toString(),
+          age: 0,
+          gender: 'Not Specified',
+          bloodGroup: '',
+          careId: '',
+          clinicalSubjectType: isFam ? 'FAMILY_MEMBER' : 'SELF',
+          clinicalSubjectId: id,
+          familyMemberId: isFam ? fmId : null,
+          bookingAccountId: bookingId,
+          guardianName: args['guardianName']?.toString(),
+          relationship: args['relationship']?.toString(),
+        );
       }
     }
-    return _defaultEleanorPatient;
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final patient = _resolvePatient(context);
+    if (patient == null) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF8F9FA),
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildTopAppBar(context),
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.person_search_outlined, size: 52, color: Color(0xFF7A7583)),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'No Patient Selected',
+                          style: TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF191C1D),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Select a patient or scan a CareID QR code to view a clinical summary.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 14,
+                            color: Color(0xFF494552),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        ElevatedButton(
+                          onPressed: () => Navigator.pushNamed(context, AppRoutes.patientDirectory),
+                          child: const Text('Open Patient Directory'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
-    final allergies = patient.allergies.isNotEmpty
-        ? patient.allergies
-        : const ['Penicillin', 'Latex', 'Peanuts'];
+    // Prefer live backend data if available
+    List<String> allergies = patient.allergies;
+    if (_patientDetail != null && _patientDetail!['knownAllergies'] is List) {
+      final list = (_patientDetail!['knownAllergies'] as List).map((e) => e.toString()).toList();
+      if (list.isNotEmpty) allergies = list;
+    } else if (_patientDetail != null && _patientDetail!['allergies'] is List) {
+      final list = (_patientDetail!['allergies'] as List).map((e) => e.toString()).toList();
+      if (list.isNotEmpty) allergies = list;
+    }
 
     return Scaffold(
       // Gradient background matching Figma node 10:1346
@@ -118,6 +316,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                   children: [
                     // Top App Bar (Node 10:1347)
                     _buildTopAppBar(context),
+                    if (_isLoading)
+                      const LinearProgressIndicator(minHeight: 2),
 
                     // Scrollable Cards List
                     Expanded(
@@ -258,10 +458,13 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
 
   /// Patient Profile Image & Primary Meta Card matching Figma node 10:1359
   Widget _buildProfileCard(Patient patient) {
-    final bloodText =
-        patient.bloodGroup.contains('+') || patient.bloodGroup.contains('-')
-        ? '${patient.bloodGroup} Positive'
-        : '${patient.bloodGroup}+ Positive';
+    final photoUrl = _getAuthorizedPhotoUrl(patient);
+    final calculatedAge = _calculateAge(patient);
+    final ageText = calculatedAge != null ? '$calculatedAge Years' : 'Age Unavailable';
+
+    final bloodText = patient.bloodGroup.trim().isEmpty
+        ? 'Not Specified'
+        : PatientAvatarHelper.formatBloodGroup(patient.bloodGroup);
 
     return Container(
       decoration: BoxDecoration(
@@ -302,10 +505,13 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                         width: 4,
                       ),
                       color: const Color(0xFFEDEEEF),
-                      image: DecorationImage(
-                        image: AssetImage(_getAvatarImage(patient)),
-                        fit: BoxFit.cover,
-                      ),
+                    ),
+                    child: PatientAvatarHelper.buildAvatar(
+                      name: patient.name,
+                      photoUrl: photoUrl,
+                      radius: 68,
+                      backgroundColor: const Color(0xFFE8DDFF),
+                      textColor: const Color(0xFF28006D),
                     ),
                   ),
 
@@ -350,6 +556,41 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
             textAlign: TextAlign.center,
           ),
 
+          if (patient.isFamilyMember) ...[
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE8DDFF),
+                borderRadius: BorderRadius.circular(9999),
+              ),
+              child: Text(
+                patient.relationship != null && patient.relationship!.isNotEmpty
+                    ? 'FAMILY_MEMBER • ${patient.relationship}'
+                    : 'FAMILY_MEMBER',
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF4B2AAD),
+                ),
+              ),
+            ),
+            if (patient.guardianName != null && patient.guardianName!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Booked / Managed by ${patient.guardianName}',
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 12,
+                    color: Color(0xFF494552),
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+          ],
+
           // Patient Care ID (Node 10:1368)
           Text(
             'CR-ID: ${patient.careId}',
@@ -382,7 +623,7 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                   borderRadius: BorderRadius.circular(9999),
                 ),
                 child: Text(
-                  '${patient.age} Years',
+                  ageText,
                   style: const TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 12,
@@ -519,6 +760,15 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
 
   /// Insurance Status Card matching Figma node 10:1390
   Widget _buildInsuranceCard() {
+    String providerName = _livePatient?.isFamilyMember == true
+        ? 'Dependent Subject (Guardian Account)'
+        : 'No Active Policy';
+    if (_livePatient?.isFamilyMember != true &&
+        _insurance != null &&
+        _insurance!['providerName'] != null) {
+      providerName = _insurance!['providerName'].toString();
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -547,8 +797,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: const [
-                Text(
+              children: [
+                const Text(
                   'INSURANCE STATUS',
                   style: TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
@@ -559,10 +809,10 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                     height: 1.33,
                   ),
                 ),
-                SizedBox(height: 2),
+                const SizedBox(height: 2),
                 Text(
-                  'Premium Global Care',
-                  style: TextStyle(
+                  providerName,
+                  style: const TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 16,
                     fontWeight: FontWeight.normal,
@@ -582,6 +832,18 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
 
   /// Clinical Assignment Card matching Figma node 10:1400
   Widget _buildClinicalAssignmentCard() {
+    String physName = _doctorName;
+    String emName = 'None on file';
+    String emPhone = '';
+
+    if (_patientDetail != null && _patientDetail!['emergencyContact'] is Map) {
+      final em = _patientDetail!['emergencyContact'] as Map<String, dynamic>;
+      final n = em['name']?.toString() ?? '';
+      final rel = em['relationship']?.toString() ?? '';
+      emName = rel.isNotEmpty ? '$n ($rel)' : n;
+      emPhone = em['phone']?.toString() ?? '';
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -652,8 +914,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
+                  children: [
+                    const Text(
                       'Primary Physician',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
@@ -664,10 +926,10 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                         height: 1.33,
                       ),
                     ),
-                    SizedBox(height: 2),
+                    const SizedBox(height: 2),
                     Text(
-                      'Dr. Sarah Jenkins',
-                      style: TextStyle(
+                      physName,
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
@@ -706,8 +968,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
+                  children: [
+                    const Text(
                       'Emergency Contact',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
@@ -718,10 +980,10 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                         height: 1.33,
                       ),
                     ),
-                    SizedBox(height: 2),
+                    const SizedBox(height: 2),
                     Text(
-                      'Mark Thompson (Husband)',
-                      style: TextStyle(
+                      emName,
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
@@ -729,18 +991,20 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                         height: 1.5,
                       ),
                     ),
-                    SizedBox(height: 2),
-                    Text(
-                      '+1 (555) 092-4412',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.5,
-                        color: Color(0xFF006971),
-                        height: 1.33,
+                    if (emPhone.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        emPhone,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.5,
+                          color: Color(0xFF006971),
+                          height: 1.33,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -753,6 +1017,91 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
 
   /// Current Medications Card matching Figma node 10:1426
   Widget _buildMedicationsCard() {
+    List<Widget> medWidgets = [];
+    if (_medications.isNotEmpty) {
+      final displayMeds = _medications.take(2).toList();
+      for (int i = 0; i < displayMeds.length; i++) {
+        final med = displayMeds[i];
+        final name = med['drugName']?.toString() ?? 'Medication';
+        final dose = med['dosage']?.toString() ?? '';
+        final freq = med['frequency']?.toString() ?? 'As directed';
+        final title = dose.isNotEmpty ? '$name $dose' : name;
+
+        if (i > 0) medWidgets.add(const SizedBox(height: 8));
+        medWidgets.add(
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF3F4F5),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF191C1D),
+                          height: 1.5,
+                        ),
+                      ),
+                      Text(
+                        freq,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.5,
+                          color: Color(0xFF494552),
+                          height: 1.33,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(
+                  Icons.check_circle_outline_rounded,
+                  size: 20,
+                  color: Color(0xFF006971),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    } else {
+      medWidgets = [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF3F4F5),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+          ),
+          child: const Center(
+            child: Text(
+              'No active prescriptions recorded',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF494552),
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -799,106 +1148,7 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
           ),
 
           const SizedBox(height: 16),
-
-          // Medication 1: Lisinopril 10mg (node 10:1432)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F4F5),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
-                        'Lisinopril 10mg',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF191C1D),
-                          height: 1.5,
-                        ),
-                      ),
-                      Text(
-                        '1x Daily (Morning)',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 0.5,
-                          color: Color(0xFF494552),
-                          height: 1.33,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Icon(
-                  Icons.check_circle_outline_rounded,
-                  size: 20,
-                  color: Color(0xFF006971),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 8),
-
-          // Medication 2: Metformin 500mg (node 10:1440)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F4F5),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
-                        'Metformin 500mg',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF191C1D),
-                          height: 1.5,
-                        ),
-                      ),
-                      Text(
-                        '2x Daily (Post-meal)',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 0.5,
-                          color: Color(0xFF494552),
-                          height: 1.33,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Icon(
-                  Icons.check_circle_outline_rounded,
-                  size: 20,
-                  color: Color(0xFF006971),
-                ),
-              ],
-            ),
-          ),
+          ...medWidgets,
         ],
       ),
     );
@@ -906,6 +1156,32 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
 
   /// Recent Vitals Trend Card matching Figma node 10:1448
   Widget _buildVitalsCard() {
+    String bpVal = '—';
+    String hrVal = '—';
+    String spo2Val = '—';
+    String tempVal = '—';
+
+    if (_latestVitals != null && _latestVitals!.isNotEmpty) {
+      if (_latestVitals!['bloodPressure'] != null) {
+        bpVal = _latestVitals!['bloodPressure'].toString().replaceAll(' mmHg', '');
+      } else if (_latestVitals!['systolicBp'] != null && _latestVitals!['diastolicBp'] != null) {
+        bpVal = '${_latestVitals!['systolicBp']}/${_latestVitals!['diastolicBp']}';
+      }
+      if (_latestVitals!['pulseBpm'] != null) {
+        hrVal = '${_latestVitals!['pulseBpm']} bpm';
+      }
+      if (_latestVitals!['oxygenSaturation'] != null) {
+        spo2Val = '${_latestVitals!['oxygenSaturation']}%';
+      }
+      if (_latestVitals!['temperatureC'] != null) {
+        final c = double.tryParse(_latestVitals!['temperatureC'].toString());
+        if (c != null) {
+          final f = (c * 9 / 5) + 32;
+          tempVal = '${f.toStringAsFixed(1)}°F';
+        }
+      }
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -954,8 +1230,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
+                    children: [
+                      const Text(
                         'BP',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
@@ -966,10 +1242,10 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                           height: 1.33,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
-                        '120/80',
-                        style: TextStyle(
+                        bpVal,
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
@@ -977,8 +1253,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                           height: 1.4,
                         ),
                       ),
-                      SizedBox(height: 2),
-                      Text(
+                      const SizedBox(height: 2),
+                      const Text(
                         'Stable',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
@@ -1006,8 +1282,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
+                    children: [
+                      const Text(
                         'Heart Rate',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
@@ -1018,10 +1294,10 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                           height: 1.33,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
-                        '72 bpm',
-                        style: TextStyle(
+                        hrVal,
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
@@ -1029,8 +1305,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                           height: 1.4,
                         ),
                       ),
-                      SizedBox(height: 2),
-                      Text(
+                      const SizedBox(height: 2),
+                      const Text(
                         'Normal',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
@@ -1062,8 +1338,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
+                    children: [
+                      const Text(
                         'SpO2',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
@@ -1074,10 +1350,10 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                           height: 1.33,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
-                        '98%',
-                        style: TextStyle(
+                        spo2Val,
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
@@ -1085,8 +1361,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                           height: 1.4,
                         ),
                       ),
-                      SizedBox(height: 2),
-                      Text(
+                      const SizedBox(height: 2),
+                      const Text(
                         'Optimal',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
@@ -1114,8 +1390,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
+                    children: [
+                      const Text(
                         'Temp',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
@@ -1126,10 +1402,10 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                           height: 1.33,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
-                        '98.6°F',
-                        style: TextStyle(
+                        tempVal,
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
@@ -1137,8 +1413,8 @@ class _PatientSummaryScreenState extends State<PatientSummaryScreen> {
                           height: 1.4,
                         ),
                       ),
-                      SizedBox(height: 2),
-                      Text(
+                      const SizedBox(height: 2),
+                      const Text(
                         'Normal',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',

@@ -2,7 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import '../network/api_constants.dart';
+import '../../features/records/data/record_background_manager.dart';
+import 'session_cleanup.dart';
 
 class SessionManager extends ChangeNotifier {
   static final SessionManager _instance = SessionManager._internal();
@@ -27,9 +28,9 @@ class SessionManager extends ChangeNotifier {
   String? _accessToken;
   String? _refreshToken;
   String? _lastChallengeId;
-  String _phone = ApiConstants.defaultPhone;
-  String _patientId = ApiConstants.defaultPatientId;
-  String _userId = ApiConstants.defaultUserId;
+  String _phone = '';
+  String _patientId = '';
+  String _userId = '';
   bool _isAuthenticated = false;
 
   String? get accessToken => _accessToken;
@@ -106,11 +107,18 @@ class SessionManager extends ChangeNotifier {
       if (token != null && token.isNotEmpty && refresh != null && refresh.isNotEmpty) {
         _accessToken = token;
         _refreshToken = refresh;
-        if (phone != null && phone.isNotEmpty) _phone = phone;
-        if (patientId != null && patientId.isNotEmpty) _patientId = patientId;
-        if (userId != null && userId.isNotEmpty) _userId = userId;
+        _phone = (phone != null && phone.isNotEmpty) ? phone : '';
+        _patientId = (patientId != null && patientId.isNotEmpty) ? patientId : '';
+        _userId = (userId != null && userId.isNotEmpty) ? userId : '';
         _isAuthenticated = true;
         notifyListeners();
+      } else {
+        _accessToken = null;
+        _refreshToken = null;
+        _phone = '';
+        _patientId = '';
+        _userId = '';
+        _isAuthenticated = false;
       }
     } catch (_) {}
   }
@@ -132,11 +140,29 @@ class SessionManager extends ChangeNotifier {
     String? patientId,
     String? userId,
   }) async {
+    final incomingPhone = phone?.trim() ?? '';
+    final incomingPatientId = patientId?.trim() ?? '';
+    final incomingUserId = userId?.trim() ?? '';
+
+    final bool identityChanged =
+        (_userId.isNotEmpty && _userId != incomingUserId) ||
+        (_patientId.isNotEmpty && _patientId != incomingPatientId) ||
+        (_phone.isNotEmpty && _phone != incomingPhone) ||
+        (_isAuthenticated &&
+            (_accessToken != accessToken ||
+                incomingUserId.isNotEmpty ||
+                incomingPatientId.isNotEmpty ||
+                incomingPhone.isNotEmpty));
+
+    if (identityChanged) {
+      await SessionCleanup.clearAllUserCachesAsync();
+    }
+
     _accessToken = accessToken;
     _refreshToken = refreshToken;
-    if (phone != null && phone.isNotEmpty) _phone = phone;
-    if (patientId != null && patientId.isNotEmpty) _patientId = patientId;
-    if (userId != null && userId.isNotEmpty) _userId = userId;
+    _phone = incomingPhone;
+    _patientId = incomingPatientId;
+    _userId = incomingUserId;
     _isAuthenticated = true;
 
     await _persistAll();
@@ -159,10 +185,14 @@ class SessionManager extends ChangeNotifier {
   }
 
   Future<void> updatePatientId(String patientId) async {
+    final oldId = _patientId;
     _patientId = patientId;
     try {
       await _storage.write(key: _kPatientId, value: patientId);
     } catch (_) {}
+    if (oldId != patientId && patientId.isNotEmpty) {
+      RecordBackgroundManager.instance.onAccountSwitched(patientId);
+    }
     notifyListeners();
   }
 
@@ -181,12 +211,16 @@ class SessionManager extends ChangeNotifier {
     _refreshToken = null;
     _lastChallengeId = null;
     _isAuthenticated = false;
+    _phone = '';
+    _patientId = '';
+    _userId = '';
 
     try {
       await _storage.deleteAll();
     } catch (_) {}
 
     _cleanupLegacyPlaintextFile();
+    await SessionCleanup.clearAllUserCachesAsync();
 
     notifyListeners();
   }

@@ -1,273 +1,586 @@
+import 'dart:typed_data';
 import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:care_id_patient_app/core/routing/app_routes.dart';
+import 'package:care_id_patient_app/core/theme/app_colors.dart';
 import '../../data/health_records_service.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 
-/// Review Health Record (Figma node 20:33367)
+/// 100% Document-Driven Clinical Record Review
+/// Strictly renders only information extracted from the source document by Gemini AI.
+/// Zero hardcoded vitals, zero fake symptoms, zero stock photos, zero invented diagnoses.
 class ReviewHealthRecordPage extends StatefulWidget {
-  const ReviewHealthRecordPage({super.key});
+  final Map<String, dynamic>? initialData;
+
+  const ReviewHealthRecordPage({super.key, this.initialData});
 
   @override
   State<ReviewHealthRecordPage> createState() => _ReviewHealthRecordPageState();
 }
 
 class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
+  Map<String, dynamic>? _extractedData;
   bool _isSaving = false;
 
-  Future<void> _handleSaveRecord([Map<String, dynamic>? dataArgs]) async {
-    if (_isSaving) return;
-    setState(() {
-      _isSaving = true;
-    });
-
-    final args = dataArgs ??
-        (ModalRoute.of(context)?.settings.arguments is Map<String, dynamic>
-            ? ModalRoute.of(context)!.settings.arguments as Map<String, dynamic>
-            : <String, dynamic>{});
-
-    final String title = args['title']?.toString() ??
-        (args['documentType'] != null ? 'Extracted ${args['documentType']} Document' : 'General Health Review & Vitals');
-    final String doctor = args['attendingDoctor']?.toString() ??
-        args['doctor_name']?.toString() ??
-        'Dr. Sarah Jenkins, MD';
-    final String facility = args['facilityName']?.toString() ??
-        args['facility_name']?.toString() ??
-        'CareID Clinical Laboratory';
-    final String notes = args['rawText']?.toString() ??
-        args['clinicalNotes']?.toString() ??
-        'Blood pressure 120/80 mmHg, Pulse 72 bpm. Extracted via CareID PP-OCRv4 pipeline.';
-
-    try {
-      final response = await HealthRecordsService.instance.createRecord(
-        title: title,
-        category: 'GENERAL_MEDICAL',
-        recordType: 'LAB_REPORT',
-        chiefComplaint: 'Automated Clinical Document Extraction',
-        clinicalNotes: notes,
-        treatmentPlan: 'Maintain clinical observation and follow-up with attending physician.',
-        attendingDoctor: doctor,
-        facilityName: facility,
-        date: DateTime.now().toIso8601String(),
-      );
-
-      if (!mounted) return;
-
-      if (response.isSuccess) {
-        AppDataSyncManager.instance.notifyRecordsUpdated();
-        Navigator.of(context).pushReplacementNamed(AppRoutes.recordSavedSuccess);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_extractedData == null) {
+      if (widget.initialData != null) {
+        _extractedData = Map<String, dynamic>.from(widget.initialData!);
       } else {
-        setState(() {
-          _isSaving = false;
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to save record: ${response.errorMessage ?? "Server error"}'),
-            backgroundColor: const Color(0xFFEF4444),
-            action: SnackBarAction(
-              label: 'Retry',
-              textColor: Colors.white,
-              onPressed: () => _handleSaveRecord(args),
-            ),
-          ),
-        );
+        final args = ModalRoute.of(context)?.settings.arguments;
+        if (args is Map<String, dynamic>) {
+          _extractedData = Map<String, dynamic>.from(args);
+        }
       }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _isSaving = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('An unexpected error occurred: $e'),
-          backgroundColor: const Color(0xFFEF4444),
-          action: SnackBarAction(
-            label: 'Retry',
-            textColor: Colors.white,
-            onPressed: () => _handleSaveRecord(args),
-          ),
-        ),
-      );
     }
+  }
+
+  void _onProceedToCategorySelection() {
+    if (_extractedData == null) return;
+    Navigator.of(context).pushNamed(
+      AppRoutes.chooseRecordCategory,
+      arguments: _extractedData,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final data = _extractedData ?? {};
+    final title = data['title']?.toString() ?? 'Medical Document Review';
+    final docType = data['documentType']?.toString() ?? 'Medical Report';
+    final docDate = data['documentDate']?.toString();
+    final doctor = data['attendingDoctor']?.toString();
+    final facility = data['facilityName']?.toString();
+    final diagnosis = data['documentedDiagnosis']?.toString();
+    final vitals = data['vitals'] is Map ? data['vitals'] as Map : null;
+    final symptoms = data['symptoms'] is List ? List.from(data['symptoms'] as List) : <dynamic>[];
+    final medications = data['medications'] is List ? List.from(data['medications'] as List) : <dynamic>[];
+    final labs = data['laboratoryInvestigations'] is List ? List.from(data['laboratoryInvestigations'] as List) : <dynamic>[];
+    final advisedTests = data['advisedInvestigations'] is List ? List.from(data['advisedInvestigations'] as List) : <dynamic>[];
+    final fileBytes = data['fileBytes'] as Uint8List?;
+    final filename = data['filename']?.toString() ?? 'Scanned Document';
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      body: Stack(
-        children: [
-          // Scrollable Content
-          SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(
-                top: 72,
-                bottom: 160,
-                left: 16,
-                right: 16,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Entry Date & Status Row (Figma node 20:33379)
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Entry Date',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: const Color(0xFF94A3B8),
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Oct 24, 2023 • 09:45 AM',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFF0F172A),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDCFCE7),
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: Text(
-                          'REVIEW',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.6,
-                            color: const Color(0xFF15803D),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  // Vitals Summary Card (Figma node 20:33387)
-                  _buildVitalsCard(),
-
-                  const SizedBox(height: 16),
-
-                  // Logged Symptoms Card (Figma node 20:33428)
-                  _buildSymptomsCard(),
-
-                  const SizedBox(height: 16),
-
-                  // Personal Notes Card (Figma node 20:33443)
-                  _buildPersonalNotesCard(),
-
-                  const SizedBox(height: 16),
-
-                  // Attachments Section (Figma node 20:33449)
-                  _buildAttachmentsSection(context),
-                ],
-              ),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        title: Text(
+          'Review Clinical Record',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFF0F172A),
+          ),
+        ),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Color(0xFF0F172A)),
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+        actions: [
+          Container(
+            margin: const EdgeInsets.only(right: 16, top: 12, bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFDCFCE7),
+              borderRadius: BorderRadius.circular(12),
             ),
-          ),
-
-          // Bottom Action CTA Bar (Figma node 20:33458)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: _buildBottomActionBar(context),
-          ),
-
-          // Fixed Top App Bar (Figma node 20:33369)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: _buildTopAppBar(context),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.verified, size: 14, color: Color(0xFF16A34A)),
+                const SizedBox(width: 4),
+                Text(
+                  'DOCUMENT DRIVEN',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF16A34A),
+                    letterSpacing: 0.5,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
-    );
-  }
-
-  /// Top App Bar (Figma node 20:33369)
-  Widget _buildTopAppBar(BuildContext context) {
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-        child: Container(
-          height: 64 + MediaQuery.of(context).padding.top,
-          padding: EdgeInsets.only(
-            top: MediaQuery.of(context).padding.top,
-            left: 16,
-            right: 16,
-          ),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.90),
-            border: Border(
-              bottom: BorderSide(
-                color: const Color(0xFFF1F5F9),
-                width: 1.0,
-              ),
-            ),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.center,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Left: Back button + Title + Badge
-              Row(
-                children: [
-                  GestureDetector(
-                    key: const Key('review_record_back_button'),
-                    onTap: () => Navigator.of(context).pop(),
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFF8FAFC),
-                        shape: BoxShape.circle,
+              // Header Card
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF0284C7), Color(0xFF0369A1)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF0284C7).withOpacity(0.2),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(8),
                       ),
-                      child: Center(
-                        child: SvgPicture.asset(
-                          'assets/icons/qr_preview_back.svg',
-                          width: 16,
-                          height: 16,
+                      child: Text(
+                        docType.toUpperCase(),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          letterSpacing: 1.0,
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Review Record',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF28006D),
-                      letterSpacing: -0.2,
+                    const SizedBox(height: 12),
+                    Text(
+                      title,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Image.asset(
-                    'assets/images/card_id_badge.png',
-                    height: 20,
-                    fit: BoxFit.contain,
-                  ),
-                ],
+                    if (facility != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        facility,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.white.withOpacity(0.9),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        if (doctor != null) ...[
+                          const Icon(Icons.person_outline, size: 14, color: Colors.white70),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              doctor,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                color: Colors.white.withOpacity(0.9),
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                        if (docDate != null) ...[
+                          const Icon(Icons.calendar_today_outlined, size: 14, color: Colors.white70),
+                          const SizedBox(width: 4),
+                          Text(
+                            docDate,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13,
+                              color: Colors.white.withOpacity(0.9),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
 
-              const SizedBox(width: 36),
+              const SizedBox(height: 20),
+
+              // Documented Diagnosis Section (Strictly if present on document)
+              if (diagnosis != null && diagnosis.isNotEmpty) ...[
+                _buildSectionCard(
+                  title: 'DOCUMENTED DIAGNOSIS',
+                  icon: Icons.assignment_outlined,
+                  color: const Color(0xFF0F766E),
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0FDFA),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFCCFBF1)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle_outline, color: Color(0xFF0D9488), size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            diagnosis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF115E59),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Vitals Section (ONLY if explicitly written on document)
+              if (vitals != null &&
+                  (vitals['bloodPressure'] != null ||
+                      vitals['heartRate'] != null ||
+                      vitals['temperature'] != null ||
+                      vitals['respiratoryRate'] != null ||
+                      vitals['oxygenSaturation'] != null)) ...[
+                _buildSectionCard(
+                  title: 'DOCUMENTED VITALS',
+                  icon: Icons.monitor_heart_outlined,
+                  color: const Color(0xFFE11D48),
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      if (vitals['bloodPressure'] != null)
+                        _buildVitalBadge('BLOOD PRESSURE', vitals['bloodPressure'].toString(), 'mmHg', Icons.favorite),
+                      if (vitals['heartRate'] != null)
+                        _buildVitalBadge('HEART RATE', vitals['heartRate'].toString(), 'BPM', Icons.speed),
+                      if (vitals['temperature'] != null)
+                        _buildVitalBadge('TEMPERATURE', vitals['temperature'].toString(), '°C', Icons.thermostat),
+                      if (vitals['respiratoryRate'] != null)
+                        _buildVitalBadge('RESPIRATORY RATE', vitals['respiratoryRate'].toString(), '/min', Icons.air),
+                      if (vitals['oxygenSaturation'] != null)
+                        _buildVitalBadge('O2 SATURATION', vitals['oxygenSaturation'].toString(), '%', Icons.water_drop),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Laboratory Investigations Section (Values & Units)
+              if (labs.isNotEmpty) ...[
+                _buildSectionCard(
+                  title: 'LABORATORY INVESTIGATIONS',
+                  icon: Icons.biotech_outlined,
+                  color: const Color(0xFF7C3AED),
+                  child: Column(
+                    children: labs.map((l) {
+                      final item = l is Map ? l : <String, dynamic>{};
+                      final testName = item['test']?.toString() ?? 'Test';
+                      final value = item['value']?.toString() ?? '-';
+                      final unit = item['unit']?.toString() ?? '';
+                      final ref = item['referenceRange']?.toString();
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              flex: 6,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    testName,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFF1E293B),
+                                    ),
+                                  ),
+                                  if (ref != null && ref.isNotEmpty)
+                                    Text(
+                                      'Ref: $ref',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 11,
+                                        color: const Color(0xFF64748B),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEDE9FE),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '$value $unit'.trim(),
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF6D28D9),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Prescribed Medications Section
+              if (medications.isNotEmpty) ...[
+                _buildSectionCard(
+                  title: 'PRESCRIBED MEDICINES',
+                  icon: Icons.medication_outlined,
+                  color: const Color(0xFF2563EB),
+                  child: Column(
+                    children: medications.map((m) {
+                      final med = m is Map ? m : <String, dynamic>{};
+                      final medName = med['name']?.toString() ?? 'Medicine';
+                      final strength = med['strength']?.toString();
+                      final freq = med['frequency']?.toString();
+                      final duration = med['duration']?.toString();
+                      final instructions = med['instructions']?.toString();
+                      final isUncertain = med['isUncertain'] == true;
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: isUncertain ? const Color(0xFFF59E0B) : const Color(0xFFE2E8F0),
+                            width: isUncertain ? 1.5 : 1.0,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(color: Color(0x06000000), blurRadius: 4, offset: Offset(0, 1)),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    strength != null ? '$medName ($strength)' : medName,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                ),
+                                if (freq != null && freq.isNotEmpty)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEFF6FF),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      freq,
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: const Color(0xFF2563EB),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (duration != null && duration.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'Duration: $duration',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12,
+                                  color: const Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                            if (instructions != null && instructions.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                'Instructions: $instructions',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: const Color(0xFF334155),
+                                ),
+                              ),
+                            ],
+                            if (isUncertain) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.warning_amber_rounded, size: 14, color: Color(0xFFD97706)),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Needs verification against original document',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: const Color(0xFFB45309),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Advised Investigations & Tests
+              if (advisedTests.isNotEmpty) ...[
+                _buildSectionCard(
+                  title: 'ADVISED INVESTIGATIONS',
+                  icon: Icons.science_outlined,
+                  color: const Color(0xFF0284C7),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: advisedTests.map((t) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.arrow_right, color: Color(0xFF0284C7), size: 20),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                t.toString(),
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14,
+                                  color: const Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Original Captured Document (Actual Image)
+              _buildSectionCard(
+                title: 'ORIGINAL CAPTURED DOCUMENT',
+                icon: Icons.image_outlined,
+                color: const Color(0xFF475569),
+                child: fileBytes != null && fileBytes.isNotEmpty
+                    ? Container(
+                        height: 220,
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image.memory(
+                              fileBytes,
+                              fit: BoxFit.cover,
+                            ),
+                            Positioned(
+                              bottom: 10,
+                              right: 10,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withOpacity(0.7),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  filename,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : Container(
+                        padding: const EdgeInsets.all(24),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Center(
+                          child: Text(
+                            'Original document preview unavailable',
+                            style: GoogleFonts.plusJakartaSans(
+                              color: const Color(0xFF64748B),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ),
+              ),
+
+              const SizedBox(height: 32),
+
+              // Bottom Proceed Button
+              ElevatedButton.icon(
+                onPressed: _onProceedToCategorySelection,
+                icon: const Icon(Icons.arrow_forward, size: 20),
+                label: Text(
+                  'Choose Record Category & Save',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF0284C7),
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(double.infinity, 54),
+                  elevation: 2,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
             ],
           ),
         ),
@@ -275,546 +588,84 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
     );
   }
 
-  /// Vitals Summary Card (Figma node 20:33387)
-  Widget _buildVitalsCard() {
+  Widget _buildSectionCard({
+    required String title,
+    required IconData icon,
+    required Color color,
+    required Widget child,
+  }) {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFF1F5F9)),
         boxShadow: const [
-          BoxShadow(
-            color: Color(0x08000000),
-            blurRadius: 4,
-            offset: Offset(0, 1),
-          ),
+          BoxShadow(color: Color(0x06000000), blurRadius: 4, offset: Offset(0, 1)),
         ],
       ),
-      child: Column(
-        children: [
-          // Header Row
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Vitals Summary',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF0F172A),
-                  ),
-                ),
-                const Icon(
-                  Icons.monitor_heart_outlined,
-                  size: 18,
-                  color: Color(0xFF006971),
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1, color: Color(0xFFF8FAFC)),
-
-          // 3-Column Stats Row
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-            child: Row(
-              children: [
-                // BP
-                Expanded(
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFFEF2F2),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Center(
-                          child: Icon(Icons.favorite_rounded, color: Color(0xFFEF4444), size: 18),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'BP',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF94A3B8),
-                        ),
-                      ),
-                      Text(
-                        '120/80',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF0F172A),
-                        ),
-                      ),
-                      Text(
-                        'mmHg',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 10,
-                          color: const Color(0xFF94A3B8),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                Container(width: 1, height: 48, color: const Color(0xFFF1F5F9)),
-
-                // HR
-                Expanded(
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFF0F9FF),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Center(
-                          child: Icon(Icons.speed_rounded, color: Color(0xFF0284C7), size: 18),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'HR',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF94A3B8),
-                        ),
-                      ),
-                      Text(
-                        '72',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF0F172A),
-                        ),
-                      ),
-                      Text(
-                        'BPM',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 10,
-                          color: const Color(0xFF94A3B8),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                Container(width: 1, height: 48, color: const Color(0xFFF1F5F9)),
-
-                // Temp
-                Expanded(
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFFFF7ED),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Center(
-                          child: Icon(Icons.thermostat_rounded, color: Color(0xFFF97316), size: 18),
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'TEMP',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF94A3B8),
-                        ),
-                      ),
-                      Text(
-                        '36.6',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF0F172A),
-                        ),
-                      ),
-                      Text(
-                        '°C',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 10,
-                          color: const Color(0xFF94A3B8),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Logged Symptoms Card (Figma node 20:33428)
-  Widget _buildSymptomsCard() {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFF1F5F9)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x08000000),
-            blurRadius: 4,
-            offset: Offset(0, 1),
-          ),
-        ],
-      ),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Logged Symptoms',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF0F172A),
-                  ),
+          Row(
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 8),
+              Text(
+                title,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 1.0,
+                  color: color,
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF0F9FF),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    '2 Selected',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF0284C7),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-          const Divider(height: 1, color: Color(0xFFF8FAFC)),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                _buildSymptomPill('Headache'),
-                _buildSymptomPill('Fever'),
-              ],
-            ),
-          ),
+          const SizedBox(height: 12),
+          child,
         ],
       ),
     );
   }
 
-  Widget _buildSymptomPill(String name) {
+  Widget _buildVitalBadge(String label, String value, String unit, IconData icon) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: const Color(0xFFF8FAFC),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFF1F5F9)),
+        color: const Color(0xFFFFF1F2),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFFE4E6)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: const BoxDecoration(
-              color: Color(0xFF0EA5E9),
-              shape: BoxShape.circle,
-            ),
-          ),
+          Icon(icon, size: 16, color: const Color(0xFFE11D48)),
           const SizedBox(width: 8),
-          Text(
-            name,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: const Color(0xFF334155),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Personal Notes Card (Figma node 20:33443)
-  Widget _buildPersonalNotesCard() {
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFFF1F5F9)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x08000000),
-            blurRadius: 4,
-            offset: Offset(0, 1),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Text(
-              'Personal Notes',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF0F172A),
-              ),
-            ),
-          ),
-          const Divider(height: 1, color: Color(0xFFF8FAFC)),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              '"Feeling a bit sluggish this morning. The headache started around 8 AM but eased off after breakfast. Fever seems stable for now."',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 14,
-                fontWeight: FontWeight.w400,
-                fontStyle: FontStyle.italic,
-                color: const Color(0xFF475569),
-                height: 1.55,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Attachments Section (Figma node 20:33449)
-  Widget _buildAttachmentsSection(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'ATTACHMENTS (1)',
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.0,
-            color: const Color(0xFF94A3B8),
-          ),
-        ),
-        const SizedBox(height: 10),
-        GestureDetector(
-          onTap: () {
-            // View full attachment preview
-            Navigator.of(context).pushNamed(
-              AppRoutes.documentViewer,
-              arguments: 'Medical Prescription & Lab Order',
-            );
-          },
-          child: Container(
-            width: 96,
-            height: 96,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: Colors.white, width: 2),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1A000000),
-                  blurRadius: 6,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: Image.asset(
-                      'assets/images/prescription_attachment_sample.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => Container(
-                        color: const Color(0xFFE2E8F0),
-                        child: const Icon(Icons.picture_as_pdf, color: Colors.blueGrey),
-                      ),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: Container(
-                      color: Colors.black.withValues(alpha: 0.15),
-                      child: const Center(
-                        child: Icon(
-                          Icons.visibility_rounded,
-                          color: Colors.white,
-                          size: 24,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// Bottom Action Buttons Bar (Figma node 20:33458)
-  Widget _buildBottomActionBar(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.only(
-        left: 20,
-        right: 20,
-        top: 16,
-        bottom: 16 + MediaQuery.of(context).padding.bottom,
-      ),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(
-          top: BorderSide(
-            color: const Color(0xFFF1F5F9),
-            width: 1.0,
-          ),
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x08000000),
-            blurRadius: 10,
-            offset: Offset(0, -4),
-          ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Save Record CTA Button (Figma node 20:33459)
-          GestureDetector(
-            key: const Key('review_record_save_button'),
-            onTap: _isSaving ? null : () => _handleSaveRecord(),
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              width: double.infinity,
-              height: 54,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0xFFA44CFF),
-                    Color(0xFF5B14B8),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(9999),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x335B14B8),
-                    blurRadius: 10,
-                    offset: Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  if (_isSaving)
-                    const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                      ),
-                    )
-                  else ...[
-                    const Icon(
-                      Icons.check_circle_outline_rounded,
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Save Record',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                        letterSpacing: 0.35,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 10),
-
-          // Edit Details Outlined Button (Figma node 20:33465)
-          GestureDetector(
-            key: const Key('review_record_edit_button'),
-            onTap: () {
-              Navigator.of(context).pushNamed(AppRoutes.addHealthRecord);
-            },
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              width: double.infinity,
-              height: 50,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(9999),
-                border: Border.all(
-                  color: const Color(0xFFE2E8F0),
-                  width: 1.5,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFFBE123C),
                 ),
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(
-                    Icons.edit_outlined,
-                    color: Color(0xFF475569),
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Edit Details',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF475569),
-                    ),
-                  ),
-                ],
+              Text(
+                '$value $unit'.trim(),
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF881337),
+                ),
               ),
-            ),
+            ],
           ),
         ],
       ),
     );
   }
 }
-

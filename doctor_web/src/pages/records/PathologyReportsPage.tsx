@@ -12,14 +12,30 @@ import {
 } from 'lucide-react';
 import { patientService, PatientListItem, PatientProfileDetail } from '@/services/patientService';
 import { laboratoryService, LaboratoryReportDTO, CreateLaboratoryReportPayload } from '@/services/laboratoryService';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import {
+  getSubjectCompositeKey,
+  resolveSubjectFromSearchParams,
+  stripFamilyPrefix,
+} from '@/utils/clinicalSubject';
 
 export const PathologyReportsPage: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const initialPatientId = searchParams.get('patientId') || '';
+  const { selectedSubject } = useClinicalSubject();
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    searchParams,
+    undefined,
+    selectedSubject
+  );
+  const initialSelectionKey = resolvedSubject.familyMemberId
+    ? `FAMILY_MEMBER:${resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId}:${resolvedSubject.familyMemberId}`
+    : resolvedSubject.patientProfileId
+      ? `PATIENT:${resolvedSubject.patientProfileId}:SELF`
+      : '';
 
   const [patients, setPatients] = useState<PatientListItem[]>([]);
-  const [selectedPatientId, setSelectedPatientId] = useState(initialPatientId);
+  const [selectedSubjectKey, setSelectedSubjectKey] = useState(initialSelectionKey);
   const [patientDetail, setPatientDetail] = useState<PatientProfileDetail | null>(null);
   const [reports, setReports] = useState<LaboratoryReportDTO[]>([]);
   const [selectedReport, setSelectedReport] = useState<LaboratoryReportDTO | null>(null);
@@ -33,14 +49,14 @@ export const PathologyReportsPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
-  const [labName, setLabName] = useState('CareID Central Pathology Diagnostics');
+  const [labName, setLabName] = useState('');
   const [specimenType, setSpecimenType] = useState('TISSUE_BIOPSY');
   const [collectedDate, setCollectedDate] = useState(new Date().toISOString().split('T')[0]);
-  const [overallNotes, setOverallNotes] = useState('Coronary arterial wall biopsy negative for acute vasculitis. Mild intimal hyperplasia noted.');
-  const [testParamName, setTestParamName] = useState('Intimal Plaque Index');
-  const [testValue, setTestValue] = useState<number | ''>(1.4);
-  const [testRefRange, setTestRefRange] = useState('< 1.0 Normal');
-  const [testFlag, setTestFlag] = useState('HIGH');
+  const [overallNotes, setOverallNotes] = useState('');
+  const [testParamName, setTestParamName] = useState('');
+  const [testValue, setTestValue] = useState<number | ''>('');
+  const [testRefRange, setTestRefRange] = useState('');
+  const [testFlag, setTestFlag] = useState('NORMAL');
 
   const triggerToast = (msg: string) => {
     setToastMessage(msg);
@@ -52,26 +68,45 @@ export const PathologyReportsPage: React.FC = () => {
     const fetchPatients = async () => {
       try {
         const res = await patientService.listPatients({ limit: 100 });
-        setPatients(res.data || []);
-        if (!selectedPatientId && res.data && res.data.length > 0) {
-          setSelectedPatientId(res.data[0].id);
+        const list = res.data || [];
+        setPatients(list);
+        if (!selectedSubjectKey && list.length > 0) {
+          setSelectedSubjectKey(getSubjectCompositeKey(list[0]));
         }
       } catch (err) {
         console.error('Failed to load patients for pathology:', err);
       }
     };
     fetchPatients();
-  }, []);
+  }, [selectedSubjectKey]);
+
+  const activePatientItem = patients.find((p) => getSubjectCompositeKey(p) === selectedSubjectKey);
+  const activeFamilyMemberId =
+    activePatientItem?.familyMemberId ||
+    (selectedSubjectKey.startsWith('FAMILY_MEMBER:')
+      ? selectedSubjectKey.split(':')[2] || null
+      : null);
+  const activeGuardianId =
+    activePatientItem?.bookingAccountId ||
+    activePatientItem?.patientProfileId ||
+    activePatientItem?.id ||
+    (selectedSubjectKey.includes(':') ? selectedSubjectKey.split(':')[1] : stripFamilyPrefix(selectedSubjectKey));
+  const activeProfileLookupId = activeFamilyMemberId
+    ? `family:${activeFamilyMemberId}`
+    : activeGuardianId;
 
   // Hydrate patient and pathology reports
   const loadReports = async () => {
-    if (!selectedPatientId) return;
+    if (!activeProfileLookupId) {
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     try {
       const [pt, reps] = await Promise.all([
-        patientService.getPatientById(selectedPatientId),
-        laboratoryService.getPatientLabResults(selectedPatientId),
+        patientService.getPatientById(activeProfileLookupId),
+        laboratoryService.getPatientLabResults(activeGuardianId || activeProfileLookupId),
       ]);
       setPatientDetail(pt);
       setReports(reps || []);
@@ -80,9 +115,9 @@ export const PathologyReportsPage: React.FC = () => {
       } else {
         setSelectedReport(null);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to load pathology reports:', err);
-      setError(err?.message || 'Failed to retrieve pathology results.');
+      setError(err instanceof Error ? err.message : 'Failed to retrieve pathology results.');
     } finally {
       setIsLoading(false);
     }
@@ -90,11 +125,12 @@ export const PathologyReportsPage: React.FC = () => {
 
   useEffect(() => {
     loadReports();
-  }, [selectedPatientId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeProfileLookupId, activeGuardianId]);
 
   const handleCreateReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPatientId) return;
+    if (!activeGuardianId) return;
 
     setIsSubmitting(true);
     setModalError(null);
@@ -106,24 +142,26 @@ export const PathologyReportsPage: React.FC = () => {
         reportedDate: new Date().toISOString(),
         status: 'FINAL',
         overallNotes: overallNotes.trim(),
-        testItems: [
-          {
-            testName: testParamName.trim(),
-            testCategory: specimenType.replace('_', ' '),
-            numericValue: testValue !== '' ? Number(testValue) : undefined,
-            referenceRange: testRefRange.trim(),
-            flag: testFlag,
-          },
-        ],
+        testItems: testParamName.trim()
+          ? [
+              {
+                testName: testParamName.trim(),
+                testCategory: specimenType.replace('_', ' '),
+                numericValue: testValue !== '' ? Number(testValue) : undefined,
+                referenceRange: testRefRange.trim(),
+                flag: testFlag,
+              },
+            ]
+          : [],
       };
 
-      await laboratoryService.createPatientLabResult(selectedPatientId, payload);
+      await laboratoryService.createPatientLabResult(activeGuardianId, payload);
       triggerToast('Pathology specimen report logged successfully.');
       setIsAddModalOpen(false);
       await loadReports();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to log pathology report:', err);
-      setModalError(err?.message || 'Failed to log pathology report.');
+      setModalError(err instanceof Error ? err.message : 'Failed to log pathology report.');
     } finally {
       setIsSubmitting(false);
     }
@@ -143,14 +181,24 @@ export const PathologyReportsPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => navigate('/records')}
+            onClick={() =>
+              navigate(
+                activeGuardianId || activeFamilyMemberId
+                  ? `/records?patientId=${encodeURIComponent(activeGuardianId || '')}${
+                      activeFamilyMemberId
+                        ? `&familyMemberId=${encodeURIComponent(activeFamilyMemberId)}&recipientType=FAMILY_MEMBER`
+                        : ''
+                    }`
+                  : '/records'
+              )
+            }
             className="p-2 hover:bg-gray-100 rounded-lg text-[#494552] transition flex items-center gap-1 text-sm font-medium"
           >
             <ArrowLeft className="size-4" />
             <span>Back to Medical Records</span>
           </button>
           <span className="text-gray-300">/</span>
-          <span className="text-sm font-semibold text-[#1a1721]">Pathology & Histology Reports</span>
+          <span className="text-sm font-semibold text-[#1a1721]">Pathology &amp; Histology Reports</span>
         </div>
 
         <button
@@ -165,15 +213,15 @@ export const PathologyReportsPage: React.FC = () => {
       {/* Patient Selector Bar */}
       <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <label className="text-xs font-bold text-[#1a1721]">Target Patient:</label>
+          <label className="text-xs font-bold text-[#1a1721]">Target Clinical Subject:</label>
           <select
-            value={selectedPatientId}
-            onChange={(e) => setSelectedPatientId(e.target.value)}
+            value={selectedSubjectKey}
+            onChange={(e) => setSelectedSubjectKey(e.target.value)}
             className="text-xs border border-gray-300 rounded-lg p-2.5 bg-white min-w-[260px] focus:outline-none focus:border-[#5b14b8]"
           >
             {patients.map((pt) => (
-              <option key={pt.id} value={pt.id}>
-                {pt.fullName} ({pt.patientNumber || 'PT-RECORD'})
+              <option key={getSubjectCompositeKey(pt)} value={getSubjectCompositeKey(pt)}>
+                {pt.displayName || pt.fullName} ({pt.patientNumber || 'CareID'})
               </option>
             ))}
           </select>
@@ -181,9 +229,9 @@ export const PathologyReportsPage: React.FC = () => {
 
         {patientDetail && (
           <div className="text-xs text-[#716d7a] flex items-center gap-2">
-            <span>MRN: <strong className="text-[#1a1721]">{patientDetail.patientNumber || 'PT-302602'}</strong></span>
+            <span>MRN: <strong className="text-[#1a1721]">{patientDetail.patientNumber || 'Not recorded'}</strong></span>
             <span>•</span>
-            <span>Blood: <strong className="text-[#1a1721]">{patientDetail.bloodGroup || 'O+'}</strong></span>
+            <span>Blood: <strong className="text-[#1a1721]">{patientDetail.bloodGroup || 'Not recorded'}</strong></span>
           </div>
         )}
       </div>

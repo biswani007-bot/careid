@@ -44,6 +44,16 @@ export class InsurancePolicyResponseDto {
   @ApiProperty() providerName!: string;
   @ApiProperty() policyNumber!: string;
   @ApiProperty({ nullable: true }) groupNumber?: string;
+  @ApiProperty({ nullable: true, required: false }) insuranceType?: string;
+  @ApiProperty({ nullable: true, required: false }) isPrimary?: boolean | null;
+  @ApiProperty({ nullable: true, required: false }) attachmentId?: string;
+  @ApiProperty({ nullable: true, required: false }) documentUrl?: string;
+  @ApiProperty({ nullable: true, required: false }) documentName?: string;
+  @ApiProperty({ nullable: true, required: false }) documentMimeType?: string;
+  @ApiProperty({ nullable: true, required: false }) backAttachmentId?: string;
+  @ApiProperty({ nullable: true, required: false }) backDocumentUrl?: string;
+  @ApiProperty({ nullable: true, required: false }) backDocumentName?: string;
+  @ApiProperty({ nullable: true, required: false }) backDocumentMimeType?: string;
   @ApiProperty() status!: string;
   @ApiProperty({ nullable: true }) coverageDetails?: string;
   @ApiProperty({ nullable: true }) startDate?: string;

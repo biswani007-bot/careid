@@ -52,15 +52,57 @@ export interface CreateSchedulePayload {
   workingHours: WorkingHoursItem[];
 }
 
+export interface SlotConsultationServiceSummary {
+  id: string;
+  name: string;
+  consultationType: string;
+  durationMinutes: number;
+  price: number;
+  currency: string;
+}
+
 export interface GeneratedSlotDTO {
   id: string;
+  scheduleId?: string;
   slotDate: string;
   startTime: string;
   endTime: string;
-  status: 'AVAILABLE' | 'BOOKED' | 'HELD' | 'BLOCKED' | 'CANCELLED';
-  currentBookings: number;
-  maxCapacity: number;
-  isAvailable: boolean;
+  durationMinutes?: number;
+  status: 'AVAILABLE' | 'BOOKED' | 'HELD' | 'BLOCKED' | 'CANCELLED' | 'HOLIDAY' | 'LEAVE' | 'EXCEPTION';
+  statusReason?: string;
+  source?: 'GENERATED' | 'MANUAL';
+  consultationServiceId?: string | null;
+  consultationService?: SlotConsultationServiceSummary | null;
+  notes?: string | null;
+  timezone?: string;
+  currentBookings?: number;
+  maxCapacity?: number;
+  isAvailable?: boolean;
+}
+
+export interface GenerateSlotsResultDTO {
+  generated: number;
+  skipped: number;
+  conflicts: number;
+  slots: GeneratedSlotDTO[];
+}
+
+export interface MySlotsResponseDTO {
+  scheduleId: string | null;
+  hasActiveSchedule: boolean;
+  timezone: string;
+  slots: GeneratedSlotDTO[];
+}
+
+export interface CreateManualSlotPayload {
+  scheduleId?: string;
+  slotDate: string;
+  startTime: string;
+  endTime?: string;
+  durationMinutes?: number;
+  consultationServiceId: string;
+  status?: 'AVAILABLE' | 'BLOCKED';
+  notes?: string;
 }
 
 export const scheduleService = {
@@ -128,17 +170,79 @@ export const scheduleService = {
   /**
    * Trigger slot generation engine for a date range
    */
-  async generateSlots(id: string, payload: { fromDate: string; toDate: string }): Promise<GeneratedSlotDTO[]> {
-    const res = await apiClient.post<GeneratedSlotDTO[] | { data: GeneratedSlotDTO[] }>(
+  async generateSlots(id: string, payload: { fromDate: string; toDate: string }): Promise<GenerateSlotsResultDTO> {
+    const res = await apiClient.post<any>(
       `/api/v1/schedules/${encodeURIComponent(id)}/generate-slots`,
       payload
     );
-    const payloadData = res.data;
-    if (Array.isArray(payloadData)) return payloadData;
-    if (payloadData && typeof payloadData === 'object' && 'data' in payloadData && Array.isArray((payloadData as { data: GeneratedSlotDTO[] }).data)) {
-      return (payloadData as { data: GeneratedSlotDTO[] }).data;
+    const outer = res.data;
+    const inner = outer && typeof outer === 'object' && 'data' in outer ? outer.data : outer;
+    if (Array.isArray(inner)) {
+      return { generated: inner.length, skipped: 0, conflicts: 0, slots: inner };
     }
-    return [];
+    const slots = Array.isArray(inner?.slots) ? inner.slots : [];
+    return {
+      generated: Number(inner?.generated ?? slots.length),
+      skipped: Number(inner?.skipped ?? 0),
+      conflicts: Number(inner?.conflicts ?? 0),
+      slots,
+    };
+  },
+
+  /**
+   * List authenticated doctor's manual and generated slots
+   */
+  async listMySlots(params?: {
+    fromDate?: string;
+    toDate?: string;
+    status?: string;
+    source?: string;
+    scheduleId?: string;
+  }): Promise<MySlotsResponseDTO> {
+    const query = new URLSearchParams();
+    if (params?.fromDate) query.append('fromDate', params.fromDate);
+    if (params?.toDate) query.append('toDate', params.toDate);
+    if (params?.status) query.append('status', params.status);
+    if (params?.source) query.append('source', params.source);
+    if (params?.scheduleId) query.append('scheduleId', params.scheduleId);
+    const qs = query.toString();
+    const res = await apiClient.get<any>(`/api/v1/schedules/me/slots${qs ? `?${qs}` : ''}`);
+    const outer = res.data;
+    const inner = outer && typeof outer === 'object' && 'data' in outer ? outer.data : outer;
+    return {
+      scheduleId: inner?.scheduleId ?? null,
+      hasActiveSchedule: Boolean(inner?.hasActiveSchedule),
+      timezone: inner?.timezone || 'UTC',
+      slots: Array.isArray(inner?.slots) ? inner.slots : [],
+    };
+  },
+
+  /**
+   * Create a manual appointment slot
+   */
+  async createManualSlot(payload: CreateManualSlotPayload): Promise<GeneratedSlotDTO> {
+    const res = await apiClient.post<any>('/api/v1/schedules/me/slots', payload);
+    const outer = res.data;
+    return outer && typeof outer === 'object' && 'data' in outer ? outer.data : outer;
+  },
+
+  /**
+   * Edit an eligible unbooked slot
+   */
+  async updateManualSlot(slotId: string, payload: Partial<CreateManualSlotPayload>): Promise<GeneratedSlotDTO> {
+    const res = await apiClient.patch<any>(`/api/v1/schedules/me/slots/${encodeURIComponent(slotId)}`, payload);
+    const outer = res.data;
+    return outer && typeof outer === 'object' && 'data' in outer ? outer.data : outer;
+  },
+
+  /**
+   * Soft-cancel an eligible unbooked slot
+   */
+  async cancelManualSlot(slotId: string, reason?: string): Promise<{ id: string; status: string; message?: string }> {
+    const qs = reason ? `?reason=${encodeURIComponent(reason)}` : '';
+    const res = await apiClient.delete<any>(`/api/v1/schedules/me/slots/${encodeURIComponent(slotId)}${qs}`);
+    const outer = res.data;
+    return outer && typeof outer === 'object' && 'data' in outer ? outer.data : outer;
   },
 
   /**

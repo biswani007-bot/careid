@@ -655,7 +655,11 @@ describe('CareID Comprehensive Verification & Security Suite', () => {
       expect(res.data[0].encounterType).toBe('ADMISSION');
       expect(res.data[0].chiefComplaint).toBe('Acute chest pain');
       expect(res.data[0].diagnoses[0].description).toBe('Acute Coronary Syndrome');
-      expect(mockDoctorRepo.findPatientAdmissions).toHaveBeenCalledWith(VALID_UUID_2, { page: 1, limit: 10 });
+      expect(mockDoctorRepo.findPatientAdmissions).toHaveBeenCalledWith(VALID_UUID_2, {
+        familyMemberId: null,
+        limit: 10,
+        page: 1,
+      });
     });
 
     it('should record a hospital admission for an authorized patient', async () => {
@@ -723,7 +727,10 @@ describe('CareID Comprehensive Verification & Security Suite', () => {
 
       const res = await controller.getTimeline({ user: { id: 'patient-1' } });
 
-      expect(mockService.getTimeline).toHaveBeenCalledWith('patient-1');
+      expect(mockService.getTimeline).toHaveBeenCalledWith('patient-1', {
+        familyMemberId: undefined,
+        recipientType: undefined,
+      });
       expect(res.length).toBe(5);
       expect(res.map((r: any) => r.eventType)).toEqual([
         'CONSULTATION',

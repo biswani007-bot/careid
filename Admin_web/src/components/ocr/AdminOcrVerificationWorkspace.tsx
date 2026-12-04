@@ -93,6 +93,8 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
   const [isRejectDialogOpen, setIsRejectDialogOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
   const [rejectionError, setRejectionError] = useState<string | null>(null);
+  const [authenticatedBlobUrl, setAuthenticatedBlobUrl] = useState<string | null>(null);
+  const [isImageLoading, setIsImageLoading] = useState<boolean>(false);
 
   // Toast Helper
   const showToast = (msg: string) => {
@@ -106,6 +108,57 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
     isLoading: isRecordLoading,
     isError: isRecordError,
   } = useOcrItemQuery(activeRecordId);
+
+  // Load authenticated image blob for <img src>
+  useEffect(() => {
+    let active = true;
+    let objectUrlToRevoke: string | null = null;
+
+    async function loadAuthImage() {
+      if (!ocrRecord?.documentUrl) {
+        setAuthenticatedBlobUrl(null);
+        return;
+      }
+
+      if (ocrRecord.documentUrl.startsWith('data:') || ocrRecord.documentUrl.startsWith('blob:')) {
+        setAuthenticatedBlobUrl(ocrRecord.documentUrl);
+        return;
+      }
+
+      try {
+        setIsImageLoading(true);
+        const token = localStorage.getItem('careid_access_token');
+        const headers: Record<string, string> = {};
+        if (token) {
+          headers['Authorization'] = `Bearer ${token}`;
+        }
+        const res = await fetch(ocrRecord.documentUrl, { headers });
+        if (res.ok) {
+          const blob = await res.blob();
+          if (active) {
+            objectUrlToRevoke = URL.createObjectURL(blob);
+            setAuthenticatedBlobUrl(objectUrlToRevoke);
+          }
+        } else {
+          // If direct fetch fails, fallback to documentUrl
+          if (active) setAuthenticatedBlobUrl(ocrRecord.documentUrl);
+        }
+      } catch (err) {
+        if (active) setAuthenticatedBlobUrl(ocrRecord.documentUrl);
+      } finally {
+        if (active) setIsImageLoading(false);
+      }
+    }
+
+    loadAuthImage();
+
+    return () => {
+      active = false;
+      if (objectUrlToRevoke) {
+        URL.revokeObjectURL(objectUrlToRevoke);
+      }
+    };
+  }, [ocrRecord?.documentUrl]);
 
   // Mutations
   const approveMutation = useApproveOcrMutation();
@@ -451,6 +504,33 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                 </span>
               </div>
               <h1 className="ocr-workspace-title">{documentTitle}</h1>
+
+              {/* Patient Identity Breakdown & Mismatch Banner */}
+              <div className="mt-2.5 p-3 rounded-lg border bg-white flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-4 flex-wrap">
+                  <div>
+                    <span className="text-gray-500 font-medium">Account / Uploader:</span>{' '}
+                    <span className="font-semibold text-gray-800">{ocrRecord?.uploaderName || 'CareID Patient'}</span>
+                  </div>
+                  <div className="h-4 w-px bg-gray-200" />
+                  <div>
+                    <span className="text-gray-500 font-medium">Document Patient:</span>{' '}
+                    <span className="font-semibold text-indigo-900">{ocrRecord?.documentSubjectName || 'Not specified on document'}</span>
+                  </div>
+                  <div className="h-4 w-px bg-gray-200" />
+                  <div>
+                    <span className="text-gray-500 font-medium">Record Destination:</span>{' '}
+                    <span className="font-semibold text-purple-900">{ocrRecord?.targetPatientName || ocrRecord?.patientName || 'Primary Vault'}</span>
+                  </div>
+                </div>
+
+                {ocrRecord?.isIdentityMismatch && (
+                  <div className="px-2.5 py-1 bg-amber-50 border border-amber-300 rounded text-amber-800 font-semibold flex items-center gap-1.5 animate-pulse">
+                    <AlertTriangle size={14} className="text-amber-600" />
+                    <span>Patient Identity Mismatch — Review Required</span>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="ocr-workspace-actions">
@@ -589,28 +669,37 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                     transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
                   }}
                 >
-                  {/* Document Header */}
-                  <div className="border-b-2 border-[#d4d4d4] pb-2 mb-4">
-                    <p className="font-mono text-[11px] uppercase tracking-wider text-[#737373] font-bold">
-                      CAREID CLINICAL HEALTH VAULT - OCR SCAN
-                    </p>
-                    <p className="text-[10px] text-[#8c8c8c] tracking-tight">
-                      ATTACHMENT ID: {ocrRecord.id}
-                    </p>
-                  </div>
+                  {/* Document Header - Only shown when falling back to structured fields */}
+                  {(!ocrRecord.documentUrl || docViewMode === 'text') && (
+                    <div className="border-b-2 border-[#d4d4d4] pb-2 mb-4">
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-[#737373] font-bold">
+                        CAREID CLINICAL RECORD — EXTRACTED VIEW
+                      </p>
+                      <p className="text-[10px] text-[#8c8c8c] tracking-tight">
+                        RECORD ID: {ocrRecord.id}
+                      </p>
+                    </div>
+                  )}
 
                   {/* Original Scanned Document View (when authenticated downloadUrl is available) */}
-                  {docViewMode === 'image' && ocrRecord.documentUrl && (ocrRecord.documentUrl.startsWith('http') || ocrRecord.documentUrl.startsWith('data:')) ? (
-                    <div className="flex flex-col items-center justify-center p-2 bg-slate-50/50 rounded-lg">
-                      <img
-                        src={ocrRecord.documentUrl}
-                        alt={`Scanned document for ${ocrRecord.ocrId}`}
-                        className="max-w-full h-auto rounded shadow-sm object-contain"
-                        style={{ maxHeight: '600px' }}
-                      />
+                  {docViewMode === 'image' && ocrRecord.documentUrl ? (
+                    <div className="flex flex-col items-center justify-center p-2 bg-slate-50/50 rounded-lg min-h-[300px]">
+                      {isImageLoading ? (
+                        <div className="flex flex-col items-center justify-center p-8 space-y-2 text-slate-500">
+                          <RefreshCw className="w-6 h-6 animate-spin text-[#28006d]" />
+                          <span className="text-xs font-medium">Loading document image...</span>
+                        </div>
+                      ) : (
+                        <img
+                          src={authenticatedBlobUrl || ocrRecord.documentUrl}
+                          alt={`Scanned document for ${ocrRecord.ocrId}`}
+                          className="max-w-full h-auto rounded shadow-md object-contain border border-slate-200"
+                          style={{ maxHeight: '720px' }}
+                        />
+                      )}
                     </div>
                   ) : ocrRecord.extractedText ? (
-                    /* Raw Text Output from PaddleOCR */
+                    /* Raw Extracted Text Output from Gemini OCR */
                     <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono whitespace-pre-wrap leading-relaxed text-[#191c1e] max-h-96 overflow-y-auto">
                       {ocrRecord.extractedText}
                     </div>
@@ -1000,10 +1089,10 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                 <div className="p-4 bg-[#f8f9fb] border border-[#e2e8f0] rounded-xl flex flex-col gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-[#191c1e]">
                     <ShieldCheck size={16} className="text-[#006a60]" />
-                    <span>Neural OCR Extraction</span>
+                    <span>Multimodal AI OCR</span>
                   </div>
                   <p className="text-[11px] text-[#494552] leading-relaxed">
-                    Extracted using PaddleOCR engine. Overall document confidence is <strong>{recordConfidence}%</strong>.
+                    Extracted using <strong>{ocrRecord.reviewer || 'Google Gemini AI'}</strong>. Overall document confidence is <strong>{recordConfidence}%</strong>.
                   </p>
                 </div>
 

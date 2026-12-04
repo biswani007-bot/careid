@@ -1,6 +1,18 @@
 import { Test, TestingModule } from '@nestjs/testing';
+import * as fs from 'fs';
 import { MedicalRecordService } from '../application/use-cases/medical-record.service';
 import { NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
+
+jest.mock('fs', () => {
+  const actual = jest.requireActual('fs');
+  return {
+    ...actual,
+    existsSync: jest.fn((...args: any[]) => actual.existsSync(...args)),
+    mkdirSync: jest.fn((...args: any[]) => actual.mkdirSync(...args)),
+    writeFileSync: jest.fn((...args: any[]) => actual.writeFileSync(...args)),
+  };
+});
 
 const mockProfileId = 'profile-uuid-1';
 const mockUserId = 'user-uuid-1';
@@ -30,6 +42,12 @@ const mockRepo = {
   findPatientProfileById: jest.fn(),
   verifyDoctorAccessToPatient: jest.fn(),
   updatePatientProfilePhoto: jest.fn(),
+  findAttachmentByFileName: jest.fn(),
+  createAddendum: jest.fn(),
+  findAddendaByRecordId: jest.fn(),
+  createShareGrant: jest.fn(),
+  findShareGrantsByRecordId: jest.fn(),
+  revokeShareGrant: jest.fn(),
 };
 
 import { QrService } from '@modules/qr/application/use-cases/qr.service';
@@ -178,6 +196,34 @@ describe('MedicalRecordService', () => {
 
       expect(result.id).toBe(mockAttachmentId);
       expect(result.virusScanStatus).toBe('PENDING');
+    });
+
+    it('should preserve INSURANCE_DOCUMENT category instead of downgrading to OTHER', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.createAttachment.mockImplementation(async (data: any) => ({
+        id: 'att-ins-1',
+        ...data,
+        version: 1,
+        isDeleted: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+      mockRepo.createAuditLog.mockResolvedValue({});
+
+      const result = await service.uploadAttachment(mockUserId, null, {
+        fileName: 'insurance_card.pdf',
+        originalName: 'insurance_card.pdf',
+        fileSize: 204800,
+        mimeType: 'application/pdf',
+        category: 'INSURANCE_DOCUMENT' as any,
+        storageKey: 'attachments/insurance_card.pdf',
+        storageUrl: 'https://storage.provider.com/insurance_card.pdf',
+      });
+
+      expect(mockRepo.createAttachment).toHaveBeenCalledWith(expect.objectContaining({
+        category: 'INSURANCE_DOCUMENT',
+      }));
+      expect(result.category).toBe('INSURANCE_DOCUMENT');
     });
 
     it('should reject attachment with extension mismatch against declared MIME', async () => {
@@ -470,6 +516,404 @@ describe('MedicalRecordService', () => {
       expect(mockRepo.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
         action: 'PATIENT_EXPORT_PDF_GENERATED',
       }));
+    });
+  });
+
+  describe('M1 Category Preservation & Access Hardening', () => {
+    let hardenedService: MedicalRecordService;
+    const mockDoctorAccessService = {
+      verifyAccess: jest.fn(),
+    };
+
+    beforeEach(async () => {
+      jest.clearAllMocks();
+      mockDoctorAccessService.verifyAccess.mockReset();
+      const actualFs = jest.requireActual('fs');
+      (fs.existsSync as jest.Mock).mockImplementation((...args: any[]) => actualFs.existsSync(...args));
+      (fs.mkdirSync as jest.Mock).mockImplementation((...args: any[]) => actualFs.mkdirSync(...args));
+      (fs.writeFileSync as jest.Mock).mockImplementation((...args: any[]) => actualFs.writeFileSync(...args));
+
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          MedicalRecordService,
+          { provide: 'IMedicalRecordRepository', useValue: mockRepo },
+          { provide: QrService, useValue: mockQrService },
+          { provide: DoctorPatientAccessService, useValue: mockDoctorAccessService },
+        ],
+      }).compile();
+      hardenedService = module.get<MedicalRecordService>(MedicalRecordService);
+    });
+
+    afterEach(() => {
+      const actualFs = jest.requireActual('fs');
+      (fs.existsSync as jest.Mock).mockImplementation((...args: any[]) => actualFs.existsSync(...args));
+      (fs.mkdirSync as jest.Mock).mockImplementation((...args: any[]) => actualFs.mkdirSync(...args));
+      (fs.writeFileSync as jest.Mock).mockImplementation((...args: any[]) => actualFs.writeFileSync(...args));
+    });
+
+    it('uploadRecordWithFile should preserve LAB_REPORT, CLINICAL_NOTE, PET, DENTAL, VISION categories and derive matching attachment categories', async () => {
+      (fs.existsSync as jest.Mock).mockReturnValue(true);
+      (fs.mkdirSync as jest.Mock).mockImplementation(() => undefined as any);
+      (fs.writeFileSync as jest.Mock).mockImplementation(() => undefined);
+
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.createAuditLog.mockResolvedValue({});
+
+      const createdRecords = new Map<string, any>();
+      let seq = 0;
+      mockRepo.createRecord.mockImplementation(async (profileId: string, data: any) => {
+        seq += 1;
+        const rec = {
+          id: `rec-up-${seq}`,
+          patientProfileId: profileId,
+          title: data.title,
+          chiefComplaint: data.chiefComplaint,
+          clinicalNotes: data.clinicalNotes,
+          status: 'FINAL',
+          isDeleted: false,
+          encounters: data.encounter ? [{ encounterType: data.encounter.encounterType }] : [],
+          diagnoses: [],
+          vitalSigns: [],
+          procedures: [],
+          attachments: [],
+          addenda: [],
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        createdRecords.set(rec.id, rec);
+        return rec;
+      });
+      mockRepo.findRecordById.mockImplementation(async (id: string) => createdRecords.get(id) || null);
+      mockRepo.createAttachment.mockImplementation(async (data: any) => {
+        const att = {
+          id: `att-up-${seq}`,
+          ...data,
+          version: 1,
+          isDeleted: false,
+          virusScanStatus: 'PENDING',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        const rec = createdRecords.get(data.medicalRecordId);
+        if (rec) rec.attachments.push(att);
+        return att;
+      });
+
+      const pdfBuffer = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF');
+      const cases = [
+        { category: 'LAB_REPORT', recordType: 'Blood Panel', expectedCat: 'LAB_REPORT', expectedAtt: 'LAB_RESULT' },
+        { category: 'CLINICAL_NOTE', recordType: 'Consultation', expectedCat: 'CLINICAL_NOTE', expectedAtt: 'CLINICAL_NOTE' },
+        { category: 'PET', recordType: 'Vaccination', expectedCat: 'PET', expectedAtt: 'PET_VACCINATION_RECORD' },
+        { category: 'DENTAL', recordType: 'Dental X-Ray', expectedCat: 'DENTAL', expectedAtt: 'DENTAL_XRAY' },
+        { category: 'VISION', recordType: 'Glasses Rx', expectedCat: 'VISION', expectedAtt: 'OPTICAL_PRESCRIPTION' },
+      ];
+
+      for (const tc of cases) {
+        const res = await hardenedService.uploadRecordWithFile(
+          mockUserId,
+          {
+            category: tc.category,
+            recordType: tc.recordType,
+            title: `${tc.category} Upload`,
+          },
+          ['PATIENT'],
+          {
+            originalname: `${tc.category.toLowerCase()}.pdf`,
+            mimetype: 'application/pdf',
+            size: pdfBuffer.length,
+            buffer: pdfBuffer,
+          },
+        );
+        expect(res.category).toBe(tc.expectedCat);
+        expect(res.attachments?.[0]?.category).toBe(tc.expectedAtt);
+      }
+    });
+
+    it('serveAttachmentFile should block vets, enforce DoctorPatientAccessService for STAFF and DOCTOR, and pass attachmentId/fileName', async () => {
+      const filename = `att-${mockProfileId}-1700000000-lab.pdf`;
+      mockRepo.findAttachmentByFileName.mockResolvedValue({
+        id: 'att-db-1',
+        patientProfileId: mockProfileId,
+        fileName: filename,
+      });
+
+      await expect(
+        hardenedService.serveAttachmentFile(filename, 'vet-1', ['VETERINARIAN']),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockDoctorAccessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('No facility access'));
+      await expect(
+        hardenedService.serveAttachmentFile(filename, 'staff-1', ['STAFF']),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockDoctorAccessService.verifyAccess).toHaveBeenCalledWith(
+        'staff-1',
+        mockProfileId,
+        ['STAFF'],
+        { attachmentId: 'att-db-1', fileName: filename, familyMemberId: null },
+      );
+
+      mockDoctorAccessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Outside referral scope'));
+      await expect(
+        hardenedService.serveAttachmentFile(filename, 'doc-1', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockDoctorAccessService.verifyAccess).toHaveBeenCalledWith(
+        'doc-1',
+        mockProfileId,
+        ['DOCTOR'],
+        { attachmentId: 'att-db-1', fileName: filename, familyMemberId: null },
+      );
+    });
+
+    it('getPresignedAttachmentUrl should enforce vet block, DoctorPatientAccessService, and throw 404 when local file is missing', async () => {
+      mockRepo.findAttachmentById.mockResolvedValue({
+        id: 'att-1',
+        patientProfileId: mockProfileId,
+        fileName: `att-${mockProfileId}-missing.pdf`,
+        storageKey: `attachments/att-${mockProfileId}-missing.pdf`,
+      });
+
+      await expect(
+        hardenedService.getPresignedAttachmentUrl('att-1', 'vet-1', ['VET']),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockDoctorAccessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Unauthorized'));
+      await expect(
+        hardenedService.getPresignedAttachmentUrl('att-1', 'doc-unauth', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockDoctorAccessService.verifyAccess.mockResolvedValueOnce({ isAuthorized: true, authSource: 'APPOINTMENT' });
+      jest.spyOn(fs, 'existsSync').mockReturnValue(false);
+      await expect(
+        hardenedService.getPresignedAttachmentUrl('att-1', 'doc-auth', ['DOCTOR']),
+      ).rejects.toThrow(NotFoundException);
+
+      mockDoctorAccessService.verifyAccess.mockResolvedValueOnce({ isAuthorized: true, authSource: 'APPOINTMENT' });
+      jest.spyOn(fs, 'existsSync').mockReturnValue(true);
+      const urlRes = await hardenedService.getPresignedAttachmentUrl('att-1', 'doc-auth', ['DOCTOR']);
+      expect(urlRes.downloadUrl).toBe(`/api/v1/attachments/file/att-${mockProfileId}-missing.pdf`);
+    });
+
+    it('getRecordAttachments and getAttachmentById should enforce vet block and doctor access while allowing owning patient', async () => {
+      mockRepo.findRecordById.mockResolvedValue({ id: mockRecordId, patientProfileId: mockProfileId });
+      mockRepo.findAttachmentsByRecord.mockResolvedValue([]);
+      mockRepo.findAttachmentById.mockResolvedValue({
+        id: mockAttachmentId,
+        patientProfileId: mockProfileId,
+        fileName: 'lab.pdf',
+        originalName: 'lab.pdf',
+        fileSize: 100,
+        mimeType: 'application/pdf',
+        category: 'LAB_RESULT',
+        storageKey: 'attachments/lab.pdf',
+        storageUrl: '/api/v1/attachments/file/lab.pdf',
+        version: 1,
+        isDeleted: false,
+        virusScanStatus: 'CLEAN',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      await expect(hardenedService.getRecordAttachments('vet-1', mockRecordId, ['VETERINARIAN'])).rejects.toThrow(ForbiddenException);
+      await expect(hardenedService.getAttachmentById('vet-1', mockAttachmentId, ['VETERINARIAN'])).rejects.toThrow(ForbiddenException);
+
+      mockDoctorAccessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Denied'));
+      await expect(hardenedService.getRecordAttachments('doc-unauth', mockRecordId, ['DOCTOR'])).rejects.toThrow(ForbiddenException);
+
+      mockDoctorAccessService.verifyAccess.mockResolvedValueOnce({ isAuthorized: true, authSource: 'CONSENT' });
+      const docAtt = await hardenedService.getAttachmentById('doc-auth', mockAttachmentId, ['DOCTOR']);
+      expect(docAtt.id).toBe(mockAttachmentId);
+
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      const patAtts = await hardenedService.getRecordAttachments(mockUserId, mockRecordId, ['PATIENT']);
+      expect(patAtts).toEqual([]);
+    });
+
+    it('createAddendum and getAddenda should enforce vet block, DoctorPatientAccessService, and prefer doctor.fullName', async () => {
+      mockRepo.findRecordById.mockResolvedValue({ id: mockRecordId, patientProfileId: mockProfileId });
+      mockRepo.createAuditLog.mockResolvedValue({});
+
+      await expect(
+        hardenedService.createAddendum('vet-1', mockRecordId, { addendumNotes: 'Note' }, ['VETERINARIAN']),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockDoctorAccessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Denied'));
+      await expect(
+        hardenedService.createAddendum('doc-unauth', mockRecordId, { addendumNotes: 'Note' }, ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockDoctorAccessService.verifyAccess.mockResolvedValueOnce({
+        isAuthorized: true,
+        authSource: 'APPOINTMENT',
+        doctor: { id: 'doc-prof-1', fullName: 'Dr. Gregory House' },
+      });
+      mockRepo.createAddendum.mockResolvedValue({
+        id: 'add-1',
+        medicalRecordId: mockRecordId,
+        authorDoctorId: 'doc-auth',
+        authorName: 'Dr. Gregory House',
+        addendumNotes: 'Updated assessment',
+        reason: 'Lab review',
+        createdAt: new Date(),
+      });
+
+      const created = await hardenedService.createAddendum(
+        'doc-auth',
+        mockRecordId,
+        { addendumNotes: 'Updated assessment', reason: 'Lab review' },
+        ['DOCTOR'],
+      );
+      expect(created.authorName).toBe('Dr. Gregory House');
+      expect(mockRepo.createAddendum).toHaveBeenCalledWith(
+        expect.objectContaining({ authorName: 'Dr. Gregory House' }),
+      );
+
+      mockDoctorAccessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Denied'));
+      await expect(hardenedService.getAddenda('doc-unauth', mockRecordId, ['DOCTOR'])).rejects.toThrow(ForbiddenException);
+    });
+
+    it('createShareGrant, getShareGrants, and revokeShareGrant should enforce vet block, DoctorPatientAccessService, and patient ownership (T2-F8-04)', async () => {
+      mockRepo.findRecordById.mockResolvedValue({ id: mockRecordId, patientProfileId: mockProfileId });
+      mockRepo.createAuditLog.mockResolvedValue({});
+
+      const shareDto = {
+        recipientType: 'DOCTOR',
+        recipientTarget: 'specialist@clinic.test',
+        purpose: 'Second opinion',
+        expiryHours: 24,
+      };
+
+      // Veterinarians are strictly blocked
+      await expect(
+        hardenedService.createShareGrant('vet-1', mockRecordId, shareDto, ['VETERINARIAN']),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        hardenedService.createShareGrant('vet-doc-1', mockRecordId, shareDto, ['DOCTOR', 'VET']),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        hardenedService.getShareGrants('vet-1', mockRecordId, ['VETERINARIAN']),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        hardenedService.revokeShareGrant('vet-1', mockRecordId, 'grant-1', ['VETERINARIAN']),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Unauthorized doctor cannot create/view/revoke shares
+      mockDoctorAccessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('No patient access'));
+      await expect(
+        hardenedService.createShareGrant('doc-unauth', mockRecordId, shareDto, ['DOCTOR'], '127.0.0.1'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(mockDoctorAccessService.verifyAccess).toHaveBeenCalledWith(
+        'doc-unauth',
+        mockProfileId,
+        ['DOCTOR'],
+        { recordId: mockRecordId, ipAddress: '127.0.0.1', familyMemberId: null },
+      );
+
+      mockDoctorAccessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('No patient access'));
+      await expect(
+        hardenedService.getShareGrants('doc-unauth', mockRecordId, ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+
+      mockDoctorAccessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('No patient access'));
+      await expect(
+        hardenedService.revokeShareGrant('doc-unauth', mockRecordId, 'grant-1', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Unrelated patient cannot create shares
+      mockRepo.findProfileByUserId.mockResolvedValueOnce({ id: 'other-patient-profile' });
+      await expect(
+        hardenedService.createShareGrant('other-patient-user', mockRecordId, shareDto, ['PATIENT']),
+      ).rejects.toThrow(ForbiddenException);
+
+      // Authorized doctor succeeds
+      mockDoctorAccessService.verifyAccess.mockResolvedValueOnce({ isAuthorized: true, authSource: 'APPOINTMENT' });
+      mockRepo.createShareGrant.mockResolvedValueOnce({
+        id: 'grant-1',
+        medicalRecordId: mockRecordId,
+        grantedByDoctorId: 'doc-auth',
+        recipientType: 'DOCTOR',
+        recipientTarget: 'specialist@clinic.test',
+        purpose: 'Second opinion',
+        shareToken: 'csg_test_token',
+        expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
+        isRevoked: false,
+        revokedAt: null,
+        accessCount: 0,
+        createdAt: new Date(),
+      });
+      const docGrant = await hardenedService.createShareGrant('doc-auth', mockRecordId, shareDto, ['DOCTOR']);
+      expect(docGrant.id).toBe('grant-1');
+
+      // Owning patient succeeds
+      mockRepo.findProfileByUserId.mockResolvedValueOnce({ id: mockProfileId });
+      mockRepo.createShareGrant.mockResolvedValueOnce({
+        id: 'grant-2',
+        medicalRecordId: mockRecordId,
+        grantedByDoctorId: mockUserId,
+        recipientType: 'DOCTOR',
+        recipientTarget: 'specialist@clinic.test',
+        purpose: 'Second opinion',
+        shareToken: 'csg_test_token_2',
+        expiresAt: new Date(Date.now() + 24 * 3600 * 1000),
+        isRevoked: false,
+        revokedAt: null,
+        accessCount: 0,
+        createdAt: new Date(),
+      });
+      const patGrant = await hardenedService.createShareGrant(mockUserId, mockRecordId, shareDto, ['PATIENT']);
+      expect(patGrant.id).toBe('grant-2');
+
+      // Authorized doctor can list and revoke
+      mockDoctorAccessService.verifyAccess.mockResolvedValueOnce({ isAuthorized: true, authSource: 'APPOINTMENT' });
+      mockRepo.findShareGrantsByRecordId.mockResolvedValueOnce([]);
+      expect(await hardenedService.getShareGrants('doc-auth', mockRecordId, ['DOCTOR'])).toEqual([]);
+
+      mockDoctorAccessService.verifyAccess.mockResolvedValueOnce({ isAuthorized: true, authSource: 'APPOINTMENT' });
+      mockRepo.revokeShareGrant.mockResolvedValueOnce({ id: 'grant-1', isRevoked: true });
+      const revoked = await hardenedService.revokeShareGrant('doc-auth', mockRecordId, 'grant-1', ['DOCTOR']);
+      expect(revoked.message).toContain('revoked');
+
+      // Fallback when DoctorPatientAccessService is not injected
+      mockRepo.verifyDoctorAccessToPatient.mockResolvedValueOnce(false);
+      await expect(
+        service.createShareGrant('doc-unauth-fallback', mockRecordId, shareDto, ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('uploadRecordWithFile rejects invalid MIME (text/html) and corrupted PNG BEFORE creating medical_records (zero orphan rows)', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.createRecord.mockClear();
+
+      const htmlFile = {
+        originalname: 'evil.html',
+        mimetype: 'text/html',
+        size: 32,
+        buffer: Buffer.from('<html><script>alert(1)</script></html>'),
+      };
+      await expect(
+        hardenedService.uploadRecordWithFile(
+          mockUserId,
+          { title: 'Bad HTML', category: 'OTHER' as any },
+          ['PATIENT'],
+          htmlFile,
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockRepo.createRecord).not.toHaveBeenCalled();
+
+      const corruptedPng = {
+        originalname: 'fake.png',
+        mimetype: 'image/png',
+        size: 16,
+        buffer: Buffer.from('NOT_A_REAL_PNG_BYTES'),
+      };
+      await expect(
+        hardenedService.uploadRecordWithFile(
+          mockUserId,
+          { title: 'Corrupt PNG', category: 'IMAGING' as any },
+          ['PATIENT'],
+          corruptedPng,
+        ),
+      ).rejects.toThrow(BadRequestException);
+      expect(mockRepo.createRecord).not.toHaveBeenCalled();
     });
   });
 });

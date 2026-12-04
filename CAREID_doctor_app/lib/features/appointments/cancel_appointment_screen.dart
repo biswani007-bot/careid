@@ -33,14 +33,12 @@ class _CancelAppointmentScreenState extends State<CancelAppointmentScreen> {
 
   // Care Continuity Protocol states
   bool _autoPromptRebook = true;
-  bool _returnReferral = true;
+  bool _returnReferral = false;
 
   @override
   void initState() {
     super.initState();
-    _explanationController = TextEditingController(
-      text: 'Physician called to emergency cardiac catheterization lab.',
-    );
+    _explanationController = TextEditingController();
   }
 
   @override
@@ -549,7 +547,7 @@ class _CancelAppointmentScreenState extends State<CancelAppointmentScreen> {
                   SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Mount Sinai Hospital • Heart Center (Suite 400)',
+                      'Facility unavailable',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
@@ -658,7 +656,7 @@ class _CancelAppointmentScreenState extends State<CancelAppointmentScreen> {
                             'Releasing this slot will cancel the patient consultation and notify the hospital outpatient triage desk. If this appointment was scheduled through an inbound referral, the referring physician (',
                       ),
                       TextSpan(
-                        text: 'Dr. Sarah Jenkins',
+                        text: 'Referring doctor',
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           color: Color(0xFF191C1D),
@@ -1012,7 +1010,7 @@ class _CancelAppointmentScreenState extends State<CancelAppointmentScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: const [
                       Text(
-                        'Return referral to Dr. Sarah Jenkins',
+                        'Return referral to referring doctor',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 14,

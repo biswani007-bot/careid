@@ -2,7 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
-import { IPetRepository, PetFilterOptions } from '../../domain/repositories/pet.repository.interface';
+import { IPetRepository, PetFilterOptions, PetSpeciesRecord } from '../../domain/repositories/pet.repository.interface';
 import { PetRecord, PetVaccination, PetClinicalRecord } from '../../domain/entities/pet.entity';
 import { DatabaseService } from '@database/database.service';
 
@@ -704,5 +704,108 @@ export class PetRepository implements IPetRepository {
 
     const pet = this.pets.get(petId);
     return pet && pet.clinicalRecords ? pet.clinicalRecords : [];
+  }
+
+  // ─── Dynamic Species Methods ──────────────────────────────────────────────
+
+  async findSpecies(activeOnly = false): Promise<PetSpeciesRecord[]> {
+    if (this.db) {
+      try {
+        const where = activeOnly ? { isActive: true } : {};
+        const rows = await (this.db as any).petSpecies.findMany({
+          where,
+          orderBy: { name: 'asc' },
+        });
+        return rows.map((r: any) => ({
+          id: r.id,
+          name: r.name,
+          label: r.label,
+          isActive: r.isActive,
+          createdAt: r.createdAt instanceof Date ? r.createdAt : new Date(r.createdAt),
+          updatedAt: r.updatedAt instanceof Date ? r.updatedAt : new Date(r.updatedAt),
+        }));
+      } catch (err: any) {
+        this.logger.error(`findSpecies failed: ${err.message}`, err.stack);
+        throw err;
+      }
+    }
+    return [];
+  }
+
+  async findSpeciesByName(name: string): Promise<PetSpeciesRecord | null> {
+    if (this.db) {
+      try {
+        const row = await (this.db as any).petSpecies.findFirst({
+          where: {
+            name: {
+              equals: name.trim().toUpperCase(),
+              mode: 'insensitive',
+            },
+          },
+        });
+        if (!row) return null;
+        return {
+          id: row.id,
+          name: row.name,
+          label: row.label,
+          isActive: row.isActive,
+          createdAt: row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt),
+          updatedAt: row.updatedAt instanceof Date ? row.updatedAt : new Date(row.updatedAt),
+        };
+      } catch (err: any) {
+        this.logger.error(`findSpeciesByName failed: ${err.message}`, err.stack);
+        throw err;
+      }
+    }
+    return null;
+  }
+
+  async createSpecies(data: { name: string; label: string; isActive?: boolean }): Promise<PetSpeciesRecord> {
+    if (this.db) {
+      try {
+        const row = await (this.db as any).petSpecies.create({
+          data: {
+            name: data.name.trim().toUpperCase(),
+            label: data.label.trim(),
+            isActive: data.isActive ?? true,
+          },
+        });
+        return {
+          id: row.id,
+          name: row.name,
+          label: row.label,
+          isActive: row.isActive,
+          createdAt: row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt),
+          updatedAt: row.updatedAt instanceof Date ? row.updatedAt : new Date(row.updatedAt),
+        };
+      } catch (err: any) {
+        this.logger.error(`createSpecies failed: ${err.message}`, err.stack);
+        throw err;
+      }
+    }
+    throw new Error('DatabaseService unavailable for createSpecies');
+  }
+
+  async updateSpecies(id: string, updates: { label?: string; isActive?: boolean }): Promise<PetSpeciesRecord | null> {
+    if (this.db) {
+      try {
+        const row = await (this.db as any).petSpecies.update({
+          where: { id },
+          data: updates,
+        });
+        return {
+          id: row.id,
+          name: row.name,
+          label: row.label,
+          isActive: row.isActive,
+          createdAt: row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt),
+          updatedAt: row.updatedAt instanceof Date ? row.updatedAt : new Date(row.updatedAt),
+        };
+      } catch (err: any) {
+        this.logger.error(`updateSpecies failed: ${err.message}`, err.stack);
+        throw err;
+      }
+    }
+    return null;
   }
 }

@@ -1,6 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from './apiClient';
 
+export interface PetSpecies {
+  id: string;
+  name: string;
+  label: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface PetVaccination {
   id: string;
   petId: string;
@@ -25,6 +34,51 @@ export interface PetClinicalRecord {
   weightKg?: number | null;
   temperatureC?: number | null;
   createdAt: string;
+}
+
+export interface VeterinaryAppointmentItem {
+  id: string;
+  appointmentNumber?: string;
+  patientProfileId: string;
+  doctorProfileId: string;
+  consultationServiceId?: string | null;
+  bookedPrice?: number | null;
+  bookedCurrency?: string | null;
+  bookedServiceName?: string | null;
+  bookedServiceDescription?: string | null;
+  timezone?: string;
+  appointmentDate: string;
+  startTime: string;
+  endTime?: string;
+  durationMinutes: number;
+  type: string;
+  status: string;
+  bookedBy?: string;
+  petId?: string | null;
+  pet?: {
+    id: string;
+    name: string;
+    species: string;
+    breed?: string | null;
+  } | null;
+  createdAt: string;
+  updatedAt: string;
+  patient?: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    mrn?: string;
+    gender?: string;
+    phone?: string;
+  };
+  doctor?: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    specialization?: string;
+    registrationNumber?: string;
+    phone?: string;
+  };
 }
 
 export interface PetRecord {
@@ -153,6 +207,56 @@ export const petService = {
     const payload = res.data;
     if (Array.isArray(payload)) return payload;
     if (payload && Array.isArray((payload as any).data)) return (payload as any).data;
+    return [];
+  },
+
+  async getActiveSpecies(): Promise<PetSpecies[]> {
+    const res = await apiClient.get<PetSpecies[] | { data: PetSpecies[] }>('/api/v1/pets/species');
+    const payload = res.data;
+    if (Array.isArray(payload)) return payload;
+    if (payload && Array.isArray((payload as any).data)) return (payload as any).data;
+    return [];
+  },
+
+  async getAllSpecies(): Promise<PetSpecies[]> {
+    const res = await apiClient.get<PetSpecies[] | { data: PetSpecies[] }>('/api/v1/pets/species/all');
+    const payload = res.data;
+    if (Array.isArray(payload)) return payload;
+    if (payload && Array.isArray((payload as any).data)) return (payload as any).data;
+    return [];
+  },
+
+  async createSpecies(data: { name: string; label: string }): Promise<PetSpecies> {
+    const res = await apiClient.post<PetSpecies | { data: PetSpecies }>('/api/v1/pets/species', data);
+    const payload = res.data;
+    if (payload && 'name' in payload) return payload as PetSpecies;
+    if (payload && 'data' in payload) return (payload as any).data as PetSpecies;
+    throw new Error('Failed to create species');
+  },
+
+  async toggleSpecies(id: string): Promise<PetSpecies> {
+    const res = await apiClient.patch<PetSpecies | { data: PetSpecies }>(`/api/v1/pets/species/${id}/toggle`);
+    const payload = res.data;
+    if (payload && 'name' in payload) return payload as PetSpecies;
+    if (payload && 'data' in payload) return (payload as any).data as PetSpecies;
+    throw new Error('Failed to toggle species');
+  },
+
+  async listVeterinaryAppointments(params: { petId?: string; status?: string } = {}): Promise<VeterinaryAppointmentItem[]> {
+    const qs = new URLSearchParams();
+    qs.append('practiceType', 'VETERINARY_MEDICINE');
+    qs.append('limit', '100');
+    if (params.petId) qs.append('petId', params.petId);
+    if (params.status && params.status !== 'ALL') qs.append('status', params.status);
+
+    const res = await apiClient.get<any>(`/api/v1/appointments?${qs.toString()}`);
+    const payload = res.data;
+    if (payload && Array.isArray(payload.data)) {
+      return payload.data as VeterinaryAppointmentItem[];
+    }
+    if (Array.isArray(payload)) {
+      return payload as VeterinaryAppointmentItem[];
+    }
     return [];
   },
 };

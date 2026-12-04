@@ -12,18 +12,62 @@ import {
 import * as crypto from 'crypto';
 
 const appointmentIncludes = {
+  familyMember: {
+    select: {
+      id: true,
+      fullName: true,
+      relationship: true,
+      relationshipType: true,
+      phone: true,
+      status: true,
+    },
+  },
   patientProfile: {
     select: {
       id: true,
+      userId: true,
       firstName: true,
       lastName: true,
       patientNumber: true,
       gender: true,
       dateOfBirth: true,
+      bloodGroup: true,
+      photoUrl: true,
+      photoKey: true,
+      knownAllergies: true,
+      chronicConditions: true,
+      disabilities: true,
       user: {
         select: {
           phone: true,
           email: true,
+        },
+      },
+      emergencyContact: {
+        select: {
+          id: true,
+          name: true,
+          relationship: true,
+          phone: true,
+        },
+      },
+      insurancePolicies: {
+        where: {
+          isDeleted: false,
+          status: { not: 'ARCHIVED' as const },
+        },
+        orderBy: [
+          { isPrimary: { sort: 'desc' as const, nulls: 'last' as const } },
+          { createdAt: 'desc' as const },
+        ],
+        take: 1,
+        select: {
+          id: true,
+          providerName: true,
+          policyNumber: true,
+          verificationStatus: true,
+          status: true,
+          isPrimary: true,
         },
       },
     },
@@ -31,9 +75,12 @@ const appointmentIncludes = {
   doctorProfile: {
     select: {
       id: true,
+      userId: true,
       fullName: true,
       primarySpecialization: true,
       registrationNumber: true,
+      clinicalPracticeType: true,
+      profilePhotoUrl: true,
       user: {
         select: {
           phone: true,
@@ -48,7 +95,30 @@ const appointmentIncludes = {
       name: true,
       streetAddress: true,
       city: true,
+      state: true,
+      country: true,
+      pinCode: true,
       phone: true,
+      emergencyPhone: true,
+      timezone: true,
+      latitude: true,
+      longitude: true,
+    },
+  },
+  facilityRoom: {
+    select: {
+      id: true,
+      roomNumber: true,
+      roomName: true,
+      floor: true,
+      wing: true,
+      roomCategory: true,
+    },
+  },
+  schedule: {
+    select: {
+      id: true,
+      timezone: true,
     },
   },
   slot: {
@@ -58,6 +128,46 @@ const appointmentIncludes = {
       startTime: true,
       endTime: true,
       status: true,
+    },
+  },
+  referral: {
+    select: {
+      id: true,
+      referralNumber: true,
+      status: true,
+      priority: true,
+      reasonForReferral: true,
+      clinicalSummary: true,
+      specialtyRequired: true,
+      medicalRecordId: true,
+      accessScope: true,
+      referringDoctorId: true,
+      receivingDoctorId: true,
+      createdAt: true,
+      returnedAt: true,
+      returnReason: true,
+      isDeleted: true,
+      expiresAt: true,
+      attachments: {
+        select: {
+          id: true,
+          attachmentId: true,
+        },
+      },
+    },
+  },
+  pet: {
+    select: {
+      id: true,
+      name: true,
+      species: true,
+      breed: true,
+      gender: true,
+      age: true,
+      dob: true,
+      weight: true,
+      microchipId: true,
+      ownerUserId: true,
     },
   },
 };
@@ -75,16 +185,28 @@ export class AppointmentRepository implements IAppointmentRepository {
         facilityId: data.facilityId || null,
         scheduleId: data.scheduleId || null,
         slotId: data.slotId || null,
+        consultationServiceId: (data as any).consultationServiceId || null,
+        bookedPrice: (data as any).bookedPrice !== undefined ? (data as any).bookedPrice : null,
+        bookedCurrency: (data as any).bookedCurrency || null,
+        bookedServiceName: (data as any).bookedServiceName || null,
+        bookedServiceDescription: (data as any).bookedServiceDescription || null,
+        timezone: (data as any).timezone || 'UTC',
         appointmentDate: data.appointmentDate!,
         startTime: data.startTime!,
         endTime: data.endTime!,
         durationMinutes: data.durationMinutes || 15,
         type: data.type || AppointmentType.IN_PERSON,
         status: (data.status as any) || AppointmentStatus.SCHEDULED,
+        bookingSource: ((data as any).bookingSource as any) || 'DIRECT',
+        referralId: (data as any).referralId || null,
+        facilityRoomId: (data as any).facilityRoomId || null,
         reason: data.reason || null,
         notes: data.notes || null,
         bookedBy: data.bookedBy || null,
         rescheduledFromId: data.rescheduledFromId || null,
+        petId: (data as any).petId || null,
+        recipientType: (data as any).recipientType || ((data as any).familyMemberId ? 'FAMILY_MEMBER' : 'SELF'),
+        familyMemberId: (data as any).familyMemberId || null,
       },
       include: appointmentIncludes,
     });
@@ -131,6 +253,37 @@ export class AppointmentRepository implements IAppointmentRepository {
     }
     if (filter.type) {
       where.type = filter.type;
+    }
+    if ((filter as any).petId) {
+      where.petId = (filter as any).petId;
+    }
+    const rt = (filter as any).recipientType
+      ? String((filter as any).recipientType).trim().toUpperCase()
+      : undefined;
+    if (rt === 'SELF') {
+      where.familyMemberId = null;
+    } else if ((filter as any).familyMemberId !== undefined) {
+      if ((filter as any).familyMemberId === null) {
+        where.familyMemberId = null;
+      } else {
+        const rawFm = String((filter as any).familyMemberId || '').trim();
+        if (!rawFm || rawFm.toUpperCase() === 'SELF' || rawFm.toLowerCase() === 'null') {
+          where.familyMemberId = null;
+        } else {
+          where.familyMemberId = rawFm;
+          if (rt === 'FAMILY_MEMBER') {
+            where.recipientType = 'FAMILY_MEMBER';
+          }
+        }
+      }
+    } else if (rt === 'FAMILY_MEMBER') {
+      where.recipientType = 'FAMILY_MEMBER';
+      where.familyMemberId = { not: null };
+    }
+    if ((filter as any).practiceType) {
+      where.doctorProfile = {
+        clinicalPracticeType: (filter as any).practiceType,
+      };
     }
     if (filter.fromDate || filter.toDate) {
       where.appointmentDate = {};
@@ -182,6 +335,9 @@ export class AppointmentRepository implements IAppointmentRepository {
         cancellationReason: data.cancellationReason,
         cancelledBy: data.cancelledBy,
         rescheduledFromId: data.rescheduledFromId,
+        bookingSource: (data as any).bookingSource as any,
+        referralId: (data as any).referralId,
+        facilityRoomId: (data as any).facilityRoomId,
         isDeleted: data.isDeleted,
       },
       include: appointmentIncludes,
@@ -205,7 +361,7 @@ export class AppointmentRepository implements IAppointmentRepository {
       where: {
         doctorProfileId,
         appointmentDate: { gte: startOfDay, lte: endOfDay },
-        status: { notIn: ['CANCELLED', 'RESCHEDULED'] },
+        status: { notIn: ['CANCELLED', 'NO_SHOW'] },
         isDeleted: false,
         id: excludeAppointmentId ? { not: excludeAppointmentId } : undefined,
         // Overlap: existing.startTime < newEndTime && existing.endTime > newStartTime
@@ -233,7 +389,7 @@ export class AppointmentRepository implements IAppointmentRepository {
       where: {
         patientProfileId,
         appointmentDate: { gte: startOfDay, lte: endOfDay },
-        status: { notIn: ['CANCELLED', 'RESCHEDULED'] },
+        status: { notIn: ['CANCELLED', 'NO_SHOW'] },
         isDeleted: false,
         id: excludeAppointmentId ? { not: excludeAppointmentId } : undefined,
         startTime: { lt: endTime },
@@ -327,6 +483,8 @@ export class AppointmentRepository implements IAppointmentRepository {
     const data: any = { status: status as any };
     if (statusReason !== undefined) {
       data.statusReason = statusReason;
+    } else if (status === 'AVAILABLE') {
+      data.statusReason = null;
     }
     await this.db.generatedSlot.update({
       where: { id: slotId },

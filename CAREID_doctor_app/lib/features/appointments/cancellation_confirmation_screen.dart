@@ -702,7 +702,7 @@ class CancellationConfirmationScreen extends StatelessWidget {
                         ),
                         children: [
                           TextSpan(
-                            text: 'Mount Sinai Hospital • Heart Center ',
+                            text: 'Clinic Facility ',
                           ),
                           TextSpan(
                             text: '(Suite 400, Room 412)',

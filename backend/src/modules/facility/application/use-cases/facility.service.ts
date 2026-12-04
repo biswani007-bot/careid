@@ -741,7 +741,10 @@ export class FacilityService {
         allowDoctorDiscretion: true,
         supervisorRoles: ['FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN'],
       },
-      effectiveDate: '2026-01-01T00:00:00.000Z',
+      effectiveDate:
+        (facility as any).updatedAt?.toISOString?.() ||
+        (facility as any).createdAt?.toISOString?.() ||
+        null,
     };
   }
 }

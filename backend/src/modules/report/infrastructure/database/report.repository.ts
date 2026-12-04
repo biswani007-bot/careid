@@ -19,6 +19,7 @@ export class ReportRepository implements IReportRepository {
     const report = await this.db.medicalReport.create({
       data: {
         patientProfileId: data.patientProfileId,
+        familyMemberId: data.familyMemberId ?? null,
         title: data.title,
         description: data.description || null,
         category: data.category || 'LAB',
@@ -32,6 +33,11 @@ export class ReportRepository implements IReportRepository {
         language: data.language || 'en',
         tags: data.tags || [],
         notes: data.notes || null,
+        sourceType: data.sourceType || 'Uploaded by Patient',
+        isVerified: data.isVerified ?? false,
+        verificationStatus: (data.verificationStatus || (data.isVerified ? 'VERIFIED' : 'UNVERIFIED')) as any,
+        verifiedBy: data.verifiedBy || null,
+        verifiedAt: data.verifiedAt || null,
         currentVersion: 1,
         attachments: data.fileName ? {
           create: {
@@ -45,7 +51,11 @@ export class ReportRepository implements IReportRepository {
           },
         } : undefined,
       },
-      include: { attachments: true, versions: true },
+      include: {
+        attachments: true,
+        versions: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
+      },
     });
 
     // Create version 1 entry
@@ -70,18 +80,28 @@ export class ReportRepository implements IReportRepository {
         attachments: true,
         versions: { orderBy: { version: 'desc' } },
         patientProfile: { select: { id: true, userId: true } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     })) as unknown as MedicalReportEntity | null;
   }
 
-  async findReportsByProfile(patientProfileId: string, category?: string): Promise<MedicalReportEntity[]> {
+  async findReportsByProfile(
+    patientProfileId: string,
+    category?: string,
+    familyMemberId?: string | null,
+  ): Promise<MedicalReportEntity[]> {
     return (await this.db.medicalReport.findMany({
       where: {
         patientProfileId,
         isDeleted: false,
         ...(category ? { category: category as any } : {}),
+        ...(familyMemberId !== undefined ? { familyMemberId } : {}),
       },
-      include: { attachments: true, versions: true },
+      include: {
+        attachments: true,
+        versions: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
+      },
       orderBy: { createdAt: 'desc' },
     })) as unknown as MedicalReportEntity[];
   }
@@ -115,12 +135,18 @@ export class ReportRepository implements IReportRepository {
         language: data.language || undefined,
         tags: data.tags || undefined,
         notes: data.notes || undefined,
+        sourceType: data.sourceType || undefined,
+        isVerified: data.isVerified !== undefined ? Boolean(data.isVerified) : undefined,
         verificationStatus: data.verificationStatus || undefined,
         verifiedBy: data.verifiedBy || undefined,
         verifiedAt: data.verifiedAt ? new Date(data.verifiedAt) : undefined,
         currentVersion: data.currentVersion || undefined,
       },
-      include: { attachments: true, versions: true },
+      include: {
+        attachments: true,
+        versions: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
+      },
     })) as unknown as MedicalReportEntity;
   }
 
@@ -135,16 +161,25 @@ export class ReportRepository implements IReportRepository {
     return (await this.db.medicalReport.update({
       where: { id },
       data: { isDeleted: false, deletedAt: null, status: 'UPLOADED' },
-      include: { attachments: true, versions: true },
+      include: {
+        attachments: true,
+        versions: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
+      },
     })) as unknown as MedicalReportEntity;
   }
 
-  async searchReports(patientProfileId: string, query: string): Promise<MedicalReportEntity[]> {
+  async searchReports(
+    patientProfileId: string,
+    query: string,
+    familyMemberId?: string | null,
+  ): Promise<MedicalReportEntity[]> {
     const q = query.toLowerCase();
     return (await this.db.medicalReport.findMany({
       where: {
         patientProfileId,
         isDeleted: false,
+        ...(familyMemberId !== undefined ? { familyMemberId } : {}),
         OR: [
           { title: { contains: q, mode: 'insensitive' } },
           { description: { contains: q, mode: 'insensitive' } },
@@ -154,14 +189,25 @@ export class ReportRepository implements IReportRepository {
           { tags: { has: q } },
         ],
       },
-      include: { attachments: true, versions: true },
+      include: {
+        attachments: true,
+        versions: true,
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
+      },
       orderBy: { createdAt: 'desc' },
     })) as unknown as MedicalReportEntity[];
   }
 
-  async getCategoriesCount(patientProfileId: string): Promise<Record<string, number>> {
+  async getCategoriesCount(
+    patientProfileId: string,
+    familyMemberId?: string | null,
+  ): Promise<Record<string, number>> {
     const reports = await this.db.medicalReport.findMany({
-      where: { patientProfileId, isDeleted: false },
+      where: {
+        patientProfileId,
+        isDeleted: false,
+        ...(familyMemberId !== undefined ? { familyMemberId } : {}),
+      },
       select: { category: true },
     });
 
@@ -177,16 +223,20 @@ export class ReportRepository implements IReportRepository {
     return counts;
   }
 
-  async getTimeline(patientProfileId: string): Promise<any[]> {
-    const reports = await this.findReportsByProfile(patientProfileId);
-    return reports.map((r) => ({
+  async getTimeline(patientProfileId: string, familyMemberId?: string | null): Promise<any[]> {
+    const reports = await this.findReportsByProfile(patientProfileId, undefined, familyMemberId);
+    return reports.map((r: any) => ({
       id: r.id,
+      familyMemberId: r.familyMemberId ?? null,
+      recipientType: r.familyMemberId ? 'FAMILY_MEMBER' : 'SELF',
       title: r.title,
       category: r.category,
       status: r.status,
       reportDate: r.reportDate || r.createdAt,
       pageCount: r.pageCount,
       verificationStatus: r.verificationStatus,
+      sourceType: r.sourceType || (r.isVerified || r.verificationStatus === 'VERIFIED' ? 'Verified Clinical Report' : 'Uploaded by Patient'),
+      isVerified: r.isVerified ?? r.verificationStatus === 'VERIFIED',
       createdAt: r.createdAt,
     })).sort((a, b) => new Date(b.reportDate).getTime() - new Date(a.reportDate).getTime());
   }

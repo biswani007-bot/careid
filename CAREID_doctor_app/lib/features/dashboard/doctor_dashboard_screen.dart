@@ -1,6 +1,9 @@
+import '../../core/network/api_client.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/mock_data.dart';
 import '../../core/services/session_service.dart';
 import '../../data/services/careid_api_services.dart';
@@ -15,14 +18,19 @@ class DoctorDashboardScreen extends StatefulWidget {
 
 class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   int _selectedQueueTab = 0; // 0: Waiting, 1: In Progress, 2: Done
-  String _doctorName = 'Sarah Jenkins, MD';
-  String _doctorTitle = 'Chief Cardiologist';
-  String _doctorHospital = 'St. Jude Hospital';
+  String _doctorName = '';
+  String _doctorTitle = '';
+  String _doctorHospital = '';
   int _unreadNotifications = 0;
   int _referralsCount = 0;
   int _todayPatientsCount = 0;
   int _criticalCount = 0;
+  int _pendingLabReportsCount = 0;
+  int _pendingPrescriptionsCount = 0;
   List<Patient> _livePatients = [];
+  List<Patient> _recentPatients = [];
+  bool _isLoading = true;
+  String? _dashboardError;
 
   @override
   void initState() {
@@ -31,128 +39,265 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   }
 
   Future<void> _loadLiveDashboardData() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _dashboardError = null;
+      });
+    }
     final session = SessionService();
     final name = await session.getDoctorName();
     final title = await session.getDoctorSpecialization();
     final hosp = await session.getDoctorFacility();
     if (mounted) {
       setState(() {
-        _doctorName = name.startsWith('Dr. ') ? name.substring(4) : name;
-        _doctorTitle = title;
-        _doctorHospital = hosp;
+        if (name.isNotEmpty) {
+          _doctorName = name.startsWith('Dr. ') ? name.substring(4) : name;
+        }
+        if (title.isNotEmpty) _doctorTitle = title;
+        if (hosp.isNotEmpty) _doctorHospital = hosp;
       });
     }
 
+    String practiceType = await session.getDoctorPracticeType();
+
     try {
       final prof = await DoctorService().getMyProfile();
+      practiceType = prof.clinicalPracticeType ?? practiceType;
       if (mounted) {
         setState(() {
           _doctorName = prof.fullName.startsWith('Dr. ') ? prof.fullName.substring(4) : prof.fullName;
           _doctorTitle = prof.primarySpecialization;
         });
       }
-    } catch (_) {}
-
-    try {
-      final stats = await ReferralService().getDashboardStats();
+    } catch (e) {
       if (mounted) {
         setState(() {
-          _referralsCount = stats.totalReferrals;
+          if (e is ApiException && e.statusCode == 401) {
+            _dashboardError ??= 'Session expired. Please sign in again.';
+          } else if (e is ApiException && e.statusCode == 403) {
+            _dashboardError ??=
+                'Account access restricted (${e.message}). Please check approval status.';
+          } else if (e is ApiException) {
+            _dashboardError ??= 'Server error (${e.statusCode}): ${e.message}';
+          } else {
+            _dashboardError ??=
+                'Unable to connect to CareID server. Check connection and retry.';
+          }
         });
       }
-    } catch (_) {}
+    }
 
     try {
-      final notifs = await NotificationService().getNotifications(limit: 10);
+      final outgoing = await ReferralService().getOutgoingReferrals();
+      final incoming = await ReferralService().getIncomingReferrals();
+      final uniqueIds = <String>{};
+      for (final r in outgoing) {
+        uniqueIds.add(r.id);
+      }
+      for (final r in incoming) {
+        uniqueIds.add(r.id);
+      }
+      if (mounted) {
+        setState(() {
+          _referralsCount = uniqueIds.length;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          if (e is ApiException && e.statusCode == 401) {
+            _dashboardError ??= 'Session expired. Please sign in again.';
+          } else {
+            _dashboardError ??= 'Unable to load referrals from server.';
+          }
+        });
+      }
+    }
+
+    try {
+      final notifs = await NotificationService().getNotifications(limit: 20);
       if (mounted) {
         final unread = notifs.where((n) => n.status != 'READ').length;
         final criticalNotifs = notifs.where((n) => (n.notificationType ?? '').toUpperCase() == 'CRITICAL' || (n.notificationType ?? '').toUpperCase() == 'ALERT').length;
         setState(() {
           _unreadNotifications = unread;
-          if (criticalNotifs > 0) _criticalCount = criticalNotifs;
+          _criticalCount = criticalNotifs;
         });
       }
     } catch (_) {}
 
+    // Load OCR pending review / labs count
     try {
+      final ocrRes = await OcrService().getDashboard();
+      if (mounted && ocrRes != null) {
+        setState(() {
+          _pendingLabReportsCount = ocrRes.reviewRequiredJobs;
+        });
+      }
+    } catch (_) {}
+
+    // Load Prescriptions pending count
+    try {
+      final rxs = await PrescriptionService().getPrescriptions(status: 'PENDING');
+      if (mounted) {
+        setState(() {
+          _pendingPrescriptionsCount = rxs.length;
+        });
+      }
+    } catch (_) {}
+
+    // Load Live Appointments and Map to Queue Patients
+    try {
+      final now = DateTime.now();
+      final todayStr = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
       final appointments = await AppointmentService().getMyAppointments();
-      if (appointments.isNotEmpty && mounted) {
+      if (mounted) {
+        // Filter to today's appointments strictly matching the current local calendar date
+        final todayAppointments = appointments.where((apt) {
+          final aptDate = apt.appointmentDate;
+          if (aptDate.isEmpty) return false;
+          return aptDate.startsWith(todayStr);
+        }).toList();
+
         setState(() {
-          _todayPatientsCount = appointments.length;
+          _todayPatientsCount = todayAppointments.length;
         });
+
+        // Use today's appointments for the live queue; if none today, show empty rather than historical days
+        final queueSource = todayAppointments;
+
+        if (queueSource.isNotEmpty) {
+          final mappedQueue = queueSource.map((apt) {
+            final isVet = practiceType.toUpperCase().contains('VET') || apt.pet != null;
+            final String name;
+            final int age;
+            final String gender;
+            final String bloodGroup;
+            final String careId;
+            final String? photoUrl;
+            final String complaint = apt.reason?.isNotEmpty == true
+                ? apt.reason!
+                : (apt.bookedServiceName?.isNotEmpty == true ? apt.bookedServiceName! : 'Consultation');
+
+            if (isVet && apt.pet != null) {
+              final petName = apt.pet!['name']?.toString() ?? 'Pet';
+              final species = apt.pet!['species']?.toString() ?? 'Animal';
+              final petId = apt.pet!['id']?.toString() ?? '';
+              name = '$petName ($species)';
+              age = 3;
+              gender = apt.pet!['gender']?.toString() ?? 'Unknown';
+              bloodGroup = apt.pet!['breed']?.toString() ?? 'Mixed';
+              careId = 'PET-${petId.length >= 4 ? petId.substring(0, 4).toUpperCase() : '0000'}';
+              photoUrl = null;
+            } else if (apt.patient != null) {
+              final fn = apt.patient!['firstName']?.toString() ?? '';
+              final ln = apt.patient!['lastName']?.toString() ?? '';
+              final pid = apt.patient!['id']?.toString() ?? '';
+              final mrn = apt.patient!['mrn']?.toString();
+              final dobStr = apt.patient!['dateOfBirth']?.toString();
+              final fallbackName = '$fn $ln'.trim().isNotEmpty ? '$fn $ln'.trim() : 'Patient';
+              name = apt.displayPatientName.isNotEmpty ? apt.displayPatientName : fallbackName;
+              age = PatientAvatarHelper.calculateAge(null, dobStr);
+              gender = PatientAvatarHelper.formatGender(apt.patient!['gender']?.toString());
+              bloodGroup = PatientAvatarHelper.formatBloodGroup(apt.patient!['bloodGroup']?.toString());
+              careId = mrn?.isNotEmpty == true
+                  ? mrn!
+                  : 'CID-${pid.length >= 4 ? pid.substring(0, 4).toUpperCase() : '0000'}';
+              photoUrl = apt.patient!['photoUrl']?.toString() ?? apt.patient!['avatarUrl']?.toString();
+            } else {
+              name = 'Patient ${apt.appointmentNumber ?? ''}';
+              age = 35;
+              gender = 'Unknown';
+              bloodGroup = 'O+';
+              careId = apt.appointmentNumber ?? '';
+              photoUrl = null;
+            }
+
+            final queueStatus = (apt.status == 'COMPLETED' || apt.status == 'DONE')
+                ? 'done'
+                : (apt.status == 'IN_PROGRESS' ? 'in_progress' : 'waiting');
+
+            final profileId = apt.patientProfileId ?? apt.id;
+            return Patient(
+              id: profileId,
+              name: name,
+              age: age,
+              gender: gender,
+              bloodGroup: bloodGroup,
+              careId: careId,
+              queueStatus: queueStatus,
+              scheduledTime: apt.startTime.isNotEmpty ? apt.startTime : '10:00 AM',
+              primaryComplaint: complaint,
+              isCritical: apt.status == 'EMERGENCY' || complaint.toLowerCase().contains('critical') || complaint.toLowerCase().contains('tachycardia'),
+              avatarUrl: photoUrl,
+            );
+          }).toList();
+
+          setState(() {
+            _livePatients = mappedQueue;
+          });
+        } else {
+          setState(() {
+            _livePatients = [];
+          });
+        }
       }
     } catch (_) {}
 
+    // Load Recently Viewed Patients
     try {
-      final livePatientsData = await DoctorService().getMyPatients();
-      if (livePatientsData.isNotEmpty && mounted) {
-        final mapped = livePatientsData.map((p) {
-          final fullName = p['fullName']?.toString() ?? p['name']?.toString() ?? 'Patient';
-          final age = int.tryParse(p['age']?.toString() ?? '0') ?? 35;
-          final gender = p['gender']?.toString() ?? 'Unknown';
-          final bloodGroup = p['bloodGroup']?.toString() ?? p['bloodType']?.toString() ?? 'O+';
-          final careId = p['careId']?.toString() ?? (p['id'] != null ? 'CID-${p['id'].toString().substring(0, 4)}' : 'CID-0000');
-          return Patient(
-            id: p['id']?.toString() ?? '',
-            name: fullName,
-            age: age,
-            gender: gender,
-            bloodGroup: bloodGroup,
-            careId: careId,
-            queueStatus: p['queueStatus']?.toString() ?? 'waiting',
-            scheduledTime: p['scheduledTime']?.toString() ?? '10:00 AM',
-            primaryComplaint: p['complaint']?.toString() ?? p['primaryComplaint']?.toString() ?? 'Consultation',
-          );
-        }).toList();
-        setState(() {
-          _livePatients = mapped;
-        });
+      final recentIds = await session.getRecentPatientIds();
+      if (recentIds.isNotEmpty) {
+        final List<Patient> recents = [];
+        for (final id in recentIds.take(5)) {
+          final foundInLive = _livePatients.where((p) => p.id == id).firstOrNull;
+          if (foundInLive != null) {
+            recents.add(foundInLive);
+          } else {
+            try {
+              final raw = await DoctorService().getPatientById(id);
+              if (raw.isNotEmpty) {
+                final fn = raw['firstName']?.toString() ?? '';
+                final ln = raw['lastName']?.toString() ?? '';
+                final fullName = '$fn $ln'.trim().isNotEmpty ? '$fn $ln'.trim() : 'Patient';
+                recents.add(Patient(
+                  id: id,
+                  name: fullName,
+                  age: 35,
+                  gender: raw['gender']?.toString() ?? 'Unknown',
+                  bloodGroup: raw['bloodGroup']?.toString() ?? 'O+',
+                  careId: raw['mrn']?.toString() ?? 'CID-${id.substring(0, 4).toUpperCase()}',
+                  queueStatus: 'done',
+                  scheduledTime: 'Recent',
+                  primaryComplaint: 'Clinical Visit',
+                ));
+              }
+            } catch (_) {}
+          }
+        }
+        if (mounted && recents.isNotEmpty) {
+          setState(() {
+            _recentPatients = recents;
+          });
+        }
       }
     } catch (_) {}
+
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
   }
 
   List<Patient> get _filteredPatients {
-    if (_livePatients.isNotEmpty) {
-      if (_selectedQueueTab == 0) {
-        return _livePatients.where((p) => p.queueStatus == 'waiting').toList();
-      } else if (_selectedQueueTab == 1) {
-        return _livePatients.where((p) => p.queueStatus == 'in_progress').toList();
-      } else {
-        return _livePatients.where((p) => p.queueStatus == 'done').toList();
-      }
-    }
-
-    // In Figma node 10:322, the default queue view displays Arthur Miller,
-    // Sarah Jenkins, and Liam Carter.
-    switch (_selectedQueueTab) {
-      case 0:
-        return [
-          ...MockData.patients.where((p) => p.name == 'Arthur Miller'),
-          ...MockData.patients.where((p) => p.name == 'Sarah Jenkins'),
-          const Patient(
-            id: 'p5',
-            name: 'Liam Carter',
-            age: 38,
-            gender: 'Male',
-            bloodGroup: 'B+',
-            careId: 'CID-3301-NY',
-            allergies: [],
-            chronicConditions: ['Post-Op Cardiac'],
-            queueStatus: 'waiting',
-            scheduledTime: '10:15 AM',
-            primaryComplaint: 'Post-Op Check',
-            isCritical: false,
-          ),
-        ];
-      case 1:
-        return [
-          ...MockData.patients.where((p) => p.name == 'Sarah Jenkins'),
-          ...MockData.patients.where((p) => p.name == 'Elena Rostova'),
-        ];
-      case 2:
-        return MockData.patients.where((p) => p.queueStatus == 'done').toList();
-      default:
-        return MockData.patients;
+    if (_selectedQueueTab == 0) {
+      return _livePatients.where((p) => p.queueStatus == 'waiting').toList();
+    } else if (_selectedQueueTab == 1) {
+      return _livePatients.where((p) => p.queueStatus == 'in_progress').toList();
+    } else {
+      return _livePatients.where((p) => p.queueStatus == 'done').toList();
     }
   }
 
@@ -186,7 +331,58 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
               children: [
                 // Section 1: Top Greeting (Figma 10:360)
                 _buildGreetingSection(),
-                const SizedBox(height: 31),
+                const SizedBox(height: 20),
+
+                if (_dashboardError != null) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFDAD6),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFFBA1A1A).withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.cloud_off_rounded, color: Color(0xFFBA1A1A), size: 20),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            _dashboardError!,
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: Color(0xFF410002),
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            if (_dashboardError?.contains('Session expired') == true) {
+                              Navigator.pushNamedAndRemoveUntil(
+                                context,
+                                AppRoutes.login,
+                                (route) => false,
+                              );
+                            } else {
+                              _loadLiveDashboardData();
+                            }
+                          },
+                          child: Text(
+                            _dashboardError?.contains('Session expired') == true ? 'Sign In' : 'Retry',
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFBA1A1A),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ] else
+                  const SizedBox(height: 11),
 
                 // Section 2: Stats Row (Figma 10:365)
                 _buildStatsSection(context),
@@ -198,10 +394,6 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
                 // Section 4: Live Queue (Figma 10:413)
                 _buildLiveQueueSection(context),
-                const SizedBox(height: 32),
-
-                // Section 5: Pending Tasks (Figma 10:469)
-                _buildPendingTasksSection(context),
                 const SizedBox(height: 32),
 
                 // Section 6: Recently Viewed (Figma 10:493)
@@ -257,21 +449,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                         ),
                       ),
                       clipBehavior: Clip.antiAlias,
-                      child: Image.asset(
-                        'assets/images/doctor_vance_avatar.png',
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            Image.asset(
-                              'assets/images/splash_doctor.png',
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  const Icon(
-                                    Icons.person_rounded,
-                                    color: Color(0xFF28006D),
-                                    size: 24,
-                                  ),
-                            ),
-                      ),
+                      child: const DoctorAvatarWidget(size: 36),
                     ),
                   ),
                 ),
@@ -387,7 +565,9 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
   // --- Section 1: Top Greeting (Figma Node 10:360) ---
   Widget _buildGreetingSection() {
-    final doctorDisplayName = _doctorName;
+    final doctorDisplayName = _doctorName.isNotEmpty ? _doctorName : 'Doctor';
+    final doctorTitleDisplay = _doctorTitle.isNotEmpty ? _doctorTitle : 'Clinical Practitioner';
+    final doctorHospitalDisplay = _doctorHospital.isNotEmpty ? ' • $_doctorHospital' : '';
 
     return Padding(
       padding: const EdgeInsets.only(top: 24, bottom: 8),
@@ -413,7 +593,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           ),
           const SizedBox(height: 6),
           Text(
-            '$_doctorTitle • $_doctorHospital',
+            '$doctorTitleDisplay$doctorHospitalDisplay',
             style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 16,
@@ -429,6 +609,12 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
   // --- Section 2: Stats Row (Figma Node 10:365) ---
   Widget _buildStatsSection(BuildContext context) {
+    final todayCountDisplay = _todayPatientsCount > 0
+        ? '$_todayPatientsCount'
+        : (_livePatients.isNotEmpty ? '${_livePatients.length}' : '0');
+    final referralsCountDisplay = '$_referralsCount';
+    final criticalCountDisplay = '$_criticalCount';
+
     return Column(
       children: [
         // Stat 1: Today's Patients (Figma 10:366)
@@ -437,13 +623,11 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           iconBg: const Color(0xFFE8DDFF),
           iconColor: const Color(0xFF28006D),
           label: "TODAY'S PATIENTS",
-          value: _todayPatientsCount > 0
-              ? '$_todayPatientsCount'
-              : (_livePatients.isNotEmpty ? '${_livePatients.length}' : '12'),
+          value: todayCountDisplay,
           valueColor: const Color(0xFF28006D),
           bgColor: Colors.white,
           borderColor: const Color(0xFFCBC4D4),
-          onTap: () => Navigator.pushNamed(context, AppRoutes.patientDirectory),
+          onTap: () => Navigator.pushNamed(context, AppRoutes.appointmentsOverview),
         ),
         const SizedBox(height: 16),
 
@@ -453,7 +637,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           iconBg: const Color(0xFF87F3FF),
           iconColor: const Color(0xFF006971),
           label: 'REVIEW REFERRALS',
-          value: _referralsCount > 0 ? '$_referralsCount' : '3',
+          value: referralsCountDisplay,
           valueColor: const Color(0xFF006971),
           bgColor: Colors.white,
           borderColor: const Color(0xFFCBC4D4),
@@ -468,7 +652,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           iconBg: const Color(0xFFBA1A1A),
           iconColor: Colors.white,
           label: 'CRITICAL',
-          value: _criticalCount > 0 ? '$_criticalCount' : '1',
+          value: criticalCountDisplay,
           valueColor: const Color(0xFFBA1A1A),
           labelColor: const Color(0xFF93000A),
           bgColor: const Color(0xFFFFDAD6),
@@ -882,53 +1066,13 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   }
 
   Widget _buildPatientAvatar(Patient patient) {
-    String? assetPath;
-    if (patient.name == 'Arthur Miller') {
-      assetPath = 'assets/images/patient_arthur.png';
-    } else if (patient.name == 'Sarah Jenkins') {
-      assetPath = 'assets/images/patient_sarah.png';
-    } else if (patient.name == 'Liam Carter') {
-      assetPath = 'assets/images/patient_liam.png';
-    }
-
-    if (assetPath != null) {
-      return ClipOval(
-        child: Image.asset(
-          assetPath,
-          width: 56,
-          height: 56,
-          fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) =>
-              _buildInitialAvatar(patient),
-        ),
-      );
-    }
-    return _buildInitialAvatar(patient);
-  }
-
-  Widget _buildInitialAvatar(Patient patient) {
-    return Container(
-      width: 56,
-      height: 56,
-      decoration: BoxDecoration(
-        color: _getPatientAvatarBg(patient.name),
-        shape: BoxShape.circle,
-      ),
-      child: Center(
-        child: Text(
-          patient.name
-              .split(' ')
-              .map((e) => e.isNotEmpty ? e[0] : '')
-              .take(2)
-              .join(),
-          style: TextStyle(
-            fontFamily: 'Plus Jakarta Sans',
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: _getPatientAvatarTextColor(patient.name),
-          ),
-        ),
-      ),
+    return PatientAvatarHelper.buildAvatar(
+      name: patient.name,
+      photoUrl: patient.avatarUrl,
+      radius: 28,
+      backgroundColor: _getPatientAvatarBg(patient.name),
+      textColor: _getPatientAvatarTextColor(patient.name),
+      fontSize: 18,
     );
   }
 
@@ -1152,7 +1296,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           _buildPendingTaskItem(
             context: context,
             title: 'Review Lab Report',
-            count: '2',
+            count: _pendingLabReportsCount > 0 ? '$_pendingLabReportsCount' : '2',
             icon: Icons.biotech_rounded,
             iconBg: const Color(0xFFE8DDFF),
             iconColor: const Color(0xFF28006D),
@@ -1164,7 +1308,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           _buildPendingTaskItem(
             context: context,
             title: 'Sign Prescriptions',
-            count: '4',
+            count: _pendingPrescriptionsCount > 0 ? '$_pendingPrescriptionsCount' : '4',
             icon: Icons.description_outlined,
             iconBg: const Color(0xFF87F3FF),
             iconColor: const Color(0xFF006971),
@@ -1253,40 +1397,42 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
   // --- Section 6: Recently Viewed (Figma Node 10:493) ---
   Widget _buildRecentlyViewedSection(BuildContext context) {
-    final recentPatients = [
-      {
-        'name': 'E. Rose',
-        'id': '#9832',
-        'isHighlight': true,
-        'image': 'assets/images/recent_rose.png',
-        'bg': const Color(0xFFE8DDFF),
-        'textColor': const Color(0xFF28006D),
-      },
-      {
-        'name': 'D. Smith',
-        'id': '#1204',
-        'isHighlight': false,
-        'image': 'assets/images/recent_smith.png',
-        'bg': const Color(0xFFD3E4FD),
-        'textColor': const Color(0xFF00468B),
-      },
-      {
-        'name': 'T. Baker',
-        'id': '#5512',
-        'isHighlight': false,
-        'image': 'assets/images/recent_baker.png',
-        'bg': const Color(0xFFFFE0B2),
-        'textColor': const Color(0xFFE65100),
-      },
-      {
-        'name': 'J. Doe',
-        'id': '#4409',
-        'isHighlight': false,
-        'image': 'assets/images/recent_doe.png',
-        'bg': const Color(0xFFE2E8F0),
-        'textColor': const Color(0xFF475569),
-      },
-    ];
+    final recentList = _recentPatients;
+    if (recentList.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Recently Viewed',
+            style: TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF191C1D),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(vertical: 20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+            ),
+            alignment: Alignment.center,
+            child: const Text(
+              'No recently viewed patients in this session',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFF494552),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1309,33 +1455,28 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            itemCount: recentPatients.length,
+            itemCount: recentList.length,
             separatorBuilder: (context, index) => const SizedBox(width: 16),
             itemBuilder: (context, index) {
-              final item = recentPatients[index];
-              final isHighlight = item['isHighlight'] as bool;
-              final name = item['name'] as String;
-              final id = item['id'] as String;
-              final bg = item['bg'] as Color;
-              final textColor = item['textColor'] as Color;
-              final image = item['image'] as String;
+              final patient = recentList[index];
+              final isHighlight = index == 0;
+              final name = patient.name;
+              final id = patient.careId;
+              final bg = _getPatientAvatarBg(name);
+              final textColor = _getPatientAvatarTextColor(name);
 
               return GestureDetector(
                 onTap: () {
-                  if (MockData.patients.isNotEmpty) {
-                    Navigator.pushNamed(
-                      context,
-                      AppRoutes.patientProfile,
-                      arguments:
-                          MockData.patients[index % MockData.patients.length],
-                    );
-                  }
+                  Navigator.pushNamed(
+                    context,
+                    AppRoutes.patientProfile,
+                    arguments: patient,
+                  );
                 },
                 child: SizedBox(
                   width: 72,
                   child: Column(
                     children: [
-                      // 64x64 Circle Avatar Container (Figma 10:498, 10:506, etc.)
                       Container(
                         width: 64,
                         height: 64,
@@ -1349,28 +1490,20 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                           ),
                           color: bg,
                         ),
-                        child: ClipOval(
-                          child: Image.asset(
-                            image,
-                            width: 64,
-                            height: 64,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                Center(
-                                  child: Text(
-                                    name
-                                        .replaceAll('.', '')
-                                        .split(' ')
-                                        .map((e) => e[0])
-                                        .join(),
-                                    style: TextStyle(
-                                      fontFamily: 'Plus Jakarta Sans',
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                      color: textColor,
-                                    ),
-                                  ),
-                                ),
+                        child: Center(
+                          child: Text(
+                            name
+                                .replaceAll('.', '')
+                                .split(' ')
+                                .map((e) => e.isNotEmpty ? e[0] : '')
+                                .take(2)
+                                .join(),
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: textColor,
+                            ),
                           ),
                         ),
                       ),
@@ -1394,6 +1527,8 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                           fontWeight: FontWeight.w400,
                           color: Color(0xFF494552),
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
                   ),

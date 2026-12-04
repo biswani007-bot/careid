@@ -15,6 +15,29 @@ import { CreateVisionRecordDto, UpdateVisionRecordDto, VisionRecordResponseDto }
 export class VisionController {
   constructor(private readonly service: VisionService) {}
 
+  // ─── Patient Self / Family Member Convenience Route ────────────────────────
+
+  @Get('patients/me/vision-records')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List chronological vision records for authenticated patient or selected family member' })
+  @ApiQuery({ name: 'includeArchived', required: false, type: Boolean })
+  @ApiQuery({ name: 'familyMemberId', required: false })
+  @ApiQuery({ name: 'recipientType', required: false })
+  @SwaggerResponse({ status: 200, type: [VisionRecordResponseDto] })
+  async getMyVisionRecords(
+    @Req() req: any,
+    @Query('includeArchived') includeArchived?: boolean,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
+  ): Promise<VisionRecordResponseDto[]> {
+    const userId = req.user?.userId || req.user?.id;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.service.getMyVisionRecords(userId, roles, Boolean(includeArchived), {
+      familyMemberId,
+      recipientType,
+    });
+  }
+
   // ─── Doctor Scoped Patient Routes ──────────────────────────────────────────
 
   @Post('doctors/patients/:patientProfileId/vision-records')
@@ -38,15 +61,25 @@ export class VisionController {
   @ApiOperation({ summary: 'List chronological vision records for an authorized patient' })
   @ApiParam({ name: 'patientProfileId', description: 'Patient Profile UUID' })
   @ApiQuery({ name: 'includeArchived', required: false, type: Boolean })
+  @ApiQuery({ name: 'familyMemberId', required: false })
+  @ApiQuery({ name: 'recipientType', required: false })
   @SwaggerResponse({ status: 200, type: [VisionRecordResponseDto] })
   async getPatientVisionRecords(
     @Req() req: any,
     @Param('patientProfileId') patientProfileId: string,
     @Query('includeArchived') includeArchived?: boolean,
+    @Query('familyMemberId') familyMemberId?: string,
+    @Query('recipientType') recipientType?: string,
   ): Promise<VisionRecordResponseDto[]> {
     const userId = req.user?.userId || req.user?.id;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
-    return this.service.getPatientVisionRecords(userId, patientProfileId, roles, Boolean(includeArchived));
+    return this.service.getPatientVisionRecords(
+      userId,
+      patientProfileId,
+      roles,
+      Boolean(includeArchived),
+      { familyMemberId, recipientType },
+    );
   }
 
   // ─── Direct Vision Record Entity Routes ────────────────────────────────────

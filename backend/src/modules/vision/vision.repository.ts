@@ -9,6 +9,7 @@ export class VisionRepository {
     return this.db.visionRecord.create({
       data: {
         patientProfileId: data.patientProfileId,
+        familyMemberId: data.familyMemberId ?? null,
         doctorId: data.doctorId,
         examinationDate: data.examinationDate || new Date(),
         odSphere: data.odSphere ?? null,
@@ -31,6 +32,7 @@ export class VisionRepository {
       },
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
@@ -40,19 +42,26 @@ export class VisionRepository {
       where: { id },
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
 
-  async findByPatient(patientProfileId: string, includeArchived = false) {
+  async findByPatient(
+    patientProfileId: string,
+    includeArchived = false,
+    familyMemberId?: string | null,
+  ) {
     return this.db.visionRecord.findMany({
       where: {
         patientProfileId,
         ...(includeArchived ? {} : { isArchived: false }),
+        ...(familyMemberId !== undefined ? { familyMemberId } : {}),
       },
       orderBy: { examinationDate: 'desc' },
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
@@ -63,6 +72,7 @@ export class VisionRepository {
       data,
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }
@@ -73,6 +83,7 @@ export class VisionRepository {
       data: { isArchived },
       include: {
         attachments: { where: { isDeleted: false } },
+        familyMember: { select: { id: true, fullName: true, relationship: true } },
       },
     });
   }

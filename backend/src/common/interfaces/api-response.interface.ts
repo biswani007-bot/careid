@@ -19,6 +19,8 @@ export interface ApiErrorResponse {
   success: false;
   statusCode: number;
   error: string;
+  code?: string;
+  errorCode?: string;
   message: string | string[];
   meta: {
     timestamp: string;

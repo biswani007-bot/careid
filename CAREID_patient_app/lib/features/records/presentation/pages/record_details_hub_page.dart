@@ -1,11 +1,15 @@
+import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import '../../data/record_background_manager.dart';
 
 /// Page 24: Record Details (Family Records Hub)
 /// Figma node: 20:30521 (Framed as "Care ID - Family Records", screen title "Record Details")
@@ -24,27 +28,204 @@ class RecordDetailsHubPage extends StatefulWidget {
 }
 
 class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
-  void _navigateToMyHealthRecords() {
-    Navigator.of(context).pushNamed(AppRoutes.healthRecordsLanding);
+  final ImagePicker _picker = ImagePicker();
+
+  @override
+  void initState() {
+    super.initState();
+    RecordBackgroundManager.instance.addListener(_onBackgroundsChanged);
+    RecordBackgroundManager.instance.loadBackgroundsForCurrentPatient();
   }
 
-  void _showVeterinaryUnavailableSnackBar() {
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Veterinary service not available.',
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: Colors.white,
-          ),
-        ),
-        backgroundColor: const Color(0xFF28006D),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
+  @override
+  void dispose() {
+    RecordBackgroundManager.instance.removeListener(_onBackgroundsChanged);
+    super.dispose();
+  }
+
+  void _onBackgroundsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _showChangeImageSheet(String cardKey, String cardTitle) async {
+    final hasCustom = RecordBackgroundManager.instance.hasCustomBackground(cardKey);
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Customize Background',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF0B1C30),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 22, color: Color(0xFF7A7583)),
+                      onPressed: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+                Text(
+                  'Select a photo for $cardTitle. Recommended size under 10MB.',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    color: const Color(0xFF596173),
+                  ),
+                ),
+                const SizedBox(height: 20),
+                ListTile(
+                  key: Key('change_image_gallery_$cardKey'),
+                  leading: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFF0EBF9),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.photo_library_rounded, color: Color(0xFF28006D), size: 22),
+                  ),
+                  title: Text(
+                    'Choose from Gallery',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                      color: const Color(0xFF0B1C30),
+                    ),
+                  ),
+                  subtitle: Text(
+                    'Pick an image from your device',
+                    style: GoogleFonts.plusJakartaSans(fontSize: 12, color: const Color(0xFF7A7583)),
+                  ),
+                  onTap: () {
+                    Navigator.of(ctx).pop();
+                    _pickCustomImage(cardKey, cardTitle);
+                  },
+                ),
+                if (hasCustom) ...[
+                  const Divider(height: 16),
+                  ListTile(
+                    key: Key('change_image_reset_$cardKey'),
+                    leading: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFFFEBEE),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.restore_rounded, color: Color(0xFFBA1A1A), size: 22),
+                    ),
+                    title: Text(
+                      'Reset to Default Image',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                        color: const Color(0xFFBA1A1A),
+                      ),
+                    ),
+                    subtitle: Text(
+                      'Revert back to original illustration',
+                      style: GoogleFonts.plusJakartaSans(fontSize: 12, color: const Color(0xFF7A7583)),
+                    ),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _resetCustomImage(cardKey, cardTitle);
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
     );
+  }
+
+  Future<void> _pickCustomImage(String cardKey, String cardTitle) async {
+    try {
+      final picked = await _picker.pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+        maxWidth: 1440,
+      );
+      if (picked == null) return;
+
+      final file = File(picked.path);
+      final bytes = await file.length();
+      if (bytes > 10 * 1024 * 1024) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Selected image exceeds 10MB limit. Please choose a smaller file.',
+              style: GoogleFonts.plusJakartaSans(fontSize: 13),
+            ),
+            backgroundColor: const Color(0xFFBA1A1A),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+
+      await RecordBackgroundManager.instance.setCustomBackgroundFromFile(
+        cardKey: cardKey,
+        sourceFile: file,
+      );
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Custom background updated for $cardTitle',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13),
+          ),
+          backgroundColor: const Color(0xFF006971),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to update background: $e'),
+          backgroundColor: const Color(0xFFBA1A1A),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _resetCustomImage(String cardKey, String cardTitle) async {
+    try {
+      await RecordBackgroundManager.instance.restoreDefaultBackground(cardKey);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Restored default background for $cardTitle',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13),
+          ),
+          backgroundColor: const Color(0xFF28006D),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  void _navigateToMyHealthRecords() {
+    Navigator.of(context).pushNamed(AppRoutes.healthRecordsLanding);
   }
 
   @override
@@ -67,6 +248,7 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
                 children: [
                   // Card 1: My Health Records (Figma node 20:30533)
                   _buildRecordHubCard(
+                    cardKey: 'my_health',
                     title: 'My Health Records',
                     description:
                         'Securely access and review synchronized medical, dental, and vision records for authorized Care ID account.',
@@ -78,6 +260,7 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
 
                   // Card 2: Family Health Records (Figma node 20:30556)
                   _buildRecordHubCard(
+                    cardKey: 'family',
                     title: 'Family Health Records',
                     description:
                         'Securely access and review synchronized medical, dental, and vision records for authorized family members and dependents under your Care ID account.',
@@ -91,12 +274,15 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
 
                   // Card 3: Pet Records (Figma node 20:30578)
                   _buildRecordHubCard(
+                    cardKey: 'pets',
                     title: 'Pet Records',
                     description:
                         'Securely access and review synchronized vaccination history, exam notes, and prescriptions for your pet.',
                     bgImage: 'assets/images/family_records_pets.png',
                     isPet: true,
-                    onContinue: _showVeterinaryUnavailableSnackBar,
+                    onContinue: () {
+                      Navigator.of(context).pushNamed(AppRoutes.petRecords);
+                    },
                   ),
                 ],
               ),
@@ -248,6 +434,7 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
 
   /// Hub Card (Figma nodes 20:30533, 20:30556, 20:30578)
   Widget _buildRecordHubCard({
+    required String cardKey,
     required String title,
     required String description,
     required String bgImage,
@@ -288,98 +475,112 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
         borderRadius: BorderRadius.circular(20),
         child: Stack(
           children: [
-            // Exact Figma-aligned Background Graphics per Card
-            if (title == 'My Health Records') ...[
-              // Subtle Watermark Graphic at bottom right (Figma node 20:30534)
-              Positioned(
-                right: -33,
-                bottom: -33,
-                width: 144,
-                height: 144,
-                child: Opacity(
-                  opacity: 0.12,
-                  child: SvgPicture.asset(
-                    'assets/icons/record_vault_shield.svg',
-                    colorFilter: const ColorFilter.mode(Color(0xFF56F5F8), BlendMode.srcIn),
-                  ),
-                ),
-              ),
-              // Image 11 (Figma node 20:30536, left: -9, top: 13, size: 209)
-              Positioned(
-                left: -9,
-                top: 13,
-                width: 209,
-                height: 209,
-                child: Opacity(
-                  opacity: 0.25,
-                  child: Image.asset(
-                    bgImage,
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => const SizedBox(),
-                  ),
-                ),
-              ),
-              // Image 12 (Figma node 20:30537, left: 154, top: 11, size: 209)
-              Positioned(
-                left: 154,
-                top: 11,
-                width: 209,
-                height: 209,
-                child: Opacity(
-                  opacity: 0.25,
-                  child: Image.asset(
-                    'assets/images/family_records_my_health_bg2.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => const SizedBox(),
-                  ),
-                ),
-              ),
-            ] else if (title == 'Family Health Records') ...[
-              // Image 10 (Figma node 20:30557, left: 61, top: 15, size: 225)
-              Positioned(
-                left: 61,
-                top: 15,
-                width: 225,
-                height: 225,
-                child: Opacity(
-                  opacity: 0.25,
-                  child: Image.asset(
-                    bgImage,
-                    fit: BoxFit.contain,
-                    errorBuilder: (context, error, stackTrace) => const SizedBox(),
-                  ),
-                ),
-              ),
-              // Subtle Watermark Graphic at bottom right (Figma node 20:30558)
-              Positioned(
-                right: -33,
-                bottom: -33,
-                width: 144,
-                height: 144,
-                child: Opacity(
-                  opacity: 0.12,
-                  child: SvgPicture.asset(
-                    'assets/icons/record_vault_shield.svg',
-                    colorFilter: const ColorFilter.mode(Color(0xFF56F5F8), BlendMode.srcIn),
-                  ),
-                ),
-              ),
-            ] else if (isPet) ...[
-              // Image 14 (Figma node 20:30579, left: -56, top: -1, width: 461, height: 263)
-              Positioned(
-                left: -56,
-                top: -1,
-                width: 461,
-                height: 263,
+            // Background image: custom user image or default Figma-aligned illustrations
+            if (RecordBackgroundManager.instance.hasCustomBackground(cardKey)) ...[
+              Positioned.fill(
                 child: Opacity(
                   opacity: 0.35,
-                  child: Image.asset(
-                    bgImage,
+                  child: Image.file(
+                    File(RecordBackgroundManager.instance.getBackgroundPath(cardKey)!),
                     fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => const SizedBox(),
+                    errorBuilder: (_, __, ___) => const SizedBox(),
                   ),
                 ),
               ),
+            ] else ...[
+              // Exact Figma-aligned Background Graphics per Card
+              if (title == 'My Health Records') ...[
+                // Subtle Watermark Graphic at bottom right (Figma node 20:30534)
+                Positioned(
+                  right: -33,
+                  bottom: -33,
+                  width: 144,
+                  height: 144,
+                  child: Opacity(
+                    opacity: 0.12,
+                    child: SvgPicture.asset(
+                      'assets/icons/record_vault_shield.svg',
+                      colorFilter: const ColorFilter.mode(Color(0xFF56F5F8), BlendMode.srcIn),
+                    ),
+                  ),
+                ),
+                // Image 11 (Figma node 20:30536, left: -9, top: 13, size: 209)
+                Positioned(
+                  left: -9,
+                  top: 13,
+                  width: 209,
+                  height: 209,
+                  child: Opacity(
+                    opacity: 0.25,
+                    child: Image.asset(
+                      bgImage,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) => const SizedBox(),
+                    ),
+                  ),
+                ),
+                // Image 12 (Figma node 20:30537, left: 154, top: 11, size: 209)
+                Positioned(
+                  left: 154,
+                  top: 11,
+                  width: 209,
+                  height: 209,
+                  child: Opacity(
+                    opacity: 0.25,
+                    child: Image.asset(
+                      'assets/images/family_records_my_health_bg2.png',
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) => const SizedBox(),
+                    ),
+                  ),
+                ),
+              ] else if (title == 'Family Health Records') ...[
+                // Image 10 (Figma node 20:30557, left: 61, top: 15, size: 225)
+                Positioned(
+                  left: 61,
+                  top: 15,
+                  width: 225,
+                  height: 225,
+                  child: Opacity(
+                    opacity: 0.25,
+                    child: Image.asset(
+                      bgImage,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) => const SizedBox(),
+                    ),
+                  ),
+                ),
+                // Subtle Watermark Graphic at bottom right (Figma node 20:30558)
+                Positioned(
+                  right: -33,
+                  bottom: -33,
+                  width: 144,
+                  height: 144,
+                  child: Opacity(
+                    opacity: 0.12,
+                    child: SvgPicture.asset(
+                      'assets/icons/record_vault_shield.svg',
+                      colorFilter: const ColorFilter.mode(Color(0xFF56F5F8), BlendMode.srcIn),
+                    ),
+                  ),
+                ),
+              ] else if (isPet) ...[
+                // Image 14 (Figma node 20:30579, left: -56, top: -1, width: 461, height: 263)
+                Positioned(
+                  left: -56,
+                  top: -1,
+                  width: 461,
+                  height: 263,
+                  child: Opacity(
+                    opacity: 0.35,
+                    child: Image.asset(
+                      bgImage,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) => const SizedBox(),
+                    ),
+                  ),
+                ),
+              ],
             ],
 
             // Card Content
@@ -476,18 +677,8 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
                     children: [
                       // Change Image button
                       GestureDetector(
-                        onTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                'Custom background image selector opening...',
-                                style: GoogleFonts.plusJakartaSans(fontSize: 13),
-                              ),
-                              behavior: SnackBarBehavior.floating,
-                              duration: const Duration(seconds: 1),
-                            ),
-                          );
-                        },
+                        key: Key('record_hub_change_image_$cardKey'),
+                        onTap: () => _showChangeImageSheet(cardKey, title),
                         behavior: HitTestBehavior.opaque,
                         child: Row(
                           children: [

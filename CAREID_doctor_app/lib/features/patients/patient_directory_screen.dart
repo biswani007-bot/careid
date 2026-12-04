@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
-import '../../data/mock_data.dart';
+import '../../core/services/session_service.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
 
@@ -9,8 +11,13 @@ import '../../data/services/careid_api_services.dart';
 /// "Patient Directory - Clinical List"
 class PatientDirectoryScreen extends StatefulWidget {
   final List<Patient>? customPatients;
+  final bool isSelectionMode;
 
-  const PatientDirectoryScreen({super.key, this.customPatients});
+  const PatientDirectoryScreen({
+    super.key,
+    this.customPatients,
+    this.isSelectionMode = false,
+  });
 
   @override
   State<PatientDirectoryScreen> createState() => _PatientDirectoryScreenState();
@@ -24,11 +31,14 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
 
   late final List<Patient> _basePatients;
   List<Patient> _livePatients = [];
+  bool _isLoading = false;
+  bool _isVet = false;
 
   @override
   void initState() {
     super.initState();
-    _basePatients = widget.customPatients ?? MockData.patients;
+    _basePatients = widget.customPatients ?? [];
+    _isLoading = widget.customPatients == null;
     _searchController.addListener(() {
       setState(() {});
     });
@@ -38,32 +48,128 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
   }
 
   Future<void> _loadLivePatients() async {
+    setState(() {
+      _isLoading = true;
+    });
+    final session = SessionService();
+    String practiceType = await session.getDoctorPracticeType();
     try {
-      final liveData = await DoctorService().getMyPatients();
-      if (liveData.isNotEmpty && mounted) {
-        final mapped = liveData.map((p) {
-          final fullName = p['fullName']?.toString() ?? p['name']?.toString() ?? 'Patient';
-          final age = int.tryParse(p['age']?.toString() ?? '0') ?? 35;
-          final gender = p['gender']?.toString() ?? 'Unknown';
-          final bloodGroup = p['bloodGroup']?.toString() ?? p['bloodType']?.toString() ?? 'O+';
-          final careId = p['careId']?.toString() ?? (p['id'] != null ? 'CID-${p['id'].toString().substring(0, 4)}' : 'CID-0000');
-          return Patient(
-            id: p['id']?.toString() ?? '',
-            name: fullName,
-            age: age,
-            gender: gender,
-            bloodGroup: bloodGroup,
-            careId: careId,
-            queueStatus: p['queueStatus']?.toString() ?? 'waiting',
-            scheduledTime: p['scheduledTime']?.toString() ?? '10:00 AM',
-            primaryComplaint: p['complaint']?.toString() ?? p['primaryComplaint']?.toString() ?? 'Consultation',
-          );
-        }).toList();
-        setState(() {
-          _livePatients = mapped;
-        });
-      }
+      final prof = await DoctorService().getMyProfile();
+      practiceType = prof.clinicalPracticeType ?? practiceType;
     } catch (_) {}
+
+    final isVeterinarian = practiceType.toUpperCase().contains('VET');
+    if (mounted) {
+      setState(() {
+        _isVet = isVeterinarian;
+      });
+    }
+
+    if (isVeterinarian) {
+      // Load Veterinary Patients from /pets
+      try {
+        final pets = await PetService().getPets();
+        debugPrint('[PatientDirectory] Fetched pets count: ${pets.length}');
+        if (mounted) {
+          final mapped = pets.map((p) {
+            final petName = p.name.isNotEmpty ? p.name : 'Unnamed Pet';
+            final species = p.species;
+            final breed = p.breed ?? 'Standard';
+            final gender = p.gender ?? 'Unknown';
+            final weight = p.weight != null ? '${p.weight} kg' : 'Normal';
+            final petId = p.id;
+            final careId = 'PET-${petId.length >= 4 ? petId.substring(0, 4).toUpperCase() : '0000'}';
+            final owner = p.ownerName ?? 'Owner';
+
+            return Patient(
+              id: petId,
+              name: '$petName ($species)',
+              age: p.age ?? 3,
+              gender: gender,
+              bloodGroup: breed,
+              careId: careId,
+              queueStatus: 'waiting',
+              scheduledTime: '10:00 AM',
+              primaryComplaint: 'Veterinary Checkup • Owner: $owner • Weight: $weight',
+            );
+          }).toList();
+
+          setState(() {
+            _livePatients = mapped;
+            _isLoading = false;
+          });
+          return;
+        }
+      } catch (err, st) {
+        debugPrint('[PatientDirectory] Error loading pets: $err\n$st');
+      }
+    } else {
+      // Load Human Patients from /doctors/patients
+      try {
+        final liveData = await DoctorService().getMyPatients();
+        if (mounted) {
+          final mapped = liveData.map((p) {
+            final firstName = p['firstName']?.toString() ?? '';
+            final lastName = p['lastName']?.toString() ?? '';
+            final fullName = '$firstName $lastName'.trim().isNotEmpty
+                ? '$firstName $lastName'.trim()
+                : (p['fullName']?.toString() ?? p['name']?.toString() ?? 'Patient');
+            final age = PatientAvatarHelper.calculateAge(
+              p['age'],
+              p['dateOfBirth'] ?? p['dob'],
+            );
+            final rawGender = p['gender']?.toString() ?? 'Unknown';
+            final rawBloodGroup = p['bloodGroup']?.toString() ?? p['bloodType']?.toString() ?? 'O+';
+            final careId = p['mrn']?.toString() ?? p['patientNumber']?.toString() ??
+                (p['id'] != null ? 'CID-${p['id'].toString().substring(0, 4).toUpperCase()}' : 'CID-0000');
+            final photoUrl = p['photoUrl']?.toString() ??
+                p['profilePhotoUrl']?.toString() ??
+                p['avatarUrl']?.toString() ??
+                p['photoKey']?.toString();
+            final fmId = p['familyMemberId']?.toString();
+            final rawSubjType = p['clinicalSubjectType']?.toString() ??
+                p['recipientType']?.toString() ??
+                ((fmId != null && fmId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF');
+            final isFam = rawSubjType.toUpperCase() == 'FAMILY_MEMBER' ||
+                (fmId != null && fmId.isNotEmpty);
+            final pid = p['id']?.toString() ?? '';
+            final bookingId = p['bookingAccountId']?.toString() ??
+                p['patientProfileId']?.toString() ??
+                (!isFam ? pid : null);
+            final subjId = p['clinicalSubjectId']?.toString() ??
+                (isFam ? fmId : (bookingId ?? pid));
+            return Patient(
+              id: subjId ?? pid,
+              name: fullName,
+              age: age,
+              gender: PatientAvatarHelper.formatGender(rawGender),
+              bloodGroup: PatientAvatarHelper.formatBloodGroup(rawBloodGroup),
+              careId: careId,
+              queueStatus: p['queueStatus']?.toString() ?? 'waiting',
+              scheduledTime: p['scheduledTime']?.toString() ?? '10:00 AM',
+              primaryComplaint: p['complaint']?.toString() ?? p['primaryComplaint']?.toString() ?? 'General Consultation',
+              avatarUrl: photoUrl,
+              clinicalSubjectType: isFam ? 'FAMILY_MEMBER' : 'SELF',
+              clinicalSubjectId: subjId ?? pid,
+              familyMemberId: isFam ? fmId : null,
+              bookingAccountId: bookingId,
+              guardianName: p['guardianName']?.toString(),
+              relationship: p['relationship']?.toString(),
+            );
+          }).toList();
+          setState(() {
+            _livePatients = mapped;
+            _isLoading = false;
+          });
+          return;
+        }
+      } catch (_) {}
+    }
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+      });
+    }
   }
 
   @override
@@ -73,7 +179,9 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
   }
 
   List<Patient> get _filteredPatients {
-    final effectiveSource = _livePatients.isNotEmpty ? _livePatients : _basePatients;
+    final effectiveSource = _livePatients.isNotEmpty
+        ? _livePatients
+        : (_isVet ? <Patient>[] : _basePatients);
     final query = _searchController.text.trim().toLowerCase();
     var list = effectiveSource.where((patient) {
       // 1. Search Query Match
@@ -129,37 +237,14 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
     );
   }
 
-  String _getPatientAvatar(Patient patient) {
-    if (patient.avatarUrl != null && patient.avatarUrl!.isNotEmpty) {
-      return patient.avatarUrl!;
-    }
-    final lower = patient.name.toLowerCase();
-    if (lower.contains('aditi') || lower.contains('sharma')) {
-      return 'assets/images/patient_aditi_sharma.png';
-    } else if (lower.contains('benjamin') || lower.contains('wright')) {
-      return 'assets/images/patient_benjamin_wright.png';
-    } else if (lower.contains('chen') && lower.contains('wei')) {
-      return 'assets/images/patient_chen_wei.png';
-    } else if (lower.contains('dianne') || lower.contains('russell')) {
-      return 'assets/images/patient_dianne_russell.png';
-    } else if (lower.contains('arthur') || lower.contains('miller')) {
-      return 'assets/images/patient_arthur.png';
-    } else if (lower.contains('sarah') || lower.contains('jenkins')) {
-      return 'assets/images/patient_sarah_jenkins.png';
-    } else if (lower.contains('elena') ||
-        lower.contains('rostova') ||
-        lower.contains('rodriguez')) {
-      return 'assets/images/patient_elena_rodriguez.png';
-    } else if (lower.contains('marcus') || lower.contains('chen')) {
-      return 'assets/images/patient_marcus_chen.png';
-    } else if (lower.contains('amara')) {
-      return 'assets/images/patient_amara_okafor.png';
-    } else if (lower.contains('david')) {
-      return 'assets/images/patient_david_wilson.png';
-    } else if (lower.contains('eleanor') || lower.contains('vance')) {
-      return 'assets/images/patient_eleanor_vance.png';
-    }
-    return 'assets/images/patient_arthur.png';
+  Widget _buildPatientAvatarWidget(Patient patient, bool isCritical) {
+    return PatientAvatarHelper.buildAvatar(
+      name: patient.name,
+      photoUrl: patient.avatarUrl,
+      radius: 32,
+      backgroundColor: isCritical ? const Color(0xFFFFDAD6) : const Color(0xFFE8DDFF),
+      textColor: isCritical ? const Color(0xFFBA1A1A) : const Color(0xFF5B14B8),
+    );
   }
 
   @override
@@ -211,9 +296,9 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                         ),
                       ),
                       const SizedBox(width: 16),
-                      const Text(
-                        'Patients',
-                        style: TextStyle(
+                      Text(
+                        _isVet ? 'Veterinary Patients' : 'Patients',
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 20,
                           fontWeight: FontWeight.w600,
@@ -284,22 +369,8 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                               width: 2,
                             ),
                           ),
-                          child: ClipOval(
-                            child: Image.asset(
-                              'assets/images/doctor_vance_avatar.png',
-                              width: 36,
-                              height: 36,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  Container(
-                                    color: const Color(0xFFE8DDFF),
-                                    child: const Icon(
-                                      Icons.person_rounded,
-                                      size: 24,
-                                      color: Color(0xFF5B14B8),
-                                    ),
-                                  ),
-                            ),
+                          child: const ClipOval(
+                            child: DoctorAvatarWidget(size: 36),
                           ),
                         ),
                       ),
@@ -355,7 +426,9 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                 const SizedBox(height: 24),
 
                 // Patient Directory Grid / Cards List (node 10:1176)
-                if (filteredList.isEmpty)
+                if (_isLoading)
+                  _buildLoadingSkeleton()
+                else if (filteredList.isEmpty)
                   _buildEmptyState()
                 else
                   ...filteredList.map((patient) => _buildPatientCard(patient)),
@@ -593,7 +666,6 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
   // --- Patient Card (Figma Node 10:1177, 10:1220, 10:1262, 10:1303) ---
   Widget _buildPatientCard(Patient patient) {
     final bool isCritical = patient.isCritical;
-    final String avatarAsset = _getPatientAvatar(patient);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -623,11 +695,21 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                 ),
               GestureDetector(
                 onTap: () {
-                  Navigator.pushNamed(
-                    context,
-                    AppRoutes.patientProfile,
-                    arguments: patient,
-                  );
+                  final isSelection = widget.isSelectionMode ||
+                      (ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?)?['isSelectionMode'] == true;
+                  if (isSelection) {
+                    Navigator.pushReplacementNamed(
+                      context,
+                      AppRoutes.createReferral,
+                      arguments: patient,
+                    );
+                  } else {
+                    Navigator.pushNamed(
+                      context,
+                      AppRoutes.patientProfile,
+                      arguments: patient,
+                    );
+                  }
                 },
                 behavior: HitTestBehavior.opaque,
                 child: Padding(
@@ -660,41 +742,7 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                                     width: 2,
                                   ),
                                 ),
-                                child: ClipOval(
-                                  child: Image.asset(
-                                    avatarAsset,
-                                    width: 64,
-                                    height: 64,
-                                    fit: BoxFit.cover,
-                                    errorBuilder:
-                                        (
-                                          context,
-                                          error,
-                                          stackTrace,
-                                        ) => Container(
-                                          color: const Color(0xFFE8DDFF),
-                                          child: Center(
-                                            child: Text(
-                                              patient.name
-                                                  .split(' ')
-                                                  .map(
-                                                    (e) => e.isNotEmpty
-                                                        ? e[0]
-                                                        : '',
-                                                  )
-                                                  .take(2)
-                                                  .join(),
-                                              style: const TextStyle(
-                                                fontFamily: 'Plus Jakarta Sans',
-                                                fontWeight: FontWeight.w700,
-                                                color: Color(0xFF5B14B8),
-                                                fontSize: 20,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                  ),
-                                ),
+                                child: _buildPatientAvatarWidget(patient, isCritical),
                               ),
                               if (!isCritical)
                                 Positioned(
@@ -806,9 +854,9 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'INTERNAL RATING',
-                                  style: TextStyle(
+                                Text(
+                                  _isVet ? 'SPECIES' : 'INTERNAL RATING',
+                                  style: const TextStyle(
                                     fontFamily: 'Plus Jakarta Sans',
                                     fontSize: 10,
                                     fontWeight: FontWeight.w700,
@@ -818,21 +866,33 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: 4),
-                                Row(
-                                  children: List.generate(
-                                    5,
-                                    (index) => Padding(
-                                      padding: EdgeInsets.only(
-                                        right: index < 4 ? 4 : 0,
-                                      ),
-                                      child: const Icon(
-                                        Icons.star_rounded,
-                                        size: 14,
-                                        color: Color(0xFFFFB800),
+                                if (_isVet)
+                                  const Text(
+                                    'Animal',
+                                    style: TextStyle(
+                                      fontFamily: 'Plus Jakarta Sans',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF006971),
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  )
+                                else
+                                  Row(
+                                    children: List.generate(
+                                      5,
+                                      (index) => Padding(
+                                        padding: EdgeInsets.only(
+                                          right: index < 4 ? 4 : 0,
+                                        ),
+                                        child: const Icon(
+                                          Icons.star_rounded,
+                                          size: 14,
+                                          color: Color(0xFFFFB800),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
                               ],
                             ),
                           ),
@@ -849,9 +909,9 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text(
-                                    'AGE/GENDER',
-                                    style: TextStyle(
+                                  Text(
+                                    _isVet ? 'GENDER' : 'AGE/GENDER',
+                                    style: const TextStyle(
                                       fontFamily: 'Plus Jakarta Sans',
                                       fontSize: 10,
                                       fontWeight: FontWeight.w700,
@@ -862,7 +922,9 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
-                                    '${patient.age} / ${patient.gender}',
+                                    _isVet
+                                        ? patient.gender
+                                        : '${patient.age > 0 ? "${patient.age}y" : "--"} / ${patient.gender}',
                                     style: const TextStyle(
                                       fontFamily: 'Plus Jakarta Sans',
                                       fontSize: 16,
@@ -889,9 +951,9 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text(
-                                    'BLOOD GROUP',
-                                    style: TextStyle(
+                                  Text(
+                                    _isVet ? 'BREED' : 'BLOOD GROUP',
+                                    style: const TextStyle(
                                       fontFamily: 'Plus Jakarta Sans',
                                       fontSize: 10,
                                       fontWeight: FontWeight.w700,
@@ -907,13 +969,12 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                                       fontFamily: 'Plus Jakarta Sans',
                                       fontSize: 16,
                                       fontWeight: FontWeight.normal,
-                                      color:
-                                          (isCritical ||
-                                              patient.bloodGroup == 'B+')
+                                      color: (isCritical || patient.bloodGroup == 'B+')
                                           ? const Color(0xFFBA1A1A)
                                           : const Color(0xFF191C1D),
                                       height: 1.5,
                                     ),
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ],
                               ),
@@ -1088,6 +1149,60 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                       ),
                     ],
                   ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoadingSkeleton() {
+    return Column(
+      children: List.generate(
+        3,
+        (index) => Container(
+          margin: const EdgeInsets.only(bottom: 16),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0x4DCBC4D4)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 72,
+                height: 72,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFEDEEEF),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 140,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEDEEEF),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Container(
+                      width: 100,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEDEEEF),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

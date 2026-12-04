@@ -1,6 +1,9 @@
 export class MedicalRecordEntity {
   id!: string;
   patientProfileId!: string;
+  familyMemberId?: string | null;
+  sourceType?: string | null;
+  isVerified?: boolean;
   title!: string;
   chiefComplaint?: string | null;
   clinicalNotes?: string | null;
@@ -70,6 +73,7 @@ export class MedicalAttachmentEntity {
   id!: string;
   medicalRecordId?: string | null;
   patientProfileId!: string;
+  familyMemberId?: string | null;
   fileName!: string;
   originalName!: string;
   fileSize!: number;

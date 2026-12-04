@@ -21,6 +21,8 @@ import { UpdateMedicalSummaryDto } from '../../presentation/dto/update-medical-s
 import { FullPatientProfileResponseDto } from '../../presentation/dto/full-patient-profile.dto';
 import { ProfileCompletionResponseDto, ProfileTimelineResponseDto } from '../../presentation/dto/profile-completion.dto';
 import { B2StorageService } from '@modules/storage/infrastructure/b2-storage.service';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
+import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
 @Injectable()
 export class PatientService {
@@ -31,6 +33,10 @@ export class PatientService {
     private readonly patientRepository: IPatientRepository,
     @Optional()
     private readonly b2StorageService?: B2StorageService,
+    @Optional()
+    private readonly doctorAccessService?: DoctorPatientAccessService,
+    @Optional()
+    private readonly scopeService?: ClinicalSubjectScopeService,
   ) {}
 
   async register(userId: string): Promise<RegisterPatientResponseDto> {
@@ -301,10 +307,37 @@ export class PatientService {
     };
   }
 
-  async updateFamilyConsent(consentId: string, dto: UpdateFamilyConsentDto): Promise<UpdateFamilyConsentResponseDto> {
+  async updateFamilyConsent(
+    consentId: string,
+    dto: UpdateFamilyConsentDto,
+    callerUserId?: string,
+    roles: string[] = [],
+  ): Promise<UpdateFamilyConsentResponseDto> {
     const consent = await this.patientRepository.findConsentById(consentId);
     if (!consent) {
       throw new NotFoundException('Consent invitation not found');
+    }
+
+    if (callerUserId) {
+      const upperRoles = (roles || []).map((r) => String(r).toUpperCase());
+      const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+      if (!isAdmin) {
+        const callerProfile = await this.patientRepository.findProfileByUserId(callerUserId);
+        const isOwner = callerProfile && callerProfile.id === consent.patientProfileId;
+        let isInvitee = false;
+        if (!isOwner && (this.patientRepository as any).db?.user?.findUnique) {
+          const callerUser = await (this.patientRepository as any).db.user.findUnique({
+            where: { id: callerUserId },
+            select: { phone: true },
+          });
+          if (callerUser?.phone && callerUser.phone === consent.inviteePhone) {
+            isInvitee = true;
+          }
+        }
+        if (!isOwner && !isInvitee) {
+          throw new ForbiddenException('You do not have permission to update this family consent');
+        }
+      }
     }
 
     if (consent.status !== 'PENDING') {
@@ -338,10 +371,12 @@ export class PatientService {
       id: profile.id,
       firstName: profile.firstName || undefined,
       lastName: profile.lastName || undefined,
+      phone: (profile as any).user?.phone || undefined,
+      email: (profile as any).user?.email || undefined,
       dateOfBirth: profile.dateOfBirth ? profile.dateOfBirth.toISOString().split('T')[0] : undefined,
       gender: profile.gender || undefined,
       bloodGroup: profile.bloodGroup || undefined,
-      address: profile.address || undefined,
+      address: profile.address || (profile as any).currentAddressLine1 || undefined,
       onboardingStep: profile.onboardingStep,
     };
   }
@@ -387,9 +422,8 @@ export class PatientService {
       throw new NotFoundException('Patient profile not found');
     }
 
-    const updated = await this.patientRepository.updateProfile(profile.id, {
+    const updatePayload: any = {
       firstName: dto.firstName,
-      lastName: dto.lastName,
       dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : undefined,
       gender: dto.gender,
       bloodGroup: dto.bloodGroup,
@@ -397,10 +431,16 @@ export class PatientService {
       occupation: dto.occupation,
       maritalStatus: dto.maritalStatus,
       languages: dto.languages,
-    } as any);
+    };
+    if (dto.lastName !== undefined) {
+      updatePayload.lastName = dto.lastName;
+    }
+
+    const updated = await this.patientRepository.updateProfile(profile.id, updatePayload);
 
     await this.patientRepository.createProfileAuditLog(profile.id, 'BASIC_INFO_UPDATED', undefined, undefined, undefined, userId);
-    return this.mapToFullProfile(updated);
+    const refreshed = await this.patientRepository.findProfileByUserId(userId);
+    return this.mapToFullProfile(refreshed || updated);
   }
 
   async updateContact(userId: string, dto: UpdateContactDto): Promise<any> {
@@ -412,6 +452,22 @@ export class PatientService {
     const updated = await this.patientRepository.updateProfile(profile.id, {
       prefContactMethod: dto.prefContactMethod,
     } as any);
+
+    if (dto.email && typeof dto.email === 'string' && dto.email.trim().length > 0) {
+      const cleanEmail = dto.email.trim().toLowerCase();
+      const prisma = (this.patientRepository as any).db;
+      if (prisma?.user) {
+        const conflict = await prisma.user.findFirst({
+          where: { email: cleanEmail, id: { not: userId } },
+        });
+        if (!conflict) {
+          await prisma.user.update({
+            where: { id: userId },
+            data: { email: cleanEmail },
+          });
+        }
+      }
+    }
 
     await this.patientRepository.createProfileAuditLog(profile.id, 'CONTACT_UPDATED', undefined, undefined, undefined, userId);
     return {
@@ -435,6 +491,14 @@ export class PatientService {
       updateData.currentDistrict = dto.currentAddress.district;
       updateData.currentPostalCode = dto.currentAddress.postalCode;
       updateData.currentCountry = dto.currentAddress.country;
+      const addressParts = [
+        dto.currentAddress.line1,
+        dto.currentAddress.city,
+        dto.currentAddress.state,
+      ].filter((s) => Boolean(s && s.trim()));
+      if (addressParts.length > 0) {
+        updateData.address = addressParts.join(', ');
+      }
     }
     if (dto.permanentAddress) {
       updateData.permanentAddressLine1 = dto.permanentAddress.line1;
@@ -619,14 +683,37 @@ export class PatientService {
       throw new BadRequestException('Invalid filename format or disallowed extension');
     }
 
-    // Authorization: only owner patient or clinical/administrative staff can view
-    const isStaffOrAdmin = roles.some((r) =>
-      ['ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'STAFF', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
+    // Authorization: only owner patient, authorized doctor, or clinical/administrative staff can view
+    const upperRoles = (roles || []).map((r) => String(r).toUpperCase());
+    const isAdminOrStaff = upperRoles.some((r) =>
+      ['ADMIN', 'SUPER_ADMIN', 'STAFF', 'FACILITY_ADMIN'].includes(r),
     );
-    if (!isStaffOrAdmin && callerUserId) {
-      const profile = await this.patientRepository.findProfileByUserId(callerUserId);
-      if (!profile || !filename.startsWith(`patient-${profile.id}-`)) {
+    const isDoctor = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'VETERINARIAN', 'DOCTOR_VET'].includes(r),
+    );
+    if (!isAdminOrStaff) {
+      if (!callerUserId) {
         throw new ForbiddenException('You do not have access to view this profile photo');
+      }
+      if (isDoctor) {
+        const uuidMatch = filename.match(
+          /^patient-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-/i,
+        );
+        const genericMatch = filename.match(/^patient-(.+?)-\d{10,}-[0-9a-f]+\./i);
+        const targetProfileId = uuidMatch?.[1] || genericMatch?.[1];
+        if (!targetProfileId || !this.doctorAccessService) {
+          throw new ForbiddenException('You do not have access to view this profile photo');
+        }
+        await this.doctorAccessService.verifyClinicalRelationship(
+          callerUserId,
+          targetProfileId,
+          roles,
+        );
+      } else {
+        const profile = await this.patientRepository.findProfileByUserId(callerUserId);
+        if (!profile || !filename.startsWith(`patient-${profile.id}-`)) {
+          throw new ForbiddenException('You do not have access to view this profile photo');
+        }
       }
     }
 
@@ -821,6 +908,8 @@ export class PatientService {
       patientNumber: profile.patientNumber || undefined,
       firstName: profile.firstName || undefined,
       lastName: profile.lastName || undefined,
+      phone: profile.user?.phone || (profile as any).phone || undefined,
+      email: profile.user?.email || (profile as any).email || undefined,
       dateOfBirth: profile.dateOfBirth ? profile.dateOfBirth.toISOString().split('T')[0] : undefined,
       gender: profile.gender || undefined,
       bloodGroup: profile.bloodGroup || undefined,
@@ -828,7 +917,7 @@ export class PatientService {
       occupation: profile.occupation || undefined,
       maritalStatus: profile.maritalStatus || undefined,
       languages: profile.languages || [],
-      currentAddress: (profile.currentCity || profile.currentCountry) ? {
+      currentAddress: (profile.currentCity || profile.currentCountry || profile.currentAddressLine1) ? {
         line1: profile.currentAddressLine1 || undefined,
         line2: profile.currentAddressLine2 || undefined,
         city: profile.currentCity || undefined,
@@ -869,15 +958,50 @@ export class PatientService {
     return await prisma.user.findUnique({ where: { id: userId } });
   }
 
-  async getPatientDashboard(userId: string): Promise<any> {
+  async getPatientDashboard(
+    userId: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<any> {
     const profile = await this.patientRepository.findProfileByUserId(userId);
     if (!profile) {
       throw new NotFoundException('Patient profile not found. Please complete registration first.');
     }
 
-    const aggregates = await this.patientRepository.getDashboardAggregates(profile.id, userId);
+    let resolvedSubject: {
+      recipientType: 'SELF' | 'FAMILY_MEMBER';
+      familyMemberId: string | null;
+      clinicalSubjectName: string;
+      clinicalSubjectRelationship: string | null;
+    } = {
+      recipientType: 'SELF',
+      familyMemberId: null,
+      clinicalSubjectName:
+        `${profile.firstName || ''} ${profile.lastName || ''}`.trim() || 'Self (Account Holder)',
+      clinicalSubjectRelationship: null,
+    };
+
+    if (this.scopeService) {
+      const scoped = await this.scopeService.resolveSubjectScope(
+        profile.id,
+        { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+        { requireActiveMember: true, patient: profile },
+      );
+      resolvedSubject = {
+        recipientType: scoped.recipientType,
+        familyMemberId: scoped.familyMemberId,
+        clinicalSubjectName: scoped.clinicalSubjectName,
+        clinicalSubjectRelationship: scoped.clinicalSubjectRelationship,
+      };
+    }
+
+    const aggregates = await this.patientRepository.getDashboardAggregates(
+      profile.id,
+      userId,
+      resolvedSubject.familyMemberId,
+    );
 
     return {
+      subject: resolvedSubject,
       patientProfile: {
         id: profile.id,
         patientNumber: profile.patientNumber,
@@ -899,6 +1023,23 @@ export class PatientService {
     };
   }
 
+  async getLegacyUnscopedSummary(userId: string): Promise<any> {
+    const profile = await this.patientRepository.findProfileByUserId(userId);
+    if (!profile) {
+      throw new NotFoundException('Patient profile not found. Please complete registration first.');
+    }
+    if (this.scopeService) {
+      return this.scopeService.getLegacyUnscopedSummary(profile.id);
+    }
+    return {
+      patientProfileId: profile.id,
+      totalLegacyUnscoped: 0,
+      hasLegacyUnscopedRecords: false,
+      tables: {},
+      note: 'Legacy unscoped clinical records have familyMemberId=null and remain read-only/preserved.',
+    };
+  }
+
   async getInsuranceCards(patientIdOrProfileId: string): Promise<any[]> {
     let profile = await this.patientRepository.findProfileById(patientIdOrProfileId);
     if (!profile) {
@@ -911,9 +1052,13 @@ export class PatientService {
       id: policy.id,
       policyNumber: policy.policyNumber || '',
       providerName: policy.providerName || '',
-      coverageType: policy.coverageDetails || 'Comprehensive Health',
+      coverageType: policy.coverageDetails || null,
       validUntil: policy.expiryDate ? new Date(policy.expiryDate).toISOString() : '',
       status: policy.status || 'ACTIVE',
     }];
+  }
+
+  async deleteAccount(userId: string): Promise<{ success: boolean; message: string }> {
+    return this.patientRepository.deletePatientAccount(userId);
   }
 }

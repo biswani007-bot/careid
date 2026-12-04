@@ -2,7 +2,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/session/session_manager.dart';
+import '../../../../core/utils/country_code_helper.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
+import '../../../profile/data/patient_profile_service.dart';
+import '../../data/auth_service.dart';
 
 /// Page 4: Mobile Number Verification Screen
 /// Figma Frame: `Mobile_number` (node-id `20:30756`)
@@ -18,18 +24,27 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
   // Language toggle selection ('EN' or 'ESP')
   String _selectedLanguage = 'EN';
 
-  // 6-digit OTP code state (pre-filled with 4 digits matching Figma screen mock: '4', '8', '2', '9', '', '')
-  final List<String> _otpDigits = ['4', '8', '2', '9', '', ''];
+  // Navigation arguments & session state
+  String _phone = '';
+  String _fullName = '';
+  String _email = '';
+  String _challengeId = '';
+  bool _isArgsLoaded = false;
+  bool _isVerifying = false;
+  String _errorMessage = 'Please check the verification code and try again.';
+
+  // 6-digit OTP code state
+  final List<String> _otpDigits = ['', '', '', '', '', ''];
   final List<FocusNode> _focusNodes = List.generate(6, (_) => FocusNode());
   final List<TextEditingController> _controllers = List.generate(
     6,
-    (i) => TextEditingController(text: i < 4 ? ['4', '8', '2', '9'][i] : ''),
+    (_) => TextEditingController(),
   );
 
-  int _focusedIndex = 3; // Figma shows the 4th cell focused with underline
+  int _focusedIndex = 0;
 
-  // Error alert banner visibility (Figma shows it visible)
-  bool _showErrorBanner = true;
+  // Error alert banner visibility
+  bool _showErrorBanner = false;
 
   // Countdown timer simulation (00:45)
   int _secondsRemaining = 45;
@@ -41,7 +56,29 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
     _startCountdown();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_isArgsLoaded) {
+      _isArgsLoaded = true;
+      final args = ModalRoute.of(context)?.settings.arguments;
+      if (args is Map) {
+        _phone = args['phone']?.toString() ?? '';
+        _fullName = args['fullName']?.toString() ?? '';
+        _email = args['email']?.toString() ?? '';
+        _challengeId = args['challengeId']?.toString() ?? '';
+      }
+      if (_phone.isEmpty) {
+        _phone = SessionManager.instance.phone;
+      }
+      if (_challengeId.isEmpty) {
+        _challengeId = SessionManager.instance.lastChallengeId ?? '';
+      }
+    }
+  }
+
   void _startCountdown() {
+    _countdownTimer?.cancel();
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (_secondsRemaining > 0) {
         setState(() => _secondsRemaining--);
@@ -61,18 +98,6 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
       controller.dispose();
     }
     super.dispose();
-  }
-
-  void _autofillCode() {
-    const code = '482910';
-    setState(() {
-      for (int i = 0; i < 6; i++) {
-        _otpDigits[i] = code[i];
-        _controllers[i].text = code[i];
-      }
-      _focusedIndex = 5;
-      _showErrorBanner = false;
-    });
   }
 
   void _onDigitChanged(int index, String value) {
@@ -97,9 +122,117 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
     }
   }
 
-  void _verifyAndContinue() {
-    // Navigate to next onboarding step (Health Info Intake: Step 3 of 6)
-    Navigator.of(context).pushNamed(AppRoutes.healthInfo);
+  String _formatMaskedPhone(String phone) {
+    return CountryCodeHelper.formatMaskedPhone(phone);
+  }
+
+  void _onResendOtp() async {
+    if (_secondsRemaining > 0) return;
+    final phone = _phone.isNotEmpty ? _phone : SessionManager.instance.phone;
+    final response = await AuthService.instance.requestOtp(phone, role: 'PATIENT');
+    if (!mounted) return;
+
+    if (response.isSuccess && response.data != null) {
+      _challengeId = response.data!;
+      SessionManager.instance.setChallengeId(_challengeId);
+      setState(() {
+        _secondsRemaining = 45;
+        _showErrorBanner = false;
+      });
+      _startCountdown();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'New verification code requested for $phone',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+          ),
+          backgroundColor: const Color(0xFF00696B),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } else {
+      setState(() {
+        _showErrorBanner = true;
+        _errorMessage = response.errorMessage ?? 'Failed to resend code';
+      });
+    }
+  }
+
+  void _verifyAndContinue() async {
+    if (_isVerifying) return;
+    final code = _otpDigits.join();
+    if (code.length < 6) {
+      setState(() {
+        _showErrorBanner = true;
+        _errorMessage = 'Please enter the complete 6-digit verification code.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isVerifying = true;
+      _showErrorBanner = false;
+    });
+
+    final phone = _phone.isNotEmpty ? _phone : SessionManager.instance.phone;
+    final challengeId = _challengeId.isNotEmpty ? _challengeId : (SessionManager.instance.lastChallengeId ?? '');
+
+    final response = await AuthService.instance.verifyOtp(
+      challengeId: challengeId,
+      otpCode: code,
+      phone: phone,
+      role: 'PATIENT',
+    );
+
+    if (!mounted) return;
+
+    if (response.isSuccess) {
+      // 1. Initialize draft patient profile on backend if not already registered
+      try {
+        final regRes = await ApiClient.instance.post('/patients/register', body: {});
+        if (regRes.isSuccess && regRes.data is Map) {
+          final regData = regRes.data as Map;
+          final patientNumber = regData['patientNumber']?.toString() ?? regData['data']?['patientNumber']?.toString();
+          if (patientNumber != null && patientNumber.isNotEmpty) {
+            SessionManager.instance.updatePatientId(patientNumber);
+          }
+        }
+      } catch (_) {}
+
+      // 2. Persist initial registration profile demographics to backend
+      if (_fullName.isNotEmpty || _email.isNotEmpty) {
+        final names = _fullName.trim().split(' ');
+        final firstName = names.isNotEmpty ? names.first : 'CareID';
+        final lastName = names.length > 1 ? names.sublist(1).join(' ') : 'Patient';
+
+        await PatientProfileService.instance.updateBasicDetails(
+          firstName: firstName,
+          lastName: lastName,
+        );
+
+        if (_email.isNotEmpty) {
+          await PatientProfileService.instance.updateContactDetails(
+            email: _email,
+            phone: phone,
+          );
+        }
+      }
+
+      // 3. Load authoritative profile from backend
+      await DemoPatientProfileStore.instance.loadFromBackend();
+
+      if (!mounted) return;
+      setState(() => _isVerifying = false);
+
+      // 4. Navigate forward to Step 3 of 6: Health Info Intake
+      Navigator.of(context).pushNamed(AppRoutes.healthInfo);
+    } else {
+      setState(() {
+        _isVerifying = false;
+        _showErrorBanner = true;
+        _errorMessage = response.errorMessage ?? 'Invalid verification code. Please check and try again.';
+      });
+    }
   }
 
   @override
@@ -443,7 +576,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '+91 ••••• ••890',
+                    _formatMaskedPhone(_phone),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
@@ -492,54 +625,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
 
   /// Autofill Chip Suggestion matching Figma frame 20:30792
   Widget _buildAutofillChip() {
-    return Center(
-      child: GestureDetector(
-        onTap: _autofillCode,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: const Color(0xFFE5EEFF),
-            borderRadius: BorderRadius.circular(9999),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x0D000000),
-                blurRadius: 2,
-                offset: Offset(0, 1),
-              ),
-            ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SvgPicture.asset(
-                'assets/icons/sparkle.svg',
-                width: 14,
-                height: 14,
-              ),
-              const SizedBox(width: 8),
-              RichText(
-                text: TextSpan(
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: const Color(0xFF28006D),
-                  ),
-                  children: [
-                    const TextSpan(text: 'Autofill code: '),
-                    TextSpan(
-                      text: '482910',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.3,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
+    return const SizedBox.shrink();
   }
 
   /// 6-Digit OTP Code Input Cells matching Figma frame 20:30798
@@ -678,7 +764,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Incorrect verification code',
+                  'Verification failed',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -687,7 +773,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Please check the SMS code received and try again.',
+                  _errorMessage,
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     fontWeight: FontWeight.w400,
@@ -764,12 +850,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
             children: [
               Expanded(
                 child: GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _secondsRemaining = 45;
-                      _showErrorBanner = false;
-                    });
-                  },
+                  onTap: _onResendOtp,
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     decoration: BoxDecoration(
@@ -859,7 +940,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
   /// Primary Action Button ("Verify & Continue") matching Figma frame 20:30866
   Widget _buildPrimaryActionButton() {
     return GestureDetector(
-      onTap: _verifyAndContinue,
+      onTap: _isVerifying ? null : _verifyAndContinue,
       child: Container(
         height: 56,
         width: double.infinity,
@@ -885,7 +966,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
-              'Verify & Continue',
+              _isVerifying ? 'Verifying...' : 'Verify & Continue',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 16,
                 fontWeight: FontWeight.w700,
@@ -893,15 +974,25 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
               ),
             ),
             const SizedBox(width: 8),
-            SvgPicture.asset(
-              'assets/icons/arrow_right.svg',
-              width: 14,
-              height: 14,
-              colorFilter: const ColorFilter.mode(
-                Colors.white,
-                BlendMode.srcIn,
+            if (_isVerifying)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              )
+            else
+              SvgPicture.asset(
+                'assets/icons/arrow_right.svg',
+                width: 14,
+                height: 14,
+                colorFilter: const ColorFilter.mode(
+                  Colors.white,
+                  BlendMode.srcIn,
+                ),
               ),
-            ),
           ],
         ),
       ),

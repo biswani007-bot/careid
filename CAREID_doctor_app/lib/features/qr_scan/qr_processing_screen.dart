@@ -1,11 +1,51 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../../core/network/api_client.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
+import '../../data/models/api_models.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
+
+enum _ParsedQrKind {
+  identityQr,
+  appointmentQr,
+  invalidLocal,
+}
+
+class _ParsedQrInput {
+  final _ParsedQrKind kind;
+  final String rawPayload;
+  final String token;
+
+  const _ParsedQrInput({
+    required this.kind,
+    required this.rawPayload,
+    this.token = '',
+  });
+}
+
+class _QrMappedError {
+  final String title;
+  final String message;
+  final bool retryable;
+  final String? primaryActionLabel;
+  final String? actionRoute;
+  final bool routeToAccessDenied;
+
+  const _QrMappedError({
+    required this.title,
+    required this.message,
+    required this.retryable,
+    this.primaryActionLabel,
+    this.actionRoute,
+    this.routeToAccessDenied = false,
+  });
+}
 
 /// Exact implementation of Figma Node 10:633
 /// "Care ID Doctor - QR Processing"
@@ -63,12 +103,428 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
     }
   }
 
+  static final RegExp _opaqueTokenRegex = RegExp(r'^[A-Za-z0-9_-]{16,128}$');
+  static final RegExp _apptTokenRegex = RegExp(r'^[A-Za-z0-9._:-]{8,512}$');
+
+  static const Set<String> _allowlistedOrigins = {
+    'https://qr.vnvision.in',
+    'https://360api.vnvision.in',
+    'http://localhost:3001',
+    'http://127.0.0.1:3001',
+    'http://10.0.2.2:3001',
+    'http://192.168.10.110:3001',
+  };
+
+  static bool _isAllowlistedOrigin(Uri uri) {
+    if (uri.scheme != 'http' && uri.scheme != 'https') return false;
+    final portPart = uri.hasPort ? ':${uri.port}' : '';
+    final origin = '${uri.scheme.toLowerCase()}://${uri.host.toLowerCase()}$portPart';
+    return _allowlistedOrigins.contains(origin);
+  }
+
+  static _ParsedQrInput _parseQrInput(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      return const _ParsedQrInput(
+        kind: _ParsedQrKind.invalidLocal,
+        rawPayload: '',
+      );
+    }
+
+    // Reject legacy prototype or card-number prefixes immediately
+    final upper = trimmed.toUpperCase();
+    if (upper.startsWith('HVQR-') ||
+        upper.startsWith('HC-') ||
+        upper.startsWith('HV360-') ||
+        upper.startsWith('CID-') ||
+        upper.startsWith('PT-CAREID-')) {
+      return _ParsedQrInput(
+        kind: _ParsedQrKind.invalidLocal,
+        rawPayload: trimmed,
+      );
+    }
+
+    // JSON payloads: must explicitly contain a valid CareID typed payload/token
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      try {
+        final decoded = jsonDecode(trimmed);
+        if (decoded is Map<String, dynamic>) {
+          final qrType = decoded['qrType']?.toString().trim().toUpperCase();
+          final payloadStr = (decoded['qrPayload'] ?? decoded['token'])?.toString().trim() ?? '';
+          if (payloadStr.isEmpty) {
+            return _ParsedQrInput(
+              kind: _ParsedQrKind.invalidLocal,
+              rawPayload: trimmed,
+            );
+          }
+          final nested = _parseQrInput(payloadStr);
+          if (nested.kind != _ParsedQrKind.invalidLocal) {
+            return nested;
+          }
+          if (qrType == 'APPOINTMENT_QR' && _apptTokenRegex.hasMatch(payloadStr)) {
+            return _ParsedQrInput(
+              kind: _ParsedQrKind.appointmentQr,
+              rawPayload: payloadStr,
+              token: payloadStr,
+            );
+          }
+        }
+      } catch (_) {}
+      return _ParsedQrInput(
+        kind: _ParsedQrKind.invalidLocal,
+        rawPayload: trimmed,
+      );
+    }
+
+    // Appointment QR formats
+    if (trimmed.startsWith('CAREID-APPT-QR-V1:')) {
+      final tokenPart = trimmed.substring('CAREID-APPT-QR-V1:'.length).trim();
+      if (_apptTokenRegex.hasMatch(tokenPart)) {
+        return _ParsedQrInput(
+          kind: _ParsedQrKind.appointmentQr,
+          rawPayload: trimmed,
+          token: tokenPart,
+        );
+      }
+      return _ParsedQrInput(kind: _ParsedQrKind.invalidLocal, rawPayload: trimmed);
+    }
+
+    if (trimmed.startsWith('appt_v1_')) {
+      final tokenPart = trimmed.substring('appt_v1_'.length).trim();
+      if (_apptTokenRegex.hasMatch(tokenPart)) {
+        return _ParsedQrInput(
+          kind: _ParsedQrKind.appointmentQr,
+          rawPayload: trimmed,
+          token: trimmed,
+        );
+      }
+      return _ParsedQrInput(kind: _ParsedQrKind.invalidLocal, rawPayload: trimmed);
+    }
+
+    // Dependent Identity QR format
+    if (trimmed.startsWith('CAREID-DEP-QR-V1:')) {
+      final tokenPart = trimmed.substring('CAREID-DEP-QR-V1:'.length).trim();
+      if (_opaqueTokenRegex.hasMatch(tokenPart)) {
+        return _ParsedQrInput(
+          kind: _ParsedQrKind.identityQr,
+          rawPayload: trimmed,
+          token: tokenPart,
+        );
+      }
+      return _ParsedQrInput(kind: _ParsedQrKind.invalidLocal, rawPayload: trimmed);
+    }
+
+    // Patient Identity QR format
+    if (trimmed.startsWith('CAREID-QR-V1:')) {
+      final tokenPart = trimmed.substring('CAREID-QR-V1:'.length).trim();
+      if (_opaqueTokenRegex.hasMatch(tokenPart)) {
+        return _ParsedQrInput(
+          kind: _ParsedQrKind.identityQr,
+          rawPayload: trimmed,
+          token: tokenPart,
+        );
+      }
+      return _ParsedQrInput(kind: _ParsedQrKind.invalidLocal, rawPayload: trimmed);
+    }
+
+    // Allowlisted URL migration paths (0 outbound fetches!)
+    if (trimmed.contains('://')) {
+      final uri = Uri.tryParse(trimmed);
+      if (uri == null || !_isAllowlistedOrigin(uri)) {
+        return _ParsedQrInput(
+          kind: _ParsedQrKind.invalidLocal,
+          rawPayload: trimmed,
+        );
+      }
+      final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      // /qr/public/appointment/<token> or /qr/public/appointment?token=<token>
+      if (segments.length >= 3 &&
+          segments[0] == 'qr' &&
+          segments[1] == 'public' &&
+          segments[2] == 'appointment') {
+        final tokenPart = (segments.length == 4 ? segments[3] : uri.queryParameters['token'] ?? '').trim();
+        if (_apptTokenRegex.hasMatch(tokenPart)) {
+          return _ParsedQrInput(
+            kind: _ParsedQrKind.appointmentQr,
+            rawPayload: trimmed,
+            token: tokenPart,
+          );
+        }
+        return _ParsedQrInput(kind: _ParsedQrKind.invalidLocal, rawPayload: trimmed);
+      }
+      // /q/<token> or /q?token=<token>
+      if (segments.isNotEmpty && segments[0] == 'q') {
+        final tokenPart = (segments.length == 2
+                ? segments[1]
+                : (segments.length == 1 ? (uri.queryParameters['token'] ?? '') : ''))
+            .trim();
+        if (_opaqueTokenRegex.hasMatch(tokenPart)) {
+          return _ParsedQrInput(
+            kind: _ParsedQrKind.identityQr,
+            rawPayload: trimmed,
+            token: tokenPart,
+          );
+        }
+      }
+      return _ParsedQrInput(
+        kind: _ParsedQrKind.invalidLocal,
+        rawPayload: trimmed,
+      );
+    }
+
+    // Reject raw UUIDs, arbitrary strings, or unsupported versions locally
+    return _ParsedQrInput(
+      kind: _ParsedQrKind.invalidLocal,
+      rawPayload: trimmed,
+    );
+  }
+
+  static _QrMappedError _mapErrorCode(
+    String? errorCode, {
+    String? fallbackMessage,
+  }) {
+    final code = errorCode?.trim().toUpperCase() ?? '';
+    switch (code) {
+      case 'QR_EXPIRED':
+        return _QrMappedError(
+          title: 'QR Code Expired',
+          message: fallbackMessage ?? 'This QR code has expired.',
+          retryable: false,
+        );
+      case 'QR_REVOKED':
+      case 'QR_ROTATED':
+        return _QrMappedError(
+          title: 'QR Code Revoked',
+          message: fallbackMessage ?? 'This QR code was revoked or replaced.',
+          retryable: false,
+        );
+      case 'QR_SHARING_DISABLED':
+        return _QrMappedError(
+          title: 'QR Sharing Disabled',
+          message: fallbackMessage ?? 'QR sharing has been disabled for this profile.',
+          retryable: false,
+        );
+      case 'CLINICAL_ACCESS_DENIED':
+        return _QrMappedError(
+          title: 'Access Denied',
+          message: fallbackMessage ?? 'Clinical consent is required to access records.',
+          retryable: false,
+          routeToAccessDenied: true,
+        );
+      case 'DOCTOR_SESSION_EXPIRED':
+        return _QrMappedError(
+          title: 'Doctor Session Expired',
+          message: fallbackMessage ?? 'Your session has expired. Please sign in again.',
+          retryable: false,
+          primaryActionLabel: 'Sign In Again',
+          actionRoute: AppRoutes.login,
+        );
+      case 'DOCTOR_UNAUTHORIZED':
+        return _QrMappedError(
+          title: 'Doctor Account Not Authorized',
+          message: fallbackMessage ?? 'Doctor account is not authorized for clinical QR verification.',
+          retryable: false,
+        );
+      case 'BACKEND_UNAVAILABLE':
+        return _QrMappedError(
+          title: 'Service Unavailable',
+          message: fallbackMessage ?? 'CareID verification service is temporarily unavailable.',
+          retryable: true,
+        );
+      case 'NETWORK_TIMEOUT':
+        return _QrMappedError(
+          title: 'Verification Timed Out',
+          message: fallbackMessage ?? 'Verification request timed out. Please try again.',
+          retryable: true,
+        );
+      case 'INTERNAL_SERVER_ERROR':
+        return _QrMappedError(
+          title: 'Server Verification Error',
+          message: fallbackMessage ?? 'An unexpected server error occurred during verification.',
+          retryable: true,
+        );
+      case 'QR_TYPE_MISMATCH_APPOINTMENT':
+      case 'APPOINTMENT_QR_REQUIRED':
+      case 'QR_INVALID':
+      case 'QR_MALFORMED':
+      case 'QR_UNSUPPORTED_FORMAT':
+      default:
+        return _QrMappedError(
+          title: 'Invalid or Unsupported QR Code',
+          message: fallbackMessage ?? 'The scanned QR code is invalid or unsupported.',
+          retryable: false,
+        );
+    }
+  }
+
+  static _QrMappedError _mapExceptionToError(Object error) {
+    if (error is ApiException) {
+      if (error.errorCode != null && error.errorCode!.isNotEmpty) {
+        return _mapErrorCode(error.errorCode, fallbackMessage: error.message);
+      }
+      switch (error.statusCode) {
+        case 401:
+          return _QrMappedError(
+            title: 'Doctor Session Expired',
+            message: error.message,
+            retryable: false,
+            primaryActionLabel: 'Sign In Again',
+            actionRoute: AppRoutes.login,
+          );
+        case 403:
+          return _QrMappedError(
+            title: 'Doctor Account Not Authorized',
+            message: error.message,
+            retryable: false,
+          );
+        case 408:
+          return _QrMappedError(
+            title: 'Verification Timed Out',
+            message: error.message,
+            retryable: true,
+          );
+        case 503:
+          return _QrMappedError(
+            title: 'Service Unavailable',
+            message: error.message,
+            retryable: true,
+          );
+        case 0:
+          return _QrMappedError(
+            title: 'Service Unavailable',
+            message: error.message,
+            retryable: true,
+          );
+        default:
+          if (error.statusCode >= 500) {
+            return _QrMappedError(
+              title: 'Server Verification Error',
+              message: error.message,
+              retryable: true,
+            );
+          }
+          return _QrMappedError(
+            title: 'Invalid or Unsupported QR Code',
+            message: error.message,
+            retryable: false,
+          );
+      }
+    }
+    if (error is TimeoutException) {
+      return const _QrMappedError(
+        title: 'Verification Timed Out',
+        message: 'Verification request timed out. Please try again.',
+        retryable: true,
+      );
+    }
+    if (error is SocketException) {
+      return const _QrMappedError(
+        title: 'Service Unavailable',
+        message: 'Unable to reach CareID backend. Check your connection and try again.',
+        retryable: true,
+      );
+    }
+    return _QrMappedError(
+      title: 'Verification Failed',
+      message: error.toString().replaceFirst('Exception: ', ''),
+      retryable: true,
+    );
+  }
+
+  static Patient _buildSubjectPatient({
+    required QrVerificationResult verifyResult,
+    required Map<String, dynamic> profileMap,
+    required bool isFamilyMember,
+    required String subjectId,
+    required String bookingAccountId,
+  }) {
+    final fallbackMap = isFamilyMember
+        ? (verifyResult.familyMember ?? <String, dynamic>{})
+        : (verifyResult.patient ?? <String, dynamic>{});
+    final source = profileMap.isNotEmpty ? profileMap : fallbackMap;
+
+    final firstName = (source['firstName'] ?? fallbackMap['firstName'] ?? '').toString().trim();
+    final lastName = (source['lastName'] ?? fallbackMap['lastName'] ?? '').toString().trim();
+    final combined = ('$firstName $lastName').trim();
+    final rawFullName = (source['fullName'] ??
+            source['name'] ??
+            fallbackMap['fullName'] ??
+            fallbackMap['name'] ??
+            '')
+        .toString()
+        .trim();
+    final resolvedName = rawFullName.isNotEmpty
+        ? rawFullName
+        : (combined.isNotEmpty ? combined : 'CareID Patient');
+
+    final computedAge = PatientAvatarHelper.calculateAge(
+      source['age'] ?? fallbackMap['age'],
+      source['dateOfBirth'] ?? fallbackMap['dateOfBirth'],
+    );
+    final rawGender = (source['gender'] ?? fallbackMap['gender'] ?? 'Not Specified').toString();
+    final rawBlood = (source['bloodGroup'] ?? fallbackMap['bloodGroup'] ?? '').toString();
+    final careId = (source['careIdNumber'] ??
+            source['patientNumber'] ??
+            source['careId'] ??
+            fallbackMap['careIdNumber'] ??
+            fallbackMap['patientNumber'] ??
+            '')
+        .toString()
+        .trim();
+
+    List<String> parseStringList(dynamic value) {
+      if (value is List) {
+        return value.map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+      }
+      return const [];
+    }
+
+    final allergies = parseStringList(
+      source['allergies'] ?? source['knownAllergies'] ?? fallbackMap['allergies'],
+    );
+    final conditions = parseStringList(
+      source['chronicConditions'] ?? fallbackMap['chronicConditions'],
+    );
+    final guardianName = (source['guardianName'] ??
+            (source['guardian'] is Map ? source['guardian']['fullName'] : null) ??
+            verifyResult.guardian?['fullName'] ??
+            verifyResult.patient?['fullName'])
+        ?.toString()
+        .trim();
+    final relationship =
+        (source['relationship'] ?? fallbackMap['relationship'])?.toString().trim();
+
+    return Patient(
+      id: subjectId,
+      name: resolvedName,
+      age: computedAge,
+      gender: PatientAvatarHelper.formatGender(rawGender),
+      bloodGroup: rawBlood.isNotEmpty ? PatientAvatarHelper.formatBloodGroup(rawBlood) : 'Not Specified',
+      careId: careId.isNotEmpty
+          ? careId
+          : (subjectId.length > 12 ? subjectId.substring(0, 12) : subjectId),
+      allergies: allergies,
+      chronicConditions: conditions,
+      avatarUrl: (source['photoUrl'] ?? source['avatarUrl'])?.toString(),
+      clinicalSubjectType: isFamilyMember ? 'FAMILY_MEMBER' : 'SELF',
+      clinicalSubjectId: subjectId,
+      familyMemberId: isFamilyMember ? subjectId : null,
+      bookingAccountId: bookingAccountId.isNotEmpty ? bookingAccountId : null,
+      guardianName: (guardianName != null && guardianName.isNotEmpty) ? guardianName : null,
+      relationship: (relationship != null && relationship.isNotEmpty) ? relationship : null,
+    );
+  }
+
   Future<void> _startProcessing() async {
     final args = ModalRoute.of(context)?.settings.arguments;
 
     bool shouldFail = widget.shouldFail ?? false;
+    bool? explicitRetryable;
     String? failureTitle = widget.failureTitle;
     String? failureMessage = widget.failureMessage;
+    String? primaryActionLabel;
+    String? actionRoute;
+    bool routeToAccessDenied = false;
     String? qrData = widget.qrData;
     Future<dynamic> Function()? processFn = widget.onProcess;
 
@@ -84,6 +540,9 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
       if (args['message'] is String) {
         failureMessage = args['message'] as String;
       }
+      if (args['retryable'] is bool) {
+        explicitRetryable = args['retryable'] as bool;
+      }
       if (args['qrToken'] is String) {
         qrData = args['qrToken'] as String;
       } else if (args['qrData'] is String) {
@@ -98,28 +557,8 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
       shouldFail = args;
     }
 
-    if (qrData != null) {
-      final trimmed = qrData.trim().toLowerCase();
-      if (trimmed.isEmpty ||
-          trimmed.contains('invalid') ||
-          trimmed.contains('expired') ||
-          trimmed.contains('error') ||
-          trimmed.contains('fail') ||
-          trimmed.contains('reject')) {
-        shouldFail = true;
-        if (trimmed.contains('expired')) {
-          failureTitle ??= 'QR Code Expired';
-          failureMessage ??=
-              'This code is no longer valid or not\nrecognized by the system.';
-        } else if (trimmed.contains('invalid') || trimmed.isEmpty) {
-          failureTitle ??= 'Invalid QR Code';
-          failureMessage ??=
-              'The scanned QR code is malformed or not recognized by CareID.';
-        }
-      }
-    }
-
     dynamic processResult;
+    String targetSuccessRoute = AppRoutes.qrVerificationSuccess;
     bool executionFailed = false;
     dynamic executionError;
 
@@ -133,170 +572,169 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
           executionFailed = true;
         } else {
           shouldFail = false;
+          if (processResult is AppointmentModel) {
+            targetSuccessRoute = AppRoutes.appointmentDetails;
+          }
         }
       } catch (e) {
         executionFailed = true;
         executionError = e;
       }
-    } else if (shouldFail == false && (widget.shouldFail == false || (args is Map && args['shouldFail'] == false))) {
-      // Explicit success test/mock case
+    } else if (widget.shouldFail == false ||
+        (args is Map && args['shouldFail'] == false)) {
       await _waitDuration(widget.processingDuration);
       shouldFail = false;
       processResult = true;
     } else {
-      // Connect to live QrService
       final delayFuture = _waitDuration(widget.processingDuration);
-      if (qrData == null || qrData.trim().isEmpty) {
+      final parsed = _parseQrInput(qrData);
+
+      if (parsed.kind == _ParsedQrKind.invalidLocal) {
         await delayFuture;
         shouldFail = true;
-        failureTitle ??= 'QR Code Expired';
-        failureMessage ??=
-            'This code is no longer valid or not\nrecognized by the system.';
+        failureTitle ??= 'Invalid or Unsupported QR Code';
+        failureMessage ??= parsed.rawPayload.isEmpty
+            ? 'No QR code payload was provided.'
+            : 'This QR code format is not recognized by CareID.';
+        explicitRetryable ??= false;
       } else {
         try {
-          String candidateToken = qrData.trim();
-          String? candidateCardNumber;
-          bool hasExplicitEnterpriseToken = false;
-
-          // Support Universal Canonical QR Contract: JSON, Token string, or Card Number
-          if (candidateToken.startsWith('{') && candidateToken.endsWith('}')) {
-            try {
-              final decoded = jsonDecode(candidateToken) as Map<String, dynamic>;
-              if (decoded.containsKey('token') && decoded['token'] != null && decoded['token'].toString().trim().isNotEmpty) {
-                candidateToken = decoded['token'].toString().trim();
-                hasExplicitEnterpriseToken = true;
-              }
-              if (decoded.containsKey('cardNumber')) {
-                candidateCardNumber = decoded['cardNumber']?.toString().trim();
-              }
-            } catch (_) {}
-          } else if (candidateToken.startsWith('HVQR-')) {
-            hasExplicitEnterpriseToken = true;
-          } else if (candidateToken.startsWith('HC-') || candidateToken.startsWith('HV360-') || candidateToken.startsWith('CID-')) {
-            candidateCardNumber = candidateToken;
-          }
-
-          // Step 1: When an Enterprise QR token is present, server verification is strictly authoritative
-          if (hasExplicitEnterpriseToken) {
-            final verifyResult = await QrService().verifyQrToken(candidateToken);
-            if (verifyResult.isValid) {
-              final targetId = verifyResult.ownerId ?? verifyResult.entityId;
-              try {
-                final patientMap = await DoctorService().getPatientById(targetId);
-                if (patientMap.isNotEmpty) {
-                  final firstName = patientMap['firstName'] ?? '';
-                  final lastName = patientMap['lastName'] ?? '';
-                  final fullName = ('$firstName $lastName').trim();
-                  final dobStr = patientMap['dateOfBirth'] as String?;
-                  int computedAge = 38;
-                  if (dobStr != null && dobStr.isNotEmpty) {
-                    final dob = DateTime.tryParse(dobStr);
-                    if (dob != null) {
-                      final now = DateTime.now();
-                      computedAge = now.year - dob.year;
-                      if (now.month < dob.month || (now.month == dob.month && now.day < dob.day)) {
-                        computedAge--;
-                      }
-                    }
-                  }
-                  processResult = Patient(
-                    id: targetId,
-                    name: fullName.isNotEmpty ? fullName : 'CareID Patient',
-                    age: computedAge > 0 ? computedAge : 38,
-                    gender: patientMap['gender'] ?? 'Male',
-                    bloodGroup: patientMap['bloodGroup'] ?? 'O Positive',
-                    careId: patientMap['patientNumber'] ?? (verifyResult.entityId.length > 12 ? verifyResult.entityId.substring(0, 12) : verifyResult.entityId),
-                    allergies: (patientMap['allergies'] as List?)?.map((e) => e.toString()).toList() ?? const ['None Known'],
-                    chronicConditions: (patientMap['chronicConditions'] as List?)?.map((e) => e.toString()).toList() ?? const ['None Known'],
-                  );
-                } else {
-                  processResult = verifyResult;
-                }
-              } catch (_) {
-                processResult = verifyResult;
-              }
-              await delayFuture;
-              shouldFail = false;
-            } else {
-              // SECURITY: Enterprise token rejection must never fall through to card fallback
-              await delayFuture;
-              shouldFail = true;
-              failureTitle ??= 'QR Code Expired';
-              failureMessage = verifyResult.failureReason ?? 'This code is no longer valid or not\nrecognized by the system.';
-            }
-          } else if (candidateCardNumber != null) {
-            // Step 2: Legacy card number verification (/api/v1/health-cards/verify-qr)
-            final cardVerifyResult = await QrService().verifyHealthCardQr(candidateCardNumber);
-            final isValid = cardVerifyResult['isValid'] == true ||
-                cardVerifyResult['status'] == 'VERIFIED' ||
-                cardVerifyResult['status'] == 'VALID';
-
-            if (isValid) {
-              final details = cardVerifyResult['patientDetails'] as Map<String, dynamic>?;
-              final pNumber = details?['patientNumber'] ?? cardVerifyResult['cardNumber'] ?? candidateCardNumber;
-              final fName = details?['firstName'] ?? 'CareID';
-              final lName = details?['lastName'] ?? 'Patient';
-              final dob = details?['dateOfBirth'] as String?;
-              int age = 38;
-              if (dob != null) {
-                final dt = DateTime.tryParse(dob);
-                if (dt != null) age = DateTime.now().year - dt.year;
-              }
-              // Patient ID is authoritatively derived from verified backend details, never client JSON
-              processResult = Patient(
-                id: pNumber,
-                name: '$fName $lName'.trim(),
-                age: age,
-                gender: 'Specified',
-                bloodGroup: details?['bloodGroup'] ?? 'O+',
-                careId: pNumber,
-                allergies: const ['None Known'],
-                chronicConditions: const ['None Known'],
-              );
-              await delayFuture;
-              shouldFail = false;
-            } else {
-              await delayFuture;
-              shouldFail = true;
-              failureTitle = 'Invalid Health Card';
-              failureMessage = cardVerifyResult['message']?.toString() ?? 'Card is inactive, expired or invalid.';
-            }
-          } else {
+          if (parsed.kind == _ParsedQrKind.appointmentQr) {
+            final appt = await AppointmentService().verifyAppointmentQr(
+              parsed.rawPayload,
+              token: parsed.token,
+            );
             await delayFuture;
-            shouldFail = true;
-            failureTitle ??= 'QR Code Expired';
-            failureMessage ??= 'This code is no longer valid or not\nrecognized by the system.';
+            shouldFail = false;
+            processResult = appt;
+            targetSuccessRoute = AppRoutes.appointmentDetails;
+          } else {
+            final verifyResult = await QrService().verifyQrToken(
+              parsed.token,
+              qrPayload: parsed.rawPayload,
+            );
+
+            if (!verifyResult.isValid) {
+              await delayFuture;
+              final mapped = _mapErrorCode(
+                verifyResult.errorCode ?? verifyResult.status,
+                fallbackMessage: verifyResult.failureReason,
+              );
+              shouldFail = true;
+              routeToAccessDenied = mapped.routeToAccessDenied;
+              failureTitle = mapped.title;
+              failureMessage = mapped.message;
+              explicitRetryable = mapped.retryable;
+              primaryActionLabel = mapped.primaryActionLabel;
+              actionRoute = mapped.actionRoute;
+            } else {
+              final access = verifyResult.clinicalAccess;
+              if (access != null &&
+                  (access['granted'] == false ||
+                      (access['hasProfileAccess'] == false &&
+                          access['hasRecordAccess'] == false))) {
+                await delayFuture;
+                shouldFail = true;
+                routeToAccessDenied = true;
+                failureMessage = access['reason']?.toString() ??
+                    'Clinical consent is required to access this patient.';
+              } else {
+                final isFamily = verifyResult.isFamilyMember;
+                final subjectId = isFamily
+                    ? (verifyResult.familyMemberId ??
+                        verifyResult.clinicalSubjectId ??
+                        verifyResult.entityId)
+                    : (verifyResult.bookingAccountId ??
+                        verifyResult.ownerId ??
+                        verifyResult.entityId);
+                final bookingAccountId =
+                    verifyResult.bookingAccountId ?? verifyResult.ownerId ?? '';
+
+                Map<String, dynamic> profileMap = {};
+                if (isFamily && subjectId.isNotEmpty) {
+                  try {
+                    profileMap = await DoctorService()
+                        .getFamilyClinicalSubjectProfile(subjectId);
+                  } on ApiException catch (e) {
+                    if (e.statusCode == 401 || e.statusCode == 403) {
+                      rethrow;
+                    }
+                  } catch (_) {}
+                } else if (!isFamily && subjectId.isNotEmpty) {
+                  try {
+                    profileMap = await DoctorService().getPatientById(subjectId);
+                  } on ApiException catch (e) {
+                    if (e.statusCode == 401 || e.statusCode == 403) {
+                      rethrow;
+                    }
+                  } catch (_) {}
+                }
+
+                processResult = _buildSubjectPatient(
+                  verifyResult: verifyResult,
+                  profileMap: profileMap,
+                  isFamilyMember: isFamily,
+                  subjectId: subjectId,
+                  bookingAccountId: bookingAccountId,
+                );
+                await delayFuture;
+                shouldFail = false;
+              }
+            }
           }
         } catch (e) {
           await delayFuture;
-          shouldFail = true;
-          failureTitle ??= 'QR Code Expired';
-          failureMessage ??= 'This code is no longer valid or not\nrecognized by the system.';
+          executionFailed = true;
+          executionError = e;
         }
       }
+    }
+
+    if (executionError != null) {
+      final mapped = _mapExceptionToError(executionError as Object);
+      routeToAccessDenied = mapped.routeToAccessDenied;
+      failureTitle = mapped.title;
+      failureMessage = mapped.message;
+      explicitRetryable = mapped.retryable;
+      primaryActionLabel = mapped.primaryActionLabel;
+      actionRoute = mapped.actionRoute;
     }
 
     if (!mounted || _hasNavigated) return;
 
     if (shouldFail || executionFailed) {
       _hasNavigated = true;
-      final String errTitle = failureTitle ?? 'QR Code Expired';
-      final String errMessage =
-          failureMessage ??
-          (executionError != null
-              ? executionError.toString().replaceFirst('Exception: ', '')
-              : 'This code is no longer valid or not\nrecognized by the system.');
+      if (routeToAccessDenied) {
+        Navigator.pushReplacementNamed(
+          context,
+          AppRoutes.accessDenied,
+          arguments: {
+            'reason': failureMessage ?? 'Clinical consent required.',
+          },
+        );
+        return;
+      }
+
+      final String errTitle = failureTitle ?? 'Invalid or Unsupported QR Code';
+      final String errMessage = failureMessage ??
+          'This code is no longer valid or not\nrecognized by the system.';
 
       Navigator.pushReplacementNamed(
         context,
         AppRoutes.qrError,
-        arguments: {'title': errTitle, 'message': errMessage},
+        arguments: {
+          'title': errTitle,
+          'message': errMessage,
+          'retryable': explicitRetryable ?? false,
+          'primaryActionLabel': ?primaryActionLabel,
+          'actionRoute': ?actionRoute,
+        },
       );
     } else {
       _hasNavigated = true;
       Navigator.pushReplacementNamed(
         context,
-        AppRoutes.qrVerificationSuccess,
+        targetSuccessRoute,
         arguments: processResult,
       );
     }

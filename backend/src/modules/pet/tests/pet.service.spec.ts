@@ -75,6 +75,24 @@ describe('PetService', () => {
         createdAt: new Date(),
       }),
       getClinicalRecords: jest.fn().mockResolvedValue([]),
+      findSpecies: jest.fn().mockResolvedValue([]),
+      findSpeciesByName: jest.fn().mockResolvedValue(null),
+      createSpecies: jest.fn().mockImplementation(async (d) => ({
+        id: 'species-1',
+        name: d.name,
+        label: d.label,
+        isActive: d.isActive ?? true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })),
+      updateSpecies: jest.fn().mockImplementation(async (id, u) => ({
+        id,
+        name: 'DOG',
+        label: u.label ?? 'Canine (Dog)',
+        isActive: u.isActive ?? true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -181,7 +199,7 @@ describe('PetService', () => {
             id: 'doc-prof-cardio',
             primarySpecialization: 'Cardiology',
             department: 'Adult Cardiovascular Services',
-            facilityDoctors: [{ facilityId: 'fac-hospital-1' }],
+            facilities: [{ facilityId: 'fac-hospital-1' }],
           }),
         },
         appointment: {
@@ -226,7 +244,7 @@ describe('PetService', () => {
             id: 'doc-prof-vet',
             primarySpecialization: 'Veterinary Medicine & Surgery',
             department: 'Companion Animal Veterinary Clinic',
-            facilityDoctors: [{ facilityId: 'fac-vet-clinic-1' }],
+            facilities: [{ facilityId: 'fac-vet-clinic-1' }],
           }),
         },
         appointment: {

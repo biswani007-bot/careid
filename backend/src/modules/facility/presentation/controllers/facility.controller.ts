@@ -17,6 +17,25 @@ import {
 import { FacilityResponseDto, DepartmentResponseDto } from '../dto/facility.dto';
 import { DoctorProfileResponseDto } from '../../../../modules/doctor/presentation/dto/doctor-profile.dto';
 
+@ApiTags('Facilities Public')
+@Controller('facilities')
+export class FacilityPublicController {
+  constructor(private readonly facilityService: FacilityService) {}
+
+  @Get()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List all registered facility profiles' })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (default: 1)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Items per page (max: 100, default: 50)' })
+  @SwaggerResponse({ status: 200, type: [FacilityFullResponseDto] })
+  async getFacilities(
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ): Promise<FacilityFullResponseDto[]> {
+    return this.facilityService.getFacilities(page ? Number(page) : 1, limit ? Number(limit) : 50);
+  }
+}
+
 @ApiTags('Facilities')
 @Controller('facilities')
 @UseGuards(AuthGuard('jwt'), RolesGuard)
@@ -31,19 +50,6 @@ export class FacilityController {
   @SwaggerResponse({ status: 201, type: FacilityFullResponseDto })
   async registerFacility(@Req() req: any, @Body() dto: RegisterFacilityDto): Promise<FacilityFullResponseDto> {
     return this.facilityService.registerFacility(req.user.userId, dto);
-  }
-
-  @Get()
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'List all registered facility profiles' })
-  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page number (default: 1)' })
-  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Items per page (max: 100, default: 50)' })
-  @SwaggerResponse({ status: 200, type: [FacilityFullResponseDto] })
-  async getFacilities(
-    @Query('page') page?: number,
-    @Query('limit') limit?: number,
-  ): Promise<FacilityFullResponseDto[]> {
-    return this.facilityService.getFacilities(page ? Number(page) : 1, limit ? Number(limit) : 50);
   }
 
   @Get('search')

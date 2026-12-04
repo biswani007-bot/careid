@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/session/session_manager.dart';
+import '../../../../core/utils/country_code_helper.dart';
+import '../../data/auth_service.dart';
 
 /// Page 3: Create Account Screen
 /// Figma Frame: `CareID-Create Account` (node-id `20:30644`)
@@ -22,9 +26,17 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _confirmPasswordController = TextEditingController();
 
+  String _selectedCountryCode = '+1';
+  String? _fullNameError;
+  String? _mobileError;
+  String? _emailError;
+  String? _passwordError;
+  String? _confirmPasswordError;
+
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _agreedToTerms = true;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -36,9 +48,122 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     super.dispose();
   }
 
-  void _submit() {
-    // Navigate to next onboarding step (Mobile Number / Verification)
-    Navigator.of(context).pushNamed(AppRoutes.mobileNumber);
+  void _submit() async {
+    if (_isSubmitting) return;
+
+    setState(() {
+      _fullNameError = null;
+      _mobileError = null;
+      _emailError = null;
+      _passwordError = null;
+      _confirmPasswordError = null;
+    });
+
+    final fullName = _fullNameController.text.trim();
+    final mobile = _mobileController.text.trim();
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    final confirmPassword = _confirmPasswordController.text;
+
+    bool hasError = false;
+
+    if (fullName.isEmpty) {
+      _fullNameError = 'Full name is required';
+      hasError = true;
+    } else if (fullName.length < 2) {
+      _fullNameError = 'Please enter a valid full name';
+      hasError = true;
+    }
+
+    final phoneResult = CountryCodeHelper.normalizeAndValidate(
+      countryCode: _selectedCountryCode,
+      rawMobile: mobile,
+    );
+    if (!phoneResult.isValid) {
+      _mobileError = phoneResult.errorMessage ?? 'Enter a valid mobile number';
+      hasError = true;
+    }
+
+    final emailRegex = RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$');
+    if (email.isEmpty) {
+      _emailError = 'Email address is required';
+      hasError = true;
+    } else if (!emailRegex.hasMatch(email)) {
+      _emailError = 'Enter a valid email address';
+      hasError = true;
+    }
+
+    if (password.isEmpty) {
+      _passwordError = 'Password is required';
+      hasError = true;
+    } else if (password.length < 8) {
+      _passwordError = 'Password must be at least 8 characters';
+      hasError = true;
+    }
+
+    if (confirmPassword.isEmpty) {
+      _confirmPasswordError = 'Please confirm your password';
+      hasError = true;
+    } else if (password != confirmPassword) {
+      _confirmPasswordError = 'Passwords do not match';
+      hasError = true;
+    }
+
+    if (!_agreedToTerms) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please agree to the Terms of Service and Privacy Policy to continue.'),
+          backgroundColor: Color(0xFFBA1A1A),
+        ),
+      );
+      hasError = true;
+    }
+
+    if (hasError) {
+      setState(() {});
+      return;
+    }
+
+    final fullPhone = phoneResult.normalizedE164;
+
+    setState(() => _isSubmitting = true);
+
+    final response = await AuthService.instance.requestOtp(
+      fullPhone,
+      role: 'PATIENT',
+    );
+
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
+
+    if (response.isSuccess && response.data != null) {
+      final challengeId = response.data!;
+      SessionManager.instance.setChallengeId(challengeId);
+      SessionManager.instance.setPhone(fullPhone);
+
+      Navigator.of(context).pushNamed(
+        AppRoutes.mobileNumber,
+        arguments: {
+          'phone': fullPhone,
+          'countryCode': _selectedCountryCode,
+          'mobile': mobile,
+          'fullName': fullName,
+          'email': email,
+          'challengeId': challengeId,
+        },
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            response.errorMessage ?? 'Failed to request verification code. Please try again.',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   @override
@@ -131,6 +256,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                   controller: _fullNameController,
                   hintText: 'Enter your full name',
                   iconPath: 'assets/icons/input_user.svg',
+                  errorText: _fullNameError,
                 ),
 
                 const SizedBox(height: 14),
@@ -142,6 +268,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                   controller: _mobileController,
                   hintText: 'Enter your mobile number',
                   iconPath: 'assets/icons/input_phone.svg',
+                  errorText: _mobileError,
                 ),
 
                 const SizedBox(height: 14),
@@ -154,6 +281,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                   hintText: 'Enter your email address',
                   iconPath: 'assets/icons/input_mail.svg',
                   keyboardType: TextInputType.emailAddress,
+                  errorText: _emailError,
                 ),
 
                 const SizedBox(height: 14),
@@ -166,6 +294,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                   hintText: 'Create a password',
                   iconPath: 'assets/icons/input_lock.svg',
                   obscureText: _obscurePassword,
+                  errorText: _passwordError,
                   onToggleObscure: () {
                     setState(() => _obscurePassword = !_obscurePassword);
                   },
@@ -186,6 +315,7 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                   hintText: 'Re-enter your password',
                   iconPath: 'assets/icons/input_refresh_lock.svg',
                   obscureText: _obscureConfirmPassword,
+                  errorText: _confirmPasswordError,
                   onToggleObscure: () {
                     setState(() => _obscureConfirmPassword = !_obscureConfirmPassword);
                   },
@@ -240,49 +370,72 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     required String hintText,
     required String iconPath,
     TextInputType keyboardType = TextInputType.text,
+    String? errorText,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 3),
-      child: Row(
-        children: [
-          SvgPicture.asset(
-            iconPath,
-            width: 18,
-            height: 18,
-            colorFilter: const ColorFilter.mode(
-              Color(0xFF94A3B8),
-              BlendMode.srcIn,
+    final bool hasError = errorText != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: hasError ? const Color(0xFFBA1A1A) : const Color(0xFFE2E8F0),
+              width: hasError ? 1.2 : 1.0,
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              keyboardType: keyboardType,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 14,
-                color: const Color(0xFF0F172A),
-              ),
-              decoration: InputDecoration(
-                hintText: hintText,
-                hintStyle: GoogleFonts.plusJakartaSans(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w400,
-                  color: const Color(0xFF94A3B8),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 3),
+          child: Row(
+            children: [
+              SvgPicture.asset(
+                iconPath,
+                width: 18,
+                height: 18,
+                colorFilter: ColorFilter.mode(
+                  hasError ? const Color(0xFFBA1A1A) : const Color(0xFF94A3B8),
+                  BlendMode.srcIn,
                 ),
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  keyboardType: keyboardType,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    color: const Color(0xFF0F172A),
+                  ),
+                  decoration: InputDecoration(
+                    hintText: hintText,
+                    hintStyle: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      color: const Color(0xFF94A3B8),
+                    ),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (hasError)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, left: 4),
+            child: Text(
+              errorText,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFFBA1A1A),
               ),
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 
@@ -290,64 +443,114 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     required TextEditingController controller,
     required String hintText,
     required String iconPath,
+    String? errorText,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 3),
-      child: Row(
-        children: [
-          SvgPicture.asset(
-            iconPath,
-            width: 18,
-            height: 18,
-            colorFilter: const ColorFilter.mode(
-              Color(0xFF94A3B8),
-              BlendMode.srcIn,
+    final bool hasError = errorText != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: hasError ? const Color(0xFFBA1A1A) : const Color(0xFFE2E8F0),
+              width: hasError ? 1.2 : 1.0,
             ),
           ),
-          const SizedBox(width: 10),
-          Text(
-            '+1',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: const Color(0xFF64748B),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Container(
-            width: 1,
-            height: 20,
-            color: const Color(0xFFE2E8F0),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              keyboardType: TextInputType.phone,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 14,
-                color: const Color(0xFF0F172A),
-              ),
-              decoration: InputDecoration(
-                hintText: hintText,
-                hintStyle: GoogleFonts.plusJakartaSans(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w400,
-                  color: const Color(0xFF94A3B8),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 3),
+          child: Row(
+            children: [
+              SvgPicture.asset(
+                iconPath,
+                width: 18,
+                height: 18,
+                colorFilter: ColorFilter.mode(
+                  hasError ? const Color(0xFFBA1A1A) : const Color(0xFF94A3B8),
+                  BlendMode.srcIn,
                 ),
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
+              ),
+              const SizedBox(width: 10),
+              GestureDetector(
+                onTap: () async {
+                  final code = await CountryCodeHelper.showCountryPicker(
+                    context,
+                    currentCode: _selectedCountryCode,
+                  );
+                  if (code != null && mounted) {
+                    setState(() => _selectedCountryCode = code);
+                  }
+                },
+                behavior: HitTestBehavior.opaque,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _selectedCountryCode,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF64748B),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(
+                      Icons.arrow_drop_down,
+                      size: 16,
+                      color: Color(0xFF64748B),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                width: 1,
+                height: 20,
+                color: const Color(0xFFE2E8F0),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  keyboardType: TextInputType.phone,
+                  inputFormatters: [
+                    FilteringTextInputFormatter.digitsOnly,
+                    LengthLimitingTextInputFormatter(15), // E.164 max national digits
+                  ],
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    color: const Color(0xFF0F172A),
+                  ),
+                  decoration: InputDecoration(
+                    hintText: hintText,
+                    hintStyle: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      color: const Color(0xFF94A3B8),
+                    ),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (hasError)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, left: 4),
+            child: Text(
+              errorText,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFFBA1A1A),
               ),
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 
@@ -357,65 +560,88 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     required String iconPath,
     required bool obscureText,
     required VoidCallback onToggleObscure,
+    String? errorText,
   }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 3),
-      child: Row(
-        children: [
-          SvgPicture.asset(
-            iconPath,
-            width: 18,
-            height: 18,
-            colorFilter: const ColorFilter.mode(
-              Color(0xFF94A3B8),
-              BlendMode.srcIn,
+    final bool hasError = errorText != null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: hasError ? const Color(0xFFBA1A1A) : const Color(0xFFE2E8F0),
+              width: hasError ? 1.2 : 1.0,
             ),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: controller,
-              obscureText: obscureText,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 14,
-                color: const Color(0xFF0F172A),
-              ),
-              decoration: InputDecoration(
-                hintText: hintText,
-                hintStyle: GoogleFonts.plusJakartaSans(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w400,
-                  color: const Color(0xFF94A3B8),
-                ),
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-              ),
-            ),
-          ),
-          GestureDetector(
-            onTap: onToggleObscure,
-            behavior: HitTestBehavior.opaque,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 8.0),
-              child: SvgPicture.asset(
-                'assets/icons/eye_off.svg',
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 3),
+          child: Row(
+            children: [
+              SvgPicture.asset(
+                iconPath,
                 width: 18,
                 height: 18,
                 colorFilter: ColorFilter.mode(
-                  obscureText ? const Color(0xFF94A3B8) : const Color(0xFF5B14B8),
+                  hasError ? const Color(0xFFBA1A1A) : const Color(0xFF94A3B8),
                   BlendMode.srcIn,
                 ),
               ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: controller,
+                  obscureText: obscureText,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    color: const Color(0xFF0F172A),
+                  ),
+                  decoration: InputDecoration(
+                    hintText: hintText,
+                    hintStyle: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      color: const Color(0xFF94A3B8),
+                    ),
+                    border: InputBorder.none,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+              GestureDetector(
+                onTap: onToggleObscure,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 8.0),
+                  child: SvgPicture.asset(
+                    'assets/icons/eye_off.svg',
+                    width: 18,
+                    height: 18,
+                    colorFilter: ColorFilter.mode(
+                      obscureText ? const Color(0xFF94A3B8) : const Color(0xFF5B14B8),
+                      BlendMode.srcIn,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (hasError)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, left: 4),
+            child: Text(
+              errorText,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFFBA1A1A),
+              ),
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 

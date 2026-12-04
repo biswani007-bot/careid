@@ -7,6 +7,8 @@ import '../../../../core/session/session_manager.dart';
 import '../../../../core/network/api_client.dart';
 import '../../data/auth_service.dart';
 import 'package:care_id_patient_app/features/profile/data/demo_patient_profile_store.dart';
+import '../../../../core/utils/document_capture_session_manager.dart';
+import '../../../../core/utils/document_picker_helper.dart';
 
 /// Page 1: Splash Screen
 /// Figma Frame: `Splash_Screen` (node-id `20:25191`)
@@ -28,18 +30,42 @@ class _SplashPageState extends State<SplashPage> {
   }
 
   void _startInitialization() async {
-    // Branded splash display minimum timer (1500ms)
+    // 1. Immediately check for pending camera capture session or Android lost data
+    // BEFORE starting any artificial splash delay, preventing visible flash of splash
+    try {
+      final pendingSession = await DocumentCaptureSessionManager.instance.checkAndRestoreSession();
+      if (mounted && pendingSession != null && pendingSession['imageBytes'] != null) {
+        Navigator.of(context).pushReplacementNamed(
+          AppRoutes.capturedDocumentPreview,
+          arguments: pendingSession,
+        );
+        return;
+      }
+
+      final lostData = await DocumentPickerHelper.instance.retrieveLostData();
+      if (mounted && lostData != null && lostData.document != null) {
+        final doc = lostData.document!;
+        final recordedCategory = await DocumentCaptureSessionManager.instance.getPendingCategory() ?? 'GENERAL_MEDICAL';
+        Navigator.of(context).pushReplacementNamed(
+          AppRoutes.capturedDocumentPreview,
+          arguments: {
+            'imageBytes': doc.bytes,
+            'filename': doc.name,
+            'mimeType': doc.mimeType,
+            'category': recordedCategory,
+          },
+        );
+        return;
+      }
+    } catch (_) {
+      // Continue to normal initialization if session check fails
+    }
+
+    // Branded splash display minimum timer (1500ms) only for normal app cold-starts
     final minSplashDuration = Future.delayed(const Duration(milliseconds: 1500));
 
     try {
       await SessionManager.instance.init();
-
-      if (!SessionManager.instance.isAuthenticated) {
-        // Auto-authenticate strictly during local testing/dev when explicit flag is provided
-        if (kDebugMode && const bool.fromEnvironment('DEV_AUTO_AUTH', defaultValue: false)) {
-          await AuthService.instance.ensureAuthenticatedSession();
-        }
-      }
 
       if (SessionManager.instance.isAuthenticated) {
         // Check if access token is expired
@@ -71,9 +97,42 @@ class _SplashPageState extends State<SplashPage> {
     _navigateToNext();
   }
 
-  void _navigateToNext() {
+  void _navigateToNext() async {
     if (!mounted || !_canNavigate) return;
+
+    // Check if an in-flight camera capture session exists before navigating to normal startup
+    final pendingSession = await DocumentCaptureSessionManager.instance.checkAndRestoreSession();
+    if (mounted && pendingSession != null && pendingSession['imageBytes'] != null) {
+      Navigator.of(context).pushReplacementNamed(
+        AppRoutes.capturedDocumentPreview,
+        arguments: pendingSession,
+      );
+      return;
+    }
+
+    // Also check native image_picker lost data response if Android killed MainActivity
+    final lostData = await DocumentPickerHelper.instance.retrieveLostData();
+    if (mounted && lostData != null && lostData.document != null) {
+      final doc = lostData.document!;
+      final recordedCategory = await DocumentCaptureSessionManager.instance.getPendingCategory() ?? 'GENERAL_MEDICAL';
+      Navigator.of(context).pushReplacementNamed(
+        AppRoutes.capturedDocumentPreview,
+        arguments: {
+          'imageBytes': doc.bytes,
+          'filename': doc.name,
+          'mimeType': doc.mimeType,
+          'category': recordedCategory,
+        },
+      );
+      return;
+    }
+
     if (SessionManager.instance.isAuthenticated) {
+      const String customRoute = String.fromEnvironment('INITIAL_ROUTE');
+      if (customRoute.isNotEmpty && AppRoutes.routes.containsKey(customRoute)) {
+        Navigator.of(context).pushReplacementNamed(customRoute);
+        return;
+      }
       final defaultRoute = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
       if (defaultRoute.isNotEmpty &&
           defaultRoute != '/' &&

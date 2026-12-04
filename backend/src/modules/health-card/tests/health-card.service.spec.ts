@@ -1,7 +1,13 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HealthCardService } from '../application/use-cases/health-card.service';
-import { NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
+import { GoogleWalletService } from '@modules/wallet/google-wallet.service';
 
 const mockProfileId = 'profile-uuid-1';
 const mockUserId = 'user-uuid-1';
@@ -39,6 +45,10 @@ const mockQrService = {
   revokeQr: jest.fn(),
 };
 
+const mockGoogleWalletService = {
+  createSaveLink: jest.fn(),
+};
+
 describe('HealthCardService', () => {
   let service: HealthCardService;
 
@@ -50,6 +60,7 @@ describe('HealthCardService', () => {
         { provide: 'IHealthCardRepository', useValue: mockRepo },
         { provide: QrService, useValue: mockQrService },
         { provide: Logger, useValue: mockLogger },
+        { provide: GoogleWalletService, useValue: mockGoogleWalletService },
       ],
     }).compile();
     service = module.get<HealthCardService>(HealthCardService);
@@ -179,13 +190,30 @@ describe('HealthCardService', () => {
   });
 
   describe('verifyQr', () => {
-    it('should return isValid = false for non-existing or inactive card', async () => {
+    it('should return isValid = false with status INVALID (never EXPIRED) for non-existing card', async () => {
       mockRepo.findCardByNumber.mockResolvedValue(null);
       const result = await service.verifyQr({ qrPayload: 'INVALID' }, 'verifier-1');
       expect(result.isValid).toBe(false);
+      expect(result.status).toBe('INVALID');
+      expect(mockRepo.recordQrScanLog).not.toHaveBeenCalled();
     });
 
-    it('should return isValid = true for active valid card', async () => {
+    it('should return card.status and record accurate card.status in scan log for inactive card', async () => {
+      mockRepo.findCardByNumber.mockResolvedValue({
+        id: mockCardId,
+        cardNumber: 'HV360-BLOCKED-CARD',
+        status: 'BLOCKED',
+        expiresAt: new Date(Date.now() + 1000000),
+      });
+      mockRepo.recordQrScanLog.mockResolvedValue({});
+
+      const result = await service.verifyQr({ qrPayload: 'HV360-BLOCKED-CARD' }, 'verifier-1');
+      expect(result.isValid).toBe(false);
+      expect(result.status).toBe('BLOCKED');
+      expect(mockRepo.recordQrScanLog).toHaveBeenCalledWith(mockCardId, 'verifier-1', 'BLOCKED');
+    });
+
+    it('should return isValid = true for active valid card without fabricating missing DOB', async () => {
       const mockCard = {
         id: mockCardId,
         cardNumber: 'HV360-VALID-CARD',
@@ -195,7 +223,7 @@ describe('HealthCardService', () => {
           patientNumber: 'PT-100',
           firstName: 'John',
           lastName: 'Doe',
-          dateOfBirth: new Date('1992-05-15'),
+          dateOfBirth: null,
           bloodGroup: 'O+',
         },
       };
@@ -206,6 +234,7 @@ describe('HealthCardService', () => {
       expect(result.isValid).toBe(true);
       expect(result.status).toBe('VERIFIED');
       expect(result.patientDetails?.firstName).toBe('John');
+      expect(result.patientDetails?.dateOfBirth).toBe('Not provided');
     });
   });
 
@@ -242,12 +271,52 @@ describe('HealthCardService', () => {
       expect(decoded.description).toBe('CareID Digital Health Card');
     });
 
-    it('should generate a Google Wallet pass object with save URL', async () => {
-      const googlePass = await service.getGoogleWalletPass(mockUserId);
+    it('should delegate Google Wallet pass generation to GoogleWalletService with real signed saveUrl', async () => {
+      mockGoogleWalletService.createSaveLink.mockResolvedValue({
+        success: true,
+        walletProvider: 'GOOGLE',
+        environment: 'TEST',
+        saveUrl: 'https://pay.google.com/gp/v/save/eyJhbGciOiJSUzI1NiJ9.signed.sig',
+        passObjectId: '3388000000023253229.careid_self_profile-uuid-1',
+        classId: '3388000000023253229.careid_health_id_test_v1',
+        objectId: '3388000000023253229.careid_self_profile-uuid-1',
+        issuerId: '3388000000023253229',
+        subjectType: 'SELF',
+        walletApiVerified: true,
+      });
+
+      const googlePass = await service.getGoogleWalletPass(mockUserId, mockCardId);
+      expect(mockGoogleWalletService.createSaveLink).toHaveBeenCalledWith(mockUserId, {
+        recipientType: 'SELF',
+      });
       expect(googlePass.passType).toBe('GOOGLE_WALLET');
       expect(googlePass.platform).toBe('GOOGLE_WALLET');
-      expect(googlePass.saveUrl).toContain(mockCardId);
-      expect(googlePass.classId).toBe('careid_health_pass_class');
+      expect(googlePass.cardId).toBe(mockCardId);
+      expect(googlePass.saveUrl).toBe('https://pay.google.com/gp/v/save/eyJhbGciOiJSUzI1NiJ9.signed.sig');
+      expect(googlePass.classId).toBe('3388000000023253229.careid_health_id_test_v1');
+    });
+
+    it('should reject blocked or archived health card from Google Wallet pass generation', async () => {
+      mockRepo.findCardById.mockResolvedValue({
+        ...mockActiveCard,
+        status: 'BLOCKED',
+      });
+      await expect(service.getGoogleWalletPass(mockUserId, mockCardId)).rejects.toThrow(
+        BadRequestException,
+      );
+      expect(mockGoogleWalletService.createSaveLink).not.toHaveBeenCalled();
+    });
+
+    it('should throw ServiceUnavailableException when GoogleWalletService is unconfigured', async () => {
+      const unconfiguredService = new HealthCardService(
+        mockRepo as any,
+        mockQrService as any,
+        mockLogger as any,
+        undefined,
+      );
+      await expect(unconfiguredService.getGoogleWalletPass(mockUserId, mockCardId)).rejects.toThrow(
+        ServiceUnavailableException,
+      );
     });
 
     it('should trigger a monthly health card review reminder and write to audit log', async () => {

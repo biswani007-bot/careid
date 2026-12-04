@@ -113,6 +113,21 @@ export class CreateVaccinationScheduleDto {
 }
 
 export class CreateVaccinationRecordDto {
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'], required: false, description: 'Clinical subject scope' })
+  @IsOptional()
+  @IsString()
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiProperty({ example: 'family-member-uuid', required: false, description: 'Target family member UUID when recipientType=FAMILY_MEMBER' })
+  @IsOptional()
+  @IsString()
+  familyMemberId?: string;
+
+  @ApiProperty({ example: 'appointment-uuid', required: false, description: 'Optional associated appointment UUID' })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
+
   @ApiProperty({ example: 'vaccine-uuid-1' })
   @IsNotEmpty()
   @IsString()

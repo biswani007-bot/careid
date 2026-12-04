@@ -75,66 +75,7 @@ class _DentalRecordsScreenState extends State<DentalRecordsScreen> {
   }
 
   List<_DentalTimelineItem> _getDentalTimelineItems(Patient patient) {
-    // Exact records shown in Figma Node 10:7623
-    final List<_DentalTimelineItem> defaultItems = [
-      _DentalTimelineItem(
-        record: MedicalRecordItem(
-          id: 'dental-1',
-          patientId: patient.id,
-          title: 'Routine Cleaning & Exam',
-          category: 'Dental',
-          date: 'Nov 12, 2023',
-          doctor: 'Dr. Mark Thompson',
-          facility: 'Smile Dental Clinic',
-          summary:
-              'Bi-annual prophylaxis, scaling, and comprehensive oral cavity examination.',
-          flags: ['Verified', 'Prevention'],
-        ),
-        subtitle: 'Prevention',
-        status: 'Verified',
-        isVerified: true,
-        isLatest: true,
-        iconData: Icons.health_and_safety_outlined,
-      ),
-      _DentalTimelineItem(
-        record: MedicalRecordItem(
-          id: 'dental-2',
-          patientId: patient.id,
-          title: 'Panoramic X-Ray',
-          category: 'Dental',
-          date: 'June 15, 2023',
-          doctor: 'Dr. Mark Thompson',
-          facility: 'Smile Dental Clinic',
-          summary:
-              'Full mouth series and panoramic radiograph evaluating third molars.',
-          flags: ['Verified', 'Diagnostic Imaging'],
-        ),
-        subtitle: 'Diagnostic Imaging',
-        status: 'Verified',
-        isVerified: true,
-        isLatest: false,
-        iconData: Icons.image_outlined,
-      ),
-      _DentalTimelineItem(
-        record: MedicalRecordItem(
-          id: 'dental-3',
-          patientId: patient.id,
-          title: 'Wisdom Tooth Extraction',
-          category: 'Dental',
-          date: 'Jan 20, 2023',
-          doctor: 'Dr. Sarah Lee',
-          facility: 'City Oral Surgery',
-          summary:
-              'Surgical removal of impacted lower third molars under local anesthesia.',
-          flags: ['Archived', 'Oral Surgery'],
-        ),
-        subtitle: 'Oral Surgery',
-        status: 'Archived',
-        isVerified: false,
-        isLatest: false,
-        iconData: Icons.medical_services_outlined,
-      ),
-    ];
+    final List<_DentalTimelineItem> defaultItems = [];
 
     // If search is active, filter items
     final query = _searchController.text.trim().toLowerCase();

@@ -6,30 +6,58 @@ import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../data/appointments_repository.dart';
 import '../../domain/models/appointment_models.dart';
+import '../../../pet/data/pet_service.dart';
+import '../../../../core/network/api_client.dart';
 
 /// Screen 49: Doctor Profile Page
 /// Node ID: 20:28961
 class DoctorProfilePage extends StatefulWidget {
   final Doctor? doctor;
+  final Map<String, dynamic>? pet;
 
-  const DoctorProfilePage({super.key, this.doctor});
+  const DoctorProfilePage({super.key, this.doctor, this.pet});
 
   @override
   State<DoctorProfilePage> createState() => _DoctorProfilePageState();
 }
 
 class _DoctorProfilePageState extends State<DoctorProfilePage> {
+  static const _defaultDoctor = Doctor(
+    id: '',
+    name: 'Doctor Profile',
+    specialty: 'Specialist',
+    category: 'Medical',
+    clinic: 'CareID Medical Network',
+    address: 'CareID Medical Network',
+    rating: null,
+    reviewsCount: 0,
+    yearsExperience: 0,
+    patientsCount: '',
+    successRate: '',
+    isVerified: true,
+    isPrimary: false,
+    avatarAsset: '',
+    bio: '',
+    education: [],
+    languages: [],
+    acceptedInsurances: [],
+    copayAmount: '',
+  );
+
   late Doctor _doctor;
+  Map<String, dynamic>? _pet;
   bool _isSaved = false;
   int _userRating = 5;
 
   @override
   void initState() {
     super.initState();
-    _doctor = widget.doctor ?? AppointmentsRepository.instance.getDoctors().firstWhere(
-          (d) => d.id == 'doc-2' || d.name.contains('Sarah Jenkins'),
-          orElse: () => AppointmentsRepository.instance.getDoctors().first,
-        );
+    if (widget.doctor != null) {
+      _doctor = widget.doctor!;
+    } else {
+      final doctors = AppointmentsRepository.instance.getDoctors();
+      _doctor = doctors.isNotEmpty ? doctors.first : _defaultDoctor;
+    }
   }
 
   @override
@@ -38,7 +66,176 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is Doctor) {
       _doctor = args;
+    } else if (args is Map) {
+      if (args['doctor'] is Doctor) _doctor = args['doctor'];
+      if (args['pet'] is Map) _pet = Map<String, dynamic>.from(args['pet'] as Map);
+      if (args['petContext'] is Map) _pet = Map<String, dynamic>.from(args['petContext'] as Map);
     }
+  }
+
+  Future<void> _openPetSelectorForDoctor() async {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return FutureBuilder<ApiResponse<List<Map<String, dynamic>>>>(
+          future: PetService.instance.getPets(),
+          builder: (context, snapshot) {
+            final isLoading = snapshot.connectionState == ConnectionState.waiting;
+            final pets = snapshot.data?.data ?? [];
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 28,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE0E2EC),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Select Companion Animal',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF0B1C30),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Choose which registered pet you are scheduling with ${_doctor.name}.',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      color: const Color(0xFF494552),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  if (isLoading)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(24),
+                        child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                      ),
+                    )
+                  else if (pets.isEmpty)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF4FF),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        children: [
+                          const Icon(Icons.pets_rounded, size: 36, color: Color(0xFF28006D)),
+                          const SizedBox(height: 10),
+                          Text(
+                            'No Registered Pets Found',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0B1C30),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'You must register your companion animal before booking veterinary care.',
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              color: const Color(0xFF494552),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          ElevatedButton.icon(
+                            onPressed: () {
+                              Navigator.of(ctx).pop();
+                              Navigator.of(context).pushNamed(AppRoutes.addPet);
+                            },
+                            icon: const Icon(Icons.add, size: 16),
+                            label: const Text('Register Pet'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF28006D),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    ...pets.map((p) {
+                      final pName = p['name'] ?? 'Pet';
+                      final pSpecies = p['species'] ?? 'PET';
+                      final pBreed = p['breed'] ?? '';
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8F9FF),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFE0E2EC)),
+                        ),
+                        child: ListTile(
+                          leading: const CircleAvatar(
+                            backgroundColor: Color(0xFFD3E4FE),
+                            child: Icon(Icons.pets, color: Color(0xFF28006D), size: 18),
+                          ),
+                          title: Text(
+                            pName,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              color: const Color(0xFF0B1C30),
+                            ),
+                          ),
+                          subtitle: Text(
+                            '$pSpecies ${pBreed.isNotEmpty ? "• $pBreed" : ""}',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              color: const Color(0xFF494552),
+                            ),
+                          ),
+                          trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Color(0xFF28006D)),
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            setState(() {
+                              _pet = p;
+                            });
+                            Navigator.of(context).pushNamed(
+                              AppRoutes.bookAppointmentRecipient,
+                              arguments: {
+                                'doctor': _doctor,
+                                'pet': p,
+                              },
+                            );
+                          },
+                        ),
+                      );
+                    }),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -447,7 +644,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                           Text(
                             _doctor.name.isNotEmpty
                                 ? _doctor.name
-                                : 'Dr. Sarah Jenkins',
+                                : 'Doctor Profile',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 22,
                               fontWeight: FontWeight.w600,
@@ -809,7 +1006,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
         _buildBentoDetailTile(
           icon: Icons.verified_user_outlined,
           title: 'Coverage & Network Status',
-          body: 'Care ID Tier-1 Verified Partner',
+          body: 'Care ID Verified Provider',
           sub: 'In-Network Direct Electronic Verification',
           subColor: const Color(0xFF00696B),
           hasDot: true,
@@ -1227,13 +1424,55 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_doctor.isVeterinary) ...[
+                Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF4E5),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFF59E0B).withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.pets, size: 16, color: Color(0xFFB45309)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Veterinary appointments require a registered pet profile and veterinary booking workflow (not yet enabled for human patient accounts).',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF78350F),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               // Primary Action CTA: Book an Appointment
               InkWell(
                 onTap: () {
-                  Navigator.of(context).pushNamed(
-                    AppRoutes.bookAppointmentType,
-                    arguments: _doctor,
-                  );
+                  if (_doctor.isVeterinary) {
+                    if (_pet != null) {
+                      Navigator.of(context).pushNamed(
+                        AppRoutes.bookAppointmentRecipient,
+                        arguments: {
+                          'doctor': _doctor,
+                          'pet': _pet,
+                        },
+                      );
+                    } else {
+                      _openPetSelectorForDoctor();
+                    }
+                  } else {
+                    Navigator.of(context).pushNamed(
+                      AppRoutes.bookAppointmentRecipient,
+                      arguments: _doctor,
+                    );
+                  }
                 },
                 borderRadius: BorderRadius.circular(9999),
                 child: Container(
@@ -1260,14 +1499,16 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(
-                        Icons.calendar_month_rounded,
+                      Icon(
+                        _doctor.isVeterinary ? Icons.pets : Icons.calendar_month_rounded,
                         size: 18,
                         color: Colors.white,
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        'Book an Appointment',
+                        _doctor.isVeterinary
+                            ? (_pet != null ? 'Book Appointment for ${_pet!["name"]}' : 'Book Pet Appointment')
+                            : 'Book an Appointment',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 14,
                           fontWeight: FontWeight.bold,

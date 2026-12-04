@@ -1,12 +1,19 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/clinical_subject_selector.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/routes/app_routes.dart';
-import '../../data/mock_data.dart';
+import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
 
 class PrescriptionHistoryModel {
   final String id;
+  final String prescriptionId;
+  final String? patientProfileId;
+  final String? familyMemberId;
+  final String? recipientType;
+  final String? clinicalSubjectName;
+  final List<Map<String, dynamic>>? rawItems;
   final String medicationName;
   final String date;
   final String status; // 'Active', 'Completed', 'Cancelled'
@@ -17,6 +24,12 @@ class PrescriptionHistoryModel {
 
   const PrescriptionHistoryModel({
     required this.id,
+    this.prescriptionId = '',
+    this.patientProfileId,
+    this.familyMemberId,
+    this.recipientType,
+    this.clinicalSubjectName,
+    this.rawItems,
     required this.medicationName,
     required this.date,
     required this.status,
@@ -43,55 +56,360 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
   String _searchQuery = '';
 
   late List<PrescriptionHistoryModel> _allRecords;
+  bool _isLoading = false;
+  String? _errorMessage;
+  String? _loadedSubjectKey;
+  bool _hasLoadedOnce = false;
+
+  Patient? _patient;
+  String? _bookingAccountId;
+  String? _familyMemberId;
+  String _recipientType = 'SELF';
+  String? _clinicalSubjectId;
+  ClinicalSubject? _selectedSubject;
+  List<ClinicalSubject> _availableSubjects = [];
 
   @override
   void initState() {
     super.initState();
-    _allRecords = widget.customRecords ?? _buildInitialRecords();
+    _allRecords = widget.customRecords ?? [];
     _searchController.addListener(() {
       setState(() {
         _searchQuery = _searchController.text.trim().toLowerCase();
       });
     });
-    if (widget.customRecords == null) {
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.customRecords != null) return;
+    _resolveSubjectFromArgs();
+    final subjectKey = '$_recipientType:${_bookingAccountId ?? ''}:${_familyMemberId ?? 'SELF'}';
+    if (!_hasLoadedOnce || _loadedSubjectKey != subjectKey) {
+      _hasLoadedOnce = true;
+      _loadedSubjectKey = subjectKey;
+      _allRecords = [];
       _loadLivePrescriptions();
+      _loadHouseholdSubjectsIfNeeded();
     }
   }
 
-  Future<void> _loadLivePrescriptions() async {
-    try {
-      final offers = await DoctorTreatmentOfferService().getTreatmentOffers();
-      if (offers.isNotEmpty && mounted) {
-        final liveItems = offers.map((offer) {
-          final title = offer['title']?.toString() ?? offer['diagnosis']?.toString() ?? 'Treatment Offer';
-          final dateStr = offer['createdAt']?.toString() ?? 'Recent';
-          final status = (offer['status']?.toString().toUpperCase() == 'ACTIVE' ||
-                          offer['status']?.toString().toUpperCase() == 'ACCEPTED')
-              ? 'Active'
-              : (offer['status']?.toString().toUpperCase() == 'COMPLETED' ? 'Completed' : 'Cancelled');
-          final notes = offer['notes']?.toString() ?? offer['description']?.toString() ?? 'Prescribed treatment regime.';
-          return PrescriptionHistoryModel(
-            id: offer['id']?.toString() ?? 'rx-offer',
-            medicationName: title,
-            date: dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr,
-            status: status,
-            sig: notes,
-            prescriber: 'Dr. Sarah Jenkins (Cardiology)',
-            hasRepeat: true,
-            opacity: 1.0,
-          );
-        }).toList();
+  void _resolveSubjectFromArgs() {
+    final arg = ModalRoute.of(context)?.settings.arguments;
+    if (arg is Patient) {
+      _patient = arg;
+      _bookingAccountId = arg.resolvedBookingAccountId;
+      _familyMemberId = (arg.familyMemberId != null && arg.familyMemberId!.isNotEmpty)
+          ? arg.familyMemberId
+          : null;
+      _recipientType = arg.isFamilyMember ? 'FAMILY_MEMBER' : 'SELF';
+      _clinicalSubjectId = arg.resolvedSubjectId;
+      _selectedSubject = ClinicalSubject(
+        subjectType: _recipientType,
+        patientProfileId: _bookingAccountId ?? arg.id,
+        familyMemberId: _familyMemberId,
+        displayName: arg.name,
+        bookingUserName: arg.guardianName,
+        relationship: arg.relationship,
+      );
+    } else if (arg is Map) {
+      final pat = arg['patient'] is Patient ? arg['patient'] as Patient : null;
+      _patient = pat;
+      final fmId = arg['familyMemberId']?.toString() ?? pat?.familyMemberId;
+      final rawType = arg['recipientType']?.toString() ??
+          arg['clinicalSubjectType']?.toString() ??
+          pat?.clinicalSubjectType;
+      final isFam = rawType?.toUpperCase() == 'FAMILY_MEMBER' ||
+          (fmId != null && fmId.isNotEmpty);
+      _familyMemberId = (fmId != null && fmId.isNotEmpty) ? fmId : null;
+      _recipientType = isFam ? 'FAMILY_MEMBER' : 'SELF';
+      _bookingAccountId = (arg['bookingAccountId'] ??
+              arg['patientProfileId'] ??
+              arg['patientId'] ??
+              pat?.resolvedBookingAccountId ??
+              (!isFam ? arg['id'] : null))
+          ?.toString();
+      _clinicalSubjectId = (arg['clinicalSubjectId'] ??
+              (isFam ? _familyMemberId : _bookingAccountId) ??
+              pat?.resolvedSubjectId)
+          ?.toString();
+      final displayName = (arg['clinicalSubjectName'] ??
+              arg['patientName'] ??
+              pat?.name ??
+              '')
+          .toString()
+          .trim();
+      if (displayName.isNotEmpty || (_bookingAccountId ?? '').isNotEmpty || _familyMemberId != null) {
+        _selectedSubject = ClinicalSubject(
+          subjectType: _recipientType,
+          patientProfileId: _bookingAccountId ?? '',
+          familyMemberId: _familyMemberId,
+          displayName: displayName.isNotEmpty ? displayName : 'Patient',
+          bookingUserName: arg['guardianName']?.toString() ?? pat?.guardianName,
+          relationship: arg['relationship']?.toString() ?? pat?.relationship,
+        );
+      }
+    } else if (arg is String && arg.isNotEmpty) {
+      _bookingAccountId = arg;
+      _familyMemberId = null;
+      _recipientType = 'SELF';
+      _clinicalSubjectId = arg;
+      _selectedSubject = ClinicalSubject(
+        subjectType: 'SELF',
+        patientProfileId: arg,
+        displayName: 'Patient',
+      );
+    }
+  }
 
+  Future<void> _loadHouseholdSubjectsIfNeeded() async {
+    final bookingId = _bookingAccountId;
+    if (bookingId == null || bookingId.isEmpty) return;
+    if (_availableSubjects.isNotEmpty) return;
+    try {
+      final profile = await DoctorService().getPatientById(bookingId);
+      if (!mounted || profile.isEmpty) return;
+      final selfName = (profile['fullName'] ??
+              '${profile['firstName'] ?? ''} ${profile['lastName'] ?? ''}')
+          .toString()
+          .trim();
+      final list = <ClinicalSubject>[
+        ClinicalSubject(
+          subjectType: 'SELF',
+          patientProfileId: bookingId,
+          displayName: selfName.isNotEmpty ? selfName : (_selectedSubject?.displayName ?? 'Self'),
+        ),
+      ];
+      final members = profile['familyMembers'];
+      if (members is List) {
+        for (final m in members) {
+          if (m is Map) {
+            final fmId = m['id']?.toString() ?? '';
+            if (fmId.isEmpty) continue;
+            final fmName = (m['fullName'] ??
+                    '${m['firstName'] ?? ''} ${m['lastName'] ?? ''}')
+                .toString()
+                .trim();
+            list.add(
+              ClinicalSubject(
+                subjectType: 'FAMILY_MEMBER',
+                patientProfileId: bookingId,
+                familyMemberId: fmId,
+                displayName: fmName.isNotEmpty ? fmName : 'Dependent',
+                bookingUserName: selfName.isNotEmpty ? selfName : null,
+                relationship: m['relationship']?.toString(),
+              ),
+            );
+          }
+        }
+      }
+      if (list.length > 1 && mounted) {
         setState(() {
-          // Prepend live offers to initial records without duplicating IDs
-          final existingIds = liveItems.map((e) => e.id).toSet();
-          _allRecords = [
-            ...liveItems,
-            ..._allRecords.where((item) => !existingIds.contains(item.id)),
-          ];
+          _availableSubjects = list;
         });
       }
     } catch (_) {}
+  }
+
+  void _onSubjectChanged(ClinicalSubject subject) {
+    final nextFmId = subject.isFamilyMember ? subject.familyMemberId : null;
+    final nextType = subject.normalizedSubjectType;
+    final nextKey = '$nextType:${subject.patientProfileId}:${nextFmId ?? 'SELF'}';
+    if (_loadedSubjectKey == nextKey) return;
+    setState(() {
+      _selectedSubject = subject;
+      _bookingAccountId = subject.patientProfileId;
+      _familyMemberId = nextFmId;
+      _recipientType = nextType;
+      _clinicalSubjectId = nextFmId ?? subject.patientProfileId;
+      _loadedSubjectKey = nextKey;
+      _allRecords = [];
+      _patient = Patient(
+        id: _clinicalSubjectId ?? subject.patientProfileId,
+        name: subject.displayName,
+        age: 0,
+        gender: 'Not Specified',
+        bloodGroup: '',
+        careId: '',
+        clinicalSubjectType: nextType,
+        clinicalSubjectId: _clinicalSubjectId,
+        familyMemberId: nextFmId,
+        bookingAccountId: subject.patientProfileId,
+        guardianName: subject.bookingUserName,
+        relationship: subject.relationship,
+      );
+    });
+    _loadLivePrescriptions();
+  }
+
+  Future<void> _loadLivePrescriptions() async {
+    final bookingId = _bookingAccountId;
+    final fmId = _familyMemberId;
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
+
+    try {
+      final List<Map<String, dynamic>> prescs = [];
+      final docService = DoctorService();
+      if (fmId != null && fmId.isNotEmpty) {
+        final seenIds = <String>{};
+        int page = 1;
+        while (true) {
+          final pageList = await docService.getFamilyClinicalSubjectPrescriptions(
+            fmId,
+            page: page,
+            limit: 50,
+          );
+          if (pageList.isEmpty) break;
+          for (final item in pageList) {
+            final id = item['id']?.toString() ?? '';
+            if (id.isEmpty || seenIds.add(id)) {
+              prescs.add(item);
+            }
+          }
+          if (pageList.length < 50 || page >= 20) break;
+          page++;
+        }
+      } else if (bookingId != null && bookingId.isNotEmpty && !bookingId.startsWith('p-figma')) {
+        final seenIds = <String>{};
+        int page = 1;
+        while (true) {
+          final pageList = await docService.getPatientPrescriptions(
+            bookingId,
+            page: page,
+            limit: 50,
+          );
+          if (pageList.isEmpty) break;
+          for (final item in pageList) {
+            final id = item['id']?.toString() ?? '';
+            if (id.isEmpty || seenIds.add(id)) {
+              prescs.add(item);
+            }
+          }
+          if (pageList.length < 50 || page >= 20) break;
+          page++;
+        }
+      } else {
+        final fallbackList = await PrescriptionService().getPrescriptions();
+        prescs.addAll(fallbackList);
+      }
+
+      if (!mounted) return;
+      final List<PrescriptionHistoryModel> liveItems = [];
+      for (final p in prescs) {
+        final pid = p['id']?.toString() ?? '';
+        final statusRaw = p['status']?.toString().toUpperCase() ?? 'ACTIVE';
+        final String status;
+        if (statusRaw == 'COMPLETED' || statusRaw == 'DISPENSED' || statusRaw == 'COLLECTED') {
+          status = 'Completed';
+        } else if (statusRaw == 'CANCELLED' || statusRaw == 'DISCONTINUED') {
+          status = 'Cancelled';
+        } else {
+          status = 'Active';
+        }
+
+        final prescriberObj = p['doctor'] as Map<String, dynamic>?;
+        final prescriberName = p['prescribedBy']?.toString() ??
+            p['doctorName']?.toString() ??
+            (prescriberObj != null && prescriberObj['fullName'] != null
+                ? prescriberObj['fullName'].toString()
+                : (p['prescriber']?.toString() ?? 'Attending Physician'));
+        final dateStr = p['reportDate']?.toString() ??
+            p['prescribedAt']?.toString() ??
+            p['createdAt']?.toString() ??
+            'Recent';
+        final date = dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr;
+        final itemFmId = p['familyMemberId']?.toString() ?? fmId;
+        final itemRecipType = p['recipientType']?.toString() ??
+            ((itemFmId != null && itemFmId.isNotEmpty) ? 'FAMILY_MEMBER' : _recipientType);
+        final itemSubjName = p['clinicalSubjectName']?.toString() ??
+            p['patientName']?.toString() ??
+            _selectedSubject?.displayName;
+
+        final items = (p['medications'] as List?) ?? (p['items'] as List?);
+        final rawItemsList = items
+            ?.whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        if (items != null && items.isNotEmpty) {
+          for (final it in items) {
+            if (it is Map<String, dynamic>) {
+              final drug = it['drugName']?.toString() ?? it['name']?.toString() ?? 'Medication';
+              final dosage = it['dosage']?.toString() ?? '';
+              final freq = it['frequency']?.toString() ?? 'As directed';
+              final duration = it['duration']?.toString() ??
+                  (it['durationDays'] != null ? '${it['durationDays']} Days' : '');
+              final instructions = it['instructions']?.toString() ?? '';
+              final sigParts = [
+                freq,
+                if (duration.isNotEmpty) duration,
+                if (instructions.isNotEmpty) instructions,
+              ];
+              liveItems.add(
+                PrescriptionHistoryModel(
+                  id: '$pid-${it['id'] ?? drug}',
+                  prescriptionId: pid,
+                  patientProfileId: p['patientProfileId']?.toString() ?? bookingId,
+                  familyMemberId: itemFmId,
+                  recipientType: itemRecipType,
+                  clinicalSubjectName: itemSubjName,
+                  rawItems: rawItemsList,
+                  medicationName: '$drug $dosage'.trim(),
+                  date: date,
+                  status: status,
+                  sig: sigParts.join(' • '),
+                  prescriber: prescriberName,
+                  hasRepeat: status == 'Active',
+                  opacity: status == 'Active' ? 1.0 : 0.8,
+                ),
+              );
+            }
+          }
+        } else {
+          final medName = p['title']?.toString() ??
+              p['diagnosisCode']?.toString() ??
+              'Prescription';
+          final sigText = p['description']?.toString() ??
+              p['notes']?.toString() ??
+              'Clinical prescription';
+          liveItems.add(
+            PrescriptionHistoryModel(
+              id: pid,
+              prescriptionId: pid,
+              patientProfileId: p['patientProfileId']?.toString() ?? bookingId,
+              familyMemberId: itemFmId,
+              recipientType: itemRecipType,
+              clinicalSubjectName: itemSubjName,
+              rawItems: rawItemsList,
+              medicationName: medName,
+              date: date,
+              status: status,
+              sig: sigText,
+              prescriber: prescriberName,
+              hasRepeat: status == 'Active',
+              opacity: status == 'Active' ? 1.0 : 0.8,
+            ),
+          );
+        }
+      }
+
+      setState(() {
+        _allRecords = liveItems;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _allRecords = [];
+        _isLoading = false;
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   @override
@@ -100,60 +418,10 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
     super.dispose();
   }
 
-  List<PrescriptionHistoryModel> _buildInitialRecords() {
-    return [
-      // Figma Item 1 (Node 10:4837)
-      const PrescriptionHistoryModel(
-        id: 'rx-figma-1',
-        medicationName: 'Lisinopril 10mg',
-        date: 'Sep 12, 2023',
-        status: 'Active',
-        sig: 'Take 1 tablet by mouth daily for blood pressure.',
-        prescriber: 'Dr. Sarah Jenkins (Cardiology)',
-        hasRepeat: true,
-        opacity: 1.0,
-      ),
-      // Figma Item 2 (Node 10:4865)
-      const PrescriptionHistoryModel(
-        id: 'rx-figma-2',
-        medicationName: 'Amoxicillin 500mg',
-        date: 'Jul 05, 2023',
-        status: 'Completed',
-        sig: 'Take 1 capsule by mouth three times daily for 7 days.',
-        prescriber: 'Dr. Mark Owen (Primary Care)',
-        hasRepeat: false,
-        opacity: 0.8,
-      ),
-      // Live Clinical Context from MockData
-      ...MockData.prescriptions.map((rx) {
-        final med = rx.medications.isNotEmpty ? rx.medications.first : null;
-        return PrescriptionHistoryModel(
-          id: rx.id,
-          medicationName: med != null
-              ? '${med.name} ${med.dosage}'
-              : 'Prescription #${rx.id}',
-          date: rx.date,
-          status: 'Active',
-          sig:
-              med?.instructions ??
-              'Take as instructed by cardiologist for ${rx.diagnosis}.',
-          prescriber: '${MockData.doctorName} (${MockData.doctorTitle})',
-          hasRepeat: true,
-          opacity: 1.0,
-        );
-      }),
-    ];
-  }
-
   List<PrescriptionHistoryModel> get _filteredRecords {
     return _allRecords.where((item) {
-      // In the default "Active" timeline view, show both active items and recent timeline history (matching Figma)
-      // If the user explicitly selects "Completed" or "Cancelled", filter strictly.
       bool matchesFilter;
-      if (_selectedFilter == 'Active') {
-        matchesFilter =
-            true; // Shows the full timeline context as designed in Figma node 10:4820
-      } else if (_selectedFilter == 'All') {
+      if (_selectedFilter == 'All') {
         matchesFilter = true;
       } else {
         matchesFilter =
@@ -234,12 +502,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                       ),
                       splashRadius: 24,
                       onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Notifications'),
-                            duration: Duration(seconds: 1),
-                          ),
-                        );
+                        Navigator.pushNamed(context, AppRoutes.notificationCenter);
                       },
                     ),
                   ],
@@ -263,17 +526,29 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
             child: SafeArea(
               top: false,
               bottom: false,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(24, 20, 24, 120),
-                children: [
-                  // Section - Search & Filter (Figma Node 10:4822)
-                  _buildSearchAndFilterSection(),
+              child: RefreshIndicator(
+                onRefresh: _loadLivePrescriptions,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 120),
+                  children: [
+                    if (_selectedSubject != null || _availableSubjects.isNotEmpty) ...[
+                      ClinicalSubjectSelector(
+                        selected: _selectedSubject,
+                        subjects: _availableSubjects,
+                        onChanged: _onSubjectChanged,
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    // Section - Search & Filter (Figma Node 10:4822)
+                    _buildSearchAndFilterSection(),
 
-                  const SizedBox(height: 28),
+                    const SizedBox(height: 28),
 
-                  // Section - Timeline / History List (Figma Node 10:4836)
-                  _buildTimelineHistorySection(),
-                ],
+                    // Section - Timeline / History List (Figma Node 10:4836)
+                    _buildTimelineHistorySection(),
+                  ],
+                ),
               ),
             ),
           ),
@@ -391,6 +666,52 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
   }
 
   Widget _buildTimelineHistorySection() {
+    if (_isLoading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_errorMessage != null) {
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 24),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFFFCA5A5), width: 1),
+        ),
+        child: Column(
+          children: [
+            const Icon(Icons.error_outline_rounded, size: 40, color: Color(0xFFDC2626)),
+            const SizedBox(height: 12),
+            Text(
+              'Unable to load prescription history',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF191C1D),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _errorMessage!,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                color: const Color(0xFF494552),
+              ),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton(
+              onPressed: _loadLivePrescriptions,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+
     final records = _filteredRecords;
 
     if (records.isEmpty) {
@@ -411,7 +732,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
               ),
               const SizedBox(height: 12),
               Text(
-                'No prescriptions found',
+                'No prescriptions found.',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 18,
                   fontWeight: FontWeight.w600,
@@ -420,7 +741,10 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Try adjusting your search or filter options',
+                _allRecords.isEmpty
+                    ? 'No prescriptions have been recorded for this patient.'
+                    : 'Try adjusting your search or filter options',
+                textAlign: TextAlign.center,
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 14,
                   color: const Color(0xFF494552),
@@ -663,10 +987,13 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                                 context,
                                 AppRoutes.prescriptionPreview,
                                 arguments: {
-                                  'hospitalName': 'Metro General\nHospital',
-                                  'patientName': 'John Doe',
-                                  'doctorNameHeader': 'Dr. Sarah\nJenkins',
-                                  'prescriptionDate': record.date,
+                                  'prescriptionId': record.prescriptionId.isNotEmpty
+                                      ? record.prescriptionId
+                                      : record.id,
+                                  'patientProfileId': record.patientProfileId ?? _bookingAccountId,
+                                  if ((record.familyMemberId ?? _familyMemberId) != null)
+                                    'familyMemberId': record.familyMemberId ?? _familyMemberId,
+                                  'recipientType': record.recipientType ?? _recipientType,
                                 },
                               );
                             },
@@ -713,16 +1040,34 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
                                 child: InkWell(
                                   borderRadius: BorderRadius.circular(9999),
                                   onTap: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Repeating ${record.medicationName}...',
-                                        ),
-                                      ),
-                                    );
                                     Navigator.pushNamed(
                                       context,
                                       AppRoutes.prescriptionBuilder,
+                                      arguments: {
+                                        if (_patient != null) 'patient': _patient,
+                                        'bookingAccountId': record.patientProfileId ?? _bookingAccountId ?? '',
+                                        'patientProfileId': record.patientProfileId ?? _bookingAccountId ?? '',
+                                        'familyMemberId': record.familyMemberId ?? _familyMemberId,
+                                        'recipientType': record.recipientType ?? _recipientType,
+                                        'clinicalSubjectType': record.recipientType ?? _recipientType,
+                                        'clinicalSubjectId': _clinicalSubjectId ??
+                                            record.familyMemberId ??
+                                            _familyMemberId ??
+                                            record.patientProfileId ??
+                                            _bookingAccountId,
+                                        'clinicalSubjectName': record.clinicalSubjectName ?? _patient?.name,
+                                        'repeatItems': record.rawItems ??
+                                            [
+                                              {
+                                                'drugName': record.medicationName,
+                                                'dosage': '',
+                                                'frequency': 'Once Daily (OD)',
+                                                'durationDays': 30,
+                                                'route': 'ORAL',
+                                                'instructions': record.sig,
+                                              },
+                                            ],
+                                      },
                                     );
                                   },
                                   child: Padding(

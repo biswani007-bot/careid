@@ -647,6 +647,129 @@ describe('DoctorService', () => {
         expect.objectContaining({ scopedRecordId: 'rec-1' }),
       );
     });
+
+    it('should filter pre-pagination across all 7 categories, exclude PET for human doctors, and include addenda[]', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue(mockDoctor);
+      mockRepo.getDoctorActiveFacilityIds.mockResolvedValue(['facility-1']);
+      mockRepo.findPatientProfileById.mockResolvedValue(mockPatient);
+      mockRepo.verifyDoctorPatientAccess.mockResolvedValue({
+        isAuthorized: true,
+        authSource: 'CONSENT',
+      });
+
+      const allRecords = [
+        {
+          ...mockRecord,
+          id: 'rec-gen',
+          title: 'Annual Checkup',
+          clinicalNotes: '',
+          encounters: [{ encounterType: 'GENERAL_MEDICAL' }],
+          attachments: [],
+          addenda: [
+            {
+              id: 'add-1',
+              medicalRecordId: 'rec-gen',
+              authorDoctorId: mockUserId,
+              authorName: 'Dr. Evelyn Reed',
+              addendumNotes: 'Follow-up normal',
+              reason: 'Review',
+              createdAt: new Date('2026-02-02'),
+            },
+          ],
+        },
+        {
+          ...mockRecord,
+          id: 'rec-dental',
+          title: 'Dental Scaling',
+          clinicalNotes: '',
+          encounters: [{ encounterType: 'DENTAL' }],
+          attachments: [],
+          addenda: [],
+        },
+        {
+          ...mockRecord,
+          id: 'rec-vision',
+          title: 'Eye Acuity Exam',
+          clinicalNotes: '',
+          encounters: [{ encounterType: 'VISION' }],
+          attachments: [],
+          addenda: [],
+        },
+        {
+          ...mockRecord,
+          id: 'rec-lab',
+          title: 'CBC Lab Panel',
+          clinicalNotes: '',
+          encounters: [{ encounterType: 'LAB_REPORT' }],
+          attachments: [{ ...mockRecord.attachments[0], category: 'LAB_RESULT' }],
+          addenda: [],
+        },
+        {
+          ...mockRecord,
+          id: 'rec-note',
+          title: 'SOAP Progress Note',
+          clinicalNotes: 'Patient stable',
+          encounters: [{ encounterType: 'CLINICAL_NOTE' }],
+          attachments: [],
+          addenda: [],
+        },
+        {
+          ...mockRecord,
+          id: 'rec-pet',
+          title: 'Canine Rabies Vaccination',
+          clinicalNotes: '',
+          encounters: [{ encounterType: 'PET' }],
+          attachments: [],
+          addenda: [],
+        },
+      ];
+
+      mockRepo.findPatientMedicalRecords.mockResolvedValue({
+        items: allRecords,
+        total: allRecords.length,
+      });
+
+      const labRes = await service.getPatientMedicalRecords(mockUserId, 'patient-uuid-1', {
+        category: 'LAB_REPORT',
+        page: 1,
+        limit: 1,
+      });
+      expect(mockRepo.findPatientMedicalRecords).toHaveBeenCalledWith(
+        'patient-uuid-1',
+        expect.objectContaining({ skipPagination: true, excludePet: true }),
+      );
+      expect(labRes.data).toHaveLength(1);
+      expect(labRes.data[0].id).toBe('rec-lab');
+      expect(labRes.meta.totalItems).toBe(1);
+
+      const genRes = await service.getPatientMedicalRecords(mockUserId, 'patient-uuid-1', {
+        category: 'GENERAL_MEDICAL',
+      });
+      expect(genRes.data.map((d) => d.id)).toEqual(['rec-gen']);
+      expect(genRes.data[0].addenda).toHaveLength(1);
+      expect(genRes.data[0].addenda![0].authorName).toBe('Dr. Evelyn Reed');
+
+      const dentalRes = await service.getPatientMedicalRecords(mockUserId, 'patient-uuid-1', {
+        category: 'DENTAL',
+      });
+      expect(dentalRes.data.map((d) => d.id)).toEqual(['rec-dental']);
+
+      const visionRes = await service.getPatientMedicalRecords(mockUserId, 'patient-uuid-1', {
+        category: 'VISION',
+      });
+      expect(visionRes.data.map((d) => d.id)).toEqual(['rec-vision']);
+
+      const noteRes = await service.getPatientMedicalRecords(mockUserId, 'patient-uuid-1', {
+        category: 'CLINICAL_NOTE',
+      });
+      expect(noteRes.data.map((d) => d.id)).toEqual(['rec-note']);
+
+      const petRes = await service.getPatientMedicalRecords(mockUserId, 'patient-uuid-1', {
+        category: 'PET',
+      });
+      expect(petRes.data).toEqual([]);
+      expect(petRes.meta.totalItems).toBe(0);
+    });
   });
 
   describe('Doctor Patient Timeline (GET /doctors/patients/:patientProfileId/medical-records/timeline)', () => {
@@ -722,6 +845,60 @@ describe('DoctorService', () => {
         expect.objectContaining({
           action: 'DOCTOR_PATIENT_TIMELINE_VIEWED',
           performedBy: mockUserId,
+        }),
+      );
+    });
+
+    it('should pass excludePet: true for human doctors and preserve enriched ATTACHMENT details', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue(mockDoctor);
+      mockRepo.getDoctorActiveFacilityIds.mockResolvedValue(['facility-1']);
+      mockRepo.findPatientProfileById.mockResolvedValue(mockPatient);
+      mockRepo.verifyDoctorPatientAccess.mockResolvedValue({
+        isAuthorized: true,
+        authSource: 'APPOINTMENT',
+      });
+      mockRepo.getPatientTimeline.mockResolvedValue({
+        items: [
+          {
+            id: 'att-enriched-1',
+            type: 'ATTACHMENT',
+            title: 'att-patient-uuid-1-123-blood.pdf',
+            date: '2026-02-01T10:00:00.000Z',
+            category: 'LAB_RESULT',
+            details: {
+              id: 'att-enriched-1',
+              fileName: 'att-patient-uuid-1-123-blood.pdf',
+              originalName: 'blood_panel.pdf',
+              mimeType: 'application/pdf',
+              fileSize: 20480,
+              storageUrl: '/api/v1/attachments/file/att-patient-uuid-1-123-blood.pdf',
+              category: 'LAB_RESULT',
+              uploadedAt: '2026-02-01T10:00:00.000Z',
+            },
+          },
+        ],
+        total: 1,
+      });
+
+      const response = await service.getPatientTimeline(mockUserId, 'patient-uuid-1', {
+        page: 1,
+        limit: 20,
+      });
+
+      expect(mockRepo.getPatientTimeline).toHaveBeenCalledWith(
+        'patient-uuid-1',
+        expect.objectContaining({ excludePet: true }),
+      );
+      expect(response.data[0].details).toEqual(
+        expect.objectContaining({
+          id: 'att-enriched-1',
+          fileName: 'att-patient-uuid-1-123-blood.pdf',
+          originalName: 'blood_panel.pdf',
+          mimeType: 'application/pdf',
+          fileSize: 20480,
+          storageUrl: '/api/v1/attachments/file/att-patient-uuid-1-123-blood.pdf',
+          category: 'LAB_RESULT',
+          uploadedAt: '2026-02-01T10:00:00.000Z',
         }),
       );
     });
@@ -958,6 +1135,57 @@ describe('DoctorService', () => {
         await expect(service.getAuthorizedPatients(mockUserId, {})).rejects.toThrow(
           /Access denied: Veterinarians are not authorized to access human patient clinical records/,
         );
+      });
+
+      it('should slice appended FAMILY_MEMBER_APPOINTMENT entries to respect limit across pages', async () => {
+        mockRepo.findProfileByUserId.mockResolvedValue(mockDoctorActive as any);
+        mockRepo.getDoctorActiveFacilityIds.mockResolvedValue(['facility-1']);
+        (mockRepo as any).db = {
+          appointment: {
+            findMany: jest.fn().mockResolvedValue([
+              {
+                patientProfileId: 'patient-uuid-1',
+                familyMemberId: 'fm-1',
+                familyMember: {
+                  id: 'fm-1',
+                  fullName: 'Alpha Child',
+                  relationship: 'CHILD',
+                  phone: '+16505550111',
+                  status: 'ACTIVE',
+                  archivedAt: null,
+                  createdAt: new Date('2026-12-01T00:00:00Z'),
+                  updatedAt: new Date('2026-12-01T00:00:00Z'),
+                },
+                patientProfile: {
+                  id: 'patient-uuid-1',
+                  userId: 'pat-user-1',
+                  firstName: 'John',
+                  lastName: 'Doe',
+                  user: { email: 'john@example.com', phone: '+1234567890' },
+                },
+              },
+            ]),
+          },
+        };
+
+        const p2 = { ...mockPatientProfile, id: 'patient-uuid-2', userId: 'pat-user-2' };
+        mockRepo.findAuthorizedPatients.mockResolvedValueOnce({
+          items: [mockPatientProfile, p2],
+          total: 2,
+        });
+
+        const page1 = await service.getAuthorizedPatients(mockUserId, { page: 1, limit: 2 });
+        expect(page1.data).toHaveLength(2);
+        expect(page1.meta.totalItems).toBe(3);
+
+        mockRepo.findAuthorizedPatients.mockResolvedValueOnce({
+          items: [],
+          total: 2,
+        });
+        const page2 = await service.getAuthorizedPatients(mockUserId, { page: 2, limit: 2 });
+        expect(page2.data).toHaveLength(1);
+        expect((page2.data[0] as any).familyMemberId).toBe('fm-1');
+        expect(page2.meta.totalItems).toBe(3);
       });
     });
 

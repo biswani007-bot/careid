@@ -8,6 +8,7 @@ import '../../../../core/routing/app_routes.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import '../../../../core/utils/document_picker_helper.dart';
 import 'package:care_id_patient_app/features/profile/data/demo_patient_profile_store.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
 import '../models/record_detail_data.dart';
@@ -42,7 +43,6 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
     'Prescriptions',
     'Consultations',
     'Referrals',
-    'Vision',
     'Vaccinations',
   ];
 
@@ -80,10 +80,14 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
       final pid = SessionManager.instance.patientId;
       final patientName = store.fullName.isNotEmpty ? store.fullName : null;
 
-      final recFuture = HealthRecordsService.instance.getRecords(patientName: patientName);
-      final rxFuture = pid.isNotEmpty
-          ? HealthRecordsService.instance.getPatientPrescriptions(pid, patientName: patientName)
-          : Future.value(ApiResponse<List<RecordDetailData>>.success(200, []));
+      final recFuture = HealthRecordsService.instance.getRecords(
+        category: 'GENERAL_MEDICAL',
+        patientName: patientName,
+      );
+      final rxFuture = HealthRecordsService.instance.getPatientPrescriptions(
+        pid.isNotEmpty ? pid : 'me',
+        patientName: patientName,
+      );
       final refFuture = HealthRecordsService.instance.getReferrals(patientName: patientName);
 
       final results = await Future.wait([recFuture, rxFuture, refFuture]);
@@ -120,29 +124,37 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
     final selectedCat = _categories[_selectedCategoryIndex];
     final q = _searchController.text.trim().toLowerCase();
     return _backendRecords.where((rec) {
+      // Strictly exclude Dental, Vision, Pet, and Family Supporting records from Medical Records
+      if (rec.effectiveIsFamilySupportingDocument) return false;
+      final catUpper = rec.category.toUpperCase();
+      if (catUpper.contains('DENT')) return false;
+      if (catUpper.contains('VIS') || catUpper.contains('OPT') || catUpper.contains('EYE')) return false;
+      if (catUpper == 'PET' || catUpper.startsWith('PET_') || catUpper.contains('VETERINAR')) return false;
+
       final catLower = rec.category.toLowerCase();
       final typeLower = rec.recordType.toLowerCase();
       final titleLower = rec.title.toLowerCase();
       bool matchesCategory = true;
       switch (selectedCat) {
         case 'Lab Reports':
-          matchesCategory = catLower.contains('lab') || typeLower.contains('lab');
+          matchesCategory = catLower.contains('lab') || typeLower.contains('lab') || titleLower.contains('lab') || titleLower.contains('blood');
           break;
         case 'Prescriptions':
-          matchesCategory = catLower.contains('prescrip') || typeLower.contains('prescrip');
+          matchesCategory = catLower.contains('prescrip') || typeLower.contains('prescrip') || titleLower.contains('prescrip') || titleLower.contains('allergy');
           break;
         case 'Consultations':
-          matchesCategory = catLower.contains('consult') || typeLower.contains('consult');
+          matchesCategory = catLower.contains('consult') ||
+              typeLower.contains('consult') ||
+              catLower.contains('clinical') ||
+              typeLower.contains('clinical');
           break;
         case 'Referrals':
           matchesCategory = catLower.contains('referral') || typeLower.contains('referral');
           break;
-        case 'Vision':
-          matchesCategory = catLower.contains('vis') || catLower.contains('opt');
-          break;
         case 'Vaccinations':
           matchesCategory = catLower.contains('vaccin') || catLower.contains('immun');
           break;
+        case 'All Records':
         default:
           matchesCategory = true;
       }
@@ -161,13 +173,6 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
     AppDataSyncManager.instance.recordsTick.removeListener(_onRecordsTick);
     _searchController.dispose();
     super.dispose();
-  }
-
-  void _openDocumentViewer(String docTitle) {
-    Navigator.of(context).pushNamed(
-      AppRoutes.documentViewer,
-      arguments: docTitle,
-    );
   }
 
   void _navigateToRecordDetails(RecordDetailData data) {
@@ -203,9 +208,31 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
               ListTile(
                 leading: const Icon(Icons.picture_as_pdf_rounded, color: Color(0xFF28006D)),
                 title: Text('Import Lab Report PDF', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600)),
-                onTap: () {
+                subtitle: Text('Select PDF document from storage', style: GoogleFonts.plusJakartaSans(fontSize: 12, color: Colors.grey.shade600)),
+                onTap: () async {
                   Navigator.pop(context);
-                  _openDocumentViewer('Imported_Lab_Report.pdf');
+                  final res = await DocumentPickerHelper.instance.pickDocument(allowedExtensions: ['pdf']);
+                  if (!mounted) return;
+                  if (res.isCancelled) return;
+                  if (res.errorMessage != null) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text(res.errorMessage!), backgroundColor: Colors.red.shade700),
+                    );
+                    return;
+                  }
+                  if (res.document != null) {
+                    Navigator.of(context).pushNamed(
+                      AppRoutes.uploadMedicalRecord,
+                      arguments: {
+                        'fileBytes': res.document!.bytes,
+                        'filename': res.document!.name,
+                        'mimeType': res.document!.mimeType,
+                        'category': 'GENERAL_MEDICAL',
+                        'subCategory': 'Lab Report',
+                        'title': res.document!.name,
+                      },
+                    );
+                  }
                 },
               ),
               ListTile(
@@ -302,33 +329,8 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                         onTap: () => _navigateToRecordDetails(rec),
                       ),
                     )),
-                  ] else if (HealthRecordsService.isTestMode) ...[
-                    // Record 1: Full Blood Count Analysis (Test mode only)
-                    _buildRecordArticle(
-                      tag: 'LAB REPORT',
-                      tagBgColor: const Color(0xFFDCE9FF),
-                      tagTextColor: const Color(0xFF28006D),
-                      date: 'Oct 24, 2023',
-                      title: 'Full Blood Count Analysis',
-                      clinic: "St. Mary's General Hospital",
-                      doctor: 'Dr. Sarah Chen',
-                      actionLabel: 'View PDF',
-                      onTap: () => _navigateToRecordDetails(RecordDetailData.fullBloodCount()),
-                    ),
-                    const SizedBox(height: 14),
-                    // Record 2: Chronic Allergy Prescription (Test mode only)
-                    _buildRecordArticle(
-                      tag: 'PRESCRIPTION',
-                      tagBgColor: const Color(0xFFE8DDFF),
-                      tagTextColor: const Color(0xFF4F319C),
-                      date: 'Sep 30, 2023',
-                      title: 'Chronic Allergy Prescription',
-                      clinic: 'City Healthcare Clinic',
-                      doctor: 'Dr. Marcus Thorne',
-                      actionLabel: 'View Refill',
-                      onTap: () => _navigateToRecordDetails(RecordDetailData.chronicAllergy()),
-                    ),
                   ] else ...[
+                    // Honest Empty State
                     // Honest Empty State
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 36),

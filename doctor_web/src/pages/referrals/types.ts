@@ -21,10 +21,12 @@ export type ReferralSpecialty =
 
 export interface ReferralAttachment {
   id: string;
+  attachmentId: string;
   name: string;
   type: string;
   size: string;
   date: string;
+  url?: string;
 }
 
 export interface ReferralPatient {
@@ -174,7 +176,7 @@ export function mapBackendReferralToRecord(
   const referringProvider: ReferralProvider = {
     name: dto.referringDoctor?.fullName || 'Attending Physician',
     role: dto.referringDoctor?.primarySpecialization || dto.referringDoctor?.department || 'Attending Physician',
-    facility: dto.referringFacility?.name || 'CareID Health Center',
+    facility: dto.referringFacility?.name || 'Referring Clinical Facility',
     initials: getInitials(dto.referringDoctor?.fullName || 'AP'),
   };
 
@@ -188,10 +190,12 @@ export function mapBackendReferralToRecord(
   // Attachments mapping
   const attachments: ReferralAttachment[] = (dto.attachments || []).map((att, idx) => ({
     id: att.id || att.attachmentId || `att-${idx}`,
-    name: att.fileName || `Attachment-${idx + 1}.pdf`,
-    type: att.fileType || 'application/pdf',
+    attachmentId: att.attachmentId || att.id,
+    name: att.originalName || att.fileName || `Attachment-${idx + 1}.pdf`,
+    type: att.mimeType || att.fileType || 'application/pdf',
     size: att.fileSize ? `${Math.round(att.fileSize / 1024)} KB` : '1.2 MB',
     date: formatReadableDate(att.createdAt),
+    url: att.storageUrl || att.url,
   }));
 
   // Timeline mapping

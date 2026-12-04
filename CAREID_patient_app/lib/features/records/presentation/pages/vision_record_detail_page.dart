@@ -7,6 +7,7 @@ import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
+import '../models/record_detail_data.dart';
 
 /// Page 30: Vision Record Detail
 /// Figma node: 20:25410 (Framed as "Care ID - Vision Record Detail")
@@ -32,11 +33,24 @@ class VisionRecordDetailPage extends StatefulWidget {
 class _VisionRecordDetailPageState extends State<VisionRecordDetailPage> {
   bool _isFavorite = false;
 
-  void _openDocument(String title) {
-    Navigator.of(context).pushNamed(
-      AppRoutes.documentViewer,
-      arguments: title,
-    );
+  void _openDocument(dynamic attOrTitle) {
+    if (attOrTitle is RecordAttachment) {
+      Navigator.of(context).pushNamed(
+        AppRoutes.documentViewer,
+        arguments: {
+          'title': attOrTitle.name,
+          'filename': attOrTitle.filename ?? attOrTitle.name,
+          'attachmentId': attOrTitle.id,
+          'fileUrl': attOrTitle.fileUrl,
+          'mimeType': attOrTitle.mimeType,
+        },
+      );
+    } else {
+      Navigator.of(context).pushNamed(
+        AppRoutes.documentViewer,
+        arguments: attOrTitle?.toString() ?? 'Vision Document.pdf',
+      );
+    }
   }
 
   void _showActionFeedback(String action) {
@@ -248,24 +262,31 @@ class _VisionRecordDetailPageState extends State<VisionRecordDetailPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              const Icon(
-                Icons.lock_rounded,
-                size: 15,
-                color: Color(0xFF00696B),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'End-to-End Encrypted Health Record',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF00696B),
+          Expanded(
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.lock_rounded,
+                  size: 15,
+                  color: Color(0xFF00696B),
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'End-to-End Encrypted Health Record',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF00696B),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           Text(
             'ID: #VIS-512-094',
             style: GoogleFonts.plusJakartaSans(

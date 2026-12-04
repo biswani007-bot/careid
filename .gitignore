@@ -2,6 +2,10 @@
 .env
 .env.*
 !.env.example
+secrets/
+backend/secrets/
+*-7078a7d86d90.json
+google-wallet-service.json
 
 # Logs
 *.log

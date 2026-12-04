@@ -2,16 +2,19 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
-import 'package:care_id_patient_app/features/auth/data/auth_service.dart';
 import 'package:care_id_patient_app/features/home/data/health_card_service.dart';
 import 'package:care_id_patient_app/features/profile/data/demo_patient_profile_store.dart';
-import 'package:care_id_patient_app/features/appointments/data/appointments_service.dart';
 import 'package:care_id_patient_app/features/appointments/data/appointments_repository.dart';
 import 'package:care_id_patient_app/features/appointments/domain/models/appointment_models.dart';
+import 'package:care_id_patient_app/features/qr/data/qr_service.dart';
+import '../../../../core/session/session_manager.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 
 /// Page 13: Home - Option 6 (Figma node 20:19552)
@@ -58,10 +61,17 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _initLiveSync() async {
-    await AuthService.instance.ensureAuthenticatedSession();
+    if (DemoPatientProfileStore.instance.isTestMode) return;
+    if (!SessionManager.instance.isAuthenticated) {
+      if (mounted) {
+        setState(() => _liveUpcomingAppointments = []);
+      }
+      return;
+    }
     await Future.wait([
       DemoPatientProfileStore.instance.loadFromBackend(),
       HealthCardService.instance.getHealthCards(),
+      QrService.instance.getMyQr(),
     ]);
     _loadLiveAppointments();
   }
@@ -99,7 +109,7 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (categoryName == 'Pets') {
-      Navigator.of(context).pushNamed(AppRoutes.recordDetailsHub);
+      Navigator.of(context).pushNamed(AppRoutes.petRecords);
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
@@ -291,9 +301,14 @@ class _HomePageState extends State<HomePage> {
                               border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
                             ),
                             child: ClipOval(
-                              child: Image.asset(
-                                'assets/images/patient_avatar.png',
-                                fit: BoxFit.cover,
+                              child: ListenableBuilder(
+                                listenable: DemoPatientProfileStore.instance,
+                                builder: (context, _) => CareIDAvatarImage(
+                                  avatarUrl: DemoPatientProfileStore.instance.currentProfile.avatarAsset,
+                                  width: 40,
+                                  height: 40,
+                                  fit: BoxFit.cover,
+                                ),
                               ),
                             ),
                           ),
@@ -428,18 +443,32 @@ class _HomePageState extends State<HomePage> {
                             const SizedBox(height: 6),
                             ListenableBuilder(
                               listenable: DemoPatientProfileStore.instance,
-                              builder: (context, _) => Text(
-                                DemoPatientProfileStore.instance.currentProfile.fullName.isNotEmpty
-                                    ? DemoPatientProfileStore.instance.currentProfile.fullName.replaceAll(' ', '\n')
-                                    : 'CareID\nPatient',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 40,
-                                  fontWeight: FontWeight.w800,
-                                  color: Colors.white,
-                                  letterSpacing: -1.0,
-                                  height: 1.15,
-                                ),
-                              ),
+                              builder: (context, _) {
+                                final store = DemoPatientProfileStore.instance;
+                                final nameText = store.currentProfile.fullName.isNotEmpty
+                                    ? store.currentProfile.fullName
+                                    : (store.isLoading
+                                        ? 'Loading Profile...'
+                                        : (store.lastError != null ? 'Profile Unavailable' : 'CareID Profile'));
+                                return SizedBox(
+                                  width: 220,
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      nameText,
+                                      maxLines: 1,
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 32,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                        letterSpacing: -0.8,
+                                        height: 1.15,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
                             const SizedBox(height: 6),
                             ListenableBuilder(
@@ -448,13 +477,20 @@ class _HomePageState extends State<HomePage> {
                                 final store = DemoPatientProfileStore.instance;
                                 final memberText = store.memberSince.isNotEmpty
                                     ? 'Member since ${store.memberSince}'
-                                    : (store.isTestMode ? 'Member since 2021' : 'CareID Health Vault');
-                                return Text(
-                                  memberText,
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w400,
-                                    color: const Color(0xFFE8DDFF),
+                                    : (store.lastError != null && store.currentProfile.fullName.isEmpty
+                                        ? 'Tap to retry profile sync'
+                                        : (store.isTestMode ? 'Member since 2021' : 'CareID Health Vault'));
+                                return GestureDetector(
+                                  onTap: store.lastError != null
+                                      ? _initLiveSync
+                                      : null,
+                                  child: Text(
+                                    memberText,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w400,
+                                      color: const Color(0xFFE8DDFF),
+                                    ),
                                   ),
                                 );
                               },
@@ -565,73 +601,146 @@ class _HomePageState extends State<HomePage> {
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         // Left Column: DOB & Blood Group
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'DOB',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w400,
-                                color: const Color(0xFFCFBDFF),
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            ListenableBuilder(
-                              listenable: DemoPatientProfileStore.instance,
-                              builder: (context, _) => Text(
-                                DemoPatientProfileStore.instance.currentProfile.dateOfBirth.isNotEmpty
-                                    ? DemoPatientProfileStore.instance.currentProfile.dateOfBirth
-                                    : '15 May 1985',
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'DOB',
                                 style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w500,
-                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w400,
+                                  color: const Color(0xFFCFBDFF),
+                                  letterSpacing: 0.5,
                                 ),
                               ),
-                            ),
-                            const SizedBox(height: 14),
-                            Text(
-                              'BLOOD GROUP',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w400,
-                                color: const Color(0xFFCFBDFF),
-                                letterSpacing: 0.5,
+                              const SizedBox(height: 2),
+                              ListenableBuilder(
+                                listenable: DemoPatientProfileStore.instance,
+                                builder: (context, _) {
+                                  final store = DemoPatientProfileStore.instance;
+                                  final dobText = store.currentProfile.dateOfBirth.isNotEmpty
+                                      ? store.currentProfile.dateOfBirth
+                                      : (store.isLoading
+                                          ? 'Loading...'
+                                          : (store.lastError != null ? 'Unavailable' : 'Not provided'));
+                                  return Text(
+                                    dobText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w500,
+                                      color: Colors.white,
+                                    ),
+                                  );
+                                },
                               ),
-                            ),
-                            const SizedBox(height: 2),
-                            ListenableBuilder(
-                              listenable: DemoPatientProfileStore.instance,
-                              builder: (context, _) => Text(
-                                DemoPatientProfileStore.instance.currentProfile.bloodGroup.isNotEmpty
-                                    ? DemoPatientProfileStore.instance.currentProfile.bloodGroup
-                                    : 'O Positive',
+                              const SizedBox(height: 14),
+                              Text(
+                                'BLOOD GROUP',
                                 style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF83F3FF),
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w400,
+                                  color: const Color(0xFFCFBDFF),
+                                  letterSpacing: 0.5,
                                 ),
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 2),
+                              ListenableBuilder(
+                                listenable: DemoPatientProfileStore.instance,
+                                builder: (context, _) {
+                                  final store = DemoPatientProfileStore.instance;
+                                  final bgText = store.currentProfile.bloodGroup.isNotEmpty
+                                      ? store.currentProfile.bloodGroup
+                                      : (store.isLoading
+                                          ? 'Loading...'
+                                          : (store.lastError != null ? 'Unavailable' : 'Not provided'));
+                                  return Text(
+                                    bgText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF83F3FF),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ],
+                          ),
                         ),
+
+                        const SizedBox(width: 12),
 
                         // Right Column: Authentic QR Code & Add to Wallet CTA
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            // QR Code
+                            // QR Code (live backend qrPayload when active, clean icon fallback otherwise)
                             GestureDetector(
+                              key: const Key('home_qr_code_button'),
                               onTap: () {
                                 Navigator.of(context).pushNamed(AppRoutes.qrDashboard);
                               },
                               behavior: HitTestBehavior.opaque,
-                              child: SvgPicture.asset(
-                                'assets/icons/home_qr_code.svg',
-                                width: 68,
-                                height: 68,
+                              child: ListenableBuilder(
+                                listenable: Listenable.merge([
+                                  QrService.instance,
+                                  DemoPatientProfileStore.instance,
+                                ]),
+                                builder: (context, _) {
+                                  final qr = QrService.instance.cachedQrMe;
+                                  final payload = (qr != null && qr.isActiveAndUsable)
+                                      ? (qr.effectivePayload ?? '')
+                                      : DemoPatientProfileStore
+                                          .instance.healthCardQrPayload
+                                          .trim();
+                                  if (payload.isNotEmpty) {
+                                    return Container(
+                                      width: 68,
+                                      height: 68,
+                                      padding: const EdgeInsets.all(4),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: QrImageView(
+                                        key: const Key('home_live_qr_image'),
+                                        data: payload,
+                                        version: QrVersions.auto,
+                                        size: 60,
+                                        padding: EdgeInsets.zero,
+                                        backgroundColor: Colors.white,
+                                        eyeStyle: const QrEyeStyle(
+                                          eyeShape: QrEyeShape.square,
+                                          color: Colors.black,
+                                        ),
+                                        dataModuleStyle: const QrDataModuleStyle(
+                                          dataModuleShape: QrDataModuleShape.square,
+                                          color: Colors.black,
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                  return Container(
+                                    width: 68,
+                                    height: 68,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: Colors.white.withValues(alpha: 0.25),
+                                      ),
+                                    ),
+                                    child: const Icon(
+                                      Icons.qr_code_2_rounded,
+                                      color: Colors.white,
+                                      size: 38,
+                                    ),
+                                  );
+                                },
                               ),
                             ),
 
@@ -739,7 +848,7 @@ class _HomePageState extends State<HomePage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Health Records',
+          context.tr('health_records'),
           style: GoogleFonts.plusJakartaSans(
             fontSize: 18,
             fontWeight: FontWeight.w700,
@@ -751,8 +860,8 @@ class _HomePageState extends State<HomePage> {
           children: [
             Expanded(
               child: _buildRecordCard(
-                title: 'Medical',
-                subtitle: 'Lab result & scans',
+                title: context.tr('medical'),
+                subtitle: context.isSpanish ? 'Resultados y análisis' : 'Lab result & scans',
                 badgeBg: const Color(0xFFE8F8FA),
                 iconPath: 'assets/icons/home_medical_doc.svg',
                 onTap: () => _onCategoryTapped('Medical'),
@@ -761,8 +870,8 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(width: 14),
             Expanded(
               child: _buildRecordCard(
-                title: 'Dental',
-                subtitle: 'Checkup & X-rays',
+                title: context.tr('dental'),
+                subtitle: context.isSpanish ? 'Revisiones y rayos X' : 'Checkup & X-rays',
                 badgeBg: const Color(0xFFFBEAEB),
                 iconPath: 'assets/icons/home_dental_tooth.svg',
                 onTap: () => _onCategoryTapped('Dental'),
@@ -775,8 +884,8 @@ class _HomePageState extends State<HomePage> {
           children: [
             Expanded(
               child: _buildRecordCard(
-                title: 'Vision',
-                subtitle: 'Eye Checkups',
+                title: context.tr('vision'),
+                subtitle: context.isSpanish ? 'Exámenes de vista' : 'Eye Checkups',
                 badgeBg: const Color(0xFFEFE8FA),
                 iconPath: 'assets/icons/home_vision_eye.svg',
                 onTap: () => _onCategoryTapped('Vision'),
@@ -785,8 +894,8 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(width: 14),
             Expanded(
               child: _buildRecordCard(
-                title: 'Pets',
-                subtitle: 'Pet Checkups',
+                title: context.isSpanish ? 'Mascotas' : 'Pets',
+                subtitle: context.isSpanish ? 'Chequeos veterinarios' : 'Pet Checkups',
                 badgeBg: const Color(0xFFEFE8FA),
                 iconPath: 'assets/icons/home_pet_paw.svg',
                 onTap: () => _onCategoryTapped('Pets'),
@@ -884,7 +993,7 @@ class _HomePageState extends State<HomePage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Quick Actions',
+          context.tr('quick_actions'),
           style: GoogleFonts.plusJakartaSans(
             fontSize: 18,
             fontWeight: FontWeight.w700,
@@ -896,8 +1005,8 @@ class _HomePageState extends State<HomePage> {
           children: [
             Expanded(
               child: _buildActionTile(
-                title: 'Insurance Card',
-                subtitle: 'Secure vault upload',
+                title: context.tr('insurance_card'),
+                subtitle: context.isSpanish ? 'Bóveda de seguro' : 'Secure vault upload',
                 iconBg: const Color(0xFFD3E4FE),
                 iconPath: 'assets/icons/home_insurance_card.svg',
                 badgeWidget: Container(
@@ -914,8 +1023,8 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(width: 12),
             Expanded(
               child: _buildActionTile(
-                title: 'Add Family Member',
-                subtitle: 'Secure health profile',
+                title: context.isSpanish ? 'Añadir familiar' : 'Add Family Member',
+                subtitle: context.isSpanish ? 'Perfil de salud' : 'Secure health profile',
                 iconBg: const Color(0xFFD3E4FE),
                 iconPath: 'assets/icons/home_family_member.svg',
                 badgeWidget: Container(
@@ -936,8 +1045,8 @@ class _HomePageState extends State<HomePage> {
           children: [
             Expanded(
               child: _buildActionTile(
-                title: 'Book Appointment',
-                subtitle: 'Clinics & Specialists',
+                title: context.tr('book_appointment'),
+                subtitle: context.isSpanish ? 'Clínicas y especialistas' : 'Clinics & Specialists',
                 iconBg: const Color(0xFFE8DDFF),
                 iconPath: 'assets/icons/home_book_appt.svg',
                 badgeWidget: Container(
@@ -961,8 +1070,8 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(width: 12),
             Expanded(
               child: _buildActionTile(
-                title: 'Emergency',
-                subtitle: 'Critical medical data',
+                title: context.isSpanish ? 'Emergencia' : 'Emergency',
+                subtitle: context.isSpanish ? 'Datos médicos críticos' : 'Critical medical data',
                 iconBg: const Color(0xFFBA1A1A),
                 iconPath: 'assets/icons/home_emergency_siren.svg',
                 cardBg: const Color(0xFFFFDAD6).withValues(alpha: 0.45),
@@ -1115,7 +1224,7 @@ class _HomePageState extends State<HomePage> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Upcoming',
+                context.tr('upcoming'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 18,
                   fontWeight: FontWeight.w700,
@@ -1135,7 +1244,7 @@ class _HomePageState extends State<HomePage> {
                     border: Border.all(color: const Color(0xFFE7EAF5)),
                   ),
                   child: Text(
-                    'View All',
+                    context.tr('view_all'),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,

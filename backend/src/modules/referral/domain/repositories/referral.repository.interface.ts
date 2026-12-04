@@ -6,6 +6,7 @@ export interface IReferralRepository {
   createReferral(data: any, callerUserId?: string): Promise<PatientReferralEntity>;
   findReferrals(filters: {
     patientId?: string;
+    familyMemberId?: string | null;
     referringDoctorId?: string;
     receivingDoctorId?: string;
     receivingFacilityId?: string;
@@ -38,7 +39,7 @@ export interface IReferralRepository {
   findAttachments(referralId: string): Promise<ReferralAttachmentEntity[]>;
 
   findStatusHistory(referralId: string): Promise<ReferralStatusHistoryEntity[]>;
-  getDashboardStats(facilityId?: string): Promise<{
+  getDashboardStats(facilityId?: string, allowedFacilityIds?: string[]): Promise<{
     totalReferrals: number;
     pendingTriageCount: number;
     acceptedCount: number;
@@ -51,6 +52,7 @@ export interface IReferralRepository {
   findPatientProfileByIdOrUserId?(idOrUserId: string): Promise<{ id: string; userId: string } | null>;
   findStaffFacilitiesByUserId(userId: string): Promise<{ primaryFacilityId: string; secondaryFacilityId?: string | null } | null>;
   validatePatientExists(patientId: string): Promise<boolean>;
+  validateMedicalRecordBelongsToPatient?(medicalRecordId: string, patientProfileId: string): Promise<boolean>;
   validateFacilityExists(facilityId: string): Promise<boolean>;
   validateDoctorExists(doctorId: string): Promise<boolean>;
   findDoctorProfileByUserId(userId: string): Promise<{ id: string; fullName: string } | null>;
@@ -62,4 +64,5 @@ export interface IReferralRepository {
   findPatientsSummaries?(patientIds: string[]): Promise<Map<string, any>>;
   findDoctorsSummaries?(doctorIds: string[]): Promise<Map<string, any>>;
   findFacilitiesSummaries?(facilityIds: string[]): Promise<Map<string, any>>;
+  findMedicalAttachmentsByIds?(attachmentIds: string[]): Promise<any[]>;
 }

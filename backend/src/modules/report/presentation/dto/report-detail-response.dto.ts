@@ -28,6 +28,14 @@ export class ReportVersionResponseDto {
 export class FullReportResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() patientProfileId!: string;
+  @ApiProperty({ nullable: true, required: false }) familyMemberId?: string | null;
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'], required: false }) recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  @ApiProperty({ required: false }) clinicalSubjectName?: string;
+  @ApiProperty({ nullable: true, required: false }) clinicalSubjectRelationship?: string | null;
+  @ApiProperty({ required: false }) sourceType?: string;
+  @ApiProperty({ required: false }) isVerified?: boolean;
+  @ApiProperty({ required: false }) isAmbiguousOwnership?: boolean;
+  @ApiProperty({ required: false }) ownershipStatus?: string;
   @ApiProperty() title!: string;
   @ApiProperty({ nullable: true }) description?: string;
   @ApiProperty() category!: string;

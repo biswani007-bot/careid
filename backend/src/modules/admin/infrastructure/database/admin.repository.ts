@@ -1497,7 +1497,11 @@ export class AdminRepository implements IAdminRepository {
         include: {
           user: true,
           healthCard: true,
-          insurancePolicy: true,
+          insurancePolicies: {
+            where: { isDeleted: false },
+            orderBy: [{ isPrimary: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+            take: 1,
+          },
           emergencyContact: true,
         },
       });
@@ -1575,7 +1579,10 @@ export class AdminRepository implements IAdminRepository {
             },
           },
           emergencyContact: true,
-          insurancePolicy: {
+          insurancePolicies: {
+            where: { isDeleted: false },
+            orderBy: [{ isPrimary: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+            take: 1,
             select: {
               id: true,
               policyNumber: true,
@@ -1615,8 +1622,9 @@ export class AdminRepository implements IAdminRepository {
       createdAt: toSafeIsoString(p.createdAt) || new Date().toISOString(),
       updatedAt: toSafeIsoString(p.updatedAt) || new Date().toISOString(),
       emergencyContact: p.emergencyContact || null,
-      insurancePolicy: p.insurancePolicy || null,
+      insurancePolicy: p.insurancePolicies?.[0] || null,
       healthCard: p.healthCard || null,
+      photoUrl: p.photoUrl || null,
     }));
 
     return { total, items };
@@ -1643,7 +1651,10 @@ export class AdminRepository implements IAdminRepository {
           },
         },
         emergencyContact: true,
-        insurancePolicy: {
+        insurancePolicies: {
+          where: { isDeleted: false },
+          orderBy: [{ isPrimary: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
+          take: 1,
           select: {
             id: true,
             policyNumber: true,
@@ -1702,7 +1713,7 @@ export class AdminRepository implements IAdminRepository {
       createdAt: toSafeIsoString(p.createdAt) || new Date().toISOString(),
       updatedAt: toSafeIsoString(p.updatedAt) || new Date().toISOString(),
       emergencyContact: p.emergencyContact || null,
-      insurancePolicy: p.insurancePolicy || null,
+      insurancePolicy: p.insurancePolicies?.[0] || null,
       healthCard: p.healthCard || null,
     };
   }
@@ -2781,26 +2792,35 @@ export class AdminRepository implements IAdminRepository {
     }
 
     const doctorCount = await this.db.doctorProfile.count({
-      where: { clinicalPracticeType: existing.code, isDeleted: false },
+      where: { clinicalPracticeType: existing.code },
     });
     if (doctorCount > 0) {
       throw new ConflictException(
-        `Cannot delete clinical practice type "${existing.code}": Assigned to ${doctorCount} active doctor profile(s). Please deactivate instead.`
+        `This Clinical Practice Type is currently in use and cannot be permanently deleted. You can deactivate it instead.`
       );
     }
 
     const specialtyCount = await (this.db as any).masterDataItem.count({
-      where: { clinicalPracticeType: existing.code, isDeleted: false },
+      where: { clinicalPracticeType: existing.code },
     });
     if (specialtyCount > 0) {
       throw new ConflictException(
-        `Cannot delete clinical practice type "${existing.code}": Assigned to ${specialtyCount} specialty catalogue item(s).`
+        `This Clinical Practice Type is currently in use by ${specialtyCount} specialty item(s) and cannot be permanently deleted. You can deactivate it instead.`
       );
     }
 
-    await (this.db as any).clinicalPracticeType.delete({
-      where: { id: existing.id },
-    });
+    try {
+      await (this.db as any).clinicalPracticeType.delete({
+        where: { id: existing.id },
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2003') {
+        throw new ConflictException(
+          `This Clinical Practice Type is currently in use and cannot be permanently deleted. You can deactivate it instead.`
+        );
+      }
+      throw err;
+    }
 
     return {
       success: true,

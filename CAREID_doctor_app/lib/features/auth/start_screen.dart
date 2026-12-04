@@ -223,7 +223,7 @@ class StartScreen extends StatelessWidget {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(22),
                           onTap: () {
-                            Navigator.pushNamed(context, AppRoutes.login);
+                            Navigator.pushNamed(context, AppRoutes.register);
                           },
                           child: Center(
                             child: Text(

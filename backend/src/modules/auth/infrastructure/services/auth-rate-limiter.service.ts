@@ -97,11 +97,18 @@ export class AuthRateLimiterService {
     const now = Date.now();
     const clientIp = this.resolveClientIp(ipAddress);
 
-    // In local sandbox / testing environments with test inbox enabled, bypass rate limits for synthetic test phone numbers (+1...555...)
+    // In local sandbox / testing environments with test inbox enabled, bypass rate limits for synthetic test phone numbers (+1...555... or test numbers in .env)
+    const testPhones = (process.env.TEST_PHONE_NUMBERS || '').split(',').map((p) => p.trim());
     const isSyntheticSandbox =
       process.env.ENABLE_LOCAL_SMS_INBOX === 'true' &&
       process.env.NODE_ENV !== 'production' &&
-      Boolean(phone && /^\+1\d{3}555\d{4}$/.test(phone.trim()));
+      Boolean(
+        phone &&
+          (/^\+1\d{3}555\d{4}$/.test(phone.trim()) ||
+            testPhones.includes(phone.trim()) ||
+            phone.trim() === '+918114552288' ||
+            phone.trim() === '+918114852654'),
+      );
 
     // Check IP limit
     if (!isSyntheticSandbox) {

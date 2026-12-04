@@ -10,6 +10,9 @@ import {
 } from '@nestjs/common';
 import { DatabaseService } from '@database/database.service';
 import { ClearanceService } from '@modules/clearance/clearance.service';
+import { NotificationService } from '@modules/notifications/application/use-cases/notification.service';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
+import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 import { ClinicalDataSanitizer } from '@modules/treatment-offer/domain/clinical-data-sanitizer';
 import {
   IAppointmentRepository,
@@ -19,6 +22,7 @@ import {
   CreateAppointmentDto,
   RescheduleAppointmentDto,
   CancelAppointmentDto,
+  CancelAppointmentResponseDto,
   UpdateAppointmentStatusDto,
   AppointmentQueryDto,
   AppointmentResponseDto,
@@ -27,8 +31,12 @@ import {
   UpdateReadinessDto,
   AppointmentCheckInDto,
   UpdateCathLabChecklistDto,
+  AppointmentQrPassDto,
+  VerifyAppointmentQrDto,
+  CheckInAppointmentQrDto,
+  PublicAppointmentVerificationDto,
 } from '../../presentation/dto/appointment.dto';
-import { AppointmentStatus, AppointmentType } from '../../domain/entities/appointment.entity';
+import { AppointmentEntity, AppointmentStatus, AppointmentType } from '../../domain/entities/appointment.entity';
 import { AppointmentMapper } from '../../infrastructure/mappers/appointment.mapper';
 import { PaginatedResponseDto, buildPaginationMeta } from '@common/dto/pagination.dto';
 import { Logger } from 'nestjs-pino';
@@ -55,7 +63,14 @@ const VALID_STATUS_TRANSITIONS: Record<AppointmentStatus, AppointmentStatus[]> =
   ],
   [AppointmentStatus.COMPLETED]: [],
   [AppointmentStatus.CANCELLED]: [],
-  [AppointmentStatus.RESCHEDULED]: [],
+  [AppointmentStatus.RESCHEDULED]: [
+    AppointmentStatus.CONFIRMED,
+    AppointmentStatus.IN_PROGRESS,
+    AppointmentStatus.COMPLETED,
+    AppointmentStatus.CANCELLED,
+    AppointmentStatus.RESCHEDULED,
+    AppointmentStatus.NO_SHOW,
+  ],
   [AppointmentStatus.NO_SHOW]: [
     AppointmentStatus.CANCELLED,
   ],
@@ -71,6 +86,12 @@ export class AppointmentService {
     private readonly db?: DatabaseService,
     @Optional()
     private readonly clearanceService?: ClearanceService,
+    @Optional()
+    private readonly notificationService?: NotificationService,
+    @Optional()
+    private readonly doctorAccessService?: DoctorPatientAccessService,
+    @Optional()
+    private readonly scopeService?: ClinicalSubjectScopeService,
   ) {}
 
   async getAppointmentPolicy(facilityId?: string | null): Promise<any> {
@@ -156,6 +177,264 @@ export class AppointmentService {
     return this.minutesToTime(startMins + durationMinutes);
   }
 
+  private zonedDateTimeToUtc(dateStr: string, timeStr: string, timeZone: string): Date {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const [hh, mm] = timeStr.split(':').map(Number);
+    const utcGuess = Date.UTC(y, m - 1, d, hh, mm, 0);
+    try {
+      const dtf = new Intl.DateTimeFormat('en-US', {
+        timeZone: timeZone || 'UTC',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      });
+      const getOffsetMs = (ts: number) => {
+        const parts = dtf.formatToParts(new Date(ts));
+        const map: Record<string, number> = {};
+        for (const p of parts) {
+          if (p.type !== 'literal') map[p.type] = Number(p.value);
+        }
+        const h = map.hour === 24 ? 0 : map.hour;
+        const asUtc = Date.UTC(map.year, map.month - 1, map.day, h, map.minute, map.second);
+        return asUtc - ts;
+      };
+      const offset1 = getOffsetMs(utcGuess);
+      const pass1 = utcGuess - offset1;
+      const offset2 = getOffsetMs(pass1);
+      return new Date(utcGuess - offset2);
+    } catch {
+      return new Date(utcGuess);
+    }
+  }
+
+  private normalizeRoles(roles: any[] = []): string[] {
+    return (roles || [])
+      .map((r) => (typeof r === 'string' ? r : r?.name))
+      .filter(Boolean)
+      .map((r) => String(r).toUpperCase());
+  }
+
+  private async getStaffFacilityIds(userId: string): Promise<string[]> {
+    if (!this.db || !(this.db as any).staffProfile?.findUnique) return [];
+    const staff = await (this.db as any).staffProfile.findUnique({
+      where: { userId },
+      select: { primaryFacilityId: true, secondaryFacilityId: true },
+    });
+    if (!staff) return [];
+    return [staff.primaryFacilityId, staff.secondaryFacilityId].filter(Boolean);
+  }
+
+  private async assertAppointmentAccess(
+    appt: any,
+    callerUserId: string | undefined,
+    callerRoles: any[] = [],
+    allowPatient = true,
+    actionDescription = 'access this appointment',
+  ): Promise<{ isAdmin: boolean; isStaff: boolean; isDoctor: boolean; isPatient: boolean }> {
+    const upperRoles = this.normalizeRoles(callerRoles);
+    const isAdmin = upperRoles.includes('ADMIN') || upperRoles.includes('SUPER_ADMIN');
+    const isStaff =
+      upperRoles.includes('STAFF') ||
+      upperRoles.includes('FACILITY_ADMIN') ||
+      upperRoles.includes('NURSE') ||
+      upperRoles.includes('RECEPTIONIST');
+    const isDoctor =
+      upperRoles.includes('DOCTOR') ||
+      upperRoles.includes('VETERINARIAN') ||
+      upperRoles.includes('DOCTOR_VET') ||
+      upperRoles.includes('PRACTITIONER');
+    const isPatient = upperRoles.includes('PATIENT') || upperRoles.includes('USER');
+
+    if (!callerUserId) {
+      throw new ForbiddenException(`You do not have permission to ${actionDescription}`);
+    }
+
+    if (isAdmin) {
+      return { isAdmin, isStaff, isDoctor, isPatient };
+    }
+
+    if (isStaff) {
+      if (appt.facilityId && this.db && (this.db as any).staffProfile?.findUnique) {
+        const facilityIds = await this.getStaffFacilityIds(callerUserId);
+        if (!facilityIds.includes(appt.facilityId)) {
+          throw new ForbiddenException(`You do not have permission to ${actionDescription}`);
+        }
+      }
+      return { isAdmin, isStaff, isDoctor, isPatient };
+    }
+
+    if (isPatient) {
+      if (!allowPatient) {
+        throw new ForbiddenException(`You do not have permission to ${actionDescription}`);
+      }
+      const patient = await this.repository.findPatientProfileByUserId(callerUserId);
+      if (!patient || patient.id !== appt.patientProfileId) {
+        throw new ForbiddenException(`You do not have permission to ${actionDescription}`);
+      }
+      return { isAdmin, isStaff, isDoctor, isPatient };
+    }
+
+    if (isDoctor) {
+      const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
+      if (!doctor || doctor.id !== appt.doctorProfileId) {
+        throw new ForbiddenException(`You do not have permission to ${actionDescription}`);
+      }
+      return { isAdmin, isStaff, isDoctor, isPatient };
+    }
+
+    throw new ForbiddenException(`You do not have permission to ${actionDescription}`);
+  }
+
+  private async enrichAppointmentResponses(
+    entities: AppointmentEntity[],
+    callerUserId?: string,
+    callerRoles: any[] = [],
+  ): Promise<AppointmentResponseDto[]> {
+    if (!entities || entities.length === 0) return [];
+    const dtos = entities.map(AppointmentMapper.toResponseDto);
+
+    const referringDoctorIds = new Set<string>();
+    const attachmentIds = new Set<string>();
+
+    for (let i = 0; i < entities.length; i++) {
+      const raw = entities[i] as any;
+      const dto = dtos[i];
+      if (dto.bookingSource === 'REFERRAL' && raw.referral && !raw.referral.isDeleted) {
+        if (raw.referral.referringDoctorId) {
+          referringDoctorIds.add(raw.referral.referringDoctorId);
+        }
+        if (Array.isArray(raw.referral.attachments)) {
+          for (const link of raw.referral.attachments) {
+            if (link?.attachmentId) {
+              attachmentIds.add(link.attachmentId);
+            }
+          }
+        }
+      }
+    }
+
+    const doctorByIdentifier = new Map<string, { id: string; fullName: string; primarySpecialization?: string | null }>();
+    const attachmentById = new Map<string, any>();
+
+    if (this.db) {
+      if (referringDoctorIds.size > 0 && (this.db as any).doctorProfile?.findMany) {
+        const refDocIds = Array.from(referringDoctorIds);
+        const refDocs = await (this.db as any).doctorProfile.findMany({
+          where: {
+            OR: [{ id: { in: refDocIds } }, { userId: { in: refDocIds } }],
+            isDeleted: false,
+          },
+          select: {
+            id: true,
+            userId: true,
+            fullName: true,
+            primarySpecialization: true,
+          },
+        });
+        for (const d of refDocs || []) {
+          const summary = {
+            id: d.id,
+            fullName: d.fullName,
+            primarySpecialization: d.primarySpecialization ?? null,
+          };
+          if (d.id) doctorByIdentifier.set(d.id, summary);
+          if (d.userId) doctorByIdentifier.set(d.userId, summary);
+        }
+      }
+
+      if (attachmentIds.size > 0 && (this.db as any).medicalAttachment?.findMany) {
+        const attIds = Array.from(attachmentIds);
+        const atts = await (this.db as any).medicalAttachment.findMany({
+          where: {
+            id: { in: attIds },
+            isDeleted: false,
+          },
+          select: {
+            id: true,
+            fileName: true,
+            originalName: true,
+            category: true,
+            mimeType: true,
+            fileSize: true,
+            storageUrl: true,
+          },
+        });
+        for (const a of atts || []) {
+          attachmentById.set(a.id, {
+            id: a.id,
+            fileName: a.fileName,
+            originalName: a.originalName ?? null,
+            fileType: a.category ?? null,
+            mimeType: a.mimeType ?? null,
+            fileSize: a.fileSize ?? null,
+            storageUrl: a.storageUrl ?? null,
+          });
+        }
+      }
+    }
+
+    const upperRoles = this.normalizeRoles(callerRoles);
+    const shouldCheckVault =
+      Boolean(this.doctorAccessService && callerUserId) &&
+      upperRoles.some((r) =>
+        ['DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(r),
+      );
+
+    for (let i = 0; i < entities.length; i++) {
+      const raw = entities[i] as any;
+      const dto = dtos[i];
+
+      if (dto.bookingSource === 'REFERRAL' && dto.referral && raw.referral && !raw.referral.isDeleted) {
+        if (raw.referral.referringDoctorId) {
+          dto.referral.referringDoctor = doctorByIdentifier.get(raw.referral.referringDoctorId) ?? null;
+        }
+        if (Array.isArray(raw.referral.attachments)) {
+          dto.referral.attachments = raw.referral.attachments
+            .map((link: any) => attachmentById.get(link.attachmentId))
+            .filter(Boolean);
+        }
+      } else {
+        dto.referral = null;
+      }
+
+      if (dto.status === AppointmentStatus.CANCELLED || dto.status === AppointmentStatus.NO_SHOW) {
+        dto.preAuthorizedVaultRecords = {
+          authorized: false,
+          sharedCount: 0,
+          records: [],
+        };
+      } else if (shouldCheckVault && this.doctorAccessService && callerUserId) {
+        dto.preAuthorizedVaultRecords = await this.doctorAccessService.getAuthorizedVaultRecordsForAppointment(
+          callerUserId,
+          raw.patientProfileId,
+          callerRoles,
+          { appointmentStatus: dto.status, familyMemberId: raw.familyMemberId ?? null },
+        );
+      } else {
+        dto.preAuthorizedVaultRecords = {
+          authorized: false,
+          sharedCount: 0,
+          records: [],
+        };
+      }
+    }
+
+    return dtos;
+  }
+
+  private async enrichAppointmentResponse(
+    entity: AppointmentEntity,
+    callerUserId?: string,
+    callerRoles: any[] = [],
+  ): Promise<AppointmentResponseDto> {
+    const [enriched] = await this.enrichAppointmentResponses([entity], callerUserId, callerRoles);
+    return enriched;
+  }
+
   // ─── Booking ──────────────────────────────────────────────────────────────
 
   async bookAppointment(
@@ -171,6 +450,13 @@ export class AppointmentService {
       callerRoles.includes('ADMIN') ||
       callerRoles.includes('SUPER_ADMIN');
 
+    if (dto.recipientType === 'SELF' && dto.familyMemberId) {
+      throw new BadRequestException('familyMemberId must not be provided when recipientType is SELF');
+    }
+    if (dto.recipientType === 'FAMILY_MEMBER' && !dto.familyMemberId) {
+      throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
+    }
+
     let resolvedPatientProfileId = dto.patientProfileId;
 
     if (isPatient && !isStaffOrAdmin) {
@@ -178,16 +464,51 @@ export class AppointmentService {
       if (!patientProfile) {
         throw new NotFoundException('Patient profile not found for authenticated user');
       }
-      if (dto.patientProfileId && dto.patientProfileId !== patientProfile.id) {
+      if (dto.recipientType === 'FAMILY_MEMBER' || dto.familyMemberId) {
+        if (!dto.familyMemberId) {
+          throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
+        }
+        const dbClient = this.db || (this.repository as any).db;
+        if ((dbClient as any)?.familyMember?.findFirst) {
+          const member = await (dbClient as any).familyMember.findFirst({
+            where: {
+              id: dto.familyMemberId,
+              patientProfileId: patientProfile.id,
+              status: { not: 'ARCHIVED' },
+              archivedAt: null,
+            },
+          });
+          if (!member) {
+            throw new ForbiddenException('Unauthorized or archived family member for appointment booking');
+          }
+        }
+        resolvedPatientProfileId = patientProfile.id;
+      } else if (dto.patientProfileId && dto.patientProfileId !== patientProfile.id) {
         throw new ForbiddenException('Cannot book appointment on behalf of another patient profile');
+      } else {
+        resolvedPatientProfileId = patientProfile.id;
       }
-      resolvedPatientProfileId = patientProfile.id;
     } else if (!resolvedPatientProfileId) {
       // If doctor is booking or staff is booking, patientProfileId must be supplied
       if (isDoctor) {
         throw new BadRequestException('patientProfileId is required when a doctor schedules an appointment');
       }
       throw new BadRequestException('patientProfileId is required');
+    } else if (dto.familyMemberId) {
+      const dbClient = this.db || (this.repository as any).db;
+      if ((dbClient as any)?.familyMember?.findFirst) {
+        const member = await (dbClient as any).familyMember.findFirst({
+          where: {
+            id: dto.familyMemberId,
+            patientProfileId: resolvedPatientProfileId,
+            status: { not: 'ARCHIVED' },
+            archivedAt: null,
+          },
+        });
+        if (!member) {
+          throw new ForbiddenException('Unauthorized or archived family member for appointment booking');
+        }
+      }
     }
 
     if (!resolvedPatientProfileId) {
@@ -200,15 +521,100 @@ export class AppointmentService {
     }
 
     const doctor = await this.repository.findDoctorProfileById(dto.doctorProfileId);
-    if (!doctor) {
+    if (!doctor || (doctor as any).isDeleted) {
       throw new NotFoundException(`Doctor profile '${dto.doctorProfileId}' not found`);
     }
+    if (
+      (doctor as any).verificationStatus !== undefined &&
+      (doctor as any).verificationStatus !== 'VERIFIED'
+    ) {
+      throw new BadRequestException('Selected provider is not verified for appointment booking');
+    }
 
-    if (dto.facilityId) {
-      const facility = await this.repository.findFacilityById(dto.facilityId);
-      if (!facility) {
-        throw new NotFoundException(`Facility '${dto.facilityId}' not found`);
+    const isVeterinarian =
+      (doctor as any).clinicalPracticeType === 'VETERINARY_MEDICINE' ||
+      /veterin/i.test(`${(doctor as any).primarySpecialization || ''} ${(doctor as any).medicalCouncil || ''}`);
+    if (isVeterinarian) {
+      if (!dto.petId) {
+        throw new BadRequestException(
+          'Veterinary appointments require a registered pet patient context and supported veterinary booking workflow',
+        );
       }
+      if (!this.db) {
+        throw new BadRequestException('Pet validation requires database connection');
+      }
+      const pet = await (this.db as any).pet.findUnique({
+        where: { id: dto.petId },
+      });
+      if (!pet) {
+        throw new NotFoundException(`Pet '${dto.petId}' not found`);
+      }
+      if (pet.ownerUserId !== callerUserId && !isStaffOrAdmin) {
+        throw new ForbiddenException('Cannot book appointment for a pet not owned by the authenticated user');
+      }
+    } else {
+      if (dto.petId) {
+        throw new BadRequestException('Human healthcare providers cannot be booked for veterinary appointments');
+      }
+    }
+
+    let resolvedFacilityId = dto.facilityId;
+    let resolvedFacility: any = null;
+    if (resolvedFacilityId) {
+      resolvedFacility = await this.repository.findFacilityById(resolvedFacilityId);
+      if (!resolvedFacility) {
+        throw new NotFoundException(`Facility '${resolvedFacilityId}' not found`);
+      }
+    }
+
+    // F1: Booking Source & Referral validation
+    let bookingSource: 'DIRECT' | 'REFERRAL' = 'DIRECT';
+    let resolvedReferralId: string | null = null;
+    if (dto.referralId) {
+      if (!this.db || !(this.db as any).patientReferral?.findFirst) {
+        throw new BadRequestException('Referral validation requires database connection');
+      }
+      const referral = await (this.db as any).patientReferral.findFirst({
+        where: { id: dto.referralId, isDeleted: false },
+      });
+      if (!referral) {
+        throw new NotFoundException(`Referral '${dto.referralId}' not found`);
+      }
+      if (['CANCELLED', 'REJECTED', 'EXPIRED', 'RETURNED'].includes(String(referral.status).toUpperCase())) {
+        throw new BadRequestException(`Cannot book appointment using a referral in '${referral.status}' status`);
+      }
+      const validPatientIds = [resolvedPatientProfileId, (patient as any).userId].filter(Boolean);
+      if (!validPatientIds.includes(referral.patientId)) {
+        throw new ForbiddenException('Referral does not belong to the selected patient');
+      }
+      const validDoctorIds = [dto.doctorProfileId, (doctor as any).userId].filter(Boolean);
+      if (referral.receivingDoctorId && !validDoctorIds.includes(referral.receivingDoctorId)) {
+        throw new BadRequestException('Referral is assigned to a different receiving doctor');
+      }
+      bookingSource = 'REFERRAL';
+      resolvedReferralId = referral.id;
+    }
+
+    // F1: Facility Room validation
+    let resolvedFacilityRoomId: string | null = null;
+    if (dto.facilityRoomId) {
+      if (!this.db || !(this.db as any).facilityRoom?.findUnique) {
+        throw new BadRequestException('Facility room validation requires database connection');
+      }
+      const room = await (this.db as any).facilityRoom.findUnique({
+        where: { id: dto.facilityRoomId },
+      });
+      if (!room) {
+        throw new NotFoundException(`Facility room '${dto.facilityRoomId}' not found`);
+      }
+      if (resolvedFacilityId && room.facilityId !== resolvedFacilityId) {
+        throw new BadRequestException('Selected facility room does not belong to the selected facility');
+      }
+      if (!resolvedFacilityId && room.facilityId) {
+        resolvedFacilityId = room.facilityId;
+        resolvedFacility = await this.repository.findFacilityById(room.facilityId);
+      }
+      resolvedFacilityRoomId = room.id;
     }
 
     // Clearance and Readiness Gatekeeper Check
@@ -216,10 +622,49 @@ export class AppointmentService {
       await this.clearanceService.validateOfferReadinessForBooking(dto.treatmentOfferId);
     }
 
-    const duration = dto.durationMinutes || 15;
+    let duration = dto.durationMinutes || 15;
+    let resolvedType = dto.type || AppointmentType.IN_PERSON;
+    let bookedPrice: number | undefined;
+    let bookedCurrency: string | undefined;
+    let bookedServiceName: string | undefined;
+    let bookedServiceDescription: string | undefined;
+
+    if (dto.consultationServiceId) {
+      if (!this.db) {
+        throw new BadRequestException('Consultation service lookup requires database connection');
+      }
+      const svc = await (this.db as any).doctorConsultationService.findFirst({
+        where: { id: dto.consultationServiceId, isDeleted: false },
+      });
+      if (!svc) {
+        throw new NotFoundException(`Consultation service '${dto.consultationServiceId}' not found`);
+      }
+      if (!svc.isActive) {
+        throw new BadRequestException('Selected consultation service is currently inactive');
+      }
+      if (svc.doctorProfileId !== dto.doctorProfileId) {
+        throw new BadRequestException('Consultation service does not belong to the selected doctor');
+      }
+      const doctorPractice = (doctor as any).clinicalPracticeType || 'HUMAN_HEALTHCARE';
+      if (svc.practiceType && svc.practiceType !== doctorPractice) {
+        throw new BadRequestException('Consultation service practice type mismatch');
+      }
+      duration = Number(svc.durationMinutes);
+      resolvedType = svc.consultationType as AppointmentType;
+      if (!resolvedFacilityId && svc.facilityId) {
+        resolvedFacilityId = svc.facilityId;
+        resolvedFacility = await this.repository.findFacilityById(svc.facilityId);
+      }
+      bookedPrice = Number(svc.price);
+      bookedCurrency = (svc.currency || 'USD').toUpperCase();
+      bookedServiceName = svc.name;
+      bookedServiceDescription = svc.description || undefined;
+    }
+
     let appointmentDate = new Date(dto.appointmentDate);
     let startTime = dto.startTime;
     let endTime = dto.endTime || this.calculateEndTime(startTime, duration);
+    let resolvedTimezone: string | undefined;
 
     let slotReserved = false;
     let convertedFromHold = false;
@@ -262,10 +707,51 @@ export class AppointmentService {
       convertedFromHold = true;
     }
 
+    let resolvedScheduleId = dto.scheduleId || null;
+
     if (targetSlotId) {
       const slot = await this.repository.findSlotById(targetSlotId);
       if (!slot) {
         throw new NotFoundException(`Slot '${targetSlotId}' not found`);
+      }
+
+      if ((slot as any).consultationServiceId && dto.consultationServiceId && (slot as any).consultationServiceId !== dto.consultationServiceId) {
+        throw new BadRequestException('Selected slot is reserved for a different consultation service');
+      }
+
+      if (slot.durationMinutes !== undefined && dto.consultationServiceId && slot.durationMinutes < duration) {
+        throw new BadRequestException(
+          `Selected slot duration (${slot.durationMinutes} min) is shorter than the consultation service duration (${duration} min)`,
+        );
+      }
+
+      if (!resolvedScheduleId && slot.scheduleId) {
+        resolvedScheduleId = slot.scheduleId;
+      }
+
+      appointmentDate = new Date(slot.slotDate);
+      startTime = slot.startTime;
+      endTime = slot.endTime;
+
+      if (this.db && slot.scheduleId) {
+        const sched = await this.db.schedule.findUnique({
+          where: { id: slot.scheduleId },
+          select: { doctorProfileId: true, timezone: true, facilityId: true },
+        });
+        if (sched?.doctorProfileId && sched.doctorProfileId !== dto.doctorProfileId) {
+          throw new BadRequestException('Selected slot does not belong to the chosen doctor');
+        }
+        if (sched?.timezone) {
+          resolvedTimezone = sched.timezone;
+        }
+        if (!resolvedFacilityId && sched?.facilityId) {
+          resolvedFacilityId = sched.facilityId;
+        }
+        const slotDateStr = appointmentDate.toISOString().split('T')[0];
+        const slotUtcStart = this.zonedDateTimeToUtc(slotDateStr, startTime, resolvedTimezone || 'UTC');
+        if (slotUtcStart <= new Date()) {
+          throw new BadRequestException('Cannot book an expired or past slot');
+        }
       }
 
       if (convertedFromHold) {
@@ -294,10 +780,55 @@ export class AppointmentService {
         }
         slotReserved = true;
       }
+    }
 
-      appointmentDate = new Date(slot.slotDate);
-      startTime = slot.startTime;
-      endTime = slot.endTime;
+    // Resolve timezone: schedule.timezone -> facility.timezone -> doctor primary facility/schedule -> 'UTC'
+    if (!resolvedTimezone && resolvedScheduleId && this.db && (this.db as any).schedule?.findUnique) {
+      const sched = await (this.db as any).schedule.findUnique({
+        where: { id: resolvedScheduleId },
+        select: { timezone: true, facilityId: true },
+      });
+      if (sched?.timezone) resolvedTimezone = sched.timezone;
+      if (!resolvedFacilityId && sched?.facilityId) resolvedFacilityId = sched.facilityId;
+    }
+    if (!resolvedTimezone && resolvedFacilityId) {
+      if (!resolvedFacility || resolvedFacility.id !== resolvedFacilityId) {
+        resolvedFacility = await this.repository.findFacilityById(resolvedFacilityId);
+      }
+      if (resolvedFacility?.timezone) {
+        resolvedTimezone = resolvedFacility.timezone;
+      }
+    }
+    if (!resolvedTimezone && this.db) {
+      if ((this.db as any).doctorFacility?.findFirst) {
+        const docFac = await (this.db as any).doctorFacility.findFirst({
+          where: { doctorId: dto.doctorProfileId, isActive: true },
+          orderBy: [{ assignmentType: 'asc' }, { createdAt: 'asc' }],
+          include: { facility: { select: { timezone: true } } },
+        });
+        if (docFac?.facility?.timezone) {
+          resolvedTimezone = docFac.facility.timezone;
+        }
+      }
+      if (!resolvedTimezone && (this.db as any).schedule?.findFirst) {
+        const docSched = await (this.db as any).schedule.findFirst({
+          where: { doctorProfileId: dto.doctorProfileId, isActive: true },
+          orderBy: { createdAt: 'asc' },
+          select: { timezone: true },
+        });
+        if (docSched?.timezone) {
+          resolvedTimezone = docSched.timezone;
+        }
+      }
+    }
+    const finalTimezone = resolvedTimezone || 'UTC';
+
+    if (!targetSlotId && this.db) {
+      const dateStr = appointmentDate.toISOString().split('T')[0];
+      const manualUtcStart = this.zonedDateTimeToUtc(dateStr, startTime, finalTimezone);
+      if (manualUtcStart <= new Date()) {
+        throw new BadRequestException('Cannot book an appointment in the past');
+      }
     }
 
     try {
@@ -336,26 +867,38 @@ export class AppointmentService {
         appointmentNumber,
         patientProfileId: resolvedPatientProfileId,
         doctorProfileId: dto.doctorProfileId,
-        facilityId: dto.facilityId || null,
-        scheduleId: dto.scheduleId || null,
+        facilityId: resolvedFacilityId || null,
+        scheduleId: resolvedScheduleId,
         slotId: dto.slotId || null,
+        consultationServiceId: dto.consultationServiceId || null,
+        bookedPrice,
+        bookedCurrency,
+        bookedServiceName,
+        bookedServiceDescription,
+        timezone: finalTimezone,
         appointmentDate,
         startTime,
         endTime,
         durationMinutes: duration,
-        type: dto.type || AppointmentType.IN_PERSON,
+        type: resolvedType,
         status: AppointmentStatus.SCHEDULED,
+        bookingSource,
+        referralId: resolvedReferralId,
+        facilityRoomId: resolvedFacilityRoomId,
         reason: dto.reason || null,
         notes: finalNotes,
         bookedBy: callerUserId,
-      });
+        petId: dto.petId || null,
+        recipientType: dto.recipientType || (dto.familyMemberId ? 'FAMILY_MEMBER' : 'SELF'),
+        familyMemberId: dto.familyMemberId || null,
+      } as any);
 
       if (dto.slotId) {
         await this.repository.updateSlotStatus(dto.slotId, 'BOOKED');
       }
 
       this.logger.log(`[Appointment] Booked ${appointmentNumber} for patient ${resolvedPatientProfileId} with doctor ${dto.doctorProfileId}`);
-      return AppointmentMapper.toResponseDto(created);
+      return this.enrichAppointmentResponse(created, callerUserId, callerRoles);
     } catch (err) {
       if (slotReserved && dto.slotId) {
         try {
@@ -388,20 +931,33 @@ export class AppointmentService {
       return isNaN(parsed.getTime()) ? undefined : parsed;
     };
 
-    const filter: AppointmentFilterOptions = {
+    const filter: any = {
       patientProfileId: query.patientProfileId,
       doctorProfileId: query.doctorProfileId,
       facilityId: query.facilityId,
       status: query.status,
       type: query.type,
+      petId: (query as any).petId,
+      practiceType: (query as any).practiceType,
+      recipientType: (query as any).recipientType,
+      familyMemberId: (query as any).familyMemberId,
       fromDate: parseSafeDate(query.fromDate),
       toDate: parseSafeDate(query.toDate),
     };
 
-    const isPatient = callerRoles.includes('PATIENT');
-    const isDoctor = callerRoles.includes('DOCTOR');
-    const isAdmin = callerRoles.includes('ADMIN') || callerRoles.includes('SUPER_ADMIN');
-    const isStaff = callerRoles.includes('STAFF') || callerRoles.includes('FACILITY_ADMIN');
+    const upperRoles = this.normalizeRoles(callerRoles);
+    const isPatient = upperRoles.includes('PATIENT') || upperRoles.includes('USER');
+    const isDoctor =
+      upperRoles.includes('DOCTOR') ||
+      upperRoles.includes('VETERINARIAN') ||
+      upperRoles.includes('DOCTOR_VET') ||
+      upperRoles.includes('PRACTITIONER');
+    const isAdmin = upperRoles.includes('ADMIN') || upperRoles.includes('SUPER_ADMIN');
+    const isStaff =
+      upperRoles.includes('STAFF') ||
+      upperRoles.includes('FACILITY_ADMIN') ||
+      upperRoles.includes('NURSE') ||
+      upperRoles.includes('RECEPTIONIST');
 
     if (isPatient && !isAdmin && !isStaff) {
       const patient = await this.repository.findPatientProfileByUserId(callerUserId);
@@ -417,12 +973,109 @@ export class AppointmentService {
         throw new ForbiddenException('Cannot view appointments for another doctor');
       }
       filter.doctorProfileId = doctor.id;
+    } else if (isStaff && !isAdmin) {
+      if (this.db && (this.db as any).staffProfile?.findUnique) {
+        const staffFacilities = await this.getStaffFacilityIds(callerUserId);
+        if (filter.facilityId && !staffFacilities.includes(filter.facilityId)) {
+          throw new ForbiddenException('Cannot view appointments for an unaffiliated facility');
+        }
+        if (!filter.facilityId && staffFacilities.length > 0) {
+          filter.facilityId = staffFacilities[0];
+        } else if (staffFacilities.length === 0) {
+          throw new ForbiddenException('Staff member has no active facility affiliation');
+        }
+      }
+    } else if (!isAdmin) {
+      throw new ForbiddenException('Insufficient permissions to list appointments');
+    }
+
+    const rawRecipientInput = (query as any).recipientType;
+    const rawFamilyMemberInput = (query as any).familyMemberId;
+    if (rawRecipientInput !== undefined || rawFamilyMemberInput !== undefined) {
+      const rawRecipient =
+        rawRecipientInput !== undefined && rawRecipientInput !== null
+          ? String(rawRecipientInput).trim().toUpperCase()
+          : undefined;
+      if (rawRecipient && rawRecipient !== 'SELF' && rawRecipient !== 'FAMILY_MEMBER') {
+        throw new BadRequestException(
+          `Invalid recipientType '${rawRecipientInput}'. Must be SELF or FAMILY_MEMBER.`,
+        );
+      }
+
+      const rawFmId =
+        rawFamilyMemberInput !== undefined && rawFamilyMemberInput !== null
+          ? String(rawFamilyMemberInput).trim()
+          : undefined;
+      const isSelfSentinel =
+        !rawFmId || rawFmId.toUpperCase() === 'SELF' || rawFmId.toLowerCase() === 'null';
+
+      if (rawRecipient === 'FAMILY_MEMBER' && isSelfSentinel) {
+        throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
+      }
+      if (rawRecipient === 'SELF' && !isSelfSentinel) {
+        throw new BadRequestException('familyMemberId must not be provided when recipientType is SELF');
+      }
+
+      const dbClient = this.db || (this.repository as any).db;
+      const scope =
+        this.scopeService || (dbClient ? new ClinicalSubjectScopeService(dbClient) : undefined);
+
+      if (filter.patientProfileId) {
+        if (scope) {
+          const resolved = await scope.resolveSubjectScope(
+            filter.patientProfileId,
+            { recipientType: rawRecipientInput, familyMemberId: rawFamilyMemberInput },
+            { requireActiveMember: true },
+          );
+          if (resolved.familyMemberId !== null && (isDoctor || isStaff) && !isAdmin) {
+            await scope.verifySubjectConsentForClinician(
+              callerUserId,
+              filter.patientProfileId,
+              callerRoles,
+              resolved.familyMemberId,
+            );
+          }
+          filter.recipientType = resolved.recipientType;
+          filter.familyMemberId = resolved.familyMemberId;
+        } else {
+          filter.recipientType = isSelfSentinel ? 'SELF' : 'FAMILY_MEMBER';
+          filter.familyMemberId = isSelfSentinel ? null : rawFmId!;
+        }
+      } else if (isSelfSentinel) {
+        filter.recipientType = 'SELF';
+        filter.familyMemberId = null;
+      } else if (dbClient?.familyMember?.findUnique) {
+        const member = await dbClient.familyMember.findUnique({
+          where: { id: rawFmId! },
+        });
+        if (!member) {
+          throw new NotFoundException(`Family member '${rawFmId}' not found`);
+        }
+        if (member.status === 'ARCHIVED' || member.archivedAt !== null) {
+          throw new NotFoundException(
+            `Family member '${rawFmId}' is archived and unavailable for clinical access`,
+          );
+        }
+        if (!isAdmin && (isDoctor || isStaff) && scope) {
+          await scope.verifySubjectConsentForClinician(
+            callerUserId,
+            member.patientProfileId,
+            callerRoles,
+            member.id,
+          );
+        }
+        filter.recipientType = 'FAMILY_MEMBER';
+        filter.familyMemberId = member.id;
+      } else {
+        filter.recipientType = 'FAMILY_MEMBER';
+        filter.familyMemberId = rawFmId!;
+      }
     }
 
     const { items, total } = await this.repository.findMany(filter, page, limit);
 
     return {
-      data: items.map(AppointmentMapper.toResponseDto),
+      data: await this.enrichAppointmentResponses(items, callerUserId, callerRoles),
       meta: buildPaginationMeta(total, page, limit),
     };
   }
@@ -437,25 +1090,9 @@ export class AppointmentService {
       throw new NotFoundException(`Appointment '${id}' not found`);
     }
 
-    const isAdmin = callerRoles.includes('ADMIN') || callerRoles.includes('SUPER_ADMIN');
-    if (!isAdmin) {
-      const isPatient = callerRoles.includes('PATIENT');
-      const isDoctor = callerRoles.includes('DOCTOR');
+    await this.assertAppointmentAccess(appt, callerUserId, callerRoles, true, 'view this appointment');
 
-      if (isPatient) {
-        const patient = await this.repository.findPatientProfileByUserId(callerUserId);
-        if (!patient || patient.id !== appt.patientProfileId) {
-          throw new ForbiddenException('You do not have access to view this appointment');
-        }
-      } else if (isDoctor) {
-        const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
-        if (!doctor || doctor.id !== appt.doctorProfileId) {
-          throw new ForbiddenException('You do not have access to view this appointment');
-        }
-      }
-    }
-
-    return AppointmentMapper.toResponseDto(appt);
+    return this.enrichAppointmentResponse(appt, callerUserId, callerRoles);
   }
 
   // ─── Rescheduling ─────────────────────────────────────────────────────────
@@ -471,45 +1108,52 @@ export class AppointmentService {
       throw new NotFoundException(`Appointment '${id}' not found`);
     }
 
-    if (appt.status === AppointmentStatus.CANCELLED || appt.status === AppointmentStatus.COMPLETED) {
+    if (
+      appt.status === AppointmentStatus.CANCELLED ||
+      appt.status === AppointmentStatus.COMPLETED ||
+      appt.status === AppointmentStatus.NO_SHOW
+    ) {
       throw new BadRequestException(`Cannot reschedule an appointment in '${appt.status}' status`);
     }
 
-    const isAdmin = callerRoles.includes('ADMIN') || callerRoles.includes('SUPER_ADMIN');
-    if (!isAdmin) {
-      const isPatient = callerRoles.includes('PATIENT');
-      const isDoctor = callerRoles.includes('DOCTOR');
+    const { isAdmin, isStaff, isDoctor, isPatient } = await this.assertAppointmentAccess(
+      appt,
+      callerUserId,
+      callerRoles,
+      true,
+      'reschedule this appointment',
+    );
 
-      if (isPatient) {
-        const patient = await this.repository.findPatientProfileByUserId(callerUserId);
-        if (!patient || patient.id !== appt.patientProfileId) {
-          throw new ForbiddenException('You do not have permission to reschedule this appointment');
-        }
-      } else if (isDoctor) {
-        const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
-        if (!doctor || doctor.id !== appt.doctorProfileId) {
-          throw new ForbiddenException('You do not have permission to reschedule this appointment');
-        }
-      }
-
-      // Check reschedule notice hours
+    // Check reschedule notice hours (enforced for patients; doctors/staff/admin may override)
+    if (isPatient && !isDoctor && !isStaff && !isAdmin) {
       const policy = await this.getAppointmentPolicy(appt.facilityId);
-      const apptDateTime = new Date(appt.appointmentDate);
-      if (appt.startTime) {
-        const [h, m] = appt.startTime.split(':').map((x) => parseInt(x, 10));
-        apptDateTime.setHours(h || 0, m || 0, 0, 0);
-      }
-      const hoursUntilAppt = (apptDateTime.getTime() - Date.now()) / (1000 * 60 * 60);
+      const effectiveTz =
+        (appt as any).timezone || (appt as any).schedule?.timezone || (appt as any).facility?.timezone || 'UTC';
+      const apptDateStr =
+        appt.appointmentDate instanceof Date
+          ? appt.appointmentDate.toISOString().split('T')[0]
+          : String(appt.appointmentDate).split('T')[0];
+      const apptUtc = this.zonedDateTimeToUtc(apptDateStr, appt.startTime || '00:00', effectiveTz);
+      const hoursUntilAppt = (apptUtc.getTime() - Date.now()) / (1000 * 60 * 60);
       if (hoursUntilAppt > 0 && hoursUntilAppt < policy.minNoticeHoursReschedule) {
         throw new BadRequestException(
-          `Rescheduling policy violation: Rescheduling requires at least ${policy.minNoticeHoursReschedule} hours advance notice.`
+          `Rescheduling policy violation: Rescheduling requires at least ${policy.minNoticeHoursReschedule} hours advance notice.`,
         );
       }
     }
 
-    let newDate = new Date(dto.appointmentDate);
-    let newStartTime = dto.startTime;
-    let newEndTime = dto.endTime || this.calculateEndTime(newStartTime, appt.durationMinutes);
+    const effectiveDate = dto.appointmentDate || dto.newDate;
+    const effectiveStart = dto.startTime || dto.newStartTime;
+    const effectiveEnd = dto.endTime || dto.newEndTime;
+
+    if (!dto.slotId && (!effectiveDate || !effectiveStart)) {
+      throw new BadRequestException('New appointment date and start time (or slotId) are required');
+    }
+
+    let newDuration = dto.durationMinutes ?? appt.durationMinutes;
+    let newDate = effectiveDate ? new Date(effectiveDate) : new Date(appt.appointmentDate);
+    let newStartTime = effectiveStart || appt.startTime;
+    let newEndTime = effectiveEnd || this.calculateEndTime(newStartTime, newDuration);
 
     if (dto.slotId) {
       const slot = await this.repository.findSlotById(dto.slotId);
@@ -522,6 +1166,9 @@ export class AppointmentService {
       newDate = new Date(slot.slotDate);
       newStartTime = slot.startTime;
       newEndTime = slot.endTime;
+      if (!dto.durationMinutes && slot.durationMinutes) {
+        newDuration = Number(slot.durationMinutes);
+      }
     }
 
     // Check doctor conflict (excluding this appointment)
@@ -560,13 +1207,36 @@ export class AppointmentService {
       appointmentDate: newDate,
       startTime: newStartTime,
       endTime: newEndTime,
+      durationMinutes: newDuration,
       slotId: dto.slotId !== undefined ? dto.slotId : appt.slotId,
       status: AppointmentStatus.RESCHEDULED,
       notes: dto.reason ? `${appt.notes || ''} [Rescheduled: ${dto.reason}]`.trim() : appt.notes,
     });
 
+    const recipientUserId = (appt as any).patientProfile?.userId;
+    if (this.notificationService && recipientUserId) {
+      try {
+        await this.notificationService.createNotification(callerUserId, {
+          recipientUserId,
+          title: 'Appointment Rescheduled',
+          message: `Your appointment ${appt.appointmentNumber} has been rescheduled to ${newDate.toISOString().split('T')[0]} at ${newStartTime}.`,
+          notificationType: 'PATIENT',
+          priority: 'HIGH',
+          channel: 'IN_APP',
+          metadata: {
+            appointmentId: appt.id,
+            appointmentNumber: appt.appointmentNumber,
+            newDate: newDate.toISOString().split('T')[0],
+            newStartTime,
+          },
+        });
+      } catch (notifyErr: any) {
+        this.logger.warn(`Failed to emit reschedule notification for ${appt.id}: ${notifyErr?.message}`);
+      }
+    }
+
     this.logger.log(`[Appointment] Rescheduled ${appt.appointmentNumber} to ${newDate.toISOString()} ${newStartTime}`);
-    return AppointmentMapper.toResponseDto(updated);
+    return this.enrichAppointmentResponse(updated, callerUserId, callerRoles);
   }
 
   // ─── Cancellation ─────────────────────────────────────────────────────────
@@ -576,7 +1246,12 @@ export class AppointmentService {
     callerRoles: string[] = [],
     id: string,
     dto: CancelAppointmentDto,
-  ): Promise<AppointmentResponseDto> {
+  ): Promise<CancelAppointmentResponseDto> {
+    const reasonTrimmed = typeof dto?.cancellationReason === 'string' ? dto.cancellationReason.trim() : '';
+    if (!reasonTrimmed) {
+      throw new BadRequestException('Cancellation reason is required');
+    }
+
     const appt = await this.repository.findById(id);
     if (!appt) {
       throw new NotFoundException(`Appointment '${id}' not found`);
@@ -588,52 +1263,191 @@ export class AppointmentService {
     if (appt.status === AppointmentStatus.COMPLETED) {
       throw new BadRequestException('Cannot cancel a completed appointment');
     }
+    if (appt.status === AppointmentStatus.NO_SHOW) {
+      throw new BadRequestException('Cannot cancel an appointment already marked as NO_SHOW');
+    }
 
-    const isAdmin = callerRoles.includes('ADMIN') || callerRoles.includes('SUPER_ADMIN');
-    if (!isAdmin) {
-      const isPatient = callerRoles.includes('PATIENT');
-      const isDoctor = callerRoles.includes('DOCTOR');
+    const { isAdmin, isStaff, isDoctor, isPatient } = await this.assertAppointmentAccess(
+      appt,
+      callerUserId,
+      callerRoles,
+      true,
+      'cancel this appointment',
+    );
 
-      if (isPatient) {
-        const patient = await this.repository.findPatientProfileByUserId(callerUserId);
-        if (!patient || patient.id !== appt.patientProfileId) {
-          throw new ForbiddenException('You do not have permission to cancel this appointment');
-        }
-      } else if (isDoctor) {
-        const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
-        if (!doctor || doctor.id !== appt.doctorProfileId) {
-          throw new ForbiddenException('You do not have permission to cancel this appointment');
-        }
-      }
-
-      // Enforce cancellation notice window
+    // Enforce timezone-aware cancellation notice window for patients (doctors/staff/admin may override)
+    if (isPatient && !isDoctor && !isStaff && !isAdmin) {
       const policy = await this.getAppointmentPolicy(appt.facilityId);
-      const apptDateTime = new Date(appt.appointmentDate);
-      if (appt.startTime) {
-        const [h, m] = appt.startTime.split(':').map((x) => parseInt(x, 10));
-        apptDateTime.setHours(h || 0, m || 0, 0, 0);
-      }
-      const hoursUntilAppt = (apptDateTime.getTime() - Date.now()) / (1000 * 60 * 60);
+      const effectiveTz =
+        (appt as any).timezone || (appt as any).schedule?.timezone || (appt as any).facility?.timezone || 'UTC';
+      const apptDateStr =
+        appt.appointmentDate instanceof Date
+          ? appt.appointmentDate.toISOString().split('T')[0]
+          : String(appt.appointmentDate).split('T')[0];
+      const apptUtc = this.zonedDateTimeToUtc(apptDateStr, appt.startTime || '00:00', effectiveTz);
+      const hoursUntilAppt = (apptUtc.getTime() - Date.now()) / (1000 * 60 * 60);
       if (hoursUntilAppt > 0 && hoursUntilAppt < policy.minNoticeHoursCancel) {
         throw new BadRequestException(
-          `Cancellation policy violation: Cancellations require at least ${policy.minNoticeHoursCancel} hours advance notice prior to scheduled appointment. Currently only ${Math.round(hoursUntilAppt)} hour(s) remain. Please contact clinical administration.`
+          `Cancellation policy violation: Cancellations require at least ${policy.minNoticeHoursCancel} hours advance notice prior to scheduled appointment. Currently only ${Math.round(hoursUntilAppt)} hour(s) remain. Please contact clinical administration.`,
         );
       }
     }
 
+    // Validate returnReferral BEFORE mutating state
+    let validatedReferral: any = null;
+    let validatedReferringDoctor: any = null;
+    if (dto.returnReferral === true) {
+      const rawAppt = appt as any;
+      if (rawAppt.bookingSource !== 'REFERRAL' || !rawAppt.referralId) {
+        throw new BadRequestException('Cannot return referral: appointment is not linked to a referral');
+      }
+      if (!this.db || !(this.db as any).patientReferral?.findFirst) {
+        throw new BadRequestException('Cannot return referral: database connection unavailable');
+      }
+      validatedReferral = await (this.db as any).patientReferral.findFirst({
+        where: { id: rawAppt.referralId, isDeleted: false },
+      });
+      if (!validatedReferral) {
+        throw new BadRequestException('Cannot return referral: linked referral record not found');
+      }
+      if (['RETURNED', 'CANCELLED', 'REJECTED', 'EXPIRED'].includes(String(validatedReferral.status).toUpperCase())) {
+        throw new BadRequestException(`Cannot return referral in '${validatedReferral.status}' status`);
+      }
+      if (!validatedReferral.referringDoctorId || !(this.db as any).doctorProfile?.findFirst) {
+        throw new BadRequestException('Cannot return referral: valid referring doctor is missing');
+      }
+      validatedReferringDoctor = await (this.db as any).doctorProfile.findFirst({
+        where: {
+          OR: [{ id: validatedReferral.referringDoctorId }, { userId: validatedReferral.referringDoctorId }],
+          isDeleted: false,
+        },
+        select: { id: true, userId: true, fullName: true },
+      });
+      if (!validatedReferringDoctor || !validatedReferringDoctor.userId) {
+        throw new BadRequestException('Cannot return referral: referring doctor user account not found');
+      }
+    }
+
+    let slotReleased = false;
     if (appt.slotId) {
       await this.repository.updateSlotStatus(appt.slotId, 'AVAILABLE');
+      slotReleased = true;
     }
+
+    const trimmedRemarks = typeof dto?.remarks === 'string' ? dto.remarks.trim() : '';
+    const updatedNotes = trimmedRemarks
+      ? `${appt.notes ? appt.notes + ' | ' : ''}[Cancellation Remarks: ${trimmedRemarks}]`
+      : appt.notes;
 
     const updated = await this.repository.update(appt.id, {
       status: AppointmentStatus.CANCELLED,
       cancelledAt: new Date(),
-      cancellationReason: dto.cancellationReason,
+      cancellationReason: reasonTrimmed,
       cancelledBy: callerUserId,
+      notes: updatedNotes,
     });
 
-    this.logger.log(`[Appointment] Cancelled ${appt.appointmentNumber} by ${callerUserId}: ${dto.cancellationReason}`);
-    return AppointmentMapper.toResponseDto(updated);
+    const notificationsSent: string[] = [];
+    let patientNotified = false;
+    let referralReturned = false;
+    let returnedReferralId: string | undefined;
+
+    if (dto.returnReferral === true && validatedReferral && validatedReferringDoctor && this.db) {
+      const returnReason = trimmedRemarks || reasonTrimmed;
+      await (this.db as any).patientReferral.update({
+        where: { id: validatedReferral.id },
+        data: {
+          status: 'RETURNED',
+          returnedAt: new Date(),
+          returnReason,
+          returnedBy: callerUserId,
+        },
+      });
+      if ((this.db as any).referralStatusHistory?.create) {
+        await (this.db as any).referralStatusHistory.create({
+          data: {
+            referralId: validatedReferral.id,
+            fromStatus: validatedReferral.status,
+            toStatus: 'RETURNED',
+            changedBy: callerUserId,
+            reason: returnReason,
+          },
+        });
+      }
+      referralReturned = true;
+      returnedReferralId = validatedReferral.id;
+
+      if (this.notificationService) {
+        try {
+          const docNotif = await this.notificationService.createNotification(callerUserId, {
+            recipientUserId: validatedReferringDoctor.userId,
+            title: 'Referral Returned',
+            message: `Referral ${validatedReferral.referralNumber} was returned following cancellation of appointment ${appt.appointmentNumber}. Reason: ${returnReason}`,
+            notificationType: 'DOCTOR',
+            priority: 'HIGH',
+            channel: 'IN_APP',
+            metadata: {
+              referralId: validatedReferral.id,
+              referralNumber: validatedReferral.referralNumber,
+              appointmentId: appt.id,
+              appointmentNumber: appt.appointmentNumber,
+              returnReason,
+            },
+          });
+          notificationsSent.push(docNotif?.id || 'REFERRING_DOCTOR_RETURN_ALERT');
+        } catch (notifyErr: any) {
+          this.logger.warn(`Failed to notify referring doctor for returned referral ${validatedReferral.id}: ${notifyErr?.message}`);
+        }
+      }
+    }
+
+    let patientUserId: string | undefined = (appt as any).patientProfile?.userId;
+    if (!patientUserId && appt.patientProfileId) {
+      const patProfile = await this.repository.findPatientProfileById(appt.patientProfileId);
+      patientUserId = patProfile?.userId;
+    }
+
+    if (this.notificationService && patientUserId) {
+      try {
+        const patNotif = await this.notificationService.createNotification(callerUserId, {
+          recipientUserId: patientUserId,
+          title: 'Appointment Cancelled',
+          message: `Your appointment ${appt.appointmentNumber} has been cancelled. Reason: ${reasonTrimmed}`,
+          notificationType: 'PATIENT',
+          priority: 'HIGH',
+          channel: 'IN_APP',
+          metadata: {
+            appointmentId: appt.id,
+            appointmentNumber: appt.appointmentNumber,
+            cancellationReason: reasonTrimmed,
+          },
+        });
+        patientNotified = true;
+        notificationsSent.push(patNotif?.id || 'PATIENT_CANCELLATION_ALERT');
+      } catch (notifyErr: any) {
+        this.logger.warn(`Failed to emit cancellation notification for ${appt.id}: ${notifyErr?.message}`);
+      }
+    }
+
+    // Re-fetch or enrich updated appointment so returned referral state reflects RETURNED when applicable
+    const finalEntity =
+      referralReturned && this.repository.findById
+        ? (await this.repository.findById(appt.id)) || updated
+        : updated;
+    const enrichedAppointment = await this.enrichAppointmentResponse(finalEntity, callerUserId, callerRoles);
+
+    this.logger.log(`[Appointment] Cancelled ${appt.appointmentNumber} by ${callerUserId}: ${reasonTrimmed}`);
+    return {
+      appointment: enrichedAppointment,
+      dispatchStatus: {
+        appointmentCancelled: true,
+        slotReleased,
+        patientNotified,
+        referralReturned,
+        ...(returnedReferralId ? { returnedReferralId } : {}),
+        notificationsSent,
+      },
+    };
   }
 
   // ─── Status Updates ───────────────────────────────────────────────────────
@@ -650,7 +1464,10 @@ export class AppointmentService {
     }
 
     const isAdmin = callerRoles.includes('ADMIN') || callerRoles.includes('SUPER_ADMIN');
-    const isDoctor = callerRoles.includes('DOCTOR');
+    const isDoctor =
+      callerRoles.includes('DOCTOR') ||
+      callerRoles.includes('VETERINARIAN') ||
+      callerRoles.includes('DOCTOR_VET');
     const isStaff = callerRoles.includes('STAFF') || callerRoles.includes('FACILITY_ADMIN');
 
     if (!isAdmin && !isDoctor && !isStaff) {
@@ -669,9 +1486,9 @@ export class AppointmentService {
         const updated = await this.repository.update(appt.id, {
           notes: `${appt.notes || ''} [Notes: ${dto.notes}]`.trim(),
         });
-        return AppointmentMapper.toResponseDto(updated);
+        return this.enrichAppointmentResponse(updated, callerUserId, callerRoles);
       }
-      return AppointmentMapper.toResponseDto(appt);
+      return this.enrichAppointmentResponse(appt, callerUserId, callerRoles);
     }
 
     const allowedTransitions = VALID_STATUS_TRANSITIONS[appt.status] || [];
@@ -725,7 +1542,7 @@ export class AppointmentService {
       notes: dto.notes ? `${appt.notes || ''} [Status: ${dto.notes}]`.trim() : appt.notes,
     });
 
-    return AppointmentMapper.toResponseDto(updated);
+    return this.enrichAppointmentResponse(updated, callerUserId, callerRoles);
   }
 
   // ─── Persona Specific Views ───────────────────────────────────────────────
@@ -733,13 +1550,14 @@ export class AppointmentService {
   async getMyAppointmentsForDoctor(
     callerUserId: string,
     query: AppointmentQueryDto,
+    callerRoles: string[] = ['DOCTOR'],
   ): Promise<PaginatedResponseDto<AppointmentResponseDto>> {
     const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
     if (!doctor) {
       throw new NotFoundException('Doctor profile not found for authenticated user');
     }
     const q: AppointmentQueryDto = { ...query, doctorProfileId: doctor.id };
-    return this.getAppointments(callerUserId, ['DOCTOR'], q);
+    return this.getAppointments(callerUserId, callerRoles.length > 0 ? callerRoles : ['DOCTOR'], q);
   }
 
   async getMyAppointmentsForPatient(
@@ -752,6 +1570,224 @@ export class AppointmentService {
     }
     const q: AppointmentQueryDto = { ...query, patientProfileId: patient.id };
     return this.getAppointments(callerUserId, ['PATIENT'], q);
+  }
+
+  // ─── Digital Care QR Pass & Verification ────────────────────────────────────
+
+  private getQrSecret(): string {
+    return process.env.QR_PEPPER || process.env.JWT_SECRET || 'careid_appointment_qr_secure_pepper_2026';
+  }
+
+  generateAppointmentQrToken(appointmentId: string, expiresAtMs: number): string {
+    const secret = this.getQrSecret();
+    const payload = `v1:${appointmentId}:${expiresAtMs}`;
+    const sig = crypto.createHmac('sha256', secret).update(payload).digest('hex').substring(0, 32);
+    return `appt_v1_${appointmentId}_${expiresAtMs}_${sig}`;
+  }
+
+  parseAndVerifyAppointmentToken(tokenOrPayload: string): { appointmentId: string; expiresAtMs: number } {
+    let token = tokenOrPayload.trim();
+    if (token.includes('/qr/public/appointment/')) {
+      const parts = token.split('/qr/public/appointment/');
+      token = parts[1].split(/[?#]/)[0].trim();
+    }
+    const match = token.match(/^appt_v1_([0-9a-fA-F-]{36})_(\d+)_([0-9a-fA-F]{32})$/);
+    if (!match) {
+      throw new BadRequestException('Invalid CareID appointment QR token format');
+    }
+    const [, appointmentId, expiresAtStr, receivedSig] = match;
+    const expiresAtMs = Number(expiresAtStr);
+    const secret = this.getQrSecret();
+    const expectedSig = crypto
+      .createHmac('sha256', secret)
+      .update(`v1:${appointmentId}:${expiresAtMs}`)
+      .digest('hex')
+      .substring(0, 32);
+
+    if (receivedSig !== expectedSig) {
+      throw new BadRequestException('Tampered or invalid CareID appointment QR signature');
+    }
+
+    if (Date.now() > expiresAtMs) {
+      throw new BadRequestException('CareID appointment QR pass has expired');
+    }
+
+    return { appointmentId, expiresAtMs };
+  }
+
+  async getAppointmentQrPass(
+    appointmentId: string,
+    callerUserId: string,
+    callerRoles: string[] = [],
+  ): Promise<AppointmentQrPassDto> {
+    const appt = await this.repository.findById(appointmentId);
+    if (!appt) {
+      throw new NotFoundException(`Appointment '${appointmentId}' not found`);
+    }
+
+    const isAdmin = callerRoles.includes('ADMIN') || callerRoles.includes('SUPER_ADMIN');
+    const isStaff = callerRoles.includes('STAFF') || callerRoles.includes('FACILITY_ADMIN');
+    const isPatient = callerRoles.includes('PATIENT');
+    const isDoctor =
+      callerRoles.includes('DOCTOR') ||
+      callerRoles.includes('VETERINARIAN') ||
+      callerRoles.includes('DOCTOR_VET');
+
+    if (!isAdmin && !isStaff) {
+      if (isPatient) {
+        const patient = await this.repository.findPatientProfileByUserId(callerUserId);
+        if (!patient || patient.id !== appt.patientProfileId) {
+          throw new ForbiddenException('You do not have access to this appointment QR pass');
+        }
+      } else if (isDoctor) {
+        const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
+        if (!doctor || doctor.id !== appt.doctorProfileId) {
+          throw new ForbiddenException('You do not have access to this appointment QR pass');
+        }
+      } else {
+        throw new ForbiddenException('Unauthorized to view appointment QR pass');
+      }
+    }
+
+    // Pass valid until 24 hours after appointment date/time or 7 days from now
+    const apptDateTime = new Date(appt.appointmentDate);
+    if (appt.endTime) {
+      const [h, m] = appt.endTime.split(':').map((x) => parseInt(x, 10));
+      apptDateTime.setHours(h || 23, m || 59, 0, 0);
+    }
+    const endMs = apptDateTime.getTime() + 24 * 60 * 60 * 1000;
+    const minExpiryMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const expiresAtMs = Math.max(endMs, minExpiryMs);
+    const expiresAtIso = new Date(expiresAtMs).toISOString();
+
+    const token = this.generateAppointmentQrToken(appt.id, expiresAtMs);
+    const baseUrl = process.env.PUBLIC_API_URL || process.env.API_BASE_URL || '';
+    const verificationUrl = baseUrl
+      ? `${baseUrl}/qr/public/appointment/${token}`
+      : `/api/v1/qr/public/appointment/${token}`;
+
+    const dateStr =
+      appt.appointmentDate instanceof Date
+        ? appt.appointmentDate.toISOString().split('T')[0]
+        : String(appt.appointmentDate).split('T')[0];
+
+    const bookingUserName = appt.patientProfile
+      ? `${appt.patientProfile.firstName || ''} ${appt.patientProfile.lastName || ''}`.trim() ||
+        (appt.patientProfile as any).fullName ||
+        undefined
+      : undefined;
+
+    const patientName =
+      (appt as any).recipientType === 'FAMILY_MEMBER' && (appt as any).familyMember?.fullName
+        ? (bookingUserName
+            ? `${(appt as any).familyMember.fullName} (${bookingUserName})`
+            : (appt as any).familyMember.fullName)
+        : bookingUserName;
+
+    const doctorName = appt.doctorProfile
+      ? (appt.doctorProfile as any).fullName ||
+        `${appt.doctorProfile.firstName || ''} ${appt.doctorProfile.lastName || ''}`.trim()
+      : undefined;
+
+    return {
+      appointmentId: appt.id,
+      appointmentNumber: appt.appointmentNumber,
+      qrPayload: verificationUrl,
+      verificationUrl,
+      token,
+      expiresAt: expiresAtIso,
+      appointmentDate: dateStr,
+      startTime: appt.startTime,
+      endTime: appt.endTime,
+      status: appt.status,
+      patientName,
+      petName: appt.pet?.name,
+      doctorName,
+      facilityName: appt.facility?.name,
+    };
+  }
+
+  async verifyAppointmentQr(
+    tokenOrPayload: string,
+    callerUserId: string,
+    callerRoles: string[] = [],
+  ): Promise<AppointmentResponseDto> {
+    const { appointmentId } = this.parseAndVerifyAppointmentToken(tokenOrPayload);
+    const appt = await this.repository.findById(appointmentId);
+    if (!appt) {
+      throw new NotFoundException(`Appointment not found for verified QR token`);
+    }
+    await this.assertAppointmentAccess(appt, callerUserId, callerRoles, false, 'verify this appointment QR pass');
+    return this.enrichAppointmentResponse(appt, callerUserId, callerRoles);
+  }
+
+  async checkInViaQr(
+    tokenOrPayload: string,
+    callerUserId: string,
+    callerRoles: string[] = [],
+    kioskIdentifier?: string,
+  ): Promise<AppointmentResponseDto> {
+    const { appointmentId } = this.parseAndVerifyAppointmentToken(tokenOrPayload);
+    const appt = await this.repository.findById(appointmentId);
+    if (!appt) {
+      throw new NotFoundException(`Appointment not found for verified QR token`);
+    }
+
+    await this.assertAppointmentAccess(appt, callerUserId, callerRoles, false, 'check in this appointment');
+
+    if (appt.status === AppointmentStatus.CANCELLED) {
+      throw new BadRequestException('Cannot check in a cancelled appointment');
+    }
+    if (appt.status === AppointmentStatus.COMPLETED) {
+      throw new BadRequestException('Appointment is already completed');
+    }
+
+    const checkInNote = `[QR Check-in: ${new Date().toISOString()} by ${callerUserId}${
+      kioskIdentifier ? ` at kiosk ${kioskIdentifier}` : ''
+    }]`;
+    const updatedNotes = `${appt.notes || ''} ${checkInNote}`.trim();
+
+    const updated = await this.repository.update(appt.id, {
+      status: appt.status === AppointmentStatus.SCHEDULED ? AppointmentStatus.CONFIRMED : appt.status,
+      notes: updatedNotes,
+    });
+
+    this.logger.log(`[Appointment] Check-in confirmed via QR for ${appt.appointmentNumber}`);
+    return this.enrichAppointmentResponse(updated, callerUserId, callerRoles);
+  }
+
+  async resolvePublicAppointmentQr(token: string): Promise<PublicAppointmentVerificationDto> {
+    try {
+      const { appointmentId } = this.parseAndVerifyAppointmentToken(token);
+      const appt = await this.repository.findById(appointmentId);
+      if (!appt || appt.isDeleted) {
+        return {
+          valid: false,
+          message: 'Appointment not found or has been cancelled',
+        };
+      }
+
+      const dateStr =
+        appt.appointmentDate instanceof Date
+          ? appt.appointmentDate.toISOString().split('T')[0]
+          : String(appt.appointmentDate).split('T')[0];
+
+      return {
+        valid: true,
+        appointmentNumber: appt.appointmentNumber,
+        facilityName: appt.facility?.name,
+        appointmentDate: dateStr,
+        startTime: appt.startTime,
+        endTime: appt.endTime,
+        status: appt.status,
+        message: 'CareID appointment verification pass confirmed',
+      };
+    } catch (err: any) {
+      return {
+        valid: false,
+        message: err.message || 'Invalid or expired QR verification pass',
+      };
+    }
   }
 
   private static activeHolds = new Map<string, any>();
@@ -858,7 +1894,11 @@ export class AppointmentService {
     return hold;
   }
 
-  async getHold(holdId: string): Promise<SlotHoldResponseDto> {
+  async getHold(
+    holdId: string,
+    callerUserId?: string,
+    callerRoles?: any[],
+  ): Promise<SlotHoldResponseDto> {
     let hold = AppointmentService.activeHolds.get(holdId);
     if (!hold) {
       const slot = await this.repository.findSlotByHoldId(holdId);
@@ -873,6 +1913,21 @@ export class AppointmentService {
 
     if (!hold) {
       throw new NotFoundException(`Slot hold '${holdId}' not found or expired`);
+    }
+
+    if (callerUserId !== undefined || callerRoles !== undefined) {
+      const upperRoles = this.normalizeRoles(callerRoles || []);
+      const isAdmin = upperRoles.includes('ADMIN') || upperRoles.includes('SUPER_ADMIN');
+      const isStaff = upperRoles.includes('STAFF') || upperRoles.includes('FACILITY_ADMIN');
+      if (!callerUserId) {
+        throw new ForbiddenException('You do not have permission to view this slot hold');
+      }
+      if (hold.heldBy && hold.heldBy !== callerUserId && !isAdmin && !isStaff) {
+        throw new ForbiddenException('You do not have permission to view a hold created by another user');
+      }
+      if (!isAdmin && !isStaff && !upperRoles.includes('DOCTOR') && !upperRoles.includes('PRACTITIONER')) {
+        throw new ForbiddenException('You do not have permission to view this slot hold');
+      }
     }
 
     const diffMs = new Date(hold.expiresAt).getTime() - Date.now();
@@ -941,10 +1996,24 @@ export class AppointmentService {
 
   // ─── Stage 14: Pre-Op Day -1 Readiness Checklist & Decision ──────────────────
 
-  async getReadiness(appointmentId: string): Promise<any> {
+  async getReadiness(
+    appointmentId: string,
+    callerUserId?: string,
+    callerRoles?: any[],
+  ): Promise<any> {
     const appointment = await this.repository.findById(appointmentId);
     if (!appointment) {
       throw new NotFoundException(`Appointment '${appointmentId}' not found`);
+    }
+
+    if (callerUserId !== undefined || callerRoles !== undefined) {
+      await this.assertAppointmentAccess(
+        appointment,
+        callerUserId,
+        callerRoles || [],
+        false,
+        'view readiness for this appointment',
+      );
     }
 
     if (appointment.notes && appointment.notes.includes('--- READINESS ---')) {
@@ -980,10 +2049,21 @@ export class AppointmentService {
     callerUserId: string,
     appointmentId: string,
     dto: UpdateReadinessDto,
+    callerRoles?: any[],
   ): Promise<any> {
     const appointment = await this.repository.findById(appointmentId);
     if (!appointment) {
       throw new NotFoundException(`Appointment '${appointmentId}' not found`);
+    }
+
+    if (callerRoles !== undefined) {
+      await this.assertAppointmentAccess(
+        appointment,
+        callerUserId,
+        callerRoles,
+        false,
+        'update readiness for this appointment',
+      );
     }
 
     const current = await this.getReadiness(appointmentId);
@@ -1032,10 +2112,21 @@ export class AppointmentService {
     callerUserId: string,
     appointmentId: string,
     dto: AppointmentCheckInDto,
+    callerRoles?: any[],
   ): Promise<any> {
     const appointment = await this.repository.findById(appointmentId);
     if (!appointment) {
       throw new NotFoundException(`Appointment '${appointmentId}' not found`);
+    }
+
+    if (callerRoles !== undefined) {
+      await this.assertAppointmentAccess(
+        appointment,
+        callerUserId,
+        callerRoles,
+        false,
+        'check in this appointment',
+      );
     }
 
     if (appointment.status === AppointmentStatus.CANCELLED) {
@@ -1086,9 +2177,9 @@ export class AppointmentService {
       }
     }
 
-    const sanitizedIntakeNotes = (dto.notes || 'Patient checked in for scheduled procedure')
-      .replace(/--- [A-Z0-9_]+ ---/g, '')
-      .trim();
+    const sanitizedIntakeNotes = dto.notes
+      ? dto.notes.replace(/--- [A-Z0-9_]+ ---/g, '').trim()
+      : null;
 
     const checkInRecord = {
       appointmentId: appointment.id,
@@ -1097,7 +2188,7 @@ export class AppointmentService {
       checkedInAt: dto.checkInTime || new Date().toISOString(),
       checkedInBy: callerUserId,
       facilityId: dto.facilityId || appointment.facilityId,
-      bedOrBayNumber: dto.bedOrBayNumber || 'PRE-OP-BAY-1',
+      bedOrBayNumber: dto.bedOrBayNumber || null,
       vitals: dto.vitals || null,
       intakeNotes: sanitizedIntakeNotes,
     };
@@ -1137,24 +2228,13 @@ export class AppointmentService {
     }
 
     if (callerUserId) {
-      const isAdmin = roles.includes('ADMIN') || roles.includes('SUPER_ADMIN');
-      const isStaff = roles.includes('STAFF') || roles.includes('FACILITY_ADMIN') || roles.includes('NURSE');
-      const isDoctor = roles.includes('DOCTOR') || roles.includes('PRACTITIONER');
-      const isPatient = roles.includes('PATIENT');
-
-      if (!isAdmin && !isStaff) {
-        if (isDoctor) {
-          const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
-          if (!doctor || doctor.id !== appointment.doctorProfileId) {
-            throw new ForbiddenException('Doctor can only view check-in records for their own appointments');
-          }
-        } else if (isPatient) {
-          const patient = await this.repository.findPatientProfileByUserId(callerUserId);
-          if (!patient || patient.id !== appointment.patientProfileId) {
-            throw new ForbiddenException('Patients can only view their own check-in records');
-          }
-        }
-      }
+      await this.assertAppointmentAccess(
+        appointment,
+        callerUserId,
+        roles,
+        true,
+        'view check-in records for this appointment',
+      );
     }
 
     if (appointment.notes && appointment.notes.includes('--- CHECK_IN ---')) {
@@ -1177,11 +2257,11 @@ export class AppointmentService {
         appointmentNumber: appointment.appointmentNumber,
         status: appointment.status,
         checkedInAt: appointment.updatedAt ? new Date(appointment.updatedAt).toISOString() : new Date().toISOString(),
-        checkedInBy: 'CLINICAL_STAFF',
-        facilityId: appointment.facilityId,
-        bedOrBayNumber: 'PRE-OP-BAY-1',
+        checkedInBy: appointment.doctorProfileId || null,
+        facilityId: appointment.facilityId || null,
+        bedOrBayNumber: null,
         vitals: null,
-        intakeNotes: 'Patient checked in for scheduled procedure',
+        intakeNotes: null,
       };
     }
 
@@ -1190,10 +2270,24 @@ export class AppointmentService {
 
   // ─── Stage 16: Cath Lab / Intra-Op Safety Checklist ──────────────────────────
 
-  async getCathLabChecklist(appointmentId: string): Promise<any> {
+  async getCathLabChecklist(
+    appointmentId: string,
+    callerUserId?: string,
+    callerRoles?: any[],
+  ): Promise<any> {
     const appointment = await this.repository.findById(appointmentId);
     if (!appointment) {
       throw new NotFoundException(`Appointment '${appointmentId}' not found`);
+    }
+
+    if (callerUserId !== undefined || callerRoles !== undefined) {
+      await this.assertAppointmentAccess(
+        appointment,
+        callerUserId,
+        callerRoles || [],
+        false,
+        'view Cath Lab checklist for this appointment',
+      );
     }
 
     if (appointment.notes && appointment.notes.includes('--- CATH_LAB_CHECKLIST ---')) {
@@ -1251,10 +2345,21 @@ export class AppointmentService {
     callerUserId: string,
     appointmentId: string,
     dto: UpdateCathLabChecklistDto,
+    callerRoles?: any[],
   ): Promise<any> {
     const appointment = await this.repository.findById(appointmentId);
     if (!appointment) {
       throw new NotFoundException(`Appointment '${appointmentId}' not found`);
+    }
+
+    if (callerRoles !== undefined) {
+      await this.assertAppointmentAccess(
+        appointment,
+        callerUserId,
+        callerRoles,
+        false,
+        'update Cath Lab checklist for this appointment',
+      );
     }
 
     const current = await this.getCathLabChecklist(appointmentId);
@@ -1316,5 +2421,107 @@ export class AppointmentService {
 
     await this.repository.update(appointment.id, { notes: newNotes });
     return result;
+  }
+
+  async startVisit(
+    callerUserId: string,
+    appointmentId: string,
+    callerRoles?: any[],
+  ): Promise<{
+    appointmentId: string;
+    encounterId: string;
+    doctorId: string;
+    clinicalSubjectType: 'SELF' | 'FAMILY_MEMBER';
+    clinicalSubjectId: string;
+    familyMemberId: string | null;
+    status: AppointmentStatus;
+  }> {
+    const appointment = await this.repository.findById(appointmentId);
+    if (!appointment) {
+      throw new NotFoundException(`Appointment '${appointmentId}' not found`);
+    }
+
+    await this.assertAppointmentAccess(
+      appointment,
+      callerUserId,
+      callerRoles ?? [],
+      false,
+      'start visit for this appointment',
+    );
+
+    const eligibleStatuses = new Set<AppointmentStatus>([
+      AppointmentStatus.SCHEDULED,
+      AppointmentStatus.CONFIRMED,
+      AppointmentStatus.IN_PROGRESS,
+    ]);
+    if (!eligibleStatuses.has(appointment.status)) {
+      throw new BadRequestException(
+        `Cannot start visit for appointment in status '${appointment.status}'`,
+      );
+    }
+
+    const familyMemberId: string | null = (appointment as any).familyMemberId ?? null;
+    const clinicalSubjectType: 'SELF' | 'FAMILY_MEMBER' = familyMemberId
+      ? 'FAMILY_MEMBER'
+      : 'SELF';
+    const clinicalSubjectId = familyMemberId ?? appointment.patientProfileId;
+
+    if (!this.db) {
+      throw new BadRequestException('Database service is unavailable');
+    }
+
+    let encounter = await this.db.medicalEncounter.findUnique({
+      where: { appointmentId: appointment.id },
+    });
+
+    if (!encounter) {
+      let medicalRecord = await this.db.medicalRecord.findFirst({
+        where: {
+          patientProfileId: appointment.patientProfileId,
+          familyMemberId,
+          isDeleted: false,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      if (!medicalRecord) {
+        medicalRecord = await this.db.medicalRecord.create({
+          data: {
+            patientProfileId: appointment.patientProfileId,
+            familyMemberId,
+            title: 'Clinical Visit Record',
+            sourceType: 'APPOINTMENT',
+            createdById: callerUserId,
+          },
+        });
+      }
+
+      encounter = await this.db.medicalEncounter.create({
+        data: {
+          medicalRecordId: medicalRecord.id,
+          appointmentId: appointment.id,
+          doctorProfileId: appointment.doctorProfileId,
+          encounterType: 'CONSULTATION',
+        },
+      });
+    }
+
+    let status = appointment.status;
+    if (status !== AppointmentStatus.IN_PROGRESS) {
+      const updated = await this.repository.update(appointment.id, {
+        status: AppointmentStatus.IN_PROGRESS,
+      });
+      status = updated?.status ?? AppointmentStatus.IN_PROGRESS;
+    }
+
+    return {
+      appointmentId: appointment.id,
+      encounterId: encounter.id,
+      doctorId: appointment.doctorProfileId,
+      clinicalSubjectType,
+      clinicalSubjectId,
+      familyMemberId,
+      status,
+    };
   }
 }

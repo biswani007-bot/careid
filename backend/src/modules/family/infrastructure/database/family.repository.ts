@@ -191,4 +191,173 @@ export class FamilyRepository implements IFamilyRepository {
       take: 100,
     })) as ConsentHistoryEntity[];
   }
+
+  // ─── Scoped Doctor Sharing (F3) ───────────────────────────────────────────
+
+  async findDoctorProfileById(doctorProfileId: string): Promise<{ id: string; fullName: string; verificationStatus: string } | null> {
+    return this.db.doctorProfile.findUnique({
+      where: { id: doctorProfileId },
+      select: { id: true, fullName: true, verificationStatus: true },
+    });
+  }
+
+  async createMemberDoctorGrant(params: {
+    patientProfileId: string;
+    familyMemberId: string;
+    grantedByUserId: string;
+    doctorProfileId: string;
+    categories: string[];
+    expiresAt: Date;
+  }): Promise<any> {
+    const scope = params.categories.join(',');
+    const grant = await this.db.securityConsentRecord.create({
+      data: {
+        patientId: params.patientProfileId,
+        consentType: 'DATA_SHARING',
+        status: 'GRANTED',
+        purpose: `FAMILY_MEMBER_SHARE:${params.familyMemberId}`,
+        grantedAt: new Date(),
+        expiresAt: params.expiresAt,
+        capturedBy: params.grantedByUserId,
+        authorizedDoctorId: params.doctorProfileId,
+        accessScope: scope,
+        evidenceReference: params.familyMemberId,
+      },
+    });
+
+    // Ensure active ConsentRecord for DOCTOR_ACCESS on this family member
+    const existingConsent = await this.db.consentRecord.findFirst({
+      where: {
+        patientProfileId: params.patientProfileId,
+        familyMemberId: params.familyMemberId,
+        category: 'DOCTOR_ACCESS',
+        isActive: true,
+        revokedAt: null,
+      },
+    });
+    if (!existingConsent) {
+      await this.db.consentRecord.create({
+        data: {
+          patientProfileId: params.patientProfileId,
+          familyMemberId: params.familyMemberId,
+          category: 'DOCTOR_ACCESS',
+          isActive: true,
+          expiresAt: params.expiresAt,
+          notes: `Scoped doctor access (${params.doctorProfileId})`,
+        },
+      });
+    }
+
+    // Create RecordShareGrant entries for existing family member medical records (valid schema fields)
+    const memberRecords = await this.db.medicalRecord.findMany({
+      where: {
+        patientProfileId: params.patientProfileId,
+        familyMemberId: params.familyMemberId,
+        isDeleted: false,
+      },
+      select: { id: true },
+      take: 50,
+    });
+    for (const rec of memberRecords) {
+      await this.db.recordShareGrant.create({
+        data: {
+          medicalRecordId: rec.id,
+          grantedByDoctorId: params.doctorProfileId,
+          recipientType: 'DOCTOR',
+          recipientTarget: params.doctorProfileId,
+          purpose: `FAMILY_MEMBER_SHARE:${params.familyMemberId}`,
+          shareToken: `${grant.id}-${rec.id.slice(0, 8)}-${Math.random().toString(36).slice(2, 8)}`,
+          expiresAt: params.expiresAt,
+        },
+      });
+    }
+
+    return {
+      id: grant.id,
+      patientProfileId: params.patientProfileId,
+      familyMemberId: params.familyMemberId,
+      recipientType: 'DOCTOR',
+      recipientTarget: params.doctorProfileId,
+      doctorProfileId: params.doctorProfileId,
+      scope,
+      categories: params.categories,
+      status: grant.status,
+      expiresAt: grant.expiresAt,
+      createdAt: grant.createdAt,
+    };
+  }
+
+  async findMemberDoctorGrants(patientProfileId: string, familyMemberId: string): Promise<any[]> {
+    const grants = await this.db.securityConsentRecord.findMany({
+      where: {
+        patientId: patientProfileId,
+        isDeleted: false,
+        evidenceReference: familyMemberId,
+        authorizedDoctorId: { not: null },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    return grants.map((g: any) => ({
+      id: g.id,
+      patientProfileId: g.patientId,
+      familyMemberId,
+      recipientType: 'DOCTOR',
+      recipientTarget: g.authorizedDoctorId,
+      doctorProfileId: g.authorizedDoctorId,
+      scope: g.accessScope,
+      categories: g.accessScope ? String(g.accessScope).split(',').filter(Boolean) : [],
+      status: g.status,
+      expiresAt: g.expiresAt,
+      withdrawnAt: g.withdrawnAt,
+      createdAt: g.createdAt,
+    }));
+  }
+
+  async revokeMemberDoctorGrant(patientProfileId: string, familyMemberId: string, grantId: string): Promise<any | null> {
+    const existing = await this.db.securityConsentRecord.findFirst({
+      where: {
+        id: grantId,
+        patientId: patientProfileId,
+        evidenceReference: familyMemberId,
+        isDeleted: false,
+      },
+    });
+    if (!existing) return null;
+
+    const now = new Date();
+    const updated = await this.db.securityConsentRecord.update({
+      where: { id: grantId },
+      data: {
+        status: 'WITHDRAWN',
+        withdrawnAt: now,
+      },
+    });
+
+    if (existing.authorizedDoctorId) {
+      await this.db.recordShareGrant.updateMany({
+        where: {
+          recipientType: 'DOCTOR',
+          recipientTarget: existing.authorizedDoctorId,
+          isRevoked: false,
+          medicalRecord: {
+            patientProfileId,
+            familyMemberId,
+          },
+        },
+        data: {
+          isRevoked: true,
+          revokedAt: now,
+        },
+      });
+    }
+
+    return {
+      id: updated.id,
+      patientProfileId,
+      familyMemberId,
+      doctorProfileId: updated.authorizedDoctorId,
+      status: 'REVOKED',
+      withdrawnAt: now,
+    };
+  }
 }

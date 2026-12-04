@@ -42,6 +42,18 @@ class _SplashScreenState extends State<SplashScreen>
       curve: Curves.easeOutCubic,
     );
     _fadeController.forward();
+
+    // Auto-advance if session is already active
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final isLoggedIn = await SessionService().isLoggedIn();
+      if (isLoggedIn && mounted) {
+        Future.delayed(const Duration(milliseconds: 600), () {
+          if (mounted) {
+            Navigator.pushReplacementNamed(context, AppRoutes.dashboard);
+          }
+        });
+      }
+    });
   }
 
   @override

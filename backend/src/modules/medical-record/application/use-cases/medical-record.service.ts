@@ -31,6 +31,8 @@ import { AntivirusScannerService } from '@modules/storage/infrastructure/antivir
 import { B2StorageService } from '@modules/storage/infrastructure/b2-storage.service';
 import { ClinicalPdfBuilder } from '@common/utils/clinical-pdf.builder';
 import { Optional } from '@nestjs/common';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
+import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
 @Injectable()
 export class MedicalRecordService {
@@ -42,6 +44,10 @@ export class MedicalRecordService {
     private readonly antivirusScanner?: AntivirusScannerService,
     @Optional()
     private readonly b2StorageService?: B2StorageService,
+    @Optional()
+    private readonly doctorAccessService?: DoctorPatientAccessService,
+    @Optional()
+    private readonly scopeService?: ClinicalSubjectScopeService,
   ) {}
 
 
@@ -65,23 +71,261 @@ export class MedicalRecordService {
     return filename.replace(/[^a-zA-Z0-9._-]/g, '_');
   }
 
-  private deriveCategory(r: any): string {
-    const encTypes = (r.encounters || []).map((e: any) => (e.encounterType || '').toUpperCase()).join(' ');
-    const text = `${r.title || ''} ${r.chiefComplaint || ''} ${r.clinicalNotes || ''} ${encTypes}`.toUpperCase();
-    if (encTypes.includes('DENTAL') || text.includes('DENTAL') || text.includes('TOOTH') || text.includes('TEETH')) {
-      return 'DENTAL';
-    }
-    if (encTypes.includes('VISION') || encTypes.includes('OPHTHAL') || text.includes('VISION') || text.includes('EYE') || text.includes('OPTOMETRY')) {
+  private normalizeRoles(roles: any[] = []): string[] {
+    return (roles || [])
+      .map((r) => (typeof r === 'string' ? r : r?.name))
+      .filter(Boolean)
+      .map((r) => String(r).toUpperCase());
+  }
+
+  private normalizeRecordCategory(raw?: string): string {
+    const token = (raw || '').trim().toUpperCase();
+    if (!token) return 'GENERAL_MEDICAL';
+    if (token.startsWith('DENTAL')) return 'DENTAL';
+    if (
+      token.startsWith('VISION') ||
+      token.startsWith('OPHTHAL') ||
+      token.startsWith('EYE_') ||
+      token.startsWith('RETINAL') ||
+      token.startsWith('OPTICAL') ||
+      token.startsWith('CONTACT_LENS')
+    ) {
       return 'VISION';
+    }
+    if (token.startsWith('PET') || token.startsWith('VETERINAR')) return 'PET';
+    if (['LAB_REPORT', 'LAB_REPORTS', 'LAB_RESULT', 'LABORATORY'].includes(token)) return 'LAB_REPORT';
+    if (['CLINICAL_NOTE', 'CLINICAL_NOTES', 'CLINICAL', 'SOAP', 'PROGRESS_NOTE'].includes(token)) {
+      return 'CLINICAL_NOTE';
     }
     return 'GENERAL_MEDICAL';
   }
 
+  private normalizeAttachmentCategory(raw?: string): string {
+    const token = (raw || '').trim().toUpperCase();
+    if (!token) return 'OTHER';
+    if (token === 'PROFILE_PHOTO') return 'IMAGE';
+
+    const validPrismaCategories = new Set([
+      'IMAGE',
+      'PDF',
+      'DICOM',
+      'SCANNED_DOC',
+      'PRESCRIPTION',
+      'REFERRAL_LETTER',
+      'LAB_RESULT',
+      'RADIOLOGY',
+      'CLINICAL_NOTE',
+      'OTHER',
+      'GENERAL_MEDICAL_REPORT',
+      'MEDICAL_CERTIFICATE',
+      'DISCHARGE_SUMMARY',
+      'OTHER_MEDICAL',
+      'DENTAL_REPORT',
+      'DENTAL_IMAGING',
+      'DENTAL_XRAY',
+      'DENTAL_TREATMENT_RECORD',
+      'DENTAL_PRESCRIPTION',
+      'VISION_EXAMINATION',
+      'EYE_TEST_REPORT',
+      'RETINAL_IMAGING',
+      'OPTICAL_PRESCRIPTION',
+      'CONTACT_LENS_RECORD',
+      'PET_HEALTH_RECORD',
+      'PET_VACCINATION_RECORD',
+      'DOCTOR_CREDENTIAL',
+      'INSURANCE_DOCUMENT',
+      'REFERRAL_ATTACHMENT',
+    ]);
+    if (validPrismaCategories.has(token)) return token;
+
+    const aliases: Record<string, string> = {
+      LAB_REPORT: 'LAB_RESULT',
+      LABORATORY: 'LAB_RESULT',
+      DENTAL: 'DENTAL_REPORT',
+      VISION: 'VISION_EXAMINATION',
+      OPHTHALMOLOGY: 'VISION_EXAMINATION',
+      PET: 'PET_HEALTH_RECORD',
+      VETERINARY: 'PET_HEALTH_RECORD',
+      GENERAL_MEDICAL: 'GENERAL_MEDICAL_REPORT',
+      MEDICAL: 'GENERAL_MEDICAL_REPORT',
+      CLINICAL: 'CLINICAL_NOTE',
+    };
+    return aliases[token] || 'OTHER';
+  }
+
+  private deriveUploadFileCategory(normalizedRecordCategory: string, recordType?: string, explicitFileCategory?: string): string {
+    if (explicitFileCategory && explicitFileCategory.trim().length > 0) {
+      return this.normalizeAttachmentCategory(explicitFileCategory);
+    }
+    const sub = (recordType || '').trim().toUpperCase();
+    if (normalizedRecordCategory === 'PET') {
+      return sub.includes('VACCIN') ? 'PET_VACCINATION_RECORD' : 'PET_HEALTH_RECORD';
+    }
+    if (normalizedRecordCategory === 'LAB_REPORT' || sub.includes('LAB')) {
+      return 'LAB_RESULT';
+    }
+    if (normalizedRecordCategory === 'CLINICAL_NOTE' || sub.includes('CLINICAL NOTE')) {
+      return 'CLINICAL_NOTE';
+    }
+    if (sub.includes('PRESCRIPTION') || sub.includes('GLASSES RX')) {
+      if (normalizedRecordCategory === 'DENTAL') return 'DENTAL_PRESCRIPTION';
+      if (normalizedRecordCategory === 'VISION') return 'OPTICAL_PRESCRIPTION';
+      return 'PRESCRIPTION';
+    }
+    if (normalizedRecordCategory === 'DENTAL') {
+      if (sub.includes('X-RAY') || sub.includes('XRAY')) return 'DENTAL_XRAY';
+      if (sub.includes('TREATMENT')) return 'DENTAL_TREATMENT_RECORD';
+      if (sub.includes('IMAG')) return 'DENTAL_IMAGING';
+      return 'DENTAL_REPORT';
+    }
+    if (normalizedRecordCategory === 'VISION') {
+      if (sub.includes('RETINAL')) return 'RETINAL_IMAGING';
+      if (sub.includes('OPTOMETRY') || sub.includes('EYE')) return 'EYE_TEST_REPORT';
+      if (sub.includes('CONTACT')) return 'CONTACT_LENS_RECORD';
+      return 'VISION_EXAMINATION';
+    }
+    return 'SCANNED_DOC';
+  }
+
+  private deriveCategory(r: any): string {
+    const encTypes = (r.encounters || []).map((e: any) => (e.encounterType || '').toUpperCase()).join(' ');
+    const attCats = (r.attachments || []).map((a: any) => (a.category || '').toUpperCase());
+    const text = `${r.title || ''} ${r.chiefComplaint || ''} ${r.clinicalNotes || ''} ${encTypes}`.toUpperCase();
+    const headerText = `${r.title || ''} ${r.chiefComplaint || ''}`.toUpperCase();
+
+    if (
+      encTypes.includes('DENTAL') ||
+      attCats.some((c: string) => c.startsWith('DENTAL')) ||
+      text.includes('DENTAL') ||
+      text.includes('TOOTH') ||
+      text.includes('TEETH')
+    ) {
+      return 'DENTAL';
+    }
+    if (
+      encTypes.includes('VISION') ||
+      encTypes.includes('OPHTHAL') ||
+      attCats.some(
+        (c: string) =>
+          c.startsWith('VISION') ||
+          c.startsWith('EYE_TEST') ||
+          c.startsWith('RETINAL') ||
+          c.startsWith('OPTICAL') ||
+          c.startsWith('CONTACT_LENS'),
+      ) ||
+      /\b(VISION|EYE|EYES|OPTOMETRY|OPHTHAL\w*|RETINAL|OPTICAL)\b/.test(text)
+    ) {
+      return 'VISION';
+    }
+    if (
+      encTypes.includes('PET') ||
+      encTypes.includes('VETERINAR') ||
+      attCats.some((c: string) => c.startsWith('PET_') || c === 'PET' || c === 'VETERINARY')
+    ) {
+      return 'PET';
+    }
+    if (
+      encTypes.includes('LAB_REPORT') ||
+      encTypes.includes('LAB_RESULT') ||
+      encTypes.includes('LABORATORY') ||
+      attCats.some((c: string) => ['LAB_RESULT', 'LAB_REPORT', 'LABORATORY'].includes(c)) ||
+      /\b(LAB_REPORT|LAB REPORT|LAB_RESULT|LAB TEST)\b/.test(headerText)
+    ) {
+      return 'LAB_REPORT';
+    }
+    if (
+      encTypes.includes('CLINICAL_NOTE') ||
+      encTypes.includes('SOAP') ||
+      encTypes.includes('PROGRESS_NOTE') ||
+      attCats.some((c: string) => c === 'CLINICAL_NOTE')
+    ) {
+      return 'CLINICAL_NOTE';
+    }
+    return 'GENERAL_MEDICAL';
+  }
+
+  private async resolveSubject(
+    patientProfileId: string,
+    input?: { recipientType?: string | null; familyMemberId?: string | null },
+    requireActiveMember = true,
+  ): Promise<{
+    recipientType: 'SELF' | 'FAMILY_MEMBER';
+    familyMemberId: string | null;
+    clinicalSubjectName: string;
+    clinicalSubjectRelationship: string | null;
+  }> {
+    if (this.scopeService) {
+      const resolved = await this.scopeService.resolveSubjectScope(
+        patientProfileId,
+        { recipientType: input?.recipientType, familyMemberId: input?.familyMemberId },
+        { requireActiveMember },
+      );
+      return {
+        recipientType: resolved.recipientType,
+        familyMemberId: resolved.familyMemberId,
+        clinicalSubjectName: resolved.clinicalSubjectName,
+        clinicalSubjectRelationship: resolved.clinicalSubjectRelationship,
+      };
+    }
+
+    const rt = input?.recipientType ? String(input.recipientType).trim().toUpperCase() : undefined;
+    const fm =
+      input?.familyMemberId !== undefined && input?.familyMemberId !== null
+        ? String(input.familyMemberId).trim()
+        : undefined;
+    if (rt && rt !== 'SELF' && rt !== 'FAMILY_MEMBER') {
+      throw new BadRequestException(`Invalid recipientType '${input?.recipientType}'. Must be SELF or FAMILY_MEMBER.`);
+    }
+    const isSelfSentinel = !fm || fm.toUpperCase() === 'SELF' || fm.toLowerCase() === 'null';
+    if (rt === 'FAMILY_MEMBER' && isSelfSentinel) {
+      throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
+    }
+    if (rt === 'SELF' && !isSelfSentinel) {
+      throw new BadRequestException('familyMemberId must not be provided when recipientType is SELF');
+    }
+    return {
+      recipientType: isSelfSentinel ? 'SELF' : 'FAMILY_MEMBER',
+      familyMemberId: isSelfSentinel ? null : fm!,
+      clinicalSubjectName: isSelfSentinel ? 'Self (Account Holder)' : 'Family Member',
+      clinicalSubjectRelationship: null,
+    };
+  }
+
   private mapRecord(r: any, isFav = false): MedicalRecordResponseDto {
     const category = this.deriveCategory(r);
+    const familyMemberId = r.familyMemberId ?? null;
+    const recipientType: 'SELF' | 'FAMILY_MEMBER' = familyMemberId ? 'FAMILY_MEMBER' : 'SELF';
+    const isVerified = r.isVerified !== undefined && r.isVerified !== null ? Boolean(r.isVerified) : false;
+    const sourceType = r.sourceType || (isVerified ? 'Prescribed by Doctor' : 'Uploaded by Patient');
+    const ownership = this.scopeService
+      ? this.scopeService.computeAmbiguousOwnership({
+          familyMemberId,
+          sourceType: r.sourceType,
+          title: r.title,
+        })
+      : {
+          isAmbiguousOwnership:
+            !familyMemberId &&
+            (!r.sourceType || String(r.title || '').toLowerCase().includes('family supporting document')),
+          ownershipStatus: familyMemberId ? ('SCOPED' as const) : ('SELF_VERIFIED' as const),
+        };
+    const patientName = [r.patientProfile?.firstName, r.patientProfile?.lastName].filter(Boolean).join(' ').trim();
+    const clinicalSubjectName = familyMemberId
+      ? r.familyMember?.fullName || 'Family Member'
+      : patientName || 'Self (Account Holder)';
+
     return {
       id: r.id,
       patientProfileId: r.patientProfileId,
+      familyMemberId,
+      recipientType,
+      clinicalSubjectName,
+      clinicalSubjectRelationship: familyMemberId ? r.familyMember?.relationship || null : null,
+      sourceType,
+      isVerified,
+      verificationStatus: isVerified ? 'VERIFIED' : 'UNVERIFIED',
+      isAmbiguousOwnership: ownership.isAmbiguousOwnership,
+      ownershipStatus: ownership.ownershipStatus,
       title: r.title,
       chiefComplaint: r.chiefComplaint || undefined,
       clinicalNotes: r.clinicalNotes || undefined,
@@ -96,6 +340,15 @@ export class MedicalRecordService {
       diagnoses: r.diagnoses || [],
       vitalSigns: r.vitalSigns || [],
       procedures: r.procedures || [],
+      addenda: (Array.isArray(r.addenda) ? r.addenda : []).map((add: any) => ({
+        id: add.id,
+        medicalRecordId: add.medicalRecordId,
+        authorDoctorId: add.authorDoctorId,
+        authorName: add.authorName,
+        addendumNotes: add.addendumNotes,
+        reason: add.reason || undefined,
+        createdAt: add.createdAt instanceof Date ? add.createdAt.toISOString() : new Date(add.createdAt).toISOString(),
+      })),
       attachments: r.attachments?.map((a: any) => this.mapAttachment(a)) || [],
       isFavorite: isFav,
       createdAt: r.createdAt.toISOString(),
@@ -104,10 +357,14 @@ export class MedicalRecordService {
   }
 
   private mapAttachment(a: any): MedicalAttachmentResponseDto {
+    const familyMemberId = a.familyMemberId ?? null;
     return {
       id: a.id,
       medicalRecordId: a.medicalRecordId || undefined,
       patientProfileId: a.patientProfileId,
+      familyMemberId,
+      recipientType: familyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+      clinicalSubjectName: familyMemberId ? a.familyMember?.fullName || 'Family Member' : undefined,
       fileName: a.fileName,
       originalName: a.originalName,
       fileSize: a.fileSize,
@@ -132,7 +389,7 @@ export class MedicalRecordService {
     roles: string[] = [],
   ): Promise<MedicalRecordResponseDto> {
     const isStaffOrDoctorOrAdmin = roles.some((r) =>
-      ['DOCTOR', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
     );
 
     let profileId: string;
@@ -147,6 +404,28 @@ export class MedicalRecordService {
       profileId = await this.resolveProfile(userId);
     }
 
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: dto.recipientType, familyMemberId: dto.familyMemberId },
+      true,
+    );
+
+    if (this.scopeService && dto.appointmentId) {
+      await this.scopeService.validateAppointmentSubjectConsistency(
+        profileId,
+        resolvedSubject.familyMemberId,
+        dto.appointmentId,
+      );
+    }
+
+    const upperRoles = this.normalizeRoles(roles);
+    const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    if (isStaffOrDoctorOrAdmin && !isAdmin && this.doctorAccessService) {
+      await this.doctorAccessService.verifyAccess(userId, profileId, upperRoles, {
+        familyMemberId: resolvedSubject.familyMemberId,
+      });
+    }
+
     // Calculate BMI if vitals provided
     if (dto.vitalSigns && dto.vitalSigns.heightCm && dto.vitalSigns.weightKg) {
       (dto.vitalSigns as any).bmi = this.calculateBmi(dto.vitalSigns.heightCm, dto.vitalSigns.weightKg);
@@ -154,19 +433,24 @@ export class MedicalRecordService {
 
     const recordPayload: any = {
       ...dto,
+      familyMemberId: resolvedSubject.familyMemberId,
+      sourceType: isStaffOrDoctorOrAdmin ? 'Prescribed by Doctor' : 'Uploaded by Patient',
+      isVerified: isStaffOrDoctorOrAdmin ? true : false,
       createdById: userId,
     };
 
-    // If category (e.g. DENTAL, VISION) is specified, ensure encounterType reflects it
-    if (dto.category && ['DENTAL', 'VISION'].includes(dto.category.toUpperCase())) {
-      const cat = dto.category.toUpperCase();
-      if (!recordPayload.encounter) {
-        recordPayload.encounter = {
-          encounterType: cat,
-          encounterDate: new Date().toISOString(),
-        };
-      } else if (!recordPayload.encounter.encounterType || recordPayload.encounter.encounterType === 'CONSULTATION') {
-        recordPayload.encounter.encounterType = cat;
+    // Normalize category (e.g. DENTAL, VISION, PET, LAB_REPORT, CLINICAL_NOTE) into encounterType
+    if (dto.category) {
+      const normalizedCat = this.normalizeRecordCategory(dto.category);
+      if (normalizedCat !== 'GENERAL_MEDICAL') {
+        if (!recordPayload.encounter) {
+          recordPayload.encounter = {
+            encounterType: normalizedCat,
+            encounterDate: new Date().toISOString(),
+          };
+        } else if (!recordPayload.encounter.encounterType || recordPayload.encounter.encounterType === 'CONSULTATION') {
+          recordPayload.encounter.encounterType = normalizedCat;
+        }
       }
     }
 
@@ -182,9 +466,19 @@ export class MedicalRecordService {
     return this.mapRecord(record);
   }
 
-  async getRecords(userId: string, category?: string, onlyFavorites = false): Promise<MedicalRecordResponseDto[]> {
+  async getRecords(
+    userId: string,
+    category?: string,
+    onlyFavorites = false,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<MedicalRecordResponseDto[]> {
     const profileId = await this.resolveProfile(userId);
-    const records = await this.repository.findRecordsByProfile(profileId, true);
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      true,
+    );
+    const records = await this.repository.findRecordsByProfile(profileId, true, resolvedSubject.familyMemberId);
     const favIds = (typeof this.repository.getFavoriteRecordIds === 'function' ? await this.repository.getFavoriteRecordIds(profileId, userId) : []) || [];
     let mapped = records.map((r) => this.mapRecord(r, favIds.includes(r.id)));
 
@@ -193,13 +487,32 @@ export class MedicalRecordService {
     }
 
     if (category) {
-      const catUpper = category.toUpperCase();
-      if (catUpper === 'DENTAL') {
-        mapped = mapped.filter((r) => r.category === 'DENTAL');
-      } else if (catUpper === 'VISION') {
-        mapped = mapped.filter((r) => r.category === 'VISION');
-      } else if (catUpper === 'MEDICAL' || catUpper === 'GENERAL_MEDICAL') {
-        mapped = mapped.filter((r) => r.category === 'GENERAL_MEDICAL');
+      const catUpper = category.trim().toUpperCase();
+      if (catUpper !== 'ALL' && catUpper !== 'ALL_RECORDS') {
+        const normalized = this.normalizeRecordCategory(catUpper);
+        if (normalized === 'DENTAL') {
+          mapped = mapped.filter((r) => r.category === 'DENTAL');
+        } else if (normalized === 'VISION') {
+          mapped = mapped.filter((r) => r.category === 'VISION');
+        } else if (normalized === 'PET') {
+          mapped = mapped.filter((r) => r.category === 'PET');
+        } else if (normalized === 'LAB_REPORT') {
+          mapped = mapped.filter(
+            (r) =>
+              r.category === 'LAB_REPORT' ||
+              (r.attachments || []).some((a) => ['LAB_RESULT', 'LAB_REPORT', 'LABORATORY'].includes((a.category || '').toUpperCase())),
+          );
+        } else if (normalized === 'CLINICAL_NOTE') {
+          mapped = mapped.filter(
+            (r) =>
+              r.category === 'CLINICAL_NOTE' ||
+              (r.subCategory || '').toUpperCase() === 'CONSULTATION',
+          );
+        } else if (catUpper === 'MEDICAL' || catUpper === 'GENERAL_MEDICAL' || normalized === 'GENERAL_MEDICAL') {
+          mapped = mapped.filter((r) =>
+            ['GENERAL_MEDICAL', 'LAB_REPORT', 'CLINICAL_NOTE'].includes(r.category || ''),
+          );
+        }
       }
     }
 
@@ -219,16 +532,28 @@ export class MedicalRecordService {
     return { success: true, isFavorite: isFav };
   }
 
-  async getFavoriteRecords(userId: string): Promise<MedicalRecordResponseDto[]> {
-    return this.getRecords(userId, undefined, true);
+  async getFavoriteRecords(
+    userId: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<MedicalRecordResponseDto[]> {
+    return this.getRecords(userId, undefined, true, subject);
   }
 
-  async exportRecordsPdf(userId: string, recordIds?: string[]): Promise<Buffer> {
+  async exportRecordsPdf(
+    userId: string,
+    recordIds?: string[],
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<Buffer> {
     const profile = await this.repository.findProfileByUserId(userId);
     if (!profile) {
       throw new NotFoundException('Patient profile not found. Please complete registration first.');
     }
-    let records = await this.repository.findRecordsByProfile(profile.id, true);
+    const resolvedSubject = await this.resolveSubject(
+      profile.id,
+      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      true,
+    );
+    let records = await this.repository.findRecordsByProfile(profile.id, true, resolvedSubject.familyMemberId);
     if (recordIds && recordIds.length > 0) {
       records = records.filter((r) => recordIds.includes(r.id));
     }
@@ -241,7 +566,7 @@ export class MedicalRecordService {
       status: r.status,
     }));
 
-    const timeline = await this.getTimeline(userId);
+    const timeline = await this.getTimeline(userId, subject);
 
     const buffer = ClinicalPdfBuilder.generateUnifiedClinicalRecordPdf({
       patient: profile,
@@ -262,20 +587,49 @@ export class MedicalRecordService {
   }
 
   async getRecordById(userId: string, recordId: string, roles: string[] = []): Promise<MedicalRecordResponseDto> {
-    const isStaffOrDoctorOrAdmin = roles.some((r) =>
-      ['DOCTOR', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
+    const upperRoles = this.normalizeRoles(roles);
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException(
+        'Access denied: Veterinarians are not authorized to access human patient clinical records',
+      );
+    }
+
+    const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    const isClinicianOrStaff = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
     );
     const record = await this.repository.findRecordById(recordId);
 
     if (!record) throw new NotFoundException('Medical record not found');
-    if (!isStaffOrDoctorOrAdmin) {
-      const profileId = await this.resolveProfile(userId);
-      if (record.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
-      const favIds = (typeof this.repository.getFavoriteRecordIds === 'function' ? await this.repository.getFavoriteRecordIds(profileId, userId) : []) || [];
-      return this.mapRecord(record, favIds.includes(record.id));
+
+    if (isAdmin) {
+      return this.mapRecord(record, false);
     }
 
-    return this.mapRecord(record, false);
+    if (isClinicianOrStaff) {
+      if (this.doctorAccessService) {
+        await this.doctorAccessService.verifyAccess(userId, record.patientProfileId, upperRoles, {
+          recordId: record.id,
+          familyMemberId: (record as any).familyMemberId ?? null,
+        });
+      } else {
+        const hasAccess = await this.repository.verifyDoctorAccessToPatient(
+          userId,
+          record.patientProfileId,
+        );
+        if (!hasAccess) {
+          throw new ForbiddenException(
+            'Access denied: You do not have valid clinical authorization to view this medical record',
+          );
+        }
+      }
+      return this.mapRecord(record, false);
+    }
+
+    const profileId = await this.resolveProfile(userId);
+    if (record.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+    const favIds = (typeof this.repository.getFavoriteRecordIds === 'function' ? await this.repository.getFavoriteRecordIds(profileId, userId) : []) || [];
+    return this.mapRecord(record, favIds.includes(record.id));
   }
 
   async updateRecord(
@@ -386,18 +740,35 @@ export class MedicalRecordService {
     return this.mapRecord(restored);
   }
 
-  async searchRecords(userId: string, query: string): Promise<MedicalRecordResponseDto[]> {
+  async searchRecords(
+    userId: string,
+    query: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<MedicalRecordResponseDto[]> {
     const profileId = await this.resolveProfile(userId);
     if (!query || query.trim().length === 0) {
-      return this.getRecords(userId);
+      return this.getRecords(userId, undefined, false, subject);
     }
-    const records = await this.repository.searchRecords(profileId, query.trim());
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      true,
+    );
+    const records = await this.repository.searchRecords(profileId, query.trim(), resolvedSubject.familyMemberId);
     return records.map((r) => this.mapRecord(r));
   }
 
-  async getTimeline(userId: string): Promise<MedicalTimelineItemDto[]> {
+  async getTimeline(
+    userId: string,
+    subject?: { familyMemberId?: string; recipientType?: string },
+  ): Promise<MedicalTimelineItemDto[]> {
     const profileId = await this.resolveProfile(userId);
-    const rawEvents = await this.repository.getTimeline(profileId);
+    const resolvedSubject = await this.resolveSubject(
+      profileId,
+      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      true,
+    );
+    const rawEvents = await this.repository.getTimeline(profileId, resolvedSubject.familyMemberId);
     return rawEvents.map((e) => ({
       id: e.id,
       eventType: e.eventType,
@@ -411,6 +782,50 @@ export class MedicalRecordService {
 
   // ─── Attachments Infrastructure ──────────────────────────────────────────
 
+  private validateUploadedBinaryFile(file: any, isProfilePhoto: boolean): string | undefined {
+    if (!file) return undefined;
+    if (typeof file.size !== 'number' || file.size <= 0) {
+      throw new BadRequestException('Uploaded file is empty');
+    }
+    if (isProfilePhoto) {
+      if (file.size > 5 * 1024 * 1024) {
+        throw new BadRequestException(`Profile photo size exceeds maximum limit of 5MB (${file.size} bytes provided)`);
+      }
+      const photoExt = path.extname(file.originalname || '').toLowerCase();
+      const allowedPhotoExts = ['.jpg', '.jpeg', '.png', '.webp'];
+      if (!allowedPhotoExts.includes(photoExt)) {
+        throw new BadRequestException(`Profile photo extension '${photoExt}' is not supported. Allowed: ${allowedPhotoExts.join(', ')}`);
+      }
+      const photoMime = file.mimetype || '';
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(photoMime)) {
+        throw new BadRequestException('Profile photo must be a valid JPEG, PNG, or WebP image');
+      }
+      if (file.buffer) {
+        validateImageBuffer(file.buffer);
+        return crypto.createHash('sha256').update(file.buffer).digest('hex');
+      }
+      return undefined;
+    }
+
+    if (file.size > MAX_FILE_SIZE) {
+      throw new BadRequestException(`File size exceeds maximum limit of 15MB (${file.size} bytes provided)`);
+    }
+    const rawExt = path.extname(file.originalname || '').toLowerCase();
+    const allowedExts = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.tiff', '.dcm'];
+    if (!allowedExts.includes(rawExt)) {
+      throw new BadRequestException(`File extension '${rawExt}' is not supported. Allowed: ${allowedExts.join(', ')}`);
+    }
+    const rawMime = (file.mimetype || '').toLowerCase();
+    if (rawMime && rawMime !== 'application/octet-stream' && !ALLOWED_MIME_TYPES.includes(rawMime)) {
+      throw new BadRequestException(`File MIME type '${file.mimetype}' is not supported. Allowed: ${ALLOWED_MIME_TYPES.join(', ')}`);
+    }
+    if (file.buffer) {
+      validateDocumentBuffer(file.buffer);
+      return crypto.createHash('sha256').update(file.buffer).digest('hex');
+    }
+    return undefined;
+  }
+
   async uploadAttachment(
     userId: string,
     recordId: string | null,
@@ -418,11 +833,23 @@ export class MedicalRecordService {
     roles: string[] = [],
     file?: any,
   ): Promise<MedicalAttachmentResponseDto> {
-    const isStaffOrDoctorOrAdmin = roles.some((r) =>
-      ['DOCTOR', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
+    const upperRoles = this.normalizeRoles(roles);
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException(
+        'Access denied: Veterinarians are not authorized to access human patient clinical records',
+      );
+    }
+
+    const isStaffOrDoctorOrAdmin = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r),
     );
 
     let targetProfileId: string;
+    let existingRecord: any = null;
+    if (recordId) {
+      existingRecord = await this.repository.findRecordById(recordId);
+      if (!existingRecord) throw new NotFoundException('Target medical record not found');
+    }
 
     if (!isStaffOrDoctorOrAdmin) {
       const callerProfile = await this.repository.findProfileByUserId(userId);
@@ -435,11 +862,8 @@ export class MedicalRecordService {
       targetProfileId = callerProfile.id;
     } else {
       let targetIdentifier = dto?.patientProfileId || dto?.patientId;
-      if (!targetIdentifier && recordId) {
-        const existingRecord = await this.repository.findRecordById(recordId);
-        if (existingRecord?.patientProfileId) {
-          targetIdentifier = existingRecord.patientProfileId;
-        }
+      if (!targetIdentifier && existingRecord?.patientProfileId) {
+        targetIdentifier = existingRecord.patientProfileId;
       }
       if (!targetIdentifier) {
         throw new BadRequestException('patientProfileId or recordId is required for clinical attachment uploads');
@@ -449,13 +873,52 @@ export class MedicalRecordService {
         throw new NotFoundException(`Patient profile '${targetIdentifier}' not found`);
       }
       targetProfileId = targetPatient.id;
+    }
 
-      const isDoctor = roles.some((r) => r.toUpperCase() === 'DOCTOR');
-      const isSuperOrAdmin = roles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r.toUpperCase()));
-      if (isDoctor && !isSuperOrAdmin) {
-        const hasAccess = await this.repository.verifyDoctorAccessToPatient(userId, targetProfileId);
-        if (!hasAccess) {
-          throw new ForbiddenException('Access denied: You are not authorized to upload attachments for this patient');
+    if (existingRecord && existingRecord.patientProfileId !== targetProfileId) {
+      throw new ForbiddenException('Access denied');
+    }
+
+    const resolvedSubject = await this.resolveSubject(
+      targetProfileId,
+      {
+        recipientType: dto?.recipientType,
+        familyMemberId:
+          dto?.familyMemberId !== undefined
+            ? dto.familyMemberId
+            : existingRecord?.familyMemberId ?? undefined,
+      },
+      true,
+    );
+
+    if (existingRecord && (existingRecord.familyMemberId ?? null) !== resolvedSubject.familyMemberId) {
+      throw new BadRequestException('Attachment familyMemberId does not match target medical record subject');
+    }
+
+    if (isStaffOrDoctorOrAdmin) {
+      const isSuperOrAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+      const isClinicianOrStaff = upperRoles.some((r) =>
+        ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+      );
+      if (isClinicianOrStaff && !isSuperOrAdmin) {
+        if (this.doctorAccessService) {
+          await this.doctorAccessService.verifyAccess(userId, targetProfileId, upperRoles, {
+            ...(recordId ? { recordId } : {}),
+            familyMemberId: resolvedSubject.familyMemberId,
+          });
+        } else {
+          const hasAccess = await this.repository.verifyDoctorAccessToPatient(userId, targetProfileId);
+          if (!hasAccess) {
+            throw new ForbiddenException('Access denied: You are not authorized to upload attachments for this patient');
+          }
+          if (this.scopeService) {
+            await this.scopeService.verifySubjectConsentForClinician(
+              userId,
+              targetProfileId,
+              upperRoles,
+              resolvedSubject.familyMemberId,
+            );
+          }
         }
       }
     }
@@ -472,37 +935,9 @@ export class MedicalRecordService {
     const isProfilePhoto = dto?.category?.toUpperCase() === 'PROFILE_PHOTO';
 
     if (file) {
-      if (isProfilePhoto) {
-        if (file.size > 5 * 1024 * 1024) {
-          throw new BadRequestException(`Profile photo size exceeds maximum limit of 5MB (${file.size} bytes provided)`);
-        }
-        const photoExt = path.extname(file.originalname || '').toLowerCase();
-        const allowedPhotoExts = ['.jpg', '.jpeg', '.png', '.webp'];
-        if (!allowedPhotoExts.includes(photoExt)) {
-          throw new BadRequestException(`Profile photo extension '${photoExt}' is not supported. Allowed: ${allowedPhotoExts.join(', ')}`);
-        }
-        const photoMime = file.mimetype || '';
-        if (!['image/jpeg', 'image/png', 'image/webp'].includes(photoMime)) {
-          throw new BadRequestException('Profile photo must be a valid JPEG, PNG, or WebP image');
-        }
-        if (file.buffer) {
-          validateImageBuffer(file.buffer);
-          checksum = crypto.createHash('sha256').update(file.buffer).digest('hex');
-        }
-      } else {
-        if (file.size > MAX_FILE_SIZE) {
-          throw new BadRequestException(`File size exceeds maximum limit of 15MB (${file.size} bytes provided)`);
-        }
-        const rawExt = path.extname(file.originalname || '').toLowerCase();
-        const allowedExts = ['.pdf', '.jpg', '.jpeg', '.png', '.webp', '.tiff', '.dcm'];
-        if (!allowedExts.includes(rawExt)) {
-          throw new BadRequestException(`File extension '${rawExt}' is not supported. Allowed: ${allowedExts.join(', ')}`);
-        }
-
-        if (file.buffer) {
-          validateDocumentBuffer(file.buffer);
-          checksum = crypto.createHash('sha256').update(file.buffer).digest('hex');
-        }
+      const computedChecksum = this.validateUploadedBinaryFile(file, isProfilePhoto);
+      if (computedChecksum) {
+        checksum = computedChecksum;
       }
 
       originalName = (file.originalname || 'document').replace(/[\0\r\n]/g, '');
@@ -569,31 +1004,16 @@ export class MedicalRecordService {
       storageUrl = dto.storageUrl;
     }
 
-    // If recordId provided, verify record ownership
-    if (recordId) {
-      const record = await this.repository.findRecordById(recordId);
-      if (!record) throw new NotFoundException('Target medical record not found');
-      if (record.patientProfileId !== targetProfileId) throw new ForbiddenException('Access denied');
-    }
-
-    const validCategories = [
-      'IMAGE', 'PDF', 'DICOM', 'SCANNED_DOC', 'PRESCRIPTION',
-      'REFERRAL_LETTER', 'LAB_RESULT', 'RADIOLOGY', 'CLINICAL_NOTE', 'OTHER',
-    ];
-    let sanitizedCategory = 'OTHER';
-    if (isProfilePhoto) {
-      sanitizedCategory = 'IMAGE';
-    } else if (dto?.category && validCategories.includes(dto.category.toUpperCase())) {
-      sanitizedCategory = dto.category.toUpperCase();
-    } else if (dto?.category?.toUpperCase() === 'LAB_REPORT') {
-      sanitizedCategory = 'LAB_RESULT';
-    }
+    const sanitizedCategory = isProfilePhoto
+      ? 'IMAGE'
+      : this.normalizeAttachmentCategory(dto?.category);
 
     let attachment: any;
     try {
       attachment = await this.repository.createAttachment({
         medicalRecordId: recordId,
         patientProfileId: targetProfileId,
+        familyMemberId: resolvedSubject.familyMemberId,
         fileName,
         originalName,
         fileSize,
@@ -662,17 +1082,55 @@ export class MedicalRecordService {
       throw new BadRequestException('Path traversal attempt detected');
     }
 
+    const upperRoles = this.normalizeRoles(roles);
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException(
+        'Access denied: Veterinarians are not authorized to access human patient clinical records',
+      );
+    }
+
+    if (!callerUserId) {
+      throw new ForbiddenException('Authentication required');
+    }
+
+    const attachment =
+      typeof this.repository.findAttachmentByFileName === 'function'
+        ? await this.repository.findAttachmentByFileName(filename)
+        : null;
+
     // Authorization against attachment owner/patient
     const uuidMatch = filename.match(/^att-([0-9a-fA-F-]{36})-/);
-    const fileTargetProfileId = uuidMatch ? uuidMatch[1] : (filename.split('-')[1] || null);
+    const fileTargetProfileId =
+      attachment?.patientProfileId ||
+      (uuidMatch ? uuidMatch[1] : filename.split('-')[1] || null);
 
-    const isAdmin = roles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'STAFF'].includes(r.toUpperCase()));
-    if (!isAdmin && callerUserId) {
-      if (roles.some((r) => ['DOCTOR', 'PRACTITIONER'].includes(r.toUpperCase()))) {
-        if (fileTargetProfileId) {
+    const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    const isClinicianOrStaff = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+    );
+    if (!isAdmin) {
+      if (isClinicianOrStaff) {
+        if (!fileTargetProfileId) {
+          throw new ForbiddenException('Access denied: You do not have permission to view this attachment');
+        }
+        if (this.doctorAccessService) {
+          await this.doctorAccessService.verifyAccess(callerUserId, fileTargetProfileId, upperRoles, {
+            ...(attachment?.id ? { attachmentId: attachment.id } : {}),
+            fileName: filename,
+            familyMemberId: attachment?.familyMemberId ?? null,
+          });
+        } else {
           const hasAccess = await this.repository.verifyDoctorAccessToPatient(callerUserId, fileTargetProfileId);
           if (!hasAccess) {
             throw new ForbiddenException('Access denied: You do not have permission to view this attachment');
+          }
+          if (this.scopeService) {
+            await this.scopeService.verifySubjectConsentForClinician(
+              callerUserId,
+              fileTargetProfileId,
+              upperRoles,
+              attachment?.familyMemberId ?? null,
+            );
           }
         }
       } else {
@@ -682,12 +1140,10 @@ export class MedicalRecordService {
         } catch {
           callerProfileId = null;
         }
-        if (fileTargetProfileId && fileTargetProfileId !== callerProfileId) {
+        if (!callerProfileId || !fileTargetProfileId || fileTargetProfileId !== callerProfileId) {
           throw new ForbiddenException('Access denied: You do not have permission to view this attachment');
         }
       }
-    } else if (!callerUserId) {
-      throw new ForbiddenException('Authentication required');
     }
 
     const ext = path.extname(filename).toLowerCase();
@@ -749,6 +1205,8 @@ export class MedicalRecordService {
       res.setHeader('Expires', '0');
       res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
 
       const fileStream = fs.createReadStream(filePath);
@@ -783,14 +1241,23 @@ export class MedicalRecordService {
       fileCategory?: string;
       patientProfileId?: string;
       patientId?: string;
+      recipientType?: 'SELF' | 'FAMILY_MEMBER';
+      familyMemberId?: string;
+      appointmentId?: string;
     },
     roles: string[] = [],
     file?: any,
   ): Promise<MedicalRecordResponseDto> {
-    const rawCategory = dto?.category?.toUpperCase() || 'GENERAL_MEDICAL';
-    const category = ['GENERAL_MEDICAL', 'DENTAL', 'VISION'].includes(rawCategory)
-      ? rawCategory
-      : 'GENERAL_MEDICAL';
+    const category = this.normalizeRecordCategory(dto?.category);
+    const derivedFileCategory = this.deriveUploadFileCategory(category, dto?.recordType, dto?.fileCategory);
+    const isProfilePhoto = derivedFileCategory.toUpperCase() === 'PROFILE_PHOTO';
+
+    // Validate file presence, size, MIME, extension, and magic-bytes BEFORE creating any DB record
+    // so invalid uploads (e.g. missing file, text/html, or corrupted PNG) fail cleanly with 400 and zero orphan rows.
+    if (!file || !file.buffer) {
+      throw new BadRequestException('Document or image file is required for upload');
+    }
+    this.validateUploadedBinaryFile(file, isProfilePhoto);
 
     const cleanTitle = dto?.title?.trim() || (file?.originalname ? `Record: ${file.originalname}` : `${category} Clinical Record`);
     const serviceDate = dto?.serviceDate ? new Date(dto.serviceDate).toISOString() : new Date().toISOString();
@@ -801,6 +1268,9 @@ export class MedicalRecordService {
       category: category as any,
       patientProfileId: targetPatientId,
       patientId: targetPatientId,
+      recipientType: dto?.recipientType,
+      familyMemberId: dto?.familyMemberId,
+      appointmentId: dto?.appointmentId,
       chiefComplaint: dto?.chiefComplaint || dto?.recordType || undefined,
       clinicalNotes: dto?.notes || undefined,
       encounter: (dto?.doctorName || dto?.facilityName) ? {
@@ -811,38 +1281,125 @@ export class MedicalRecordService {
     } as CreateMedicalRecordDto, roles);
 
     if (file) {
-      await this.uploadAttachment(
-        userId,
-        createdRecord.id,
-        {
-          category: dto?.fileCategory || 'SCANNED_DOC',
-          patientProfileId: createdRecord.patientProfileId,
-        },
-        roles,
-        file,
-      );
+      try {
+        await this.uploadAttachment(
+          userId,
+          createdRecord.id,
+          {
+            category: derivedFileCategory,
+            patientProfileId: createdRecord.patientProfileId,
+            recipientType: createdRecord.recipientType,
+            familyMemberId: createdRecord.familyMemberId ?? undefined,
+          },
+          roles,
+          file,
+        );
+      } catch (attErr) {
+        if (typeof this.repository.hardDeleteRecord === 'function') {
+          await this.repository.hardDeleteRecord(createdRecord.id).catch(() => {});
+        } else {
+          await this.repository.softDeleteRecord(createdRecord.id).catch(() => {});
+        }
+        throw attErr;
+      }
     }
 
     return this.getRecordById(userId, createdRecord.id, roles);
   }
 
-  async getRecordAttachments(userId: string, recordId: string): Promise<MedicalAttachmentResponseDto[]> {
-    const profileId = await this.resolveProfile(userId);
-    const record = await this.repository.findRecordById(recordId);
+  async getRecordAttachments(
+    userId: string,
+    recordId: string,
+    roles: string[] = [],
+  ): Promise<MedicalAttachmentResponseDto[]> {
+    const upperRoles = this.normalizeRoles(roles);
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException(
+        'Access denied: Veterinarians are not authorized to access human patient clinical records',
+      );
+    }
 
+    const record = await this.repository.findRecordById(recordId);
     if (!record) throw new NotFoundException('Medical record not found');
-    if (record.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+
+    const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    const isClinicianOrStaff = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+    );
+
+    if (!isAdmin) {
+      if (isClinicianOrStaff) {
+        if (this.doctorAccessService) {
+          await this.doctorAccessService.verifyAccess(userId, record.patientProfileId, upperRoles, {
+            recordId: record.id,
+            familyMemberId: record.familyMemberId ?? null,
+          });
+        } else {
+          const hasAccess = await this.repository.verifyDoctorAccessToPatient(userId, record.patientProfileId);
+          if (!hasAccess) throw new ForbiddenException('Access denied');
+          if (this.scopeService) {
+            await this.scopeService.verifySubjectConsentForClinician(
+              userId,
+              record.patientProfileId,
+              upperRoles,
+              record.familyMemberId ?? null,
+            );
+          }
+        }
+      } else {
+        const profileId = await this.resolveProfile(userId);
+        if (record.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+      }
+    }
 
     const attachments = await this.repository.findAttachmentsByRecord(recordId);
     return attachments.map((a) => this.mapAttachment(a));
   }
 
-  async getAttachmentById(userId: string, attachmentId: string): Promise<MedicalAttachmentResponseDto> {
-    const profileId = await this.resolveProfile(userId);
-    const attachment = await this.repository.findAttachmentById(attachmentId);
+  async getAttachmentById(
+    userId: string,
+    attachmentId: string,
+    roles: string[] = [],
+  ): Promise<MedicalAttachmentResponseDto> {
+    const upperRoles = this.normalizeRoles(roles);
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException(
+        'Access denied: Veterinarians are not authorized to access human patient clinical records',
+      );
+    }
 
+    const attachment = await this.repository.findAttachmentById(attachmentId);
     if (!attachment) throw new NotFoundException('Attachment not found');
-    if (attachment.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+
+    const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    const isClinicianOrStaff = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+    );
+
+    if (!isAdmin) {
+      if (isClinicianOrStaff) {
+        if (this.doctorAccessService) {
+          await this.doctorAccessService.verifyAccess(userId, attachment.patientProfileId, upperRoles, {
+            attachmentId: attachment.id,
+            familyMemberId: attachment.familyMemberId ?? null,
+          });
+        } else {
+          const hasAccess = await this.repository.verifyDoctorAccessToPatient(userId, attachment.patientProfileId);
+          if (!hasAccess) throw new ForbiddenException('Access denied');
+          if (this.scopeService) {
+            await this.scopeService.verifySubjectConsentForClinician(
+              userId,
+              attachment.patientProfileId,
+              upperRoles,
+              attachment.familyMemberId ?? null,
+            );
+          }
+        }
+      } else {
+        const profileId = await this.resolveProfile(userId);
+        if (attachment.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+      }
+    }
 
     return this.mapAttachment(attachment);
   }
@@ -932,17 +1489,42 @@ export class MedicalRecordService {
     roles: string[] = [],
     expiresInSeconds?: number,
   ): Promise<PresignedDownloadResult> {
+    const upperRoles = this.normalizeRoles(roles);
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException(
+        'Access denied: Veterinarians are not authorized to access human patient clinical records',
+      );
+    }
+
     const attachment = await this.repository.findAttachmentById(attachmentId);
     if (!attachment) {
       throw new NotFoundException('Attachment not found');
     }
 
-    const isAdmin = roles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'STAFF'].includes(r.toUpperCase()));
+    const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    const isClinicianOrStaff = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+    );
     if (!isAdmin) {
-      if (roles.some((r) => ['DOCTOR', 'PRACTITIONER'].includes(r.toUpperCase()))) {
-        const hasAccess = await this.repository.verifyDoctorAccessToPatient(callerUserId, attachment.patientProfileId);
-        if (!hasAccess) {
-          throw new ForbiddenException('Access denied: You do not have permission to download this attachment');
+      if (isClinicianOrStaff) {
+        if (this.doctorAccessService) {
+          await this.doctorAccessService.verifyAccess(callerUserId, attachment.patientProfileId, upperRoles, {
+            attachmentId: attachment.id,
+            familyMemberId: attachment.familyMemberId ?? null,
+          });
+        } else {
+          const hasAccess = await this.repository.verifyDoctorAccessToPatient(callerUserId, attachment.patientProfileId);
+          if (!hasAccess) {
+            throw new ForbiddenException('Access denied: You do not have permission to download this attachment');
+          }
+          if (this.scopeService) {
+            await this.scopeService.verifySubjectConsentForClinician(
+              callerUserId,
+              attachment.patientProfileId,
+              upperRoles,
+              attachment.familyMemberId ?? null,
+            );
+          }
         }
       } else {
         let profileId: string | null = null;
@@ -958,7 +1540,16 @@ export class MedicalRecordService {
     }
 
     if (!this.b2StorageService || !this.b2StorageService.isConfigured()) {
-      throw new InternalServerErrorException('Backblaze B2 storage is not configured for presigned downloads');
+      const uploadDir = path.resolve(process.cwd(), 'data', 'uploads', 'attachments');
+      const localPath = path.resolve(uploadDir, attachment.fileName);
+      if (!localPath.startsWith(uploadDir) || !fs.existsSync(localPath)) {
+        throw new NotFoundException('Attachment file not found');
+      }
+      return {
+        downloadUrl: `/api/v1/attachments/file/${attachment.fileName}`,
+        storageKey: attachment.storageKey,
+        expiresInSeconds: expiresInSeconds || 900,
+      } as any;
     }
 
     return this.b2StorageService.generatePresignedDownloadUrl({
@@ -1062,30 +1653,62 @@ export class MedicalRecordService {
     roles: string[] = [],
     ipAddress?: string,
   ): Promise<any> {
+    const upperRoles = this.normalizeRoles(roles);
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException(
+        'Access denied: Veterinarians are not authorized to access human patient clinical records',
+      );
+    }
+
     const record = await this.repository.findRecordById(recordId);
     if (!record) {
       throw new NotFoundException(`Medical record '${recordId}' not found`);
     }
 
-    const isStaffOrDoctorOrAdmin = roles.some((r) =>
-      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
+    const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    const isClinicianOrStaff = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
     );
-    if (!isStaffOrDoctorOrAdmin) {
+    if (!isAdmin && !isClinicianOrStaff) {
       throw new ForbiddenException('Only clinicians and authorized staff may append clinical addenda');
     }
 
-    let authorName = 'Dr. Clinical Provider';
-    try {
-      const callerProfile: any = await this.repository.findProfileByUserId(userId);
-      if (callerProfile) {
-        authorName = `${callerProfile.firstName || ''} ${callerProfile.lastName || ''}`.trim() || authorName;
+    let accessResult: any = null;
+    if (!isAdmin && isClinicianOrStaff) {
+      if (this.doctorAccessService) {
+        accessResult = await this.doctorAccessService.verifyAccess(userId, record.patientProfileId, upperRoles, {
+          recordId: record.id,
+          familyMemberId: (record as any).familyMemberId ?? null,
+          ipAddress,
+        });
+      } else {
+        const hasAccess = await this.repository.verifyDoctorAccessToPatient(userId, record.patientProfileId);
+        if (!hasAccess) {
+          throw new ForbiddenException('Access denied: You do not have permission to append addenda to this record');
+        }
       }
-    } catch {}
+    }
+
+    let authorName: string | null = null;
+    if (accessResult?.doctor?.fullName) {
+      authorName = accessResult.doctor.fullName;
+    } else {
+      try {
+        const callerProfile: any = await this.repository.findProfileByUserId(userId);
+        if (callerProfile) {
+          authorName =
+            callerProfile.fullName ||
+            `${callerProfile.firstName || ''} ${callerProfile.lastName || ''}`.trim() ||
+            null;
+        }
+      } catch {}
+    }
+    const resolvedAuthorName = authorName || userId;
 
     const addendum = await this.repository.createAddendum({
       medicalRecordId: record.id,
       authorDoctorId: userId,
-      authorName,
+      authorName: resolvedAuthorName,
       addendumNotes: dto.addendumNotes,
       reason: dto.reason,
     });
@@ -1095,7 +1718,7 @@ export class MedicalRecordService {
         medicalRecordId: record.id,
         action: 'ADDENDUM_APPENDED',
         performedBy: userId,
-        details: `Clinical addendum appended by ${authorName} (${userId})`,
+        details: `Clinical addendum appended by ${resolvedAuthorName} (${userId})`,
       });
     } catch {}
 
@@ -1111,18 +1734,40 @@ export class MedicalRecordService {
   }
 
   async getAddenda(userId: string, recordId: string, roles: string[] = []): Promise<any[]> {
+    const upperRoles = this.normalizeRoles(roles);
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException(
+        'Access denied: Veterinarians are not authorized to access human patient clinical records',
+      );
+    }
+
     const record = await this.repository.findRecordById(recordId);
     if (!record) {
       throw new NotFoundException(`Medical record '${recordId}' not found`);
     }
 
-    const isStaffOrDoctorOrAdmin = roles.some((r) =>
-      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
+    const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    const isClinicianOrStaff = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
     );
-    if (!isStaffOrDoctorOrAdmin) {
-      const callerProfile = await this.repository.findProfileByUserId(userId);
-      if (!callerProfile || callerProfile.id !== record.patientProfileId) {
-        throw new ForbiddenException('Access to medical record addenda denied');
+    if (!isAdmin) {
+      if (isClinicianOrStaff) {
+        if (this.doctorAccessService) {
+          await this.doctorAccessService.verifyAccess(userId, record.patientProfileId, upperRoles, {
+            recordId: record.id,
+            familyMemberId: (record as any).familyMemberId ?? null,
+          });
+        } else {
+          const hasAccess = await this.repository.verifyDoctorAccessToPatient(userId, record.patientProfileId);
+          if (!hasAccess) {
+            throw new ForbiddenException('Access to medical record addenda denied');
+          }
+        }
+      } else {
+        const callerProfile = await this.repository.findProfileByUserId(userId);
+        if (!callerProfile || callerProfile.id !== record.patientProfileId) {
+          throw new ForbiddenException('Access to medical record addenda denied');
+        }
       }
     }
 
@@ -1140,6 +1785,51 @@ export class MedicalRecordService {
 
   // ─── Record Share Grants (Priority 9) ─────────────────────────────────────
 
+  private assertNotVeterinarian(upperRoles: string[]): void {
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException(
+        'Access denied: Veterinarians are not authorized to access human patient clinical records',
+      );
+    }
+  }
+
+  private async verifyRecordShareAccess(
+    userId: string,
+    record: { id: string; patientProfileId: string },
+    upperRoles: string[],
+    ipAddress?: string,
+    deniedMessage = 'You do not have permission to share this record',
+  ): Promise<void> {
+    const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
+    if (isAdmin) {
+      return;
+    }
+
+    const isClinicianOrStaff = upperRoles.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
+    );
+    if (isClinicianOrStaff) {
+      if (this.doctorAccessService) {
+        await this.doctorAccessService.verifyAccess(userId, record.patientProfileId, upperRoles, {
+          recordId: record.id,
+          familyMemberId: (record as any).familyMemberId ?? null,
+          ipAddress,
+        });
+      } else {
+        const hasAccess = await this.repository.verifyDoctorAccessToPatient(userId, record.patientProfileId);
+        if (!hasAccess) {
+          throw new ForbiddenException(deniedMessage);
+        }
+      }
+      return;
+    }
+
+    const callerProfile = await this.repository.findProfileByUserId(userId);
+    if (!callerProfile || callerProfile.id !== record.patientProfileId) {
+      throw new ForbiddenException(deniedMessage);
+    }
+  }
+
   async createShareGrant(
     userId: string,
     recordId: string,
@@ -1147,20 +1837,21 @@ export class MedicalRecordService {
     roles: string[] = [],
     ipAddress?: string,
   ): Promise<any> {
+    const upperRoles = this.normalizeRoles(roles);
+    this.assertNotVeterinarian(upperRoles);
+
     const record = await this.repository.findRecordById(recordId);
     if (!record) {
       throw new NotFoundException(`Medical record '${recordId}' not found`);
     }
 
-    const isAuthorized = roles.some((r) =>
-      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r.toUpperCase()),
+    await this.verifyRecordShareAccess(
+      userId,
+      record,
+      upperRoles,
+      ipAddress,
+      'You do not have permission to share this record',
     );
-    if (!isAuthorized) {
-      const callerProfile = await this.repository.findProfileByUserId(userId);
-      if (!callerProfile || callerProfile.id !== record.patientProfileId) {
-        throw new ForbiddenException('You do not have permission to share this record');
-      }
-    }
 
     const hours = Math.min(Math.max(1, dto.expiryHours || 72), 720);
     const expiresAt = new Date(Date.now() + hours * 3600 * 1000);
@@ -1185,7 +1876,7 @@ export class MedicalRecordService {
       });
     } catch {}
 
-    const baseUrl = process.env.BASE_URL || 'https://360api.vnvision.in';
+    const baseUrl = process.env.PUBLIC_API_URL || process.env.BASE_URL || '';
     return {
       id: grant.id,
       medicalRecordId: grant.medicalRecordId,
@@ -1204,13 +1895,24 @@ export class MedicalRecordService {
   }
 
   async getShareGrants(userId: string, recordId: string, roles: string[] = []): Promise<any[]> {
+    const upperRoles = this.normalizeRoles(roles);
+    this.assertNotVeterinarian(upperRoles);
+
     const record = await this.repository.findRecordById(recordId);
     if (!record) {
       throw new NotFoundException(`Medical record '${recordId}' not found`);
     }
 
+    await this.verifyRecordShareAccess(
+      userId,
+      record,
+      upperRoles,
+      undefined,
+      'You do not have permission to view share grants for this record',
+    );
+
     const grants = await this.repository.findShareGrantsByRecordId(record.id);
-    const baseUrl = process.env.BASE_URL || 'https://360api.vnvision.in';
+    const baseUrl = process.env.PUBLIC_API_URL || process.env.BASE_URL || '';
     return grants.map((g: any) => ({
       id: g.id,
       medicalRecordId: g.medicalRecordId,
@@ -1235,6 +1937,22 @@ export class MedicalRecordService {
     roles: string[] = [],
     ipAddress?: string,
   ): Promise<{ message: string; revokedAt: string }> {
+    const upperRoles = this.normalizeRoles(roles);
+    this.assertNotVeterinarian(upperRoles);
+
+    const record = await this.repository.findRecordById(recordId);
+    if (!record) {
+      throw new NotFoundException(`Medical record '${recordId}' not found`);
+    }
+
+    await this.verifyRecordShareAccess(
+      userId,
+      record,
+      upperRoles,
+      ipAddress,
+      'You do not have permission to revoke share grants for this record',
+    );
+
     const revoked = await this.repository.revokeShareGrant(recordId, grantId);
     if (!revoked) {
       throw new NotFoundException(`Share grant '${grantId}' not found for medical record '${recordId}'`);

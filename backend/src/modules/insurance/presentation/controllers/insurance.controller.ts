@@ -12,7 +12,7 @@ import { OnboardInsuranceDto, OnboardInsuranceResponseDto } from '../dto/onboard
 import { InsuranceOcrScanDto, InsuranceOcrScanResponseDto } from '../dto/insurance-ocr-scan.dto';
 import { InsuranceOcrConfirmDto, InsuranceOcrConfirmResponseDto } from '../dto/insurance-ocr-confirm.dto';
 import {
-  CreateProviderDto, CreatePlanDto, CreateFullPolicyDto, PolicyActionDto, CreateClaimDraftDto,
+  CreateProviderDto, CreatePlanDto, CreateFullPolicyDto, UpdateInsurancePolicyDto, PolicyActionDto, CreateClaimDraftDto,
 } from '../dto/create-provider.dto';
 import {
   InsuranceProviderResponseDto, InsurancePlanResponseDto, InsurancePolicyResponseDto,
@@ -29,6 +29,7 @@ export class InsuranceController {
   // ─── Provider & Plan Endpoints ──────────────────────────────────────────
 
   @Post('providers')
+  @Roles('ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN', 'STAFF')
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create an insurance provider' })
   @SwaggerResponse({ status: 201, type: InsuranceProviderResponseDto })
@@ -91,6 +92,7 @@ export class InsuranceController {
   }
 
   @Get('statistics')
+  @Roles('ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN', 'STAFF')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Get platform-wide insurance statistics' })
   @SwaggerResponse({ status: 200, type: InsuranceStatsResponseDto })
@@ -112,8 +114,18 @@ export class InsuranceController {
   @ApiOperation({ summary: 'Update insurance policy details (blocked if ARCHIVED)' })
   @ApiParam({ name: 'id', description: 'Insurance Policy ID' })
   @SwaggerResponse({ status: 200, type: InsurancePolicyResponseDto })
-  async updatePolicyDetails(@Req() req: any, @Param('id') id: string, @Body() dto: Partial<CreateFullPolicyDto>): Promise<InsurancePolicyResponseDto> {
+  async updatePolicyDetails(@Req() req: any, @Param('id') id: string, @Body() dto: UpdateInsurancePolicyDto): Promise<InsurancePolicyResponseDto> {
     return this.insuranceService.updatePolicyDetails(req.user.userId, id, dto);
+  }
+
+  @Delete('policies/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Soft-delete / remove an insurance policy' })
+  @ApiParam({ name: 'id', description: 'Insurance Policy ID' })
+  @SwaggerResponse({ status: 200, description: 'Insurance policy deleted' })
+  async deletePolicy(@Req() req: any, @Param('id') id: string): Promise<{ message: string }> {
+    const userId = req.user?.userId || req.user?.id;
+    return this.insuranceService.deletePolicy(userId, id);
   }
 
   @Post('policies/:id/activate')

@@ -1,11 +1,14 @@
 import {
   Controller, Get, Post, Put, Delete, Body, Param, Query, UseGuards, Req, HttpCode, HttpStatus,
+  UseInterceptors, UploadedFile, BadRequestException,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiParam, ApiQuery, ApiConsumes } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { RolesGuard } from '@modules/auth/infrastructure/guards/roles.guard';
 import { Roles } from '@modules/auth/infrastructure/decorators/roles.decorator';
 import { OCRJobService } from '../../application/use-cases/ocr.service';
+import { GeminiOcrClient } from '../../infrastructure/clients/gemini-ocr.client';
 import {
   OCRJobResponseDto, ExtractedFieldResponseDto, OCRTemplateResponseDto,
   OCRVerificationResponseDto, OCRDashboardResponseDto, OCRReviewHistoryItemDto,
@@ -20,7 +23,10 @@ import {
 @UseGuards(AuthGuard('jwt'), RolesGuard)
 @ApiBearerAuth('JWT-Auth')
 export class OCRController {
-  constructor(private readonly ocrJobService: OCRJobService) {}
+  constructor(
+    private readonly ocrJobService: OCRJobService,
+    private readonly geminiOcrClient: GeminiOcrClient,
+  ) {}
 
   // ─── Analytics & Dashboard ───────────────────────────────────────────────
 
@@ -233,4 +239,245 @@ export class OCRController {
     const caller = req?.user || (req?.roles ? req : req);
     return this.ocrJobService.submitVerification(jobId, caller, dto);
   }
+
+  // ─── Gemini AI Document Extraction Endpoints ──────────────────────────────
+
+  @Post('insurance/extract')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Extract structured insurance policy data via Gemini AI OCR' })
+  async extractInsuranceCard(
+    @Req() req: any,
+    @UploadedFile() file: any,
+    @Body() body?: any,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('A document image or PDF file is required for OCR extraction');
+    }
+    const result = await this.geminiOcrClient.extractInsuranceCard(file.buffer, file.mimetype || 'image/jpeg');
+    const fields: Array<{ label: string; value: string; confidence?: number }> = [];
+    if (result.providerName) fields.push({ label: 'providerName', value: result.providerName, confidence: result.confidence });
+    if (result.policyNumber) fields.push({ label: 'policyNumber', value: result.policyNumber, confidence: result.confidence });
+    if (result.groupNumber) fields.push({ label: 'groupNumber', value: result.groupNumber, confidence: result.confidence });
+    if (result.memberName) fields.push({ label: 'memberName', value: result.memberName, confidence: result.confidence });
+    if (result.insuranceType) fields.push({ label: 'insuranceType', value: result.insuranceType, confidence: result.confidence });
+    if (result.copayDetails) fields.push({ label: 'copayDetails', value: result.copayDetails, confidence: result.confidence });
+
+    const job = await this.ocrJobService.registerAiOcrJob({
+      userId: req?.user?.userId || req?.user?.id,
+      documentType: 'INSURANCE',
+      fields,
+      overallConfidence: result.confidence || 0.95,
+      filename: file.originalname,
+      fileBuffer: file.buffer,
+      mimeType: file.mimetype || 'image/jpeg',
+      engineModel: this.geminiOcrClient.getModelName(),
+    });
+
+    return {
+      success: true,
+      data: {
+        ...result,
+        ocrJobId: job.id,
+        verificationStatus: job.status,
+      },
+      engine: 'Google-Gemini-AI',
+    };
+  }
+
+  @Post('health-record/extract')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Extract medical report metadata via Gemini AI OCR' })
+  async extractHealthRecord(
+    @Req() req: any,
+    @UploadedFile() file: any,
+    @Body() body?: any,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('A medical document image or PDF file is required for OCR extraction');
+    }
+    const result = await this.geminiOcrClient.extractHealthRecord(file.buffer, file.mimetype || 'image/jpeg');
+    const fields: Array<{ label: string; value: string; confidence?: number }> = [];
+    if (result.title) fields.push({ label: 'title', value: result.title, confidence: result.confidence });
+    if (result.documentType) fields.push({ label: 'documentType', value: result.documentType, confidence: result.confidence });
+    if (result.documentDate) fields.push({ label: 'documentDate', value: result.documentDate, confidence: result.confidence });
+    if (result.providerOrFacility) fields.push({ label: 'providerOrFacility', value: result.providerOrFacility, confidence: result.confidence });
+    if (result.prescribingDoctor) fields.push({ label: 'prescribingDoctor', value: result.prescribingDoctor, confidence: result.confidence });
+    if (result.documentedDiagnosis) fields.push({ label: 'documentedDiagnosis', value: result.documentedDiagnosis, confidence: result.confidence });
+    if (result.vitals?.bloodPressure) fields.push({ label: 'bloodPressure', value: result.vitals.bloodPressure, confidence: result.confidence });
+    if (result.vitals?.heartRate) fields.push({ label: 'heartRate', value: result.vitals.heartRate, confidence: result.confidence });
+    if (result.vitals?.temperature) fields.push({ label: 'temperature', value: result.vitals.temperature, confidence: result.confidence });
+    if (result.medications && result.medications.length > 0) {
+      fields.push({ label: 'medicationsCount', value: result.medications.length.toString(), confidence: result.confidence });
+      result.medications.forEach((m, idx) => {
+        fields.push({ label: `medication_${idx + 1}`, value: `${m.name} ${m.strength || ''} (${m.frequency || ''} - ${m.duration || ''})`.trim(), confidence: result.confidence });
+      });
+    }
+    if (result.laboratoryInvestigations && result.laboratoryInvestigations.length > 0) {
+      result.laboratoryInvestigations.forEach((l) => {
+        fields.push({ label: `lab_${l.test}`, value: `${l.value} ${l.unit || ''}`.trim(), confidence: result.confidence });
+      });
+    }
+    if (result.summaryText) fields.push({ label: 'summaryText', value: result.summaryText, confidence: result.confidence });
+
+    const job = await this.ocrJobService.registerAiOcrJob({
+      userId: req?.user?.userId || req?.user?.id,
+      targetProfileId: body?.targetProfileId || body?.patientProfileId,
+      targetPatientName: body?.targetPatientName,
+      documentType: 'HEALTH_RECORD',
+      fields,
+      overallConfidence: result.confidence || 0.95,
+      filename: file.originalname,
+      fileBuffer: file.buffer,
+      mimeType: file.mimetype || 'image/jpeg',
+      engineModel: this.geminiOcrClient.getModelName(),
+    });
+
+    return {
+      success: true,
+      data: {
+        ...result,
+        ocrJobId: job.id,
+        verificationStatus: job.status,
+      },
+      engine: 'Google-Gemini-AI',
+    };
+  }
+
+  @Post('dental-record/extract')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Extract dental record metadata via Gemini AI OCR' })
+  async extractDentalRecord(
+    @Req() req: any,
+    @UploadedFile() file: any,
+    @Body() body?: any,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('A dental document image or PDF file is required for OCR extraction');
+    }
+    const result = await this.geminiOcrClient.extractDentalRecord(file.buffer, file.mimetype || 'image/jpeg');
+    const fields: Array<{ label: string; value: string; confidence?: number }> = [];
+    if (result.title) fields.push({ label: 'title', value: result.title, confidence: result.confidence });
+    if (result.documentDate) fields.push({ label: 'documentDate', value: result.documentDate, confidence: result.confidence });
+    if (result.clinicName) fields.push({ label: 'clinicName', value: result.clinicName, confidence: result.confidence });
+    if (result.dentistName) fields.push({ label: 'dentistName', value: result.dentistName, confidence: result.confidence });
+    if (result.procedureOrTooth) fields.push({ label: 'procedureOrTooth', value: result.procedureOrTooth, confidence: result.confidence });
+
+    const job = await this.ocrJobService.registerAiOcrJob({
+      userId: req?.user?.userId || req?.user?.id,
+      targetProfileId: body?.targetProfileId || body?.patientProfileId,
+      targetPatientName: body?.targetPatientName,
+      documentType: 'DENTAL',
+      fields,
+      overallConfidence: result.confidence || 0.95,
+      filename: file.originalname,
+      fileBuffer: file.buffer,
+      mimeType: file.mimetype || 'image/jpeg',
+      engineModel: this.geminiOcrClient.getModelName(),
+    });
+
+    return {
+      success: true,
+      data: {
+        ...result,
+        ocrJobId: job.id,
+        verificationStatus: job.status,
+      },
+      engine: 'Google-Gemini-AI',
+    };
+  }
+
+  @Post('vision-record/extract')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Extract vision/optometry prescription metadata via Gemini AI OCR' })
+  async extractVisionRecord(
+    @Req() req: any,
+    @UploadedFile() file: any,
+    @Body() body?: any,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('A vision prescription document image or PDF file is required for OCR extraction');
+    }
+    const result = await this.geminiOcrClient.extractVisionRecord(file.buffer, file.mimetype || 'image/jpeg');
+    const fields: Array<{ label: string; value: string; confidence?: number }> = [];
+    if (result.title) fields.push({ label: 'title', value: result.title, confidence: result.confidence });
+    if (result.clinicOrOptometrist) fields.push({ label: 'clinicOrOptometrist', value: result.clinicOrOptometrist, confidence: result.confidence });
+    if (result.prescribingDoctor) fields.push({ label: 'prescribingDoctor', value: result.prescribingDoctor, confidence: result.confidence });
+    if (result.rightEyeSphere) fields.push({ label: 'rightEyeSphere', value: result.rightEyeSphere, confidence: result.confidence });
+    if (result.leftEyeSphere) fields.push({ label: 'leftEyeSphere', value: result.leftEyeSphere, confidence: result.confidence });
+    if (result.pupillaryDistance) fields.push({ label: 'pupillaryDistance', value: result.pupillaryDistance, confidence: result.confidence });
+
+    const job = await this.ocrJobService.registerAiOcrJob({
+      userId: req?.user?.userId || req?.user?.id,
+      targetProfileId: body?.targetProfileId || body?.patientProfileId,
+      targetPatientName: body?.targetPatientName,
+      documentType: 'VISION',
+      fields,
+      overallConfidence: result.confidence || 0.95,
+      filename: file.originalname,
+      fileBuffer: file.buffer,
+      mimeType: file.mimetype || 'image/jpeg',
+      engineModel: this.geminiOcrClient.getModelName(),
+    });
+
+    return {
+      success: true,
+      data: {
+        ...result,
+        ocrJobId: job.id,
+        verificationStatus: job.status,
+      },
+      engine: 'Google-Gemini-AI',
+    };
+  }
+
+  @Post('dynamic/extract')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Extract dynamic document metadata (Health, Insurance, Identity, Transport, etc.) via Gemini AI OCR' })
+  async extractDynamicDocument(
+    @Req() req: any,
+    @UploadedFile() file: any,
+    @Body() body?: any,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('A document image or PDF file is required for dynamic OCR extraction');
+    }
+    const result = await this.geminiOcrClient.extractDynamicDocument(file.buffer, file.mimetype || 'image/jpeg');
+
+    const job = await this.ocrJobService.registerAiOcrJob({
+      userId: req?.user?.userId || req?.user?.id,
+      targetProfileId: body?.targetProfileId || body?.patientProfileId,
+      targetPatientName: body?.targetPatientName,
+      documentType: result.documentCategory,
+      fields: result.fields,
+      overallConfidence: result.confidence || 0.95,
+      rawText: result.summaryText,
+      filename: file.originalname,
+      fileBuffer: file.buffer,
+      mimeType: file.mimetype || 'image/jpeg',
+      engineModel: this.geminiOcrClient.getModelName(),
+    });
+
+    return {
+      success: true,
+      data: {
+        ...result,
+        ocrJobId: job.id,
+        verificationStatus: job.status,
+      },
+      engine: 'Google-Gemini-AI',
+    };
+  }
 }
+
+
+

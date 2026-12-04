@@ -1,6 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
-import { ValidationPipe, VersioningType } from '@nestjs/common';
+import { RequestMethod, ValidationPipe, VersioningType } from '@nestjs/common';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { Logger } from 'nestjs-pino';
 import helmet from 'helmet';
@@ -33,7 +33,25 @@ async function bootstrap() {
   app.use(urlencoded({ limit: '15mb', extended: true }));
 
   // Security & Compression Middleware
-  app.use(helmet());
+  const qrMode = String(process.env.QR_DEPLOYMENT_MODE || 'LOCAL').trim().toUpperCase();
+  const qrBaseUrl = String(process.env.QR_PUBLIC_BASE_URL || '').trim().toLowerCase();
+  const useUpgradeInsecureRequests = qrMode === 'LIVE' && (!qrBaseUrl || qrBaseUrl.startsWith('https://'));
+
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      ...(useUpgradeInsecureRequests
+        ? {}
+        : {
+            contentSecurityPolicy: {
+              useDefaults: true,
+              directives: {
+                'upgrade-insecure-requests': null,
+              },
+            },
+          }),
+    }),
+  );
   app.use(compression());
 
   // Environment configuration
@@ -44,9 +62,14 @@ async function bootstrap() {
   const corsOptions = getCorsOptions(rawCorsOrigins, isProduction);
   app.enableCors(corsOptions);
 
-  // Global API prefix: /api
+  // Global API prefix: /api (exclude public web /q and /q/:token)
   const globalPrefix = process.env.GLOBAL_PREFIX || 'api';
-  app.setGlobalPrefix(globalPrefix);
+  app.setGlobalPrefix(globalPrefix, {
+    exclude: [
+      { path: 'q', method: RequestMethod.GET },
+      { path: 'q/:token', method: RequestMethod.GET },
+    ],
+  });
 
   // URI versioning: /api/v1/...
   app.enableVersioning({

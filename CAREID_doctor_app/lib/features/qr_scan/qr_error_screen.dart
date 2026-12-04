@@ -9,6 +9,9 @@ class QrErrorScreen extends StatelessWidget {
   final String? errorMessage;
   final VoidCallback? onRetry;
   final VoidCallback? onManualSearch;
+  final bool? retryable;
+  final String? primaryActionLabel;
+  final String? actionRoute;
 
   const QrErrorScreen({
     super.key,
@@ -16,27 +19,62 @@ class QrErrorScreen extends StatelessWidget {
     this.errorMessage,
     this.onRetry,
     this.onManualSearch,
+    this.retryable,
+    this.primaryActionLabel,
+    this.actionRoute,
   });
+
+  static bool _isTitleRetryable(String? title) {
+    if (title == null || title.trim().isEmpty) return true;
+    final lower = title.toLowerCase();
+    if (lower.contains('revoked') ||
+        lower.contains('expired') ||
+        lower.contains('invalid') ||
+        lower.contains('unsupported') ||
+        lower.contains('disabled') ||
+        lower.contains('not authorized') ||
+        lower.contains('unauthorized') ||
+        lower.contains('session')) {
+      return false;
+    }
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
     // Extract route arguments if provided
     final args = ModalRoute.of(context)?.settings.arguments;
+    String? resolvedTitle = errorTitle;
     String displayTitle = errorTitle ?? 'QR Code Expired';
     String displayMessage =
         errorMessage ??
         'This code is no longer valid or not\nrecognized by the system.';
+    bool? resolvedRetryable = retryable;
+    String? resolvedPrimaryLabel = primaryActionLabel;
+    String? resolvedActionRoute = actionRoute;
 
     if (args is Map) {
-      if (args.containsKey('title') && args['title'] is String) {
-        displayTitle = args['title'] as String;
+      if (args['title'] is String) {
+        resolvedTitle = args['title'] as String;
+        displayTitle = resolvedTitle;
       }
-      if (args.containsKey('message') && args['message'] is String) {
+      if (args['message'] is String) {
         displayMessage = args['message'] as String;
+      }
+      if (args['retryable'] is bool) {
+        resolvedRetryable = args['retryable'] as bool;
+      }
+      if (args['primaryActionLabel'] is String) {
+        resolvedPrimaryLabel = args['primaryActionLabel'] as String;
+      }
+      if (args['actionRoute'] is String) {
+        resolvedActionRoute = args['actionRoute'] as String;
       }
     } else if (args is String && args.isNotEmpty) {
       displayMessage = args;
     }
+
+    final bool canRetry = resolvedRetryable ?? _isTitleRetryable(resolvedTitle);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
@@ -93,7 +131,12 @@ class QrErrorScreen extends StatelessWidget {
                 const SizedBox(height: 32),
 
                 // 3. Action Buttons Cluster (Figma Node 10:852)
-                _buildActionButtons(context),
+                _buildActionButtons(
+                  context,
+                  canRetry: canRetry,
+                  primaryLabel: resolvedPrimaryLabel,
+                  targetRoute: resolvedActionRoute,
+                ),
                 const SizedBox(height: 24),
 
                 // 4. Help Hint (Figma Node 10:862)
@@ -339,63 +382,87 @@ class QrErrorScreen extends StatelessWidget {
   }
 
   // --- Action Buttons Cluster (Figma Node 10:852) ---
-  Widget _buildActionButtons(BuildContext context) {
+  Widget _buildActionButtons(
+    BuildContext context, {
+    required bool canRetry,
+    String? primaryLabel,
+    String? targetRoute,
+  }) {
+    final bool hasCustomPrimary =
+        primaryLabel != null && primaryLabel.isNotEmpty && targetRoute != null && targetRoute.isNotEmpty;
     return Column(
       children: [
-        // Primary "Try Again" Button (Node 10:853)
-        GestureDetector(
-          onTap:
-              onRetry ??
-              () {
-                Navigator.pushReplacementNamed(
-                  context,
-                  AppRoutes.cameraPermission,
-                );
-              },
-          child: Container(
-            width: double.infinity,
-            height: 56,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
-              ),
-              borderRadius: BorderRadius.circular(9999),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1A000000),
-                  blurRadius: 6,
-                  spreadRadius: -1,
-                  offset: Offset(0, 4),
+        if (canRetry || hasCustomPrimary) ...[
+          // Primary Button (Node 10:853)
+          GestureDetector(
+            onTap: hasCustomPrimary
+                ? () {
+                    if (targetRoute == AppRoutes.login) {
+                      Navigator.pushNamedAndRemoveUntil(
+                        context,
+                        targetRoute,
+                        (route) => false,
+                      );
+                    } else {
+                      Navigator.pushReplacementNamed(context, targetRoute);
+                    }
+                  }
+                : (onRetry ??
+                    () {
+                      Navigator.pushReplacementNamed(
+                        context,
+                        AppRoutes.cameraPermission,
+                      );
+                    }),
+            child: Container(
+              width: double.infinity,
+              height: 56,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
                 ),
-                BoxShadow(
-                  color: Color(0x1A000000),
-                  blurRadius: 4,
-                  spreadRadius: -2,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.refresh_rounded, color: Colors.white, size: 20),
-                SizedBox(width: 8),
-                Text(
-                  'Try Again',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
+                borderRadius: BorderRadius.circular(9999),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x1A000000),
+                    blurRadius: 6,
+                    spreadRadius: -1,
+                    offset: Offset(0, 4),
                   ),
-                ),
-              ],
+                  BoxShadow(
+                    color: Color(0x1A000000),
+                    blurRadius: 4,
+                    spreadRadius: -2,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    hasCustomPrimary ? Icons.login_rounded : Icons.refresh_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    hasCustomPrimary ? primaryLabel : 'Try Again',
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 16),
+          const SizedBox(height: 16),
+        ],
 
         // Secondary "Manual Patient Search" Button (Node 10:858)
         GestureDetector(

@@ -42,6 +42,7 @@ export const OtpLayout: React.FC = () => {
   const [otpValues, setOtpValues] = useState<string[]>(['', '', '', '', '', '']);
   const [countdown, setCountdown] = useState<number>(30);
   const [isVerifying, setIsVerifying] = useState<boolean>(false);
+  const isSubmittingRef = useRef(false);
   const [isResending, setIsResending] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -103,34 +104,74 @@ export const OtpLayout: React.FC = () => {
   const handleResendOtp = async () => {
     if (countdown > 0 || isResending) return;
 
-    if (!challenge?.challengeId) {
-      setErrorMessage('No active challenge found. Please request a new code.');
-      return;
-    }
+    const activeChallengeId = challenge?.challengeId;
+    const phone =
+      challenge?.phone ||
+      authService.getChallengeData()?.phone ||
+      authService.getSavedUserPhone();
 
     setIsResending(true);
     setErrorMessage(null);
     setSuccessMessage(null);
 
     try {
-      const result = await authService.resendPhoneOtp(challenge.challengeId);
-      // Update challenge if a new challengeId was issued
-      if (result.challengeId && result.challengeId !== challenge.challengeId) {
-        const updatedChallenge = {
-          ...challenge,
-          challengeId: result.challengeId,
-        };
-        setChallenge(updatedChallenge);
-        authService.saveChallengeData({
-          challengeId: result.challengeId,
-          phone: challenge.phone,
-          maskedPhone: challenge.maskedPhone,
-          requestedAt: Date.now(),
-        });
+      if (activeChallengeId) {
+        try {
+          const result = await authService.resendPhoneOtp(activeChallengeId);
+          // Update challenge if a new challengeId was issued
+          if (result.challengeId && result.challengeId !== activeChallengeId) {
+            const updatedChallenge = {
+              challengeId: result.challengeId,
+              phone: phone || '',
+              maskedPhone: challenge?.maskedPhone || authService.maskPhoneNumber(phone || ''),
+            };
+            setChallenge(updatedChallenge);
+            authService.saveChallengeData({
+              challengeId: result.challengeId,
+              phone: updatedChallenge.phone,
+              maskedPhone: updatedChallenge.maskedPhone,
+              requestedAt: Date.now(),
+            });
+          }
+
+          setCountdown(30);
+          setSuccessMessage('A new verification code has been dispatched to your mobile number.');
+          setOtpValues(['', '', '', '', '', '']);
+          inputRefs.current[0]?.focus();
+          return;
+        } catch (resendErr) {
+          if (phone) {
+            console.log('[OtpLayout] Existing challenge cannot be resent, requesting fresh challenge for:', phone);
+          } else {
+            throw resendErr;
+          }
+        }
       }
 
+      if (!phone) {
+        setErrorMessage('No phone number found. Please return to login and enter your mobile number.');
+        return;
+      }
+
+      // Request fresh challenge using phone number
+      const freshResult = await authService.requestPhoneOtp(phone);
+      const masked = authService.maskPhoneNumber(phone);
+      const updatedChallenge = {
+        challengeId: freshResult.challengeId,
+        phone,
+        maskedPhone: masked,
+      };
+      setChallenge(updatedChallenge);
+      authService.saveChallengeData({
+        challengeId: freshResult.challengeId,
+        phone,
+        maskedPhone: masked,
+        requestedAt: Date.now(),
+      });
       setCountdown(30);
       setSuccessMessage('A new verification code has been dispatched to your mobile number.');
+      setOtpValues(['', '', '', '', '', '']);
+      inputRefs.current[0]?.focus();
     } catch (err: unknown) {
       if (err instanceof ApiError) {
         setErrorMessage(err.message);
@@ -146,6 +187,7 @@ export const OtpLayout: React.FC = () => {
 
   const handleVerify = useCallback(async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (isSubmittingRef.current || isVerifying) return; // Prevent duplicate concurrent submissions
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -155,26 +197,30 @@ export const OtpLayout: React.FC = () => {
       return;
     }
 
-    if (!challenge?.challengeId) {
+    const activeChallengeId = challenge?.challengeId || authService.getChallengeData()?.challengeId;
+    if (!activeChallengeId) {
       setErrorMessage('Session expired or invalid. Please start sign-in again.');
       return;
     }
 
+    isSubmittingRef.current = true;
     setIsVerifying(true);
 
     try {
-      const tokens = await authService.verifyPhoneOtp(challenge.challengeId, otpCode);
+      const tokens = await authService.verifyPhoneOtp(activeChallengeId, otpCode);
       
-      // Temporarily store tokens for immediate authenticated profile calls
+      // Store tokens for immediate authenticated profile calls and persistence
       authService.saveTokens(tokens);
 
-      // Verify user claims and DOCTOR role authorization
+      // Verify user claims and clinician role authorization
       const userMe = await authService.getAuthMe(tokens.accessToken);
-      const isAuthorizedDoctor = userMe.roles?.some(
-        (r) => r === 'DOCTOR' || r === 'ADMIN' || r === 'SUPER_ADMIN'
+      const rolesUpper = (userMe.roles || []).map((r) => String(r).trim().toUpperCase());
+      const isAuthorizedClinician = rolesUpper.some(
+        (r) =>
+          ['DOCTOR', 'PHYSICIAN', 'SURGEON', 'VETERINARIAN', 'DOCTOR_VET', 'VET', 'ADMIN', 'SUPER_ADMIN'].includes(r)
       );
 
-      if (!isAuthorizedDoctor) {
+      if (!isAuthorizedClinician) {
         authService.clearSession();
         throw new Error(
           'Access restricted to authorized Doctor profiles. Your account does not have clinician privileges.'
@@ -187,12 +233,62 @@ export const OtpLayout: React.FC = () => {
       // Establish verified clinician session in context
       loginWithVerifiedSession(tokens, userMe, doctorMe);
       authService.clearChallengeData();
+      setChallenge(null);
+      setOtpValues(['', '', '', '', '', '']);
 
-      // Navigate to authenticated portal dashboard
-      navigate('/dashboard', { replace: true });
+      // Workspace-aware redirection: route accredited veterinarians to Veterinary Workspace
+      const isVeterinarian =
+        rolesUpper.some((r) => ['VETERINARIAN', 'VET'].includes(r)) ||
+        /vet|veterinar|animal/i.test(doctorMe?.primarySpecialization || '') ||
+        /vet|veterinar|animal/i.test(doctorMe?.department || '');
+
+      const targetRoute = isVeterinarian ? '/veterinary/dashboard' : '/dashboard';
+      navigate(targetRoute, { replace: true });
     } catch (err: unknown) {
       if (err instanceof ApiError) {
-        setErrorMessage(err.message);
+        const msg = err.message.toLowerCase();
+        if (msg.includes('already been verified') || msg.includes('already verified')) {
+          // If the challenge was already verified, check if valid tokens exist
+          const existingToken = authService.getAccessToken();
+          if (existingToken) {
+            try {
+              setSuccessMessage('Session verified. Redirecting to workspace...');
+              const userMe = await authService.getAuthMe(existingToken);
+              const doctorMe = await authService.getDoctorMe(existingToken);
+              loginWithVerifiedSession(
+                { accessToken: existingToken, refreshToken: authService.getRefreshToken() || '' },
+                userMe,
+                doctorMe
+              );
+              authService.clearChallengeData();
+              setChallenge(null);
+              const rolesUpper = (userMe.roles || []).map((r) => String(r).trim().toUpperCase());
+              const isVet =
+                rolesUpper.some((r) => ['VETERINARIAN', 'VET'].includes(r)) ||
+                /vet|veterinar|animal/i.test(doctorMe?.primarySpecialization || '');
+              navigate(isVet ? '/veterinary/dashboard' : '/dashboard', { replace: true });
+              return;
+            } catch (recoveryErr) {
+              console.warn('[OtpLayout] Direct recovery session sync failed:', recoveryErr);
+            }
+          }
+
+          authService.clearChallengeData();
+          setChallenge(null);
+          setOtpValues(['', '', '', '', '', '']);
+          setErrorMessage(
+            'This verification code has already been verified or is no longer valid. Please request a new code to continue.'
+          );
+        } else if (
+          err.statusCode === 400 &&
+          (msg.includes('challenge') || msg.includes('expired') || msg.includes('uuid'))
+        ) {
+          authService.clearChallengeData();
+          setChallenge(null);
+          setErrorMessage('Your verification challenge has expired. Please request a new code.');
+        } else {
+          setErrorMessage(err.message);
+        }
       } else if (err instanceof Error) {
         setErrorMessage(err.message);
       } else {
@@ -202,6 +298,7 @@ export const OtpLayout: React.FC = () => {
       setOtpValues(['', '', '', '', '', '']);
       inputRefs.current[0]?.focus();
     } finally {
+      isSubmittingRef.current = false;
       setIsVerifying(false);
     }
   }, [challenge, otpValues, loginWithVerifiedSession, navigate]);
@@ -259,7 +356,23 @@ export const OtpLayout: React.FC = () => {
                   className="mb-4 p-3 rounded-[14px] sm:rounded-[16px] bg-[#ffdad6]/60 border border-[#ba1a1a]/30 flex items-start gap-2.5 text-xs sm:text-sm text-[#ba1a1a] transition-all animate-in fade-in"
                 >
                   <AlertCircle className="size-4 shrink-0 mt-0.5 text-[#ba1a1a]" aria-hidden="true" />
-                  <div className="flex-1 font-medium leading-5">{errorMessage}</div>
+                  <div className="flex-1 font-medium leading-5">
+                    <div>{errorMessage}</div>
+                    <div className="mt-2 flex items-center gap-2 pt-1.5 border-t border-[#ba1a1a]/20 text-xs">
+                      <button
+                        type="button"
+                        onClick={handleResendOtp}
+                        disabled={isResending || countdown > 0}
+                        className="font-semibold text-[#5b14b8] hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        {isResending ? 'Requesting...' : 'Request New Code'}
+                      </button>
+                      <span className="text-[#ba1a1a]/40">•</span>
+                      <Link to="/auth/login" className="font-semibold text-[#494552] hover:underline cursor-pointer">
+                        Back to Login
+                      </Link>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -312,8 +425,8 @@ export const OtpLayout: React.FC = () => {
                   {/* Action Button - Corner Radius: 9999px */}
                   <button
                     type="submit"
-                    disabled={isVerifying}
-                    className="w-full h-11 sm:h-13 xl:h-14 rounded-[9999px] text-white font-semibold text-sm sm:text-base bg-gradient-to-r from-[#a44cff] via-[#852df8] to-[#5b14b8] shadow-[0px_4px_16px_0px_rgba(91,20,184,0.32)] flex items-center justify-center gap-2 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:ring-offset-2 hover:opacity-95 hover:shadow-[0px_6px_22px_0px_rgba(91,20,184,0.42)] active:scale-[0.99] cursor-pointer disabled:opacity-80 disabled:cursor-wait"
+                    disabled={isVerifying || isSubmittingRef.current || otpValues.some((d) => !d)}
+                    className="w-full h-11 sm:h-13 xl:h-14 rounded-[9999px] text-white font-semibold text-sm sm:text-base bg-gradient-to-r from-[#a44cff] via-[#852df8] to-[#5b14b8] shadow-[0px_4px_16px_0px_rgba(91,20,184,0.32)] flex items-center justify-center gap-2 transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:ring-offset-2 hover:opacity-95 hover:shadow-[0px_6px_22px_0px_rgba(91,20,184,0.42)] active:scale-[0.99] cursor-pointer disabled:opacity-80 disabled:cursor-not-allowed"
                   >
                     {isVerifying ? (
                       <>

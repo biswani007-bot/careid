@@ -24,6 +24,15 @@
 
 import { apiClient, ApiResponse, ApiError } from './apiClient';
 import { authService } from './authService';
+import {
+  buildMedicalRecordsUrl,
+  buildPatientProfileUrl,
+  buildTimelineUrl,
+  buildVitalsUrl,
+  extractFamilyMemberIdFromTarget,
+  getSubjectCompositeKey,
+  stripFamilyPrefix,
+} from '@/utils/clinicalSubject';
 import patientAvatarHero from '@/assets/avatars/patient-avatar-hero.png';
 import patientAvatarMale from '@/assets/avatars/patient-avatar-male.png';
 
@@ -105,6 +114,37 @@ export async function loadAuthenticatedPhotoUrl(photoUrl?: string | null): Promi
   }
 }
 
+/**
+ * Revokes cached blob URLs and clears the cache for a given photoUrl or all photos.
+ */
+export function invalidatePhotoCache(photoUrl?: string | null): void {
+  if (photoUrl) {
+    const resolved = resolvePatientPhotoUrl(photoUrl);
+    if (resolved && photoBlobCache.has(resolved)) {
+      const existing = photoBlobCache.get(resolved);
+      if (existing && existing.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(existing);
+        } catch {
+          // ignore revoke failures
+        }
+      }
+      photoBlobCache.delete(resolved);
+    }
+  } else {
+    for (const [, blobUrl] of photoBlobCache.entries()) {
+      if (blobUrl && blobUrl.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore revoke failures
+        }
+      }
+    }
+    photoBlobCache.clear();
+  }
+}
+
 // --- Interfaces based strictly on actual Postman & live backend schemas ---
 
 export interface CreatePatientPayload {
@@ -153,6 +193,17 @@ export interface HealthCardSummary {
 export interface PatientListItem {
   id: string;
   userId?: string;
+  subjectType?: 'PATIENT' | 'FAMILY_MEMBER';
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+  clinicalSubjectId?: string;
+  patientProfileId?: string;
+  bookingAccountId?: string;
+  familyMemberId?: string | null;
+  displayName?: string;
+  bookingUserName?: string;
+  relationship?: string | null;
+  consentStatus?: string | null;
+  userName?: string;
   patientNumber?: string;
   mrn?: string;
   firstName: string;
@@ -164,6 +215,7 @@ export interface PatientListItem {
   nationality?: string | null;
   phone?: string | null;
   email?: string | null;
+  photoUrl?: string | null;
   userStatus?: string;
   profileStatus?: string;
   onboardingStep?: number;
@@ -235,6 +287,16 @@ export interface PatientProfileResponse {
 
 export interface PatientProfileDetail extends PatientProfileResponse {
   fullName: string;
+  subjectType?: 'PATIENT' | 'FAMILY_MEMBER';
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+  clinicalSubjectId?: string;
+  patientProfileId?: string;
+  bookingAccountId?: string;
+  familyMemberId?: string | null;
+  displayName?: string;
+  bookingUserName?: string;
+  relationship?: string | null;
+  consentStatus?: string | null;
   knownAllergies: string[];
   chronicConditions: string[];
   userStatus?: string;
@@ -282,6 +344,10 @@ export interface MedicalAttachment {
 export interface MedicalRecord {
   id: string;
   patientProfileId: string;
+  familyMemberId?: string | null;
+  recipientType?: 'SELF' | 'FAMILY_MEMBER' | string;
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER' | string;
+  clinicalSubjectId?: string;
   title: string;
   chiefComplaint?: string;
   clinicalNotes?: string;
@@ -320,6 +386,8 @@ export interface MedicalRecord {
     performedAt: string;
     notes?: string;
   }>;
+  category?: string;
+  subCategory?: string;
   attachments?: MedicalAttachment[];
   facility?: string;
   facilityName?: string;
@@ -432,14 +500,45 @@ const STORAGE_KEYS = {
 };
 
 /**
- * Checks whether two patient objects refer to the same clinical patient record
- * using stable primary ID, MRN, patientNumber, or userId.
+ * Checks whether two patient objects refer to the same clinical subject
+ * (strictly isolating guardian vs family member subjects even when sharing patientProfileId).
  */
 export function isSamePatient(
-  a?: { id?: string; userId?: string; mrn?: string; patientNumber?: string } | null,
-  b?: { id?: string; userId?: string; mrn?: string; patientNumber?: string } | null
+  a?: {
+    id?: string;
+    userId?: string;
+    mrn?: string;
+    patientNumber?: string;
+    subjectType?: string;
+    clinicalSubjectType?: string;
+    patientProfileId?: string;
+    bookingAccountId?: string;
+    familyMemberId?: string | null;
+  } | null,
+  b?: {
+    id?: string;
+    userId?: string;
+    mrn?: string;
+    patientNumber?: string;
+    subjectType?: string;
+    clinicalSubjectType?: string;
+    patientProfileId?: string;
+    bookingAccountId?: string;
+    familyMemberId?: string | null;
+  } | null
 ): boolean {
   if (!a || !b) return false;
+  const fmA = extractFamilyMemberIdFromTarget(a.id, a.familyMemberId);
+  const fmB = extractFamilyMemberIdFromTarget(b.id, b.familyMemberId);
+  const isFamA = Boolean(fmA) || a.subjectType === 'FAMILY_MEMBER' || a.clinicalSubjectType === 'FAMILY_MEMBER';
+  const isFamB = Boolean(fmB) || b.subjectType === 'FAMILY_MEMBER' || b.clinicalSubjectType === 'FAMILY_MEMBER';
+
+  if (isFamA !== isFamB) return false;
+  if (isFamA && isFamB) {
+    if (fmA && fmB) return fmA.toLowerCase() === fmB.toLowerCase();
+    return getSubjectCompositeKey(a) === getSubjectCompositeKey(b);
+  }
+
   if (a.id && b.id && a.id === b.id) return true;
   if (a.userId && b.userId && a.userId === b.userId) return true;
   if (a.mrn && b.mrn && a.mrn === b.mrn) return true;
@@ -479,9 +578,41 @@ export function normalizeToListItem(
       ? patient.lastVisit
       : existing?.lastVisit;
 
+  const familyMemberId = patient.familyMemberId ?? existing?.familyMemberId ?? null;
+  const subjectType: 'PATIENT' | 'FAMILY_MEMBER' =
+    patient.subjectType ||
+    existing?.subjectType ||
+    (familyMemberId ? 'FAMILY_MEMBER' : 'PATIENT');
+  const clinicalSubjectType: 'SELF' | 'FAMILY_MEMBER' =
+    patient.clinicalSubjectType ||
+    existing?.clinicalSubjectType ||
+    (subjectType === 'FAMILY_MEMBER' ? 'FAMILY_MEMBER' : 'SELF');
+  const patientProfileId =
+    patient.patientProfileId ||
+    existing?.patientProfileId ||
+    (subjectType === 'PATIENT' ? patient.id : undefined);
+  const bookingAccountId =
+    patient.bookingAccountId ||
+    existing?.bookingAccountId ||
+    patientProfileId;
+  const clinicalSubjectId =
+    patient.clinicalSubjectId ||
+    existing?.clinicalSubjectId ||
+    (familyMemberId || patient.id);
+
   return {
     id: patient.id,
     userId: patient.userId || existing?.userId,
+    subjectType,
+    clinicalSubjectType,
+    clinicalSubjectId,
+    patientProfileId,
+    bookingAccountId,
+    familyMemberId,
+    displayName: patient.displayName || existing?.displayName || fullName,
+    bookingUserName: patient.bookingUserName || existing?.bookingUserName,
+    relationship: patient.relationship ?? existing?.relationship ?? null,
+    consentStatus: patient.consentStatus ?? existing?.consentStatus ?? null,
     patientNumber: patient.patientNumber || existing?.patientNumber || mrn,
     mrn,
     firstName: patient.firstName || existing?.firstName || '',
@@ -836,11 +967,22 @@ export function unwrapTimelineEvents(rawData: unknown): TimelineEvent[] {
 /**
  * Converts a backend TimelineEvent into a full MedicalRecord entity for consistent cross-app display
  */
-export function timelineEventToMedicalRecord(e: TimelineEvent, patientId: string): MedicalRecord {
+export function timelineEventToMedicalRecord(
+  e: TimelineEvent,
+  patientId: string,
+  familyMemberId?: string | null
+): MedicalRecord {
   const d = (e.details as Record<string, unknown>) || {};
+  const resolvedFmId =
+    familyMemberId ||
+    (typeof d.familyMemberId === 'string' && d.familyMemberId.trim() ? d.familyMemberId.trim() : null);
   return {
     id: e.id,
     patientProfileId: patientId,
+    familyMemberId: resolvedFmId,
+    recipientType: resolvedFmId ? 'FAMILY_MEMBER' : 'SELF',
+    clinicalSubjectType: resolvedFmId ? 'FAMILY_MEMBER' : 'SELF',
+    clinicalSubjectId: resolvedFmId || patientId,
     title: e.title || 'Medical Record',
     status: (e.status as MedicalRecord['status']) || 'FINAL',
     createdAt: e.date || new Date().toISOString(),
@@ -945,46 +1087,180 @@ export const patientService = {
   },
 
   /**
-   * Doctor-authorized patient listing: Aggregates real patients assigned to doctor via /api/v1/appointments/doctor/me
+   * Doctor-authorized patient listing: Combines authorized patient panel from /api/v1/doctors/patients
+   * with scheduled patient appointments from /api/v1/appointments/doctor/me.
    */
   async getDoctorAssignedPatients(params: PatientFilterParams = {}): Promise<PatientListResponse> {
     const page = params.page || 1;
     const limit = params.limit || 20;
 
-    const response = await apiClient.get<unknown>('/api/v1/appointments/doctor/me');
-    const rawAppointments = Array.isArray(response.data) ? response.data : [];
-
     const patientsMap = new Map<string, PatientListItem>();
 
-    for (const appt of rawAppointments as Record<string, unknown>[]) {
-      const p = appt.patient as Record<string, unknown> | undefined;
-      const patientId = String(p?.id || appt.patientProfileId || appt.patientId || '');
-      if (!patientId) continue;
+    // 1. Fetch authorized patients panel via GET /api/v1/doctors/patients
+    try {
+      const docPatientsRes = await apiClient.get<Record<string, unknown> | Array<Record<string, unknown>>>('/api/v1/doctors/patients');
+      const rawOuter = docPatientsRes.data;
+      const docData =
+        rawOuter && typeof rawOuter === 'object' && !Array.isArray(rawOuter) && 'data' in rawOuter
+          ? (rawOuter as { data: unknown }).data
+          : rawOuter;
+      const rawList = Array.isArray(docData)
+        ? (docData as Array<Record<string, unknown>>)
+        : docData && typeof docData === 'object' && Array.isArray((docData as { items?: unknown[] }).items)
+          ? ((docData as { items: Array<Record<string, unknown>> }).items)
+          : [];
 
-      if (!patientsMap.has(patientId)) {
-        const firstName = String(p?.firstName || '');
-        const lastName = String(p?.lastName || '');
-        const fullName = `${firstName} ${lastName}`.trim() || 'Patient Record';
-        const mrn = String(p?.mrn || p?.patientNumber || 'CAREID-PT');
-        const gender = (p?.gender as string) || null;
-        const phone = (p?.phone as string) || null;
-        const lastVisit = String(appt.appointmentDate || 'Recent');
-        const apptStatus = String(appt.status || 'Active');
+      for (const p of rawList) {
+        const familyMemberId = p.familyMemberId ? String(p.familyMemberId).trim() : null;
+        const subjectType: 'PATIENT' | 'FAMILY_MEMBER' =
+          String(p.subjectType || p.clinicalSubjectType || '').toUpperCase() === 'FAMILY_MEMBER' || familyMemberId
+            ? 'FAMILY_MEMBER'
+            : 'PATIENT';
+        const clinicalSubjectType: 'SELF' | 'FAMILY_MEMBER' =
+          subjectType === 'FAMILY_MEMBER' ? 'FAMILY_MEMBER' : 'SELF';
+        const patientProfileId = String(p.patientProfileId || p.bookingAccountId || p.id || '');
+        const patientId = String(p.id || patientProfileId || familyMemberId || '');
+        if (!patientId && !familyMemberId) continue;
 
-        patientsMap.set(patientId, {
-          id: patientId,
+        const firstName = String(p.firstName || '');
+        const lastName = String(p.lastName || '');
+        const rawDisplayName = p.displayName ? String(p.displayName).trim() : '';
+        const rawFullName = p.fullName ? String(p.fullName).trim() : '';
+        const fullName = rawFullName || rawDisplayName || `${firstName} ${lastName}`.trim() || 'Patient Record';
+        const mrn = String(p.patientNumber || p.mrn || 'CAREID-PT');
+        const gender = (p.gender as string) || null;
+        const phone = (p.phone as string) || null;
+        const photoUrl = (p.photoUrl as string) || null;
+        const bookingUserName = p.bookingUserName ? String(p.bookingUserName) : (p.guardianName ? String(p.guardianName) : undefined);
+        const relationship = p.relationship ? String(p.relationship) : null;
+        const consentStatus = p.consentStatus ? String(p.consentStatus) : null;
+        const compositeKey = `${subjectType}:${patientProfileId || patientId}:${familyMemberId || 'SELF'}`;
+
+        patientsMap.set(compositeKey, {
+          id: patientProfileId || patientId,
+          userId: p.userId ? String(p.userId) : undefined,
+          subjectType,
+          clinicalSubjectType,
+          clinicalSubjectId: String(p.clinicalSubjectId || (familyMemberId || patientProfileId || patientId)),
+          patientProfileId: patientProfileId || patientId,
+          bookingAccountId: String(p.bookingAccountId || patientProfileId || patientId),
+          familyMemberId,
+          displayName: rawDisplayName || fullName,
+          bookingUserName,
+          relationship,
+          consentStatus,
           patientNumber: mrn,
           mrn,
           firstName,
           lastName,
           fullName,
+          dateOfBirth: p.dateOfBirth ? String(p.dateOfBirth) : null,
           gender,
           phone,
-          lastVisit,
-          status: apptStatus === 'CONFIRMED' || apptStatus === 'SCHEDULED' ? 'Active' : 'Completed',
+          email: p.email ? String(p.email) : null,
+          photoUrl: resolvePatientPhotoUrl(photoUrl),
+          lastVisit: 'Recent',
+          status: p.status === 'ACTIVE' ? 'Active' : 'Completed',
           profileStatus: 'COMPLETED',
         });
       }
+    } catch (docErr) {
+      console.warn('[patientService] Could not fetch doctor authorized patients list:', docErr);
+    }
+
+    // 2. Fetch appointments via GET /api/v1/appointments/doctor/me to update visit info and include any scheduled patients
+    try {
+      const response = await apiClient.get<unknown>('/api/v1/appointments/doctor/me');
+      const outer = response.data;
+      const rawAppointments = Array.isArray(outer)
+        ? outer
+        : outer && typeof outer === 'object' && Array.isArray((outer as { data?: unknown[] }).data)
+          ? (outer as { data: unknown[] }).data
+          : [];
+
+      for (const appt of rawAppointments as Record<string, unknown>[]) {
+        const p = appt.patient as Record<string, unknown> | undefined;
+        const fm = appt.familyMember as Record<string, unknown> | undefined;
+        const patientProfileId = String(
+          appt.bookingAccountId || p?.id || appt.patientProfileId || appt.patientId || ''
+        );
+        const familyMemberId = appt.familyMemberId
+          ? String(appt.familyMemberId).trim()
+          : fm?.id
+            ? String(fm.id).trim()
+            : null;
+        const isFamily =
+          String(appt.recipientType || appt.clinicalSubjectType || '').toUpperCase() === 'FAMILY_MEMBER' ||
+          Boolean(familyMemberId);
+        const subjectType: 'PATIENT' | 'FAMILY_MEMBER' = isFamily ? 'FAMILY_MEMBER' : 'PATIENT';
+
+        if (!patientProfileId && !familyMemberId) continue;
+
+        const lastVisit = String(appt.appointmentDate || 'Recent');
+        const apptStatus = String(appt.status || 'Active');
+        const compositeKey = `${subjectType}:${patientProfileId || familyMemberId}:${familyMemberId || 'SELF'}`;
+
+        if (patientsMap.has(compositeKey)) {
+          const existing = patientsMap.get(compositeKey)!;
+          existing.lastVisit = lastVisit;
+          if (apptStatus === 'CONFIRMED' || apptStatus === 'SCHEDULED' || apptStatus === 'IN_PROGRESS') {
+            existing.status = 'Active';
+          }
+        } else {
+          const guardianName =
+            (p?.fullName as string) ||
+            `${String(p?.firstName || '')} ${String(p?.lastName || '')}`.trim() ||
+            undefined;
+          const firstName = isFamily
+            ? String(fm?.firstName || (fm?.fullName ? String(fm.fullName).split(' ')[0] : '') || '')
+            : String(p?.firstName || '');
+          const lastName = isFamily
+            ? String(fm?.lastName || (fm?.fullName ? String(fm.fullName).split(' ').slice(1).join(' ') : '') || '')
+            : String(p?.lastName || '');
+          const displayName = isFamily
+            ? String(fm?.fullName || appt.patientDisplayName || `${firstName} ${lastName}`.trim() || 'Family Member')
+            : String(appt.patientDisplayName || p?.fullName || `${firstName} ${lastName}`.trim() || 'Patient Record');
+          const mrn = String(
+            (isFamily ? fm?.careIdNumber || fm?.patientNumber : undefined) ||
+              p?.mrn ||
+              p?.patientNumber ||
+              'CAREID-PT'
+          );
+          const gender = (isFamily ? (fm?.gender as string) : (p?.gender as string)) || null;
+          const phone = (isFamily ? (fm?.phone as string) : (p?.phone as string)) || null;
+          const photoUrl = (p?.photoUrl as string) || null;
+
+          patientsMap.set(compositeKey, {
+            id: patientProfileId || familyMemberId || '',
+            subjectType,
+            clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+            clinicalSubjectId: String(appt.clinicalSubjectId || (familyMemberId || patientProfileId)),
+            patientProfileId: patientProfileId || undefined,
+            bookingAccountId: patientProfileId || undefined,
+            familyMemberId,
+            displayName,
+            bookingUserName: isFamily ? guardianName : undefined,
+            relationship: fm?.relationship ? String(fm.relationship) : null,
+            patientNumber: mrn,
+            mrn,
+            firstName,
+            lastName,
+            fullName: displayName,
+            dateOfBirth: (isFamily ? (fm?.dateOfBirth as string) : (p?.dateOfBirth as string)) || null,
+            gender,
+            phone,
+            photoUrl: isFamily ? null : resolvePatientPhotoUrl(photoUrl),
+            lastVisit,
+            status:
+              apptStatus === 'CONFIRMED' || apptStatus === 'SCHEDULED' || apptStatus === 'IN_PROGRESS'
+                ? 'Active'
+                : 'Completed',
+            profileStatus: 'COMPLETED',
+          });
+        }
+      }
+    } catch (apptErr) {
+      console.warn('[patientService] Could not fetch doctor appointments:', apptErr);
     }
 
     let items = Array.from(patientsMap.values());
@@ -996,6 +1272,7 @@ export const patientService = {
         (p) =>
           p.fullName.toLowerCase().includes(qLower) ||
           (p.mrn && p.mrn.toLowerCase().includes(qLower)) ||
+          (p.patientNumber && p.patientNumber.toLowerCase().includes(qLower)) ||
           (p.phone && p.phone.toLowerCase().includes(qLower))
       );
     }
@@ -1036,26 +1313,29 @@ export const patientService = {
     if (!patientId || !patientId.trim()) {
       throw new ApiError(400, 'A valid patientId is required.', 'BadRequestException');
     }
-    return await patientService.getDoctorPatientProfile(patientId.trim().toLowerCase());
+    return await patientService.getDoctorPatientProfile(patientId.trim());
   },
 
   /**
-   * Doctor-authorized profile resolution for an authorized patient.
+   * Doctor-authorized profile resolution for an authorized patient or family member.
    * Endpoint: GET /api/v1/doctors/patients/:patientProfileId
-   * Authoritative source: CareID Staging Postman Collection (05. Doctor Portal)
+   *           or GET /api/v1/doctors/clinical-subjects/family/:familyMemberId/profile
    */
   async getDoctorPatientProfile(patientProfileId: string): Promise<PatientProfileDetail> {
     if (!patientProfileId || !patientProfileId.trim()) {
       throw new ApiError(400, 'A valid patientProfileId is required.', 'BadRequestException');
     }
 
-    const cleanId = patientProfileId.trim().toLowerCase();
+    const cleanId = patientProfileId.trim();
+    const requestedFmId = extractFamilyMemberIdFromTarget(cleanId, null);
+    const isFamilyRequest = Boolean(requestedFmId);
 
-    // 1. Authoritative Doctor Endpoint: GET /api/v1/doctors/patients/:patientProfileId
+    // 1. Authoritative Doctor Endpoint
     let rawProfile: Record<string, unknown>;
     try {
+      const profileUrl = buildPatientProfileUrl(cleanId);
       const response = await apiClient.get<PatientProfileResponse | { data: PatientProfileResponse }>(
-        `/api/v1/doctors/patients/${encodeURIComponent(cleanId)}`
+        profileUrl
       );
 
       const payload = response.data;
@@ -1067,7 +1347,7 @@ export const patientService = {
         throw new ApiError(404, `Patient profile #${cleanId} returned an invalid or empty response.`, 'NotFoundException');
       }
 
-      if (!rawProfile.id && !rawProfile.patientNumber && !rawProfile.firstName) {
+      if (!rawProfile.id && !rawProfile.patientNumber && !rawProfile.firstName && !rawProfile.fullName) {
         throw new ApiError(404, `Patient record #${cleanId} was not found in CareID registry.`, 'NotFoundException');
       }
     } catch (err: unknown) {
@@ -1088,43 +1368,53 @@ export const patientService = {
         }
       }
 
-      // If backend throws HTTP 500 ("An unexpected database error occurred."),
-      // attempt graceful recovery from active doctor appointments or cached directory
       console.warn(
-        `[patientService] GET /api/v1/doctors/patients/${cleanId} failed with server error (${(err as ApiError)?.statusCode || 500}). Attempting fallback resolution from doctor appointments/cache...`
+        `[patientService] Profile fetch for ${cleanId} failed with server error (${(err as ApiError)?.statusCode || 500}). Attempting fallback resolution...`
       );
 
       let fallbackPatient: PatientListItem | undefined;
+      const targetIdLower = stripFamilyPrefix(cleanId).toLowerCase();
 
-      // Check recently viewed cache
+      const matchesFallback = (p: PatientListItem) => {
+        if (isFamilyRequest) {
+          return (
+            p.familyMemberId?.toLowerCase() === targetIdLower ||
+            p.clinicalSubjectId?.toLowerCase() === targetIdLower
+          );
+        }
+        return (
+          !p.familyMemberId &&
+          (p.id?.toLowerCase() === targetIdLower ||
+            p.mrn?.toLowerCase() === targetIdLower ||
+            p.patientNumber?.toLowerCase() === targetIdLower)
+        );
+      };
+
       const recent = patientService.getRecentlyViewed();
-      fallbackPatient = recent.find(
-        (p) =>
-          p.id?.toLowerCase() === cleanId ||
-          p.mrn?.toLowerCase() === cleanId ||
-          p.patientNumber?.toLowerCase() === cleanId
-      );
+      fallbackPatient = recent.find(matchesFallback);
 
-      // Check doctor's appointments
       if (!fallbackPatient) {
         try {
           const assigned = await patientService.getDoctorAssignedPatients({ limit: 100 });
-          fallbackPatient = assigned.data.find(
-            (p) =>
-              p.id?.toLowerCase() === cleanId ||
-              p.mrn?.toLowerCase() === cleanId ||
-              p.patientNumber?.toLowerCase() === cleanId
-          );
+          fallbackPatient = assigned.data.find(matchesFallback);
         } catch (fallbackErr) {
           console.warn('[patientService] Fallback to appointments also failed:', fallbackErr);
         }
       }
 
       if (fallbackPatient) {
-        console.info(`[patientService] Successfully recovered patient profile #${cleanId} from fallback sources.`);
         rawProfile = {
-          id: fallbackPatient.id,
+          id: isFamilyRequest ? fallbackPatient.familyMemberId || fallbackPatient.id : fallbackPatient.id,
           userId: fallbackPatient.userId,
+          subjectType: fallbackPatient.subjectType,
+          clinicalSubjectType: fallbackPatient.clinicalSubjectType,
+          clinicalSubjectId: fallbackPatient.clinicalSubjectId,
+          patientProfileId: fallbackPatient.patientProfileId,
+          bookingAccountId: fallbackPatient.bookingAccountId,
+          familyMemberId: fallbackPatient.familyMemberId,
+          bookingUserName: fallbackPatient.bookingUserName,
+          relationship: fallbackPatient.relationship,
+          consentStatus: fallbackPatient.consentStatus,
           patientNumber: fallbackPatient.patientNumber || fallbackPatient.mrn || 'CAREID-PT',
           mrn: fallbackPatient.mrn || fallbackPatient.patientNumber,
           firstName: fallbackPatient.firstName,
@@ -1150,17 +1440,64 @@ export const patientService = {
     }
 
     // 2. Map authentic demographics into canonical PatientProfileDetail
-    const detail = mapRawToProfileDetail(rawProfile);
+    const detail = mapRawToProfileDetail(rawProfile, { requestedFamilyMemberId: requestedFmId });
 
-    // 3. Enrich with authentic clinical telemetry (vitals, insurance) non-blockingly
+    // Seed vitals/conditions from embedded medicalRecords if returned on family profile
+    const embeddedRecords = Array.isArray(rawProfile.medicalRecords)
+      ? (rawProfile.medicalRecords as MedicalRecord[])
+      : [];
+    if (embeddedRecords.length > 0) {
+      detail.vitals = extractLatestVitalsFromRecords(embeddedRecords);
+      if (detail.chronicConditions.length === 0) {
+        detail.chronicConditions = embeddedRecords.flatMap((r) =>
+          Array.isArray(r.diagnoses) ? r.diagnoses.map((d) => d.description) : []
+        );
+      }
+    }
+
+    // 3. Enrich with authentic clinical telemetry (records, vitals, insurance) non-blockingly
     try {
-      const [recordsResult, insuranceResult] = await Promise.allSettled([
-        patientService.getPatientMedicalRecords(cleanId),
-        apiClient.get<Array<Record<string, unknown>>>(`/api/v1/patients/${encodeURIComponent(cleanId)}/insurance-cards`),
+      const fmId = detail.familyMemberId || requestedFmId;
+      const guardianId =
+        detail.bookingAccountId ||
+        detail.patientProfileId ||
+        (!fmId ? stripFamilyPrefix(cleanId) : '');
+
+      const shouldFetchInsurance = Boolean(
+        guardianId && (!fmId || guardianId.toLowerCase() !== fmId.toLowerCase())
+      );
+
+      const recordsPromise = fmId
+        ? patientService.getPatientMedicalRecords(guardianId || fmId, {
+            familyMemberId: fmId,
+            recipientType: 'FAMILY_MEMBER',
+          })
+        : patientService.getPatientMedicalRecords(stripFamilyPrefix(cleanId));
+
+      const vitalsPromise = fmId
+        ? patientService.getPatientVitals(guardianId || fmId, {
+            familyMemberId: fmId,
+            recipientType: 'FAMILY_MEMBER',
+          })
+        : patientService.getPatientVitals(stripFamilyPrefix(cleanId));
+
+      const insurancePromise = shouldFetchInsurance
+        ? apiClient.get<Array<Record<string, unknown>>>(
+            `/api/v1/patients/${encodeURIComponent(guardianId)}/insurance-cards`
+          )
+        : Promise.resolve(null);
+
+      const [recordsResult, vitalsResult, insuranceResult] = await Promise.allSettled([
+        recordsPromise,
+        vitalsPromise,
+        insurancePromise,
       ]);
 
       if (recordsResult.status === 'fulfilled' && recordsResult.value.length > 0) {
-        detail.vitals = extractLatestVitalsFromRecords(recordsResult.value);
+        const fromRecords = extractLatestVitalsFromRecords(recordsResult.value);
+        if (fromRecords) {
+          detail.vitals = fromRecords;
+        }
         if (detail.chronicConditions.length === 0) {
           detail.chronicConditions = recordsResult.value.flatMap((r) =>
             Array.isArray(r.diagnoses) ? r.diagnoses.map((d) => d.description) : []
@@ -1168,7 +1505,14 @@ export const patientService = {
         }
       }
 
-      if (insuranceResult.status === 'fulfilled') {
+      if (vitalsResult.status === 'fulfilled' && vitalsResult.value.length > 0) {
+        const fromVitals = extractLatestVitalsFromVitalsList(vitalsResult.value);
+        if (fromVitals) {
+          detail.vitals = fromVitals;
+        }
+      }
+
+      if (insuranceResult.status === 'fulfilled' && insuranceResult.value) {
         const insPayload = insuranceResult.value.data;
         const cards = Array.isArray(insPayload) ? insPayload : [];
         if (cards.length > 0) {
@@ -1206,28 +1550,49 @@ export const patientService = {
   },
 
   /**
-   * Get authorized patient medical records
-   * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/medical-records
+   * Get authorized patient or family-member medical records
    */
   async getPatientMedicalRecords(
     patientId: string,
-    params?: { page?: number; limit?: number; status?: string; startDate?: string; endDate?: string; includeArchived?: boolean }
+    params?: {
+      page?: number;
+      limit?: number;
+      status?: string;
+      startDate?: string;
+      endDate?: string;
+      includeArchived?: boolean;
+      familyMemberId?: string | null;
+      recipientType?: 'SELF' | 'FAMILY_MEMBER';
+    }
   ): Promise<MedicalRecord[]> {
-    const query = new URLSearchParams();
-    query.set('page', String(params?.page ?? 1));
-    query.set('limit', String(params?.limit ?? 100));
+    const fmId = extractFamilyMemberIdFromTarget(patientId, params?.familyMemberId);
+    const baseUrl = buildMedicalRecordsUrl(patientId, {
+      familyMemberId: fmId,
+      recipientType: params?.recipientType || (fmId ? 'FAMILY_MEMBER' : undefined),
+      page: params?.page ?? 1,
+      limit: params?.limit ?? 100,
+    });
+    const [pathOnly, existingQs] = baseUrl.split('?');
+    const query = new URLSearchParams(existingQs || '');
     query.set('includeArchived', String(params?.includeArchived ?? true));
     if (params?.status) query.set('status', params.status);
     if (params?.startDate) query.set('startDate', params.startDate);
     if (params?.endDate) query.set('endDate', params.endDate);
-    const qs = `?${query.toString()}`;
+    const url = `${pathOnly}?${query.toString()}`;
 
-    // Authoritative Doctor Portal endpoint: /api/v1/doctors/patients/:patientProfileId/medical-records
     try {
-      const response = await apiClient.get<unknown>(
-        `/api/v1/doctors/patients/${encodeURIComponent(patientId)}/medical-records${qs}`
-      );
-      return unwrapMedicalRecords(response.data);
+      const response = await apiClient.get<unknown>(url);
+      const records = unwrapMedicalRecords(response.data);
+      if (fmId) {
+        return records.map((r) => ({
+          ...r,
+          familyMemberId: r.familyMemberId ?? fmId,
+          recipientType: r.recipientType || 'FAMILY_MEMBER',
+          clinicalSubjectType: r.clinicalSubjectType || 'FAMILY_MEMBER',
+          clinicalSubjectId: r.clinicalSubjectId || fmId,
+        }));
+      }
+      return records;
     } catch (err: unknown) {
       if (err instanceof ApiError && (err.statusCode === 404 || err.statusCode === 204)) {
         return [];
@@ -1320,12 +1685,34 @@ export const patientService = {
    * Get unified patient clinical timeline
    * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/medical-records/timeline
    */
-  async getPatientTimeline(patientId: string): Promise<TimelineEvent[]> {
-    const qs = '?page=1&limit=100';
+  async getPatientTimeline(
+    patientId: string,
+    options?: string | null | { familyMemberId?: string | null; recipientType?: 'SELF' | 'FAMILY_MEMBER' }
+  ): Promise<TimelineEvent[]> {
+    const explicitFmId = typeof options === 'string' ? options : options?.familyMemberId;
+    const fmId = extractFamilyMemberIdFromTarget(patientId, explicitFmId);
+    const cleanPatientId = stripFamilyPrefix(patientId);
+    // Avoid sending family:<id> or a bare familyMemberId to /doctors/patients/:patientProfileId/medical-records/timeline
+    if (!cleanPatientId || patientId.trim().toLowerCase().startsWith('family:')) {
+      return [];
+    }
+
+    const timelineUrl = buildTimelineUrl(cleanPatientId, {
+      familyMemberId: fmId,
+      recipientType:
+        typeof options === 'object' && options?.recipientType
+          ? options.recipientType
+          : fmId
+            ? 'FAMILY_MEMBER'
+            : undefined,
+      page: 1,
+      limit: 100,
+    });
+
     if (authService.isUserAdmin()) {
       try {
         const adminRes = await apiClient.get<unknown>(
-          `/api/v1/admin/patients/${encodeURIComponent(patientId)}/medical-records/timeline${qs}`
+          `/api/v1/admin/patients/${encodeURIComponent(cleanPatientId)}/medical-records/timeline?page=1&limit=100`
         );
         const list = unwrapTimelineEvents(adminRes.data);
         if (list.length > 0) return list;
@@ -1337,9 +1724,7 @@ export const patientService = {
     }
 
     try {
-      const response = await apiClient.get<unknown>(
-        `/api/v1/doctors/patients/${encodeURIComponent(patientId)}/medical-records/timeline${qs}`
-      );
+      const response = await apiClient.get<unknown>(timelineUrl);
       return unwrapTimelineEvents(response.data);
     } catch (err: unknown) {
       if (err instanceof ApiError && (err.statusCode === 404 || err.statusCode === 204)) {
@@ -1353,8 +1738,14 @@ export const patientService = {
    * Get single medical record clinical details by recordId
    * Doctor-authorized: Queries doctor's authorized records
    */
-  async getMedicalRecordById(recordId: string, patientId?: string): Promise<MedicalRecord> {
-    const findRecordInPatient = async (pId: string): Promise<MedicalRecord | undefined> => {
+  async getMedicalRecordById(
+    recordId: string,
+    patientId?: string,
+    options?: string | null | { familyMemberId?: string | null; recipientType?: 'SELF' | 'FAMILY_MEMBER' }
+  ): Promise<MedicalRecord> {
+    const explicitFmId = typeof options === 'string' ? options : options?.familyMemberId;
+    const fmId = extractFamilyMemberIdFromTarget(patientId, explicitFmId);
+    const findRecordInPatient = async (pId: string, targetFmId?: string | null): Promise<MedicalRecord | undefined> => {
       const pageLimit = 100;
       const maxPages = 5;
       for (let page = 1; page <= maxPages; page++) {
@@ -1362,6 +1753,8 @@ export const patientService = {
           page,
           limit: pageLimit,
           includeArchived: true,
+          familyMemberId: targetFmId,
+          recipientType: targetFmId ? 'FAMILY_MEMBER' : undefined,
         });
         const match = records.find((r) => r.id === recordId);
         if (match) return match;
@@ -1370,16 +1763,15 @@ export const patientService = {
       return undefined;
     };
 
-    // 1. If patientId is provided, query doctor-authorized records directly
-    if (patientId) {
+    // 1. If patientId or familyMemberId is provided, query doctor-authorized records directly
+    if (patientId || fmId) {
       try {
-        const match = await findRecordInPatient(patientId);
+        const match = await findRecordInPatient(patientId || (fmId ? `family:${fmId}` : ''), fmId);
         if (match) return match;
       } catch (err: unknown) {
         if (err instanceof ApiError && err.statusCode >= 500) {
           throw err;
         }
-        // Fall through to other discovery methods if not found
       }
     }
 
@@ -1669,16 +2061,28 @@ export const patientService = {
   },
 
   /**
-   * List vital signs records for an authorized patient
-   * Endpoint: GET /api/v1/doctors/patients/:patientProfileId/vitals
+   * List vital signs records for an authorized patient or family member
    */
-  async getPatientVitals(patientProfileId: string, params?: { page?: number; limit?: number }): Promise<VitalSignsDTO[]> {
-    const cleanId = patientProfileId.trim().toLowerCase();
-    const query = new URLSearchParams();
-    if (params?.page) query.append('page', params.page.toString());
-    if (params?.limit) query.append('limit', params.limit.toString());
+  async getPatientVitals(
+    patientProfileId: string,
+    params?: {
+      page?: number;
+      limit?: number;
+      familyMemberId?: string | null;
+      recipientType?: 'SELF' | 'FAMILY_MEMBER';
+    }
+  ): Promise<VitalSignsDTO[]> {
+    const fmId = extractFamilyMemberIdFromTarget(patientProfileId, params?.familyMemberId);
+    const baseUrl = buildVitalsUrl(patientProfileId, {
+      familyMemberId: fmId,
+      recipientType: params?.recipientType || (fmId ? 'FAMILY_MEMBER' : undefined),
+      limit: params?.limit,
+    });
+    const [pathOnly, existingQs] = baseUrl.split('?');
+    const query = new URLSearchParams(existingQs || '');
+    if (params?.page) query.set('page', params.page.toString());
     const qs = query.toString();
-    const endpoint = `/api/v1/doctors/patients/${encodeURIComponent(cleanId)}/vitals${qs ? `?${qs}` : ''}`;
+    const endpoint = `${pathOnly}${qs ? `?${qs}` : ''}`;
     try {
       const res = await apiClient.get<VitalSignsDTO[] | { data: VitalSignsDTO[] }>(endpoint);
       if (Array.isArray(res.data)) return res.data;
@@ -1714,62 +2118,52 @@ export const patientService = {
   },
 
   /**
-   * Register a new patient through authoritative backend onboarding APIs.
-   *
-   * Forensic Contract Analysis:
-   * 1. POST /api/v1/patients/register and POST /api/v1/patients/onboarding/demographics
-   *    are Patient Self-Onboarding endpoints designed for patient app user accounts. When invoked
-   *    with a Doctor JWT, /api/v1/patients/register fails with HTTP 400:
-   *    "Patient profile already registered for this user" (or binds the doctor's user account).
-   * 2. POST /api/v1/patients/onboarding/demographics rejects extra properties (email, phone, postalCode)
-   *    with HTTP 400: NestJS ValidationPipe { whitelist: true, forbidNonWhitelisted: true }.
-   *    Its documented DTO strictly accepts: firstName, lastName, dateOfBirth, gender, bloodGroup, address.
-   * 3. In CareID Staging backend, Doctor accounts (role DOCTOR) lack direct patient account creation endpoints;
-   *    patient account provisioning is managed either via Patient Self-Registration (via Patient App / OTP)
-   *    or by Administrative provisioning via POST /api/v1/admin/users (role: "PATIENT" or "STAFF").
-   * 4. This method strictly adheres to the backend authorization boundaries:
-   *    - It NEVER invokes /api/v1/patients/register using a Doctor JWT to avoid corrupting or overwriting
-   *      the authenticated doctor's profile.
-   *    - If administrative credentials exist (role ADMIN / SUPER_ADMIN), it provisions the patient account
-   *      through the documented POST /api/v1/admin/users endpoint.
-   *    - Otherwise, it stops and reports the exact missing Doctor-level patient creation endpoint to the caller.
+   * Register a new patient through authoritative doctor registration API.
+   * Endpoint: POST /api/v1/doctors/patients
    */
   async registerPatient(payload: CreatePatientPayload): Promise<CreatePatientResult> {
-    // Check if the authenticated user has Admin role permissions
-    const isAdmin = authService.isUserAdmin();
+    const cleanFirstName = payload.firstName.trim();
+    const cleanLastName = payload.lastName.trim();
+    const fullName = `${cleanFirstName} ${cleanLastName}`;
 
-    if (!isAdmin) {
-      throw new ApiError(
-        403,
-        'The live NestJS backend does not provide a Doctor-accessible patient creation endpoint. ' +
-        'In CareID architecture, patient accounts are registered through the Patient App self-onboarding workflow ' +
-        '(POST /api/v1/patients/register) or provisioned by administrators via POST /api/v1/admin/users. ' +
-        'Doctor accounts are restricted to treating and documenting existing patients.',
-        'ForbiddenException'
-      );
+    // Normalize phone number to E.164
+    let cleanPhone = (payload.phone || '').trim().replace(/[\s\-()]/g, '');
+    if (cleanPhone && !cleanPhone.startsWith('+')) {
+      cleanPhone = `+${cleanPhone}`;
+    }
+    if (!cleanPhone || cleanPhone.length < 8) {
+      throw new ApiError(400, 'Valid patient phone number with country code is required.', 'BadRequestException');
     }
 
-    // Provision via Admin endpoint when admin authorization is available
-    const addressString = [payload.residentialAddress, payload.postalCode].filter(Boolean).join(', ');
-    const fullName = `${payload.firstName.trim()} ${payload.lastName.trim()}`;
-    const email = payload.email?.trim() || `patient.${Date.now()}@careid.test`;
-    const phone = payload.phone?.trim() || `+1${Date.now().toString().slice(-10)}`;
+    const regPayload = {
+      firstName: cleanFirstName,
+      lastName: cleanLastName,
+      phone: cleanPhone,
+      email: payload.email?.trim() || undefined,
+      dateOfBirth: payload.dateOfBirth,
+      gender: payload.gender ? payload.gender.toUpperCase() : 'OTHER',
+      postalCode: payload.postalCode?.trim() || undefined,
+      address: payload.residentialAddress?.trim() || undefined,
+    };
 
-    const adminUserRes = await apiClient.post<{
-      id: string;
-      patientProfileId?: string;
-      user?: Record<string, unknown>;
-    }>('/api/v1/admin/users', {
-      fullName,
-      email,
-      phone,
-      role: 'PATIENT',
-      status: 'ACTIVE',
-    });
+    let createdId: string;
+    let initialPatientProfile: { id?: string; patientNumber?: string } | null = null;
 
-    const createdId = adminUserRes.data?.patientProfileId || adminUserRes.data?.id;
-    if (!createdId) {
-      throw new Error('Server created user but did not return a valid patient identifier.');
+    try {
+      const regRes = await apiClient.post<Record<string, unknown>>('/api/v1/doctors/patients', regPayload);
+      const outer = regRes.data as { data?: { patientProfile?: { id?: string; patientNumber?: string } }; patientProfile?: { id?: string; patientNumber?: string } };
+      const resData = outer?.data || outer;
+      initialPatientProfile = resData?.patientProfile || null;
+      createdId = initialPatientProfile?.id || '';
+      if (!createdId) {
+        throw new Error('Doctor patient registration completed but no patientProfile ID was returned.');
+      }
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        throw err;
+      }
+      const msg = err instanceof Error ? err.message : 'Failed to register patient with server.';
+      throw new ApiError(500, msg, 'RegistrationFailed');
     }
 
     let photoUploaded = false;
@@ -1778,18 +2172,8 @@ export const patientService = {
     // Handle Profile Photo Upload if photoFile provided
     if (payload.photoFile) {
       try {
-        const formData = new FormData();
-        formData.append('file', payload.photoFile, payload.photoFile.name);
-        formData.append('category', 'PROFILE_PHOTO');
-        formData.append('patientProfileId', createdId);
-
-        const uploadRes = await apiClient.postFormData<{
-          storageUrl?: string;
-          fileName?: string;
-          id?: string;
-        }>('/api/v1/attachments', formData);
-
-        if (uploadRes.data?.storageUrl || uploadRes.data?.fileName) {
+        const uploadRes = await patientService.uploadPatientPhoto(createdId, payload.photoFile);
+        if (uploadRes && (uploadRes.photoUrl || uploadRes.success)) {
           photoUploaded = true;
         }
       } catch (photoErr: unknown) {
@@ -1798,6 +2182,9 @@ export const patientService = {
       }
     }
 
+    // Invalidate local recently viewed / cached lists
+    invalidatePhotoCache();
+
     // Resolve profile details
     let profileData: PatientProfileDetail;
     try {
@@ -1805,15 +2192,15 @@ export const patientService = {
     } catch {
       profileData = {
         id: createdId,
-        patientNumber: `PT-${Date.now().toString().slice(-6)}`,
-        firstName: payload.firstName.trim(),
-        lastName: payload.lastName.trim(),
+        patientNumber: initialPatientProfile?.patientNumber || `PT-${Date.now().toString().slice(-6)}`,
+        firstName: cleanFirstName,
+        lastName: cleanLastName,
         fullName,
         dateOfBirth: payload.dateOfBirth,
         gender: payload.gender ? payload.gender.toUpperCase() : 'OTHER',
-        phone,
-        email,
-        address: addressString || null,
+        phone: cleanPhone,
+        email: payload.email?.trim() || null,
+        address: payload.residentialAddress?.trim() || null,
         currentPostalCode: payload.postalCode?.trim() || null,
         status: 'Active',
         userStatus: 'ACTIVE',
@@ -1825,7 +2212,7 @@ export const patientService = {
         maritalStatus: null,
         nationality: null,
         occupation: null,
-        authSource: 'ADMIN',
+        authSource: 'CONSENT',
         emergencyContact: null,
         insurancePolicy: null,
         healthCard: null,
@@ -1840,6 +2227,46 @@ export const patientService = {
       photoUploaded,
       photoWarning,
     };
+  },
+
+  /**
+   * Upload or replace an authorized patient's profile photo.
+   * Endpoint: POST /api/v1/doctors/patients/:patientProfileId/photo
+   */
+  async uploadPatientPhoto(
+    patientProfileId: string,
+    file: File
+  ): Promise<{ success: boolean; photoUrl?: string }> {
+    const formData = new FormData();
+    formData.append('file', file, file.name);
+    const res = await apiClient.postFormData<
+      { success: boolean; photoUrl?: string } | { data: { success: boolean; photoUrl?: string } }
+    >(
+      `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId.trim())}/photo`,
+      formData
+    );
+    invalidatePhotoCache();
+    const payload = res.data;
+    if (payload && typeof payload === 'object' && 'data' in payload && payload.data) {
+      return payload.data;
+    }
+    return payload as { success: boolean; photoUrl?: string };
+  },
+
+  /**
+   * Delete an authorized patient's profile photo.
+   * Endpoint: DELETE /api/v1/doctors/patients/:patientProfileId/photo
+   */
+  async deletePatientPhoto(patientProfileId: string): Promise<{ success: boolean }> {
+    const res = await apiClient.delete<{ success: boolean } | { data: { success: boolean } }>(
+      `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId.trim())}/photo`
+    );
+    invalidatePhotoCache();
+    const payload = res.data;
+    if (payload && typeof payload === 'object' && 'data' in payload && payload.data) {
+      return payload.data;
+    }
+    return payload as { success: boolean };
   },
 
   /**
@@ -1964,7 +2391,10 @@ function mapRawPatientToListItem(raw: unknown): PatientListItem {
   };
 }
 
-function mapRawToProfileDetail(raw: Record<string, unknown>): PatientProfileDetail {
+function mapRawToProfileDetail(
+  raw: Record<string, unknown>,
+  options?: { requestedFamilyMemberId?: string | null }
+): PatientProfileDetail {
   const firstName = String(raw.firstName || '').trim();
   const lastName = String(raw.lastName || '').trim();
   const fullName =
@@ -1972,7 +2402,35 @@ function mapRawToProfileDetail(raw: Record<string, unknown>): PatientProfileDeta
       ? String(raw.fullName).trim()
       : `${firstName} ${lastName}`.trim() || 'Patient Record';
 
-  const patientNumber = String(raw.patientNumber || raw.mrn || raw.healthVaultId || '');
+  const patientNumber = String(raw.patientNumber || raw.careIdNumber || raw.mrn || raw.healthVaultId || '');
+
+  const rawFamilyMemberId = raw.familyMemberId
+    ? String(raw.familyMemberId).trim()
+    : options?.requestedFamilyMemberId || null;
+  const isFamily =
+    String(raw.subjectType || raw.clinicalSubjectType || raw.recipientType || '').toUpperCase() ===
+      'FAMILY_MEMBER' || Boolean(rawFamilyMemberId);
+  const subjectType: 'PATIENT' | 'FAMILY_MEMBER' = isFamily ? 'FAMILY_MEMBER' : 'PATIENT';
+  const clinicalSubjectType: 'SELF' | 'FAMILY_MEMBER' = isFamily ? 'FAMILY_MEMBER' : 'SELF';
+  const guardianObj =
+    raw.guardian && typeof raw.guardian === 'object'
+      ? (raw.guardian as Record<string, unknown>)
+      : null;
+  const patientProfileId =
+    (raw.bookingAccountId ? String(raw.bookingAccountId) : '') ||
+    (raw.patientProfileId ? String(raw.patientProfileId) : '') ||
+    (guardianObj?.id ? String(guardianObj.id) : '') ||
+    (!isFamily && raw.id ? String(raw.id) : '');
+  const bookingUserName =
+    (raw.bookingUserName ? String(raw.bookingUserName) : '') ||
+    (raw.guardianName ? String(raw.guardianName) : '') ||
+    (guardianObj?.fullName ? String(guardianObj.fullName) : '') ||
+    undefined;
+  const relationship = raw.relationship ? String(raw.relationship) : null;
+  const consentStatus = raw.consentStatus ? String(raw.consentStatus) : null;
+  const clinicalSubjectId =
+    (raw.clinicalSubjectId ? String(raw.clinicalSubjectId) : '') ||
+    (isFamily ? rawFamilyMemberId || String(raw.id || '') : patientProfileId || String(raw.id || ''));
 
   const allergies = Array.isArray(raw.knownAllergies)
     ? raw.knownAllergies.map(String)
@@ -2036,6 +2494,16 @@ function mapRawToProfileDetail(raw: Record<string, unknown>): PatientProfileDeta
   return {
     id: String(raw.id || ''),
     userId: raw.userId ? String(raw.userId) : undefined,
+    subjectType,
+    clinicalSubjectType,
+    clinicalSubjectId,
+    patientProfileId: patientProfileId || undefined,
+    bookingAccountId: patientProfileId || undefined,
+    familyMemberId: isFamily ? rawFamilyMemberId || String(raw.id || '') : null,
+    displayName: raw.displayName ? String(raw.displayName) : fullName,
+    bookingUserName,
+    relationship,
+    consentStatus,
     patientNumber,
     firstName,
     lastName,

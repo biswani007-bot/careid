@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import {
   ArrowLeft,
   Activity,
@@ -15,24 +15,42 @@ import {
 } from 'lucide-react';
 import { patientService, PatientProfileDetail, MedicalRecord, calculateAge } from '@/services/patientService';
 import { consultationService } from '@/services/consultationService';
+import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
+import {
+  resolveProfileRoute,
+  resolveSubjectFromSearchParams,
+} from '@/utils/clinicalSubject';
 
 export const PatientMedicalHistoryPage: React.FC = () => {
-  const { id } = useParams<{ id: string }>();
+  const { id, familyMemberId } = useParams<{ id?: string; familyMemberId?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { selectedSubject, setSelectedSubject } = useClinicalSubject();
+
+  const resolvedSubject = resolveSubjectFromSearchParams(
+    searchParams,
+    { id, familyMemberId },
+    selectedSubject
+  );
+  const activeFamilyMemberId = resolvedSubject.familyMemberId;
+  const activeGuardianId = resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId;
+  const lookupId = resolvedSubject.profileLookupId;
 
   const [patient, setPatient] = useState<PatientProfileDetail | null>(null);
   const [records, setRecords] = useState<MedicalRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Modal State for adding history entry
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [formTitle, setFormTitle] = useState('');
-  const [formCategory, setFormCategory] = useState<'SURGICAL_HISTORY' | 'CHRONIC_CONDITION' | 'FAMILY_HISTORY' | 'PAST_ILLNESS'>('SURGICAL_HISTORY');
+  const [formCategory, setFormCategory] = useState<
+    'SURGICAL_HISTORY' | 'CHRONIC_CONDITION' | 'FAMILY_HISTORY' | 'PAST_ILLNESS'
+  >('SURGICAL_HISTORY');
   const [formDate, setFormDate] = useState(new Date().toISOString().split('T')[0]);
   const [formDescription, setFormDescription] = useState('');
   const [formDiagnosisCode, setFormDiagnosisCode] = useState('');
@@ -43,57 +61,89 @@ export const PatientMedicalHistoryPage: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const loadData = async () => {
-    if (!id) return;
+  const loadData = useCallback(async () => {
+    if (!lookupId) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
       const [pt, recs] = await Promise.all([
-        patientService.getPatientById(id),
-        patientService.getPatientMedicalRecords(id, { includeArchived: true }),
+        patientService.getPatientById(lookupId),
+        patientService.getPatientMedicalRecords(activeGuardianId || lookupId, {
+          includeArchived: true,
+          familyMemberId: activeFamilyMemberId,
+          recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+        }),
       ]);
       setPatient(pt);
       setRecords(recs || []);
-    } catch (err: any) {
+      const guardianId = pt.bookingAccountId || pt.patientProfileId || activeGuardianId || pt.id;
+      const fmId = activeFamilyMemberId || pt.familyMemberId || null;
+      setSelectedSubject({
+        subjectType: fmId ? 'FAMILY_MEMBER' : 'PATIENT',
+        clinicalSubjectType: fmId ? 'FAMILY_MEMBER' : 'SELF',
+        clinicalSubjectId: fmId || guardianId,
+        patientProfileId: guardianId,
+        bookingAccountId: guardianId,
+        familyMemberId: fmId,
+        displayName: pt.displayName || pt.fullName,
+        bookingUserName: pt.bookingUserName,
+        relationship: pt.relationship || null,
+        consentStatus: pt.consentStatus || null,
+      });
+    } catch (err: unknown) {
       console.error('Failed to load medical history:', err);
-      setError(err?.message || 'Failed to retrieve patient medical history.');
+      setError(err instanceof Error ? err.message : 'Failed to retrieve patient medical history.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [lookupId, activeGuardianId, activeFamilyMemberId, setSelectedSubject]);
 
   useEffect(() => {
     loadData();
-  }, [id]);
+  }, [loadData]);
+
+  const effectiveGuardianId =
+    patient?.bookingAccountId || patient?.patientProfileId || activeGuardianId || patient?.id || '';
+  const effectiveFmId = activeFamilyMemberId || patient?.familyMemberId || null;
 
   const handleCreateEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!id || !formTitle.trim()) {
+    if (!effectiveGuardianId || !formTitle.trim()) {
       setModalError('Title or condition name is required.');
       return;
     }
     setIsSubmitting(true);
     setModalError(null);
     try {
-      await consultationService.createMedicalRecord(id, {
+      await consultationService.createMedicalRecord(effectiveGuardianId, {
         title: `[${formCategory.replace('_', ' ')}] ${formTitle.trim()}`,
         chiefComplaint: formCategory.replace('_', ' '),
         clinicalNotes: formDescription.trim(),
         treatmentPlan: 'Documented in longitudinal medical history.',
         status: 'FINAL',
+        recipientType: effectiveFmId ? 'FAMILY_MEMBER' : 'SELF',
+        familyMemberId: effectiveFmId || undefined,
+        clinicalSubjectType: effectiveFmId ? 'FAMILY_MEMBER' : 'SELF',
+        clinicalSubjectId: effectiveFmId || effectiveGuardianId,
+        bookingAccountId: effectiveGuardianId,
         encounter: {
           facilityName: formFacility.trim() || undefined,
           encounterType: formCategory,
           encounterDate: new Date(formDate).toISOString(),
         },
-        diagnoses: formDiagnosisCode.trim() ? [
-          {
-            description: formTitle.trim(),
-            code: formDiagnosisCode.trim().toUpperCase(),
-            type: 'SECONDARY',
-            status: 'ACTIVE',
-          }
-        ] : undefined,
+        diagnoses: formDiagnosisCode.trim()
+          ? [
+              {
+                description: formTitle.trim(),
+                code: formDiagnosisCode.trim().toUpperCase(),
+                type: 'SECONDARY',
+                status: 'ACTIVE',
+              },
+            ]
+          : undefined,
       });
 
       triggerToast('Medical history entry recorded successfully.');
@@ -103,9 +153,11 @@ export const PatientMedicalHistoryPage: React.FC = () => {
       setFormDiagnosisCode('');
       setFormFacility('');
       await loadData();
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Failed to save history entry:', err);
-      setModalError(err?.message || 'Failed to record entry. Please verify inputs.');
+      setModalError(
+        err instanceof Error ? err.message : 'Failed to record entry. Please verify inputs.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -115,7 +167,9 @@ export const PatientMedicalHistoryPage: React.FC = () => {
     return (
       <div className="min-h-[600px] flex flex-col items-center justify-center gap-3">
         <Loader2 className="size-8 animate-spin text-[#5b14b8]" />
-        <span className="text-sm font-medium text-[#494552]">Loading longitudinal medical history...</span>
+        <span className="text-sm font-medium text-[#494552]">
+          Loading longitudinal medical history...
+        </span>
       </div>
     );
   }
@@ -127,9 +181,12 @@ export const PatientMedicalHistoryPage: React.FC = () => {
           <AlertTriangle className="size-10 text-red-600" />
           <div>
             <h3 className="text-base font-semibold text-red-900">Medical History Unavailable</h3>
-            <p className="text-sm text-red-700 mt-1">{error || 'Patient profile could not be resolved.'}</p>
+            <p className="text-sm text-red-700 mt-1">
+              {error || 'Patient profile could not be resolved.'}
+            </p>
           </div>
           <button
+            type="button"
             onClick={() => navigate('/patients')}
             className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-sm font-medium transition"
           >
@@ -140,24 +197,40 @@ export const PatientMedicalHistoryPage: React.FC = () => {
     );
   }
 
+  const backProfileRoute = resolveProfileRoute(effectiveGuardianId, effectiveFmId);
+  const vitalsRoute = resolveProfileRoute(effectiveGuardianId, effectiveFmId, 'vitals');
+  const computedAge = calculateAge(patient.dateOfBirth);
+
   return (
     <div className="p-6 max-w-7xl mx-auto space-y-6">
-      {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-[#1a1721] text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2 text-sm border border-purple-500/30 animate-in fade-in slide-in-from-bottom-4">
+        <div className="fixed bottom-6 right-6 z-50 bg-[#1a1721] text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2 text-sm border border-purple-500/30">
           <CheckCircle2 className="size-5 text-emerald-400" />
           <span>{toastMessage}</span>
         </div>
       )}
 
+      <ClinicalPatientSelector
+        onSelect={(subj) => {
+          navigate(
+            resolveProfileRoute(
+              subj.bookingAccountId || subj.patientProfileId,
+              subj.familyMemberId,
+              'history'
+            )
+          );
+        }}
+      />
+
       {/* Breadcrumb Navigation */}
       <div className="flex items-center gap-3">
         <button
-          onClick={() => navigate(`/patients/${id}`)}
+          type="button"
+          onClick={() => navigate(backProfileRoute)}
           className="p-2 hover:bg-gray-100 rounded-lg text-[#494552] transition flex items-center gap-1 text-sm font-medium"
         >
           <ArrowLeft className="size-4" />
-          <span>Back to Patient Profile</span>
+          <span>Back to {effectiveFmId ? 'Family Member' : 'Patient'} Profile</span>
         </button>
         <span className="text-gray-300">/</span>
         <span className="text-sm font-semibold text-[#1a1721]">Longitudinal Medical History</span>
@@ -167,17 +240,33 @@ export const PatientMedicalHistoryPage: React.FC = () => {
       <div className="bg-white border border-[#e5e7eb] rounded-2xl p-6 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="size-16 rounded-2xl bg-purple-100 text-[#5b14b8] flex items-center justify-center font-bold text-xl border border-purple-200">
-            {patient.fullName ? patient.fullName.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase() : 'PT'}
+            {patient.fullName
+              ? patient.fullName
+                  .split(' ')
+                  .map((n) => n[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase()
+              : 'PT'}
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl font-bold text-[#1a1721]">{patient.fullName}</h1>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {patient.patientNumber || 'PT-VERIFIED'}
+                {patient.patientNumber || 'CareID Verified'}
               </span>
+              {effectiveFmId && (
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  Family Member{patient.relationship ? ` (${patient.relationship})` : ''}
+                </span>
+              )}
             </div>
             <p className="text-sm text-[#716d7a] mt-0.5">
-              {patient.gender || 'Not recorded'} • Age {calculateAge(patient.dateOfBirth)} • Blood Group: <span className="font-semibold text-[#1a1721]">{patient.bloodGroup || 'O+'}</span>
+              {patient.gender || 'Not recorded'} •{' '}
+              {computedAge !== null ? `Age ${computedAge}` : 'Age unknown'} • Blood Group:{' '}
+              <span className="font-semibold text-[#1a1721]">
+                {patient.bloodGroup || 'Not recorded'}
+              </span>
             </p>
           </div>
         </div>
@@ -185,13 +274,14 @@ export const PatientMedicalHistoryPage: React.FC = () => {
         {/* Quick Actions */}
         <div className="flex items-center gap-2">
           <Link
-            to={`/patients/${id}/vitals`}
+            to={vitalsRoute}
             className="px-3.5 py-2 border border-[#e5e7eb] hover:bg-gray-50 rounded-xl text-xs font-semibold text-[#494552] transition flex items-center gap-1.5"
           >
             <Activity className="size-4 text-[#5b14b8]" />
             <span>View Telemetry</span>
           </Link>
           <button
+            type="button"
             onClick={() => setIsAddModalOpen(true)}
             className="px-4 py-2 bg-[#5b14b8] hover:bg-[#4a0f96] text-white rounded-xl text-xs font-semibold transition flex items-center gap-1.5 shadow-sm"
           >
@@ -203,124 +293,112 @@ export const PatientMedicalHistoryPage: React.FC = () => {
 
       {/* Chronic Conditions & Allergies Quick Summary */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Chronic Conditions */}
         <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-sm">
           <div className="flex items-center gap-2 mb-3">
             <Heart className="size-4 text-rose-500" />
-            <h2 className="text-sm font-bold text-[#1a1721]">Chronic Conditions & Active Diagnoses</h2>
+            <h2 className="text-sm font-bold text-[#1a1721]">
+              Chronic Conditions & Active Diagnoses
+            </h2>
           </div>
           {patient.chronicConditions && patient.chronicConditions.length > 0 ? (
             <div className="flex flex-wrap gap-2">
-              {patient.chronicConditions.map((cond, idx) => (
+              {patient.chronicConditions.map((c, i) => (
                 <span
-                  key={idx}
-                  className="px-3 py-1 rounded-lg text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200"
+                  key={i}
+                  className="px-3 py-1 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg text-xs font-medium"
                 >
-                  {cond}
+                  {c}
                 </span>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-[#716d7a]">No documented chronic illnesses recorded in registry.</p>
+            <p className="text-xs text-[#716d7a]">No chronic conditions documented on file.</p>
           )}
         </div>
 
-        {/* Allergies */}
         <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-sm">
           <div className="flex items-center gap-2 mb-3">
             <AlertTriangle className="size-4 text-amber-500" />
-            <h2 className="text-sm font-bold text-[#1a1721]">Known Allergies & Contraindications</h2>
+            <h2 className="text-sm font-bold text-[#1a1721]">Documented Drug & Food Allergies</h2>
           </div>
           {patient.knownAllergies && patient.knownAllergies.length > 0 ? (
             <div className="flex flex-wrap gap-2">
-              {patient.knownAllergies.map((allergy, idx) => (
+              {patient.knownAllergies.map((a, i) => (
                 <span
-                  key={idx}
-                  className="px-3 py-1 rounded-lg text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                  key={i}
+                  className="px-3 py-1 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-xs font-medium"
                 >
-                  {allergy}
+                  {a}
                 </span>
               ))}
             </div>
           ) : (
-            <p className="text-xs text-[#716d7a]">No known drug or environmental allergies reported.</p>
+            <p className="text-xs text-[#716d7a]">No known allergies recorded.</p>
           )}
         </div>
       </div>
 
-      {/* Longitudinal Timeline */}
-      <div className="bg-white border border-[#e5e7eb] rounded-2xl p-6 shadow-sm space-y-6">
-        <div className="flex items-center justify-between border-b border-[#f1f3f5] pb-4">
-          <div>
-            <h2 className="text-base font-bold text-[#1a1721]">Longitudinal Clinical Timeline</h2>
-            <p className="text-xs text-[#716d7a]">Chronological history of medical records, past surgeries, and documented encounters.</p>
+      {/* Longitudinal Clinical History Timeline */}
+      <div className="bg-white border border-[#e5e7eb] rounded-2xl p-6 shadow-sm space-y-4">
+        <div className="flex items-center justify-between border-b border-gray-100 pb-4">
+          <div className="flex items-center gap-2">
+            <FileText className="size-5 text-[#5b14b8]" />
+            <h2 className="text-base font-bold text-[#1a1721]">
+              Documented History & Clinical Encounters ({records.length})
+            </h2>
           </div>
-          <span className="text-xs font-medium text-[#716d7a]">{records.length} Events Logged</span>
         </div>
 
         {records.length === 0 ? (
-          <div className="text-center py-12 border border-dashed border-[#e5e7eb] rounded-xl bg-gray-50/50">
-            <FileText className="size-10 text-gray-300 mx-auto mb-2" />
-            <h3 className="text-sm font-semibold text-[#1a1721]">No History Recorded Yet</h3>
-            <p className="text-xs text-[#716d7a] mt-1">This patient has no prior surgical history or clinical entries.</p>
-            <button
-              onClick={() => setIsAddModalOpen(true)}
-              className="mt-4 px-3.5 py-1.5 bg-[#5b14b8] text-white rounded-lg text-xs font-semibold hover:bg-[#4a0f96] transition"
-            >
-              Add First Entry
-            </button>
+          <div className="py-12 text-center space-y-2">
+            <Stethoscope className="size-10 text-gray-300 mx-auto" />
+            <p className="text-sm font-medium text-[#494552]">No longitudinal records found</p>
+            <p className="text-xs text-[#716d7a]">
+              Click &quot;Add History Entry&quot; to record surgical or chronic history.
+            </p>
           </div>
         ) : (
-          <div className="relative border-l-2 border-purple-200 ml-4 pl-6 space-y-6">
+          <div className="space-y-4">
             {records.map((rec) => (
-              <div key={rec.id} className="relative group">
-                {/* Timeline node icon */}
-                <div className="absolute -left-[33px] top-1.5 size-4 rounded-full bg-[#5b14b8] border-4 border-white shadow-sm" />
-                
-                <div className="bg-[#fdfdfe] border border-[#e5e7eb] hover:border-purple-300 rounded-xl p-4 transition shadow-xs">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-2">
-                    <span className="text-xs font-semibold text-[#5b14b8] flex items-center gap-1.5">
-                      <Calendar className="size-3.5" />
-                      {new Date(rec.createdAt).toLocaleDateString('en-US', {
-                        month: 'short',
-                        day: 'numeric',
-                        year: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                    <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-gray-100 text-[#494552] w-fit">
-                      {rec.status || 'FINAL'}
+              <div
+                key={rec.id}
+                className="p-4 border border-gray-100 rounded-xl bg-gray-50/50 hover:bg-white hover:border-purple-200 transition space-y-2"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold text-sm text-[#1a1721]">{rec.title}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-100 text-[#5b14b8]">
+                      {rec.status}
                     </span>
                   </div>
-
-                  <h3 className="text-sm font-bold text-[#1a1721]">{rec.title}</h3>
-
-                  {rec.chiefComplaint && (
-                    <p className="text-xs text-[#494552] mt-1">
-                      <strong className="text-[#1a1721]">Complaint/Context:</strong> {rec.chiefComplaint}
-                    </p>
-                  )}
-
-                  {rec.clinicalNotes && (
-                    <p className="text-xs text-[#716d7a] mt-1 whitespace-pre-wrap leading-relaxed">
-                      {rec.clinicalNotes}
-                    </p>
-                  )}
-
-                  {rec.diagnoses && rec.diagnoses.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {rec.diagnoses.map((diag, dIdx) => (
-                        <span
-                          key={dIdx}
-                          className="px-2 py-0.5 rounded text-[11px] font-medium bg-purple-50 text-[#5b14b8] border border-purple-100"
-                        >
-                          {diag.code ? `${diag.code} - ` : ''}{diag.description}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  <div className="flex items-center gap-1.5 text-xs text-[#716d7a]">
+                    <Calendar className="size-3.5" />
+                    <span>{new Date(rec.createdAt).toLocaleDateString()}</span>
+                  </div>
                 </div>
+
+                {rec.chiefComplaint && (
+                  <p className="text-xs font-medium text-[#494552]">
+                    Chief Complaint: {rec.chiefComplaint}
+                  </p>
+                )}
+                {rec.clinicalNotes && (
+                  <p className="text-xs text-[#716d7a] whitespace-pre-wrap">{rec.clinicalNotes}</p>
+                )}
+
+                {rec.diagnoses && rec.diagnoses.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {rec.diagnoses.map((d, idx) => (
+                      <span
+                        key={idx}
+                        className="px-2 py-0.5 bg-blue-50 text-blue-700 border border-blue-200 rounded text-[11px] font-mono"
+                      >
+                        {d.code ? `${d.code}: ` : ''}
+                        {d.description}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -329,119 +407,128 @@ export const PatientMedicalHistoryPage: React.FC = () => {
 
       {/* Add History Entry Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full border border-gray-200 shadow-2xl p-6 space-y-4 animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <div className="flex items-center gap-2">
-                <Stethoscope className="size-5 text-[#5b14b8]" />
-                <h3 className="text-base font-bold text-[#1a1721]">Add Medical History Entry</h3>
-              </div>
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden border border-[#e5e7eb]">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
+              <h3 className="text-base font-bold text-[#1a1721]">Add Medical History Entry</h3>
               <button
+                type="button"
                 onClick={() => setIsAddModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 transition"
+                className="p-1 hover:bg-gray-100 rounded-lg text-gray-500"
               >
                 <X className="size-5" />
               </button>
             </div>
+            <form onSubmit={handleCreateEntry} className="p-5 space-y-4">
+              {modalError && (
+                <div className="p-3 bg-red-50 text-red-700 text-xs rounded-lg border border-red-200">
+                  {modalError}
+                </div>
+              )}
 
-            {modalError && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">
-                {modalError}
-              </div>
-            )}
-
-            <form onSubmit={handleCreateEntry} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-[#494552] mb-1">Entry Category</label>
+                <label className="block text-xs font-semibold text-[#494552] mb-1">Category</label>
                 <select
                   value={formCategory}
-                  onChange={(e) => setFormCategory(e.target.value as any)}
-                  className="w-full text-xs border border-gray-300 rounded-lg p-2.5 bg-white focus:outline-none focus:border-[#5b14b8]"
+                  onChange={(e) =>
+                    setFormCategory(
+                      e.target.value as
+                        | 'SURGICAL_HISTORY'
+                        | 'CHRONIC_CONDITION'
+                        | 'FAMILY_HISTORY'
+                        | 'PAST_ILLNESS'
+                    )
+                  }
+                  className="w-full h-10 px-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/20 focus:border-[#5b14b8]"
                 >
-                  <option value="SURGICAL_HISTORY">Past Surgical Procedure</option>
-                  <option value="CHRONIC_CONDITION">Chronic Illness / Ongoing Condition</option>
-                  <option value="FAMILY_HISTORY">Family Medical History</option>
-                  <option value="PAST_ILLNESS">Past Major Illness / Hospitalization</option>
+                  <option value="SURGICAL_HISTORY">Past Surgical History</option>
+                  <option value="CHRONIC_CONDITION">Chronic Condition</option>
+                  <option value="FAMILY_HISTORY">Family History</option>
+                  <option value="PAST_ILLNESS">Past Illness / Hospitalization</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#494552] mb-1">Title / Procedure Name *</label>
+                <label className="block text-xs font-semibold text-[#494552] mb-1">
+                  Title / Condition / Procedure *
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Appendectomy, Coronary Stenting, Hypertension"
+                  placeholder="e.g. Appendectomy, Type 2 Diabetes"
                   value={formTitle}
                   onChange={(e) => setFormTitle(e.target.value)}
-                  className="w-full text-xs border border-gray-300 rounded-lg p-2.5 focus:outline-none focus:border-[#5b14b8]"
+                  className="w-full h-10 px-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/20 focus:border-[#5b14b8]"
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-[#494552] mb-1">Approximate Date</label>
+                  <label className="block text-xs font-semibold text-[#494552] mb-1">
+                    Date / Onset
+                  </label>
                   <input
                     type="date"
                     value={formDate}
                     onChange={(e) => setFormDate(e.target.value)}
-                    className="w-full text-xs border border-gray-300 rounded-lg p-2.5 focus:outline-none focus:border-[#5b14b8]"
+                    className="w-full h-10 px-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/20 focus:border-[#5b14b8]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-[#494552] mb-1">ICD-10 Code (Optional)</label>
+                  <label className="block text-xs font-semibold text-[#494552] mb-1">
+                    ICD-10 Code (Optional)
+                  </label>
                   <input
                     type="text"
-                    placeholder="e.g. I25.10, K35.8"
+                    placeholder="e.g. E11.9"
                     value={formDiagnosisCode}
                     onChange={(e) => setFormDiagnosisCode(e.target.value)}
-                    className="w-full text-xs border border-gray-300 rounded-lg p-2.5 focus:outline-none focus:border-[#5b14b8]"
+                    className="w-full h-10 px-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/20 focus:border-[#5b14b8]"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#494552] mb-1">Facility / Hospital (Optional)</label>
+                <label className="block text-xs font-semibold text-[#494552] mb-1">
+                  Facility / Hospital (Optional)
+                </label>
                 <input
                   type="text"
-                  placeholder="e.g. Metro General Hospital"
+                  placeholder="e.g. City General Hospital"
                   value={formFacility}
                   onChange={(e) => setFormFacility(e.target.value)}
-                  className="w-full text-xs border border-gray-300 rounded-lg p-2.5 focus:outline-none focus:border-[#5b14b8]"
+                  className="w-full h-10 px-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/20 focus:border-[#5b14b8]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#494552] mb-1">Clinical Notes & Findings</label>
+                <label className="block text-xs font-semibold text-[#494552] mb-1">
+                  Clinical Details & Notes
+                </label>
                 <textarea
                   rows={3}
-                  placeholder="Complications, implant details, histology outcome, or ongoing management..."
+                  placeholder="Clinical observations, outcomes, complications..."
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
-                  className="w-full text-xs border border-gray-300 rounded-lg p-2.5 focus:outline-none focus:border-[#5b14b8]"
+                  className="w-full p-3 rounded-xl border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/20 focus:border-[#5b14b8]"
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-gray-100">
+              <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 border border-gray-300 rounded-lg text-xs font-medium text-gray-700 hover:bg-gray-50 transition"
+                  className="px-4 py-2 border border-gray-200 rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="px-4 py-2 bg-[#5b14b8] hover:bg-[#4a0f96] text-white rounded-lg text-xs font-semibold transition flex items-center gap-1.5 disabled:opacity-50"
+                  className="px-5 py-2 bg-[#5b14b8] hover:bg-[#4a0f96] text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  {isSubmitting ? (
-                    <>
-                      <Loader2 className="size-3.5 animate-spin" />
-                      <span>Saving...</span>
-                    </>
-                  ) : (
-                    <span>Save to Patient History</span>
-                  )}
+                  {isSubmitting && <Loader2 className="size-3.5 animate-spin" />}
+                  <span>Save Record</span>
                 </button>
               </div>
             </form>

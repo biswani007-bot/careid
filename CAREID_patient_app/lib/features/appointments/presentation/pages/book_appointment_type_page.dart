@@ -5,13 +5,15 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../data/appointments_repository.dart';
+import '../../data/appointments_service.dart';
 import '../../domain/models/appointment_models.dart';
 
 /// Screen 3: Book Appointment - Type Selection (`20:28764`)
 class BookAppointmentTypePage extends StatefulWidget {
   final Doctor? doctor;
+  final Map<String, dynamic>? pet;
 
-  const BookAppointmentTypePage({super.key, this.doctor});
+  const BookAppointmentTypePage({super.key, this.doctor, this.pet});
 
   @override
   State<BookAppointmentTypePage> createState() => _BookAppointmentTypePageState();
@@ -19,22 +21,86 @@ class BookAppointmentTypePage extends StatefulWidget {
 
 class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
   late Doctor _doctor;
-  String _selectedTypeId = 'in_person';
+  Map<String, dynamic>? _pet;
+  String _selectedTypeId = '';
+  String _loadedDoctorId = '';
+  bool _isLoading = false;
+  String? _loadError;
 
-  final List<ConsultationOption> _options = AppointmentsRepository.instance.getConsultationOptions();
+  List<ConsultationOption> _options = [];
 
   @override
   void initState() {
     super.initState();
-    _doctor = widget.doctor ?? AppointmentsRepository.instance.getDoctors()[1];
+    final fallbackDocs = AppointmentsRepository.instance.getDoctors();
+    _doctor = widget.doctor ??
+        (fallbackDocs.isNotEmpty
+            ? fallbackDocs.first
+            : const Doctor(
+                id: '',
+                name: 'Provider',
+                specialty: 'General Medicine',
+                category: 'Medical',
+                clinic: 'CareID Network',
+                address: '',
+                avatarAsset: '',
+                bio: '',
+              ));
+    _pet = widget.pet;
+    if (AppointmentsRepository.isTestMode) {
+      _options = AppointmentsRepository.instance.getConsultationOptions();
+      _selectedTypeId = _options.isNotEmpty ? _options.first.id : '';
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadServices());
+    }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final args = ModalRoute.of(context)?.settings.arguments;
-    if (args is Doctor) {
+    if (args is Doctor && args.id != _doctor.id) {
       _doctor = args;
+      if (!AppointmentsRepository.isTestMode) {
+        _loadServices();
+      }
+    } else if (args is Map) {
+      if (args['doctor'] is Doctor && (args['doctor'] as Doctor).id != _doctor.id) {
+        _doctor = args['doctor'] as Doctor;
+        if (!AppointmentsRepository.isTestMode) {
+          _loadServices();
+        }
+      }
+      if (args['pet'] is Map) {
+        _pet = Map<String, dynamic>.from(args['pet'] as Map);
+      }
+    }
+  }
+
+  Future<void> _loadServices() async {
+    if (AppointmentsRepository.isTestMode || !mounted || _doctor.id.isEmpty) return;
+    if (_loadedDoctorId == _doctor.id && _isLoading) return;
+    _loadedDoctorId = _doctor.id;
+    setState(() {
+      _isLoading = true;
+      _loadError = null;
+      _options = [];
+      _selectedTypeId = '';
+    });
+
+    final res = await AppointmentsService.instance.getDoctorConsultationServices(_doctor.id);
+    if (!mounted) return;
+    if (res.isSuccess && res.data != null) {
+      setState(() {
+        _options = res.data!;
+        _selectedTypeId = _options.isNotEmpty ? _options.first.id : '';
+        _isLoading = false;
+      });
+    } else {
+      setState(() {
+        _loadError = res.errorMessage ?? 'Unable to load consultation services from server.';
+        _isLoading = false;
+      });
     }
   }
 
@@ -77,6 +143,12 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
                     ),
                     const SizedBox(height: 16),
 
+                    // Pet Context Card (Veterinary Flow)
+                    if (_pet != null) ...[
+                      _buildPetBanner(),
+                      const SizedBox(height: 12),
+                    ],
+
                     // Doctor Context Card
                     _buildDoctorBanner(),
                     const SizedBox(height: 24),
@@ -101,8 +173,62 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
                     ),
                     const SizedBox(height: 16),
 
-                    // Options List
-                    ..._options.map((opt) => _buildOptionTile(opt)),
+                    // Options List (real backend-driven consultation services)
+                    if (_isLoading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                        ),
+                      )
+                    else if (_loadError != null)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFDAD6).withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _loadError!,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF93000A),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            OutlinedButton.icon(
+                              onPressed: _loadServices,
+                              icon: const Icon(Icons.refresh, size: 16),
+                              label: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (_options.isEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFCBC4D4).withValues(alpha: 0.5)),
+                        ),
+                        child: Text(
+                          'This provider has not configured any bookable consultation services yet.',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF494552),
+                          ),
+                        ),
+                      )
+                    else
+                      ..._options.map((opt) => _buildOptionTile(opt)),
 
                     const SizedBox(height: 16),
                     // Reassurance card
@@ -231,6 +357,79 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
     );
   }
 
+  Widget _buildPetBanner() {
+    final petName = _pet?['name']?.toString() ?? 'Pet';
+    final species = _pet?['species']?.toString() ?? 'Companion';
+    final breed = _pet?['breed']?.toString() ?? '';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF4FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF90CAF9)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: const Color(0xFF28006D).withValues(alpha: 0.1),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.pets, size: 20, color: Color(0xFF28006D)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'BOOKING FOR COMPANION',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF28006D),
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF28006D),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        species.toUpperCase(),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  breed.isNotEmpty ? '$petName ($breed)' : petName,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildDoctorBanner() {
     return Container(
       decoration: BoxDecoration(
@@ -333,7 +532,7 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
                     const Icon(Icons.verified, size: 13, color: Color(0xFF00696B)),
                     const SizedBox(width: 4),
                     Text(
-                      'Care ID Verified Partner',
+                      'Care ID Verified Provider',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -344,7 +543,7 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
                 ),
               ),
               Text(
-                'Connected Vault',
+                'Verified Provider',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -362,11 +561,11 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
             ),
             child: Row(
               children: [
-                const Icon(Icons.sync, size: 14, color: Color(0xFF28006D)),
+                const Icon(Icons.lock_outline, size: 14, color: Color(0xFF28006D)),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Connected to your Care ID Health Vault • Auto-sync active',
+                    'Health Vault records are only shared after booking and explicit patient consent.',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -555,7 +754,15 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
   }
 
   Widget _buildBottomBar() {
-    final selectedOption = _options.firstWhere((o) => o.id == _selectedTypeId);
+    ConsultationOption? selectedOption;
+    for (final o in _options) {
+      if (o.id == _selectedTypeId) {
+        selectedOption = o;
+        break;
+      }
+    }
+    final isVet = _doctor.isVeterinary;
+    final canContinue = selectedOption != null && (!isVet || _pet != null) && !_isLoading;
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -569,33 +776,41 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
         ),
       ),
       child: GestureDetector(
-        onTap: () {
-          Navigator.of(context).pushNamed(
-            AppRoutes.bookAppointmentDateTime,
-            arguments: {
-              'doctor': _doctor,
-              'consultationType': selectedOption,
-            },
-          );
-        },
+        onTap: canContinue
+            ? () {
+                Navigator.of(context).pushNamed(
+                  AppRoutes.bookAppointmentDateTime,
+                  arguments: {
+                    'doctor': _doctor,
+                    'consultationType': selectedOption,
+                    if (_pet != null) 'pet': _pet,
+                  },
+                );
+              }
+            : null,
         behavior: HitTestBehavior.opaque,
         child: Container(
           width: double.infinity,
           height: 52,
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-            ),
+            gradient: canContinue
+                ? const LinearGradient(
+                    colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                  )
+                : null,
+            color: canContinue ? null : const Color(0xFFE0E2EC),
             borderRadius: BorderRadius.circular(9999),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x3328006D),
-                blurRadius: 10,
-                offset: Offset(0, 4),
-              ),
-            ],
+            boxShadow: canContinue
+                ? const [
+                    BoxShadow(
+                      color: Color(0x3328006D),
+                      blurRadius: 10,
+                      offset: Offset(0, 4),
+                    ),
+                  ]
+                : null,
           ),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -605,11 +820,15 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
-                  color: Colors.white,
+                  color: canContinue ? Colors.white : const Color(0xFF7A7583),
                 ),
               ),
               const SizedBox(width: 8),
-              const Icon(Icons.arrow_forward_rounded, size: 16, color: Colors.white),
+              Icon(
+                Icons.arrow_forward_rounded,
+                size: 16,
+                color: canContinue ? Colors.white : const Color(0xFF7A7583),
+              ),
             ],
           ),
         ),

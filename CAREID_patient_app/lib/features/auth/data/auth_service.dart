@@ -1,5 +1,6 @@
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_constants.dart';
+import '../../../core/session/session_cleanup.dart';
 import '../../../core/session/session_manager.dart';
 
 class AuthService {
@@ -72,6 +73,7 @@ class AuthService {
             : (userObj?['patientProfile'] is Map ? userObj!['patientProfile'] as Map<String, dynamic> : null);
         final patientId = inner['patientId']?.toString() ?? patientObj?['id']?.toString();
 
+        SessionCleanup.clearAllUserCaches();
         await SessionManager.instance.setSession(
           accessToken: accessToken,
           refreshToken: refreshToken,
@@ -112,6 +114,26 @@ class AuthService {
     } catch (_) {
       return false;
     }
+  }
+
+  /// Lists active user sessions from GET /auth/sessions
+  Future<ApiResponse<List<Map<String, dynamic>>>> getActiveSessions() async {
+    final response = await _client.get('/auth/sessions');
+    if (response.isSuccess && response.data is List) {
+      final list = (response.data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      return ApiResponse.success(response.statusCode, list);
+    }
+    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to load sessions');
+  }
+
+  /// Revokes a specific session via DELETE /auth/sessions/:sessionId
+  Future<ApiResponse<dynamic>> revokeSession(String sessionId) async {
+    return await _client.delete('/auth/sessions/$sessionId');
+  }
+
+  /// Revokes all other sessions via DELETE /auth/sessions
+  Future<ApiResponse<dynamic>> revokeOtherSessions() async {
+    return await _client.delete('/auth/sessions');
   }
 }
 

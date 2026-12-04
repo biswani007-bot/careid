@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString, IsOptional, IsEnum, IsNumber, IsBoolean, IsArray, IsDateString, Min } from 'class-validator';
+import { IsNotEmpty, IsString, IsOptional, IsEnum, IsNumber, IsBoolean, IsArray, IsDateString, IsEmail, Min } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export enum DoctorVerificationStatus {
@@ -15,6 +15,52 @@ export class RegisterDoctorDto {
   @IsNotEmpty()
   @IsString()
   fullName!: string;
+
+  @ApiProperty({ example: 'Alexander', required: false })
+  @IsOptional()
+  @IsString()
+  firstName?: string;
+
+  @ApiProperty({ example: 'Fleming', required: false })
+  @IsOptional()
+  @IsString()
+  lastName?: string;
+
+  @ApiProperty({ example: 'doctor@example.com', required: false })
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiProperty({ example: '+919876543210', required: false })
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @ApiProperty({ example: '2028-12-31', required: false })
+  @IsOptional()
+  @IsDateString()
+  licenseExpiryDate?: string;
+
+  @ApiProperty({ example: ['Cardiology'], type: [String], required: false })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  additionalSpecializations?: string[];
+
+  @ApiProperty({ example: 'Interventional Cardiology', required: false })
+  @IsOptional()
+  @IsString()
+  subSpecialty?: string;
+
+  @ApiProperty({ example: 'facility-uuid', required: false })
+  @IsOptional()
+  @IsString()
+  primaryFacilityId?: string;
+
+  @ApiProperty({ example: 'Room 204', required: false })
+  @IsOptional()
+  @IsString()
+  officeNumber?: string;
 
   @ApiProperty({ example: 'MALE', required: false })
   @IsOptional()

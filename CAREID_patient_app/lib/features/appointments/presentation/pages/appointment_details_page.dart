@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../data/appointments_repository.dart';
+import '../../data/appointments_service.dart';
+import '../../data/calendar_service.dart';
 import '../../domain/models/appointment_models.dart';
 
 /// Screen 8: Care ID - Appointment Details (`20:29399`)
@@ -19,12 +25,15 @@ class AppointmentDetailsPage extends StatefulWidget {
 
 class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
   late PatientAppointment _appointment;
+  AppointmentQrPass? _qrPass;
+  bool _isLoadingQr = false;
 
   @override
   void initState() {
     super.initState();
     _appointment = widget.appointment ??
         AppointmentsRepository.instance.getAppointments()[0];
+    _loadQrPass();
   }
 
   @override
@@ -33,7 +42,66 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is PatientAppointment) {
       _appointment = args;
+      _loadQrPass();
     }
+  }
+
+  Future<void> _loadQrPass() async {
+    if (_appointment.id.isEmpty) return;
+    setState(() => _isLoadingQr = true);
+    try {
+      final res = await AppointmentsService.instance.getAppointmentQrPass(_appointment.id);
+      if (mounted && res.isSuccess && res.data != null) {
+        setState(() => _qrPass = res.data);
+      }
+    } catch (_) {
+      // Best effort load
+    } finally {
+      if (mounted) setState(() => _isLoadingQr = false);
+    }
+  }
+
+  String _formatRelativeDays(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(date.year, date.month, date.day);
+    final diff = target.difference(today).inDays;
+    if (diff == 0) return 'TODAY';
+    if (diff == 1) return 'TOMORROW';
+    if (diff > 1) return 'IN $diff DAYS';
+    return 'PAST';
+  }
+
+  Future<void> _launchDirections() async {
+    final address = _appointment.doctor.clinic.isNotEmpty
+        ? '${_appointment.doctor.clinic}, ${_appointment.doctor.address}'
+        : _appointment.doctor.address;
+    final encoded = Uri.encodeComponent(address.isNotEmpty ? address : 'Hospital');
+    final geoUri = Uri.parse('geo:0,0?q=$encoded');
+    try {
+      if (await canLaunchUrl(geoUri)) {
+        await launchUrl(geoUri, mode: LaunchMode.externalApplication);
+      } else {
+        final webUri = Uri.parse('https://www.google.com/maps/search/?api=1&query=$encoded');
+        await launchUrl(webUri, mode: LaunchMode.externalApplication);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open map: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _launchCallClinic() async {
+    const phone = '18005550199';
+    final uri = Uri.parse('tel:$phone');
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -102,41 +170,47 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onTap: () => Navigator.of(context).pop(),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+          Expanded(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  onTap: () => Navigator.of(context).pop(),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Center(
+                      child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'Appointment Details',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF28006D),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Appointment Details',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF28006D),
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Image.asset(
-                'assets/images/card_id_badge.png',
-                height: 20,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const SizedBox(),
-              ),
-            ],
+                const SizedBox(width: 6),
+                Image.asset(
+                  'assets/images/card_id_badge.png',
+                  height: 18,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox(),
+                ),
+              ],
+            ),
           ),
           const CareIDNotificationButton(),
         ],
@@ -149,60 +223,73 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-              decoration: BoxDecoration(
-                color: const Color(0xFF56F5F8),
-                borderRadius: BorderRadius.circular(9999),
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF00696B),
-                      shape: BoxShape.circle,
-                    ),
+        Flexible(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF56F5F8),
+                    borderRadius: BorderRadius.circular(9999),
                   ),
-                  const SizedBox(width: 6),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF00696B),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          _appointment.status == AppointmentStatus.cancelled
+                              ? 'Cancelled'
+                              : (_appointment.status == AppointmentStatus.completed
+                                  ? 'Completed'
+                                  : 'Confirmed • Upcoming'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF006E70),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.verified, size: 14, color: Color(0xFF28006D)),
+                  const SizedBox(width: 3),
                   Text(
-                    'Confirmed • Upcoming',
+                    'Verified',
                     style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF006E70),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF28006D),
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(width: 8),
-            Row(
-              children: [
-                const Icon(Icons.verified, size: 15, color: Color(0xFF28006D)),
-                const SizedBox(width: 4),
-                Text(
-                  'Care ID Verified',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF28006D),
-                  ),
-                ),
-              ],
-            ),
-          ],
+            ],
+          ),
         ),
+        const SizedBox(width: 8),
         GestureDetector(
           onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Appointment pass shared to CareID vault contacts.'),
-                duration: Duration(seconds: 2),
-              ),
+            Share.share(
+              'CareID Appointment Pass: ${_appointment.doctor.name} at ${_appointment.doctor.clinic} on ${DateFormat("EEE, MMM d, yyyy").format(_appointment.appointmentDate)} at ${_appointment.timeSlot}. Ref: ${_appointment.id}',
             );
           },
           behavior: HitTestBehavior.opaque,
@@ -222,6 +309,9 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
 
   /// Countdown / Schedule Highlight Banner
   Widget _buildCountdownBanner() {
+    final relDays = _formatRelativeDays(_appointment.appointmentDate);
+    final formattedDate = DateFormat('EEEE, MMM d').format(_appointment.appointmentDate);
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -259,7 +349,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                     const Icon(Icons.access_time_filled, size: 14, color: Color(0xFF5AF8FB)),
                     const SizedBox(width: 4),
                     Text(
-                      'In 3 Days',
+                      relDays,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -270,7 +360,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Thursday, Nov ${_appointment.appointmentDate.day}',
+                  formattedDate,
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 22,
                     fontWeight: FontWeight.w700,
@@ -279,7 +369,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${_appointment.timeSlot} (EST) • Early Check-In 09:35 AM',
+                  '${_appointment.timeSlot} • Check-In Recommended 10m Prior',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
@@ -296,6 +386,13 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
 
   /// Doctor & Location Card
   Widget _buildDoctorLocationCard() {
+    final clinicName = _appointment.doctor.clinic.isNotEmpty
+        ? _appointment.doctor.clinic
+        : 'CareID Health Center';
+    final clinicAddress = _appointment.doctor.address.isNotEmpty
+        ? _appointment.doctor.address
+        : 'Address on file';
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -361,7 +458,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _appointment.doctor.clinic,
+                      clinicName,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         color: const Color(0xFF494552),
@@ -393,7 +490,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Mount Sinai Heart Center',
+                            clinicName,
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
@@ -401,7 +498,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                             ),
                           ),
                           Text(
-                            '1190 5th Ave, Suite 400, New York, NY 10029',
+                            clinicAddress,
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 12,
                               color: const Color(0xFF494552),
@@ -416,53 +513,69 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                 Row(
                   children: [
                     Expanded(
-                      child: Container(
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD3E4FE),
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.directions_outlined,
-                                size: 14, color: Color(0xFF28006D)),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Get Directions',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF28006D),
+                      child: GestureDetector(
+                        onTap: _launchDirections,
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD3E4FE),
+                            borderRadius: BorderRadius.circular(9999),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.directions_outlined,
+                                  size: 14, color: Color(0xFF28006D)),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Directions',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF28006D),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Container(
-                        height: 36,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD3E4FE),
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.call_outlined,
-                                size: 14, color: Color(0xFF28006D)),
-                            const SizedBox(width: 4),
-                            Text(
-                              'Call Clinic',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF28006D),
+                      child: GestureDetector(
+                        onTap: _launchCallClinic,
+                        behavior: HitTestBehavior.opaque,
+                        child: Container(
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD3E4FE),
+                            borderRadius: BorderRadius.circular(9999),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(Icons.call_outlined,
+                                  size: 14, color: Color(0xFF28006D)),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Call Clinic',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF28006D),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -478,6 +591,10 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
 
   /// Digital Arrival Pass / QR Card
   Widget _buildDigitalArrivalPassCard() {
+    final qrData = _qrPass?.verificationUrl ??
+        _qrPass?.token ??
+        'CAREID:${_appointment.id}';
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -497,20 +614,27 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.qr_code_2, size: 20, color: Color(0xFF28006D)),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Digital Arrival Pass',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF0B1C30),
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.qr_code_2, size: 20, color: Color(0xFF28006D)),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Digital Arrival Pass',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF0B1C30),
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -541,11 +665,12 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                 GestureDetector(
                   onTap: () {
                     Navigator.of(context).pushNamed(
-                      AppRoutes.appointmentDetailsActions,
+                      AppRoutes.kioskPass,
                       arguments: _appointment,
                     );
                   },
                   child: Container(
+                    width: 86,
                     padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
                       color: Colors.white,
@@ -560,8 +685,23 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                     ),
                     child: Column(
                       children: [
-                        const Icon(Icons.qr_code_2, size: 70, color: Color(0xFF28006D)),
-                        const SizedBox(height: 2),
+                        SizedBox(
+                          width: 70,
+                          height: 70,
+                          child: QrImageView(
+                            data: qrData,
+                            version: QrVersions.auto,
+                            eyeStyle: const QrEyeStyle(
+                              eyeShape: QrEyeShape.square,
+                              color: Color(0xFF28006D),
+                            ),
+                            dataModuleStyle: const QrDataModuleStyle(
+                              dataModuleShape: QrDataModuleShape.square,
+                              color: Color(0xFF28006D),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
                         Text(
                           'Tap to Enlarge',
                           style: GoogleFonts.plusJakartaSans(
@@ -580,7 +720,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Auto-Expiring Kiosk Code',
+                        'Secure Kiosk Pass',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -589,7 +729,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        'Scan at Mount Sinai Suite 400 terminal upon arrival for instantaneous queue clearance.',
+                        'Scan at ${_appointment.doctor.clinic.isNotEmpty ? _appointment.doctor.clinic : "clinic"} terminal upon arrival for instantaneous queue clearance.',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 11,
                           color: const Color(0xFF494552),
@@ -601,12 +741,14 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                         children: [
                           const Icon(Icons.flash_on, size: 14, color: Color(0xFF00696B)),
                           const SizedBox(width: 4),
-                          Text(
-                            'Fast-track check-in ready',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFF00696B),
+                          Flexible(
+                            child: Text(
+                              'Pass: ${_qrPass?.passId ?? _appointment.qrPassRef}',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF00696B),
+                              ),
                             ),
                           ),
                         ],
@@ -622,8 +764,78 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
     );
   }
 
-  /// Clinical Records & Vault Synced Card
+  /// Clinical Records & Vault Synced Card / Pet Info Card
   Widget _buildClinicalVaultCard() {
+    final isVet = _appointment.isVeterinary || _appointment.pet != null;
+
+    if (isVet) {
+      final pet = _appointment.pet;
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x0D000000),
+              blurRadius: 4,
+              offset: Offset(0, 1),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Text(
+                    'VETERINARY PATIENT PROFILE',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF494552),
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.pets, size: 16, color: Color(0xFF00696B)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            _buildVaultDocItem(
+              title: '${pet?.name ?? "Pet"} (${pet?.species ?? "Veterinary Patient"})',
+              subtitle: 'Breed: ${pet?.breed?.isNotEmpty == true ? pet!.breed : "Registered"} • Microchip: ${pet?.microchipId ?? "Verified"}',
+              icon: Icons.pets,
+            ),
+            const SizedBox(height: 8),
+            _buildVaultDocItem(
+              title: 'Pet Health Records',
+              subtitle: 'Vaccinations and clinical dossier linked to CareID',
+              icon: Icons.verified_user_outlined,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Pet Consultation Checklist',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF494552),
+              ),
+            ),
+            const SizedBox(height: 6),
+            _buildChecklistItem('Ensure pet is leashed or in a secure carrier'),
+            const SizedBox(height: 4),
+            _buildChecklistItem('Bring previous medical history or medication containers'),
+          ],
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -657,13 +869,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
           ),
           const SizedBox(height: 12),
           _buildVaultDocItem(
-            title: 'Lipid Panel Lab Report',
-            subtitle: 'Synced from Care ID Vault',
-            icon: Icons.biotech_outlined,
-          ),
-          const SizedBox(height: 8),
-          _buildVaultDocItem(
-            title: 'Annual Comprehensive Exam',
+            title: 'Medical Health Profile',
             subtitle: 'Synced from Care ID Vault',
             icon: Icons.assignment_outlined,
           ),
@@ -677,7 +883,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
             ),
           ),
           const SizedBox(height: 6),
-          _buildChecklistItem('Bring current physical prescription list'),
+          _buildChecklistItem('Bring current physical prescription list if applicable'),
           const SizedBox(height: 4),
           _buildChecklistItem('Arrive 10 minutes prior for digital kiosk check-in'),
         ],
@@ -858,12 +1064,16 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
               children: [
                 const Icon(Icons.chat_bubble_outline, size: 16, color: Colors.white),
                 const SizedBox(width: 8),
-                Text(
-                  'Chat with The Facility',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
+                Flexible(
+                  child: Text(
+                    'Chat with The Facility',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ],
@@ -891,12 +1101,16 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
-                  'Manage Appointment & Actions',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF28006D),
+                Flexible(
+                  child: Text(
+                    'Manage Appointment & Actions',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF28006D),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 6),

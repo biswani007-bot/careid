@@ -4,6 +4,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/session/session_manager.dart';
+import '../../../../core/utils/country_code_helper.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 
 /// Page 8: Confirmed_Screen (Figma node 20:31401)
@@ -23,13 +26,23 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
   String _selectedLanguage = 'EN';
   bool _copiedCareId = false;
 
+  String get _effectiveCareId {
+    final rawId = DemoPatientProfileStore.instance.patientId.isNotEmpty
+        ? DemoPatientProfileStore.instance.patientId
+        : (SessionManager.instance.patientId.isNotEmpty
+            ? SessionManager.instance.patientId
+            : 'PT-920512');
+    return rawId.startsWith('#') ? rawId : '#$rawId';
+  }
+
   void _copyCareId() {
-    Clipboard.setData(const ClipboardData(text: 'CI-920512'));
+    final displayId = _effectiveCareId;
+    Clipboard.setData(ClipboardData(text: displayId));
     setState(() => _copiedCareId = true);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Care ID #CI-920512 copied to clipboard',
+          'Care ID $displayId copied to clipboard',
           style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
         ),
         backgroundColor: const Color(0xFF00696B),
@@ -45,11 +58,11 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
   }
 
   void _onEnterCareId() {
-    Navigator.of(context).pushNamed(AppRoutes.biometricSetup);
+    Navigator.of(context).pushNamedAndRemoveUntil(AppRoutes.home, (route) => false);
   }
 
   void _onCompleteLater() {
-    Navigator.of(context).pushNamed(AppRoutes.biometricSetup);
+    Navigator.of(context).pushNamedAndRemoveUntil(AppRoutes.home, (route) => false);
   }
 
   @override
@@ -583,8 +596,10 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
                               ],
                             ),
                             clipBehavior: Clip.antiAlias,
-                            child: Image.asset(
-                              'assets/images/user_avatar_sarah.png',
+                            child: CareIDAvatarImage(
+                              avatarUrl: DemoPatientProfileStore.instance.currentProfile.avatarAsset,
+                              width: 64,
+                              height: 64,
                               fit: BoxFit.cover,
                             ),
                           ),
@@ -652,7 +667,9 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
                                     borderRadius: BorderRadius.circular(9999),
                                   ),
                                   child: Text(
-                                    'O+',
+                                    DemoPatientProfileStore.instance.currentProfile.bloodGroup.isNotEmpty
+                                        ? DemoPatientProfileStore.instance.currentProfile.bloodGroup
+                                        : 'O+',
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
@@ -681,7 +698,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Text(
-                                          '#CI-920512',
+                                          _effectiveCareId,
                                           style: GoogleFonts.plusJakartaSans(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w700,
@@ -728,24 +745,36 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
                       color: const Color(0xFFEFF4FF).withOpacity(0.7),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: Column(
-                      children: [
-                        Row(
+                    child: ListenableBuilder(
+                      listenable: DemoPatientProfileStore.instance,
+                      builder: (context, _) {
+                        final profile = DemoPatientProfileStore.instance.currentProfile;
+                        final dob = profile.dateOfBirth.isNotEmpty ? profile.dateOfBirth : 'Not specified';
+                        final bg = profile.bloodGroup.isNotEmpty ? profile.bloodGroup : 'Not specified';
+                        final phoneRaw = profile.mobile.isNotEmpty ? profile.mobile : SessionManager.instance.phone;
+                        final maskedPhone = CountryCodeHelper.formatMaskedPhone(phoneRaw);
+                        final email = profile.email.isNotEmpty ? profile.email : 'Not specified';
+
+                        return Column(
                           children: [
-                            Expanded(child: _buildGridItem('Date of Birth', '12/05/1992')),
-                            const SizedBox(width: 10),
-                            Expanded(child: _buildGridItem('Blood Group', 'O Positive (O+)')),
+                            Row(
+                              children: [
+                                Expanded(child: _buildGridItem('Date of Birth', dob)),
+                                const SizedBox(width: 10),
+                                Expanded(child: _buildGridItem('Blood Group', bg)),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(child: _buildGridItem('Mobile Contact', maskedPhone)),
+                                const SizedBox(width: 10),
+                                Expanded(child: _buildGridItem('Registered Email', email)),
+                              ],
+                            ),
                           ],
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(child: _buildGridItem('Mobile Contact', '+91 ••••• ••890')),
-                            const SizedBox(width: 10),
-                            Expanded(child: _buildGridItem('Registered Email', 'sarah.j@email.com')),
-                          ],
-                        ),
-                      ],
+                        );
+                      },
                     ),
                   ),
 

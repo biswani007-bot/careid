@@ -2,10 +2,12 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { NotFoundException, ForbiddenException } from '@nestjs/common';
 import { LaboratoryService } from '../laboratory.service';
 import { LaboratoryRepository } from '../laboratory.repository';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
 
 describe('LaboratoryService (Phase 22)', () => {
   let service: LaboratoryService;
   let repo: jest.Mocked<LaboratoryRepository>;
+  let accessService: { verifyAccess: jest.Mock };
 
   const mockPatient = {
     id: 'pat-123',
@@ -53,10 +55,15 @@ describe('LaboratoryService (Phase 22)', () => {
       updateReport: jest.fn(),
     };
 
+    accessService = {
+      verifyAccess: jest.fn().mockResolvedValue({ isAuthorized: true, authSource: 'APPOINTMENT' }),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         LaboratoryService,
         { provide: LaboratoryRepository, useValue: mockRepo },
+        { provide: DoctorPatientAccessService, useValue: accessService },
       ],
     }).compile();
 
@@ -115,6 +122,25 @@ describe('LaboratoryService (Phase 22)', () => {
       repo.findPatientProfile.mockResolvedValue(mockPatient as any);
       await expect(
         service.getPatientLabResults('other-user', 'pat-123', []),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('should reject unauthorized doctor via DoctorPatientAccessService', async () => {
+      repo.findPatientProfile.mockResolvedValue(mockPatient as any);
+      accessService.verifyAccess.mockRejectedValueOnce(new ForbiddenException('Access denied'));
+
+      await expect(
+        service.getPatientLabResults('unauth-doc', 'pat-123', ['DOCTOR']),
+      ).rejects.toThrow(ForbiddenException);
+      expect(accessService.verifyAccess).toHaveBeenCalledWith('unauth-doc', 'pat-123', ['DOCTOR'], {
+        requireFullAccess: true,
+      });
+    });
+
+    it('should reject veterinarian role from accessing human patient lab reports', async () => {
+      repo.findPatientProfile.mockResolvedValue(mockPatient as any);
+      await expect(
+        service.getPatientLabResults('vet-user', 'pat-123', ['VETERINARIAN']),
       ).rejects.toThrow(ForbiddenException);
     });
   });

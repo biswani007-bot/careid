@@ -6,7 +6,7 @@ import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, A
 import { AuthGuard } from '@nestjs/passport';
 import { FamilyService } from '../../application/use-cases/family.service';
 import { CreateInvitationDto, InvitationResponseDto } from '../dto/invitation.dto';
-import { UpdateFamilyMemberDto, FamilyMemberResponseDto } from '../dto/family-member.dto';
+import { CreateFamilyMemberDto, UpdateFamilyMemberDto, FamilyMemberResponseDto } from '../dto/family-member.dto';
 import { CreateGuardianDto, UpdateGuardianDto } from '../dto/guardian.dto';
 import { CreateDependentDto, UpdateDependentDto } from '../dto/dependent.dto';
 import { CreateConsentDto, UpdateConsentDto, ConsentRecordResponseDto, ConsentHistoryResponseDto } from '../dto/consent.dto';
@@ -72,7 +72,25 @@ export class FamilyController {
     return this.familyService.getInvitations(req.user.userId);
   }
 
+  // ─── Admin Patient Family Overview ────────────────────────────────────────
+
+  @Get('admin/patient/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Admin: Get complete family overview & members for a patient' })
+  @ApiParam({ name: 'id', description: 'Patient Profile ID or User ID' })
+  async getAdminPatientFamily(@Req() req: any, @Param('id') patientId: string): Promise<any> {
+    return this.familyService.getAdminPatientFamily(patientId);
+  }
+
   // ─── Family Members ───────────────────────────────────────────────────────
+
+  @Post('members')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Add a family member directly to the patient ecosystem' })
+  @SwaggerResponse({ status: 201, type: FamilyMemberResponseDto })
+  async createFamilyMember(@Req() req: any, @Body() dto: CreateFamilyMemberDto): Promise<FamilyMemberResponseDto> {
+    return this.familyService.createFamilyMember(req.user.userId, dto);
+  }
 
   @Get('members')
   @HttpCode(HttpStatus.OK)
@@ -107,6 +125,34 @@ export class FamilyController {
   @SwaggerResponse({ status: 200, description: 'Family member removed' })
   async removeFamilyMember(@Req() req: any, @Param('id') id: string): Promise<any> {
     return this.familyService.removeFamilyMember(req.user.userId, id);
+  }
+
+  @Post('members/:id/share-doctor')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Share permitted family member records with a specific verified doctor' })
+  @ApiParam({ name: 'id', description: 'Family Member ID' })
+  async shareWithDoctor(@Req() req: any, @Param('id') id: string, @Body() body: any): Promise<any> {
+    return this.familyService.shareWithDoctor(req.user.userId, id, body);
+  }
+
+  @Get('members/:id/grants')
+  @ApiOperation({ summary: 'List active and historical doctor share grants for a family member' })
+  @ApiParam({ name: 'id', description: 'Family Member ID' })
+  async getMemberGrants(@Req() req: any, @Param('id') id: string): Promise<any[]> {
+    return this.familyService.getMemberGrants(req.user.userId, id);
+  }
+
+  @Delete('members/:id/grants/:grantId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Revoke a doctor share grant for a family member' })
+  @ApiParam({ name: 'id', description: 'Family Member ID' })
+  @ApiParam({ name: 'grantId', description: 'Share Grant ID' })
+  async revokeMemberGrant(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Param('grantId') grantId: string,
+  ): Promise<any> {
+    return this.familyService.revokeMemberGrant(req.user.userId, id, grantId);
   }
 
   // ─── Consent Records ─────────────────────────────────────────────────────

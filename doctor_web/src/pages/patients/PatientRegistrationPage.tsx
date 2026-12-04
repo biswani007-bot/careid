@@ -126,7 +126,9 @@ export const PatientRegistrationPage: React.FC = () => {
       }
     }
 
-    if (phone.trim()) {
+    if (!phone.trim()) {
+      errs.phone = 'Phone number is required for patient login and identification.';
+    } else {
       // Basic phone format check: allows +, digits, dashes, spaces
       const phoneRegex = /^[+]?[(]?[0-9]{1,4}[)]?[-\s./0-9]{6,15}$/;
       if (!phoneRegex.test(phone.trim())) {
@@ -413,7 +415,7 @@ export const PatientRegistrationPage: React.FC = () => {
 
             <div className="space-y-1.5">
               <label htmlFor="reg-phone" className="block text-xs font-bold text-[#191c1d]">
-                Phone Number
+                Phone Number <span className="text-rose-600">*</span>
               </label>
               <div className="relative">
                 <Phone className="size-4 absolute left-3 top-3 text-[#7a7583]" />

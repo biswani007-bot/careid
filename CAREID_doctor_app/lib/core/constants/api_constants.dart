@@ -1,5 +1,19 @@
+import 'package:flutter/foundation.dart';
+
 class ApiConstants {
-  static const String baseUrl = 'https://360api.vnvision.in/api/v1';
+  static const String localBackendUrl = 'http://127.0.0.1:3001/api/v1';
+  static const String hostedBackendUrl = 'https://360api.vnvision.in/api/v1';
+
+  static const bool _explicitLocal = bool.fromEnvironment('USE_LOCAL_BACKEND', defaultValue: true);
+  static const bool _explicitHosted = bool.fromEnvironment('USE_HOSTED_BACKEND', defaultValue: false);
+
+  static String get baseUrl {
+    const String custom = String.fromEnvironment('API_BASE_URL');
+    if (custom.isNotEmpty) return custom;
+    if (_explicitHosted) return hostedBackendUrl;
+    if (_explicitLocal || kDebugMode) return localBackendUrl;
+    return hostedBackendUrl;
+  }
 
   // 01. Environment & Health
   static const String health = '/health';
@@ -23,12 +37,19 @@ class ApiConstants {
   // 05. Doctor Portal
   static const String doctors = '/doctors';
   static const String doctorsMe = '/doctors/me';
+  static const String doctorsMeConsultationServices = '/doctors/me/consultation-services';
+  static String doctorConsultationServiceById(String serviceId) => '/doctors/me/consultation-services/$serviceId';
+  static String doctorConsultationServiceStatus(String serviceId) => '/doctors/me/consultation-services/$serviceId/status';
+  static String scheduleSlots(String scheduleId) => '/schedules/$scheduleId/slots';
+  static const String schedulesMeSlots = '/schedules/me/slots';
+  static String scheduleMeSlotById(String slotId) => '/schedules/me/slots/$slotId';
   static const String doctorsSearch = '/doctors/search';
   static const String doctorsStatistics = '/doctors/statistics';
 
   static String doctorById(String id) => '/doctors/$id';
   static String doctorSlots(String id) => '/doctors/$id/slots';
   static String doctorDocuments(String id) => '/doctors/$id/documents';
+  static String doctorDocumentUpload(String id) => '/doctors/$id/documents/upload';
   static String doctorHistory(String id) => '/doctors/$id/history';
 
   // Doctor - Patient Clinical Records & Encounters
@@ -66,11 +87,13 @@ class ApiConstants {
 
   // 10. Appointments & Schedules
   static const String appointments = '/appointments';
+  static const String appointmentsQrVerify = '/appointments/qr/verify';
   static const String doctorMyAppointments = '/appointments/doctor/my-appointments';
   static const String doctorAppointmentsMe = '/appointments/doctor/me';
   static const String schedules = '/schedules';
   static const String schedulesStatistics = '/schedules/statistics';
   static String appointmentById(String id) => '/appointments/$id';
+  static String appointmentStartVisit(String id) => '/appointments/$id/start-visit';
   static String rescheduleAppointment(String id) => '/appointments/$id/reschedule';
   static String cancelAppointment(String id) => '/appointments/$id/cancel';
   static String appointmentStatus(String id) => '/appointments/$id/status';
@@ -125,6 +148,10 @@ class ApiConstants {
   static const String prescriptions = '/prescriptions';
   static const String prescriptionCheckInteractions = '/prescriptions/check-interactions';
   static String prescriptionById(String id) => '/prescriptions/$id';
+  static String prescriptionExportPdf(String id) => '/prescriptions/$id/export?format=PDF';
+  static String prescriptionSendToPatient(String id) => '/prescriptions/$id/send-to-patient';
+  static String prescriptionSaveToRecords(String id) => '/prescriptions/$id/save-to-records';
+  static String prescriptionFinalize(String id) => '/prescriptions/$id/finalize';
 
   static const String messagingConversations = '/messages/conversations';
   static String messagingConversationMessages(String conversationId) => '/messages/conversations/$conversationId/messages';
@@ -159,6 +186,19 @@ class ApiConstants {
   static String doctorPatientById(String id) => '/doctors/patients/$id';
   static String doctorPatientVitals(String id) => '/doctors/patients/$id/vitals';
   static String doctorPatientPrescriptions(String id) => '/doctors/patients/$id/prescriptions';
+  static String doctorPatientLabResults(String id) => '/doctors/patients/$id/lab-results';
+  static String doctorPatientAdmissions(String id) => '/doctors/patients/$id/admissions';
+  static String patientInsuranceCards(String patientId) => '/patients/$patientId/insurance-cards';
+
+  // Doctor Family Clinical Subjects
+  static String doctorFamilyClinicalSubjectProfile(String familyMemberId) =>
+      '/doctors/clinical-subjects/family/$familyMemberId/profile';
+  static String doctorFamilyClinicalSubjectMedicalRecords(String familyMemberId) =>
+      '/doctors/clinical-subjects/family/$familyMemberId/medical-records';
+  static String doctorFamilyClinicalSubjectVitals(String familyMemberId) =>
+      '/doctors/clinical-subjects/family/$familyMemberId/vitals';
+  static String doctorFamilyClinicalSubjectPrescriptions(String familyMemberId) =>
+      '/doctors/clinical-subjects/family/$familyMemberId/prescriptions';
 
   // 28. CPT & Procedure Catalogue
   static const String cpt = '/cpt';
