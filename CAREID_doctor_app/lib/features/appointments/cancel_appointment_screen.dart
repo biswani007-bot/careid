@@ -518,7 +518,7 @@ class _CancelAppointmentScreenState extends State<CancelAppointmentScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      '$dateStr • $timeStr (45 Mins)',
+                      '$dateStr • $timeStr',
                       style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import {
   Video,
@@ -33,12 +33,14 @@ import { usePatientProfile, usePatientAvatar } from '@/hooks/usePatients';
 import { patientService, calculateAge } from '@/services/patientService';
 import { useAuth } from '@/context/AuthContext';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { isIssuedPrescriptionStatus, prescriptionStatusLabel } from '@/utils/prescriptionLifecycle';
 import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
 import { prescriptionService, BackendPrescription } from '@/services/prescriptionService';
 import { NewMedicationOrderModal } from '@/components/shared/NewMedicationOrderModal';
 import {
   appendSubjectQueryParams,
   resolveProfileRoute,
+  resolveSubjectFromSearchParams,
 } from '@/utils/clinicalSubject';
 
 function formatDobAndAge(dob?: string | null, gender?: string | null): string {
@@ -74,14 +76,15 @@ export const PatientProfilePage: React.FC = () => {
   const { id, familyMemberId } = useParams<{ id?: string; familyMemberId?: string }>();
   const [searchParams] = useSearchParams();
   const { setSelectedSubject } = useClinicalSubject();
-  const resolvedProfileId = familyMemberId ? `family:${familyMemberId}` : id;
+  const resolvedSubject = resolveSubjectFromSearchParams(searchParams, { id, familyMemberId });
+  const resolvedProfileId = resolvedSubject.profileLookupId;
 
   const { patient, isLoading, error, refetch } = usePatientProfile(resolvedProfileId);
   const avatarSrc = usePatientAvatar(patient?.photoUrl, patient?.gender);
   const [avatarError, setAvatarError] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
 
-  const activeFamilyMemberId = familyMemberId || patient?.familyMemberId || null;
+  const activeFamilyMemberId = resolvedSubject.familyMemberId;
   const isFamilySubject = Boolean(activeFamilyMemberId);
   const guardianOrSelfId =
     patient?.bookingAccountId ||
@@ -109,6 +112,8 @@ export const PatientProfilePage: React.FC = () => {
       bookingUserName: patient.bookingUserName,
       relationship: patient.relationship || null,
       consentStatus: patient.consentStatus || null,
+      appointmentId: resolvedSubject.appointmentId,
+      encounterId: resolvedSubject.encounterId,
     });
   }, [
     patient,
@@ -117,6 +122,8 @@ export const PatientProfilePage: React.FC = () => {
     clinicalSubjectId,
     guardianOrSelfId,
     activeFamilyMemberId,
+    resolvedSubject.appointmentId,
+    resolvedSubject.encounterId,
     setSelectedSubject,
   ]);
 
@@ -149,7 +156,13 @@ export const PatientProfilePage: React.FC = () => {
   };
 
   const { user } = useAuth();
-  const [prescriptions, setPrescriptions] = useState<BackendPrescription[]>([]);
+  const [prescriptionRows, setPrescriptions] = useState<BackendPrescription[]>([]);
+  const rxScope = JSON.stringify([guardianOrSelfId, activeFamilyMemberId]);
+  const rxScopeRef = useRef(rxScope);
+  rxScopeRef.current = rxScope;
+  const rxGeneration = useRef(0);
+  const [loadedRxScope, setLoadedRxScope] = useState<string | null>(null);
+  const prescriptions = useMemo(() => loadedRxScope === rxScope ? prescriptionRows.filter(r => (r.familyMemberId ?? null) === activeFamilyMemberId) : [], [loadedRxScope, rxScope, prescriptionRows, activeFamilyMemberId]);
   const [isLoadingPrescriptions, setIsLoadingPrescriptions] = useState<boolean>(true);
   const [prescriptionsError, setPrescriptionsError] = useState<string | null>(null);
   const [isPrescribeModalOpen, setIsPrescribeModalOpen] = useState<boolean>(false);
@@ -163,6 +176,10 @@ export const PatientProfilePage: React.FC = () => {
     ) => {
       const targetId = patientId || (fmId ? `family:${fmId}` : '');
       if (!targetId) return;
+      const scope = JSON.stringify([patientId, fmId ?? null]);
+      const request = ++rxGeneration.current;
+      const current = () => rxScopeRef.current === scope && rxGeneration.current === request;
+      setLoadedRxScope(null);
       setIsLoadingPrescriptions(true);
       setPrescriptionsError(null);
       try {
@@ -171,13 +188,16 @@ export const PatientProfilePage: React.FC = () => {
           fmId,
           recipientType || (fmId ? 'FAMILY_MEMBER' : 'SELF')
         );
+        if (!current()) return;
         setPrescriptions(list);
+        setLoadedRxScope(scope);
       } catch (err: unknown) {
+        if (!current()) return;
         setPrescriptionsError(
           err instanceof Error ? err.message : 'Failed to load patient prescriptions'
         );
       } finally {
-        setIsLoadingPrescriptions(false);
+        if (current()) setIsLoadingPrescriptions(false);
       }
     },
     []
@@ -194,7 +214,7 @@ export const PatientProfilePage: React.FC = () => {
   }, [patient?.id, guardianOrSelfId, activeFamilyMemberId, clinicalSubjectType, loadPrescriptions]);
 
   const activePrescriptionsCount = useMemo(() => {
-    return prescriptions.filter((p) => p.status === 'ACTIVE' || p.status === 'OPEN').length;
+    return prescriptions.filter((p) => isIssuedPrescriptionStatus(p.status)).length;
   }, [prescriptions]);
 
   const handleDownloadPdf = async (rxId: string) => {
@@ -929,7 +949,8 @@ export const PatientProfilePage: React.FC = () => {
             ) : (
               <div className="divide-y divide-slate-100">
                 {prescriptions.map((rx) => {
-                  const isActive = rx.status === 'ACTIVE' || rx.status === 'OPEN';
+                  const isIssued = isIssuedPrescriptionStatus(rx.status);
+                  const statusLabel = prescriptionStatusLabel(rx.status);
                   const rawItem = rx.items?.[0];
                   const primaryMed = rx.medications?.[0] || (rawItem ? {
                     name: rawItem.drugName || '',
@@ -951,12 +972,14 @@ export const PatientProfilePage: React.FC = () => {
                           </span>
                           <span
                             className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
-                              isActive
+                              isIssued
                                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : rx.status === 'DRAFT'
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
                                 : 'bg-slate-100 text-slate-600 border-slate-200'
                             }`}
                           >
-                            {rx.status}
+                            {statusLabel}
                           </span>
                           {rx.pickupReminderEnabled && (
                             <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-purple-50 text-[#5b14b8] border border-purple-200">
@@ -991,23 +1014,25 @@ export const PatientProfilePage: React.FC = () => {
                         </div>
                       </div>
 
-                      {/* Action buttons */}
-                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                        <button
-                          type="button"
-                          disabled={downloadingRxId === rx.id}
-                          onClick={() => handleDownloadPdf(rx.id)}
-                          className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-                          title="Download official PDF prescription document"
-                        >
-                          {downloadingRxId === rx.id ? (
-                            <Loader2 className="size-3.5 animate-spin text-[#006971]" />
-                          ) : (
-                            <Download className="size-3.5" />
-                          )}
-                          <span>PDF</span>
-                        </button>
-                      </div>
+                      {/* Action buttons (only for issued prescriptions) */}
+                      {isIssued && (
+                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                          <button
+                            type="button"
+                            disabled={downloadingRxId === rx.id}
+                            onClick={() => handleDownloadPdf(rx.id)}
+                            className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                            title="Download official PDF prescription document"
+                          >
+                            {downloadingRxId === rx.id ? (
+                              <Loader2 className="size-3.5 animate-spin text-[#006971]" />
+                            ) : (
+                              <Download className="size-3.5" />
+                            )}
+                            <span>PDF</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

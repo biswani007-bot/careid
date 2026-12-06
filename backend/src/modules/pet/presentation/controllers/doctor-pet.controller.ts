@@ -38,7 +38,7 @@ import {
 export class DoctorPetController {
   constructor(private readonly petService: PetService) {}
 
-  @Get('pets')
+  @Get(['pets', 'pets/directory'])
   @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Directory listing of companion animals for authorized veterinarians' })

@@ -56,6 +56,34 @@ function formatFileSize(bytes?: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+function formatCategoryLabel(raw?: string | null): string {
+  if (!raw) return 'Clinical Document';
+  const map: Record<string, string> = {
+    GENERAL_MEDICAL: 'General Medical',
+    GENERAL_MEDICAL_REPORT: 'General Medical Report',
+    CLINICAL_NOTE: 'Clinical Note',
+    CLINICAL_REPORT: 'Clinical Report',
+    LAB_REPORT: 'Lab Report',
+    LAB_RESULT: 'Lab Result',
+    RADIOLOGY: 'Radiology',
+    IMAGING: 'Imaging',
+    PATHOLOGY: 'Pathology',
+    DENTAL: 'Dental',
+    DENTAL_IMAGING: 'Dental Imaging',
+    DENTAL_XRAY: 'Dental X-Ray',
+    VISION: 'Vision',
+    RETINAL_IMAGING: 'Retinal Imaging',
+    SCANNED_DOC: 'Scanned Document',
+    PET: 'PET',
+  };
+  const upper = raw.trim().toUpperCase();
+  if (map[upper]) return map[upper];
+  return raw
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 function getFormatBadge(mimeType?: string, fileName?: string): string {
   if (mimeType?.includes('pdf') || fileName?.toLowerCase().endsWith('.pdf')) return 'PDF';
   if (mimeType?.includes('image') || fileName?.match(/\.(png|jpg|jpeg|webp)$/i)) return 'IMG';
@@ -197,15 +225,41 @@ const RecordDetailContent: React.FC = () => {
   useEffect(() => {
     let active = true;
     let url: string | null = null;
-    if (!activeAttachment?.storageUrl) {
+    if (!activeAttachment) {
+      setAttachmentBlobUrl(null);
+      setAttachmentError(null);
+      setIsAttachmentLoading(false);
+      return;
+    }
+
+    const scanStatus = activeAttachment.virusScanStatus?.toUpperCase();
+    if (scanStatus && scanStatus !== 'CLEAN') {
       setAttachmentBlobUrl(null);
       setIsAttachmentLoading(false);
+      if (scanStatus === 'INFECTED') {
+        setAttachmentError('Security alert: This attachment failed antivirus scanning and is quarantined.');
+      } else if (scanStatus === 'SCAN_FAILED') {
+        setAttachmentError('Attachment unavailable: Security scan failed or could not verify file integrity.');
+      } else if (scanStatus === 'PENDING') {
+        setAttachmentError('Attachment unavailable: Security scan is still pending.');
+      } else {
+        setAttachmentError('Attachment unavailable pending security verification.');
+      }
+      return;
+    }
+
+    if (!activeAttachment.storageUrl) {
+      setAttachmentBlobUrl(null);
+      setIsAttachmentLoading(false);
+      setAttachmentError('Attachment file is missing or not available in secure storage.');
       return;
     }
 
     const storageUrl = activeAttachment.storageUrl;
     if (storageUrl.startsWith('data:') || storageUrl.startsWith('blob:')) {
       setAttachmentBlobUrl(storageUrl);
+      setAttachmentError(null);
+      setIsAttachmentLoading(false);
       return;
     }
 
@@ -228,7 +282,18 @@ const RecordDetailContent: React.FC = () => {
 
     fetch(fullUrl, { headers })
       .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          if (res.status === 404) {
+            throw new Error('Attachment file not found in secure storage (404).');
+          }
+          if (res.status === 403) {
+            throw new Error('Access denied or attachment unavailable pending security verification (403).');
+          }
+          if (res.status === 401) {
+            throw new Error('Session expired or unauthorized to stream this attachment (401).');
+          }
+          throw new Error(`Failed to stream file from secure storage (HTTP ${res.status}).`);
+        }
         const blob = await res.blob();
         if (active) {
           url = URL.createObjectURL(blob);
@@ -239,7 +304,9 @@ const RecordDetailContent: React.FC = () => {
       .catch((err) => {
         if (active) {
           console.warn('[RecordDetail] Attachment fetch error:', err);
-          setAttachmentError('Failed to stream file from secure storage');
+          setAttachmentError(
+            err instanceof Error ? err.message : 'Failed to stream file from secure storage.'
+          );
           setIsAttachmentLoading(false);
         }
       });
@@ -248,7 +315,7 @@ const RecordDetailContent: React.FC = () => {
       active = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [activeAttachment?.storageUrl]);
+  }, [activeAttachment]);
 
   if (isLoading) {
     return (
@@ -356,13 +423,16 @@ const RecordDetailContent: React.FC = () => {
 
   // Metadata Extraction
   const encounterFacility = record.encounters?.[0]?.facilityName;
+  const recExtras = record as unknown as Record<string, string | undefined>;
   const hospitalName =
     cleanClinicalText(encounterFacility) ||
     cleanClinicalText(record.facilityName) ||
+    cleanClinicalText(record.facility) ||
+    cleanClinicalText(recExtras.clinicName) ||
+    cleanClinicalText(recExtras.hospitalName) ||
     cleanClinicalText(doctorProfile?.department ? `${doctorProfile.department} Clinic` : null) ||
-    'Authorized Healthcare Facility';
+    'Not specified';
 
-  const recExtras = record as unknown as Record<string, string | undefined>;
   const laboratoryName =
     cleanClinicalText(recExtras.laboratoryName) ||
     cleanClinicalText(recExtras.labName) ||
@@ -373,8 +443,10 @@ const RecordDetailContent: React.FC = () => {
   const encounterPhysician = record.encounters?.[0]?.providerName;
   const physicianName =
     cleanClinicalText(encounterPhysician) ||
+    cleanClinicalText(record.doctorName) ||
+    cleanClinicalText(record.providerName) ||
     cleanClinicalText(doctorProfile?.fullName) ||
-    'Attending Clinician';
+    'Not specified';
 
   // Clinical findings cleaning
   const chiefComplaint = cleanClinicalText(record.chiefComplaint);
@@ -385,18 +457,19 @@ const RecordDetailContent: React.FC = () => {
   const isFinal = record.status === 'FINAL';
   const isPreliminary = record.status === 'PRELIMINARY';
   const isArchived = record.status === 'ARCHIVED';
+  const isClinicallyVerified = record.isVerified === true || record.verificationStatus === 'VERIFIED';
+  const isOcrAccepted =
+    record.verificationStatus === 'OCR_ACCEPTED' ||
+    Boolean((record as unknown as Record<string, unknown>).ocrAccepted);
 
   const handleDownloadAttachment = () => {
-    if (attachmentBlobUrl) {
-      const link = document.createElement('a');
-      link.href = attachmentBlobUrl;
-      link.download = activeAttachment?.originalName || activeAttachment?.fileName || 'document';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    } else {
-      window.print();
-    }
+    if (!attachmentBlobUrl) return;
+    const link = document.createElement('a');
+    link.href = attachmentBlobUrl;
+    link.download = activeAttachment?.originalName || activeAttachment?.fileName || 'document';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   };
 
   const handlePrintSummary = async () => {
@@ -585,6 +658,26 @@ const RecordDetailContent: React.FC = () => {
                     className="w-full h-full border-none"
                   />
                 </div>
+              ) : (activeAttachment.mimeType?.toLowerCase().includes('dicom') ||
+                  activeAttachment.fileName?.match(/\.(dcm|dicom)$/i)) &&
+                attachmentBlobUrl ? (
+                <div className="p-8 bg-white rounded-xl border border-slate-200 text-center space-y-3 max-w-md">
+                  <FileText className="size-10 text-[#5b14b8] mx-auto" />
+                  <p className="text-sm font-bold text-slate-900">{activeAttachment.fileName}</p>
+                  <p className="text-xs text-slate-500">
+                    DICOM Medical Imaging • {formatFileSize(activeAttachment.fileSize)}
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    DICOM studies cannot be previewed inline in the browser. Download the study to open it in a DICOM viewer.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleDownloadAttachment}
+                    className="px-4 py-2 bg-[#28006d] text-white rounded-lg text-xs font-semibold hover:bg-[#3f1d8b]"
+                  >
+                    Download DICOM
+                  </button>
+                </div>
               ) : (
                 <div className="p-8 bg-white rounded-xl border border-slate-200 text-center space-y-3">
                   <FileText className="size-10 text-[#5b14b8] mx-auto" />
@@ -593,7 +686,8 @@ const RecordDetailContent: React.FC = () => {
                   <button
                     type="button"
                     onClick={handleDownloadAttachment}
-                    className="px-4 py-2 bg-[#28006d] text-white rounded-lg text-xs font-semibold hover:bg-[#3f1d8b]"
+                    disabled={!attachmentBlobUrl}
+                    className="px-4 py-2 bg-[#28006d] text-white rounded-lg text-xs font-semibold hover:bg-[#3f1d8b] disabled:opacity-50"
                   >
                     Download Document
                   </button>
@@ -821,7 +915,7 @@ const RecordDetailContent: React.FC = () => {
                             <div>
                               <div className="font-semibold text-[#191c1d]">{att.fileName}</div>
                               <div className="text-[10px] text-[#7a7583]">
-                                {att.category} • {formatFileSize(att.fileSize)} •{' '}
+                                {formatCategoryLabel(att.category)} • {formatFileSize(att.fileSize)} •{' '}
                                 <span
                                   className={
                                     att.virusScanStatus === 'CLEAN'
@@ -829,7 +923,7 @@ const RecordDetailContent: React.FC = () => {
                                       : 'text-slate-500'
                                   }
                                 >
-                                  {att.virusScanStatus || 'Verified'}
+                                  {att.virusScanStatus || 'Security scan unknown'}
                                 </span>
                               </div>
                             </div>
@@ -891,13 +985,27 @@ const RecordDetailContent: React.FC = () => {
               </span>
             </div>
 
-            {isFinal ? (
+            {isClinicallyVerified ? (
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-2.5 text-xs text-[#191c1d]">
                 <CheckCircle2 className="size-4 text-emerald-600 shrink-0 mt-0.5" />
                 <div>
                   <div className="font-bold">Verified Clinical Record</div>
                   <div className="text-[#7a7583]">
-                    {treatmentPlan ? 'Treatment plan documented and filed.' : 'Clinical review complete and finalized.'}
+                    {treatmentPlan ? 'Treatment plan documented and filed.' : 'Clinical review complete and verified.'}
+                  </div>
+                </div>
+              </div>
+            ) : isOcrAccepted || isFinal ? (
+              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-950">
+                <AlertCircle className="size-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">
+                    {isOcrAccepted ? 'OCR Accepted — Pending Clinical Verification' : 'Unverified Clinical Record'}
+                  </div>
+                  <div className="text-amber-800">
+                    {isOcrAccepted
+                      ? 'Extracted data accepted; awaiting clinician verification.'
+                      : 'Record finalized by uploader; awaiting clinician verification.'}
                   </div>
                 </div>
               </div>

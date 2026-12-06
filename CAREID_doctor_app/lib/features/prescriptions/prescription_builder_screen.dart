@@ -5,6 +5,7 @@ import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/models/api_models.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
+import 'prescription_draft_key.dart';
 
 /// Prescription Item data model representing a prescribed medication.
 class PrescriptionItem {
@@ -128,6 +129,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
   String? _familyMemberId;
   String? _facilityName;
   late String _idempotencyKey;
+  final _draftKey = PrescriptionDraftKey();
 
   Map<String, dynamic> _latestVitals = {};
   DrugInteractionCheckResponse? _interactionResponse;
@@ -189,7 +191,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
       pat = rawArgs;
       bookingId = rawArgs.resolvedBookingAccountId;
       fmId = rawArgs.familyMemberId;
-      subjType = rawArgs.isFamilyMember ? 'FAMILY_MEMBER' : 'SELF';
+      subjType = rawArgs.clinicalSubjectType.toUpperCase();
       subjId = rawArgs.resolvedSubjectId;
       if (rawArgs.chronicConditions.isNotEmpty) {
         diag = rawArgs.chronicConditions.first;
@@ -207,10 +209,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
       final rawSubjType = rawArgs['clinicalSubjectType']?.toString() ??
           rawArgs['recipientType']?.toString() ??
           pat?.clinicalSubjectType;
-      subjType = (rawSubjType?.toUpperCase() == 'FAMILY_MEMBER' ||
-              (fmId != null && fmId.isNotEmpty))
-          ? 'FAMILY_MEMBER'
-          : 'SELF';
+      subjType = rawSubjType?.toUpperCase() ?? ((fmId != null && fmId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF');
       bookingId = (rawArgs['bookingAccountId'] ??
               rawArgs['patientProfileId'] ??
               pat?.resolvedBookingAccountId ??
@@ -320,7 +319,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
         ]);
         profileMap = results[0] as Map<String, dynamic>;
         vitalsList = results[1] as List<Map<String, dynamic>>;
-      } else if (_bookingAccountId.isNotEmpty) {
+      } else if (_clinicalSubjectType == 'SELF' && _familyMemberId == null && _bookingAccountId.isNotEmpty && _clinicalSubjectId == _bookingAccountId) {
         final results = await Future.wait([
           docService
               .getPatientById(_bookingAccountId)
@@ -510,7 +509,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
     final itemsPayload = _prescriptionItems.map((e) => e.toApiItem()).toList();
     final diagnosis = _diagnosisController.text.trim();
     final notes = _notesController.text.trim();
-    return {
+    final payload = <String, dynamic>{
       if (_appointmentId != null) 'appointmentId': _appointmentId,
       if (_encounterId != null) 'encounterId': _encounterId,
       'recipientType': _clinicalSubjectType,
@@ -520,7 +519,6 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
           ? _clinicalSubjectId
           : (_familyMemberId ?? _bookingAccountId),
       'bookingAccountId': _bookingAccountId,
-      'idempotencyKey': _idempotencyKey,
       'title': diagnosis.isNotEmpty ? 'Rx: $diagnosis' : 'Clinical Prescription',
       if (diagnosis.isNotEmpty) 'diagnosis': diagnosis,
       if (notes.isNotEmpty) 'notes': notes,
@@ -529,10 +527,45 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
       'status': status,
       'items': itemsPayload,
     };
+    if (status == 'DRAFT') {
+      payload['idempotencyKey'] = _draftKey.forPayload(
+        payload, _idempotencyKey, _newIdempotencyKey,
+      );
+    } else {
+      payload['idempotencyKey'] = _idempotencyKey;
+    }
+    return payload;
   }
 
-  Future<void> _handleSaveDraft() async {
-    if (_isSavingDraft || _patient == null) return;
+  Future<bool> _ensureBookingProfile() async {
+    if (_clinicalSubjectType == 'FAMILY_MEMBER' &&
+        (_familyMemberId == null || _familyMemberId!.isEmpty || _clinicalSubjectId != _familyMemberId || _bookingAccountId == _familyMemberId)) {
+      return false;
+    }
+    if (_clinicalSubjectType == 'SELF' && (_familyMemberId != null || (_bookingAccountId.isNotEmpty && _clinicalSubjectId != _bookingAccountId))) return false;
+    if (!['SELF', 'FAMILY_MEMBER'].contains(_clinicalSubjectType)) return false;
+    if (_bookingAccountId.isNotEmpty && _bookingAccountId != _familyMemberId) return true;
+    if (_appointmentId == null || _appointmentId!.isEmpty) return false;
+    try {
+      final appointment = await AppointmentService().getAppointmentById(_appointmentId!);
+      final booking = appointment.patientProfileId;
+      final type = appointment.clinicalSubjectType ?? appointment.recipientType;
+      final member = appointment.familyMemberId;
+      if (booking == null || booking.isEmpty || type != _clinicalSubjectType ||
+          (type == 'FAMILY_MEMBER' && (member == null || member != _familyMemberId)) ||
+          (type == 'SELF' && (member != null || _familyMemberId != null))) {
+        return false;
+      }
+      final subject = member ?? booking;
+      if (_clinicalSubjectId.isNotEmpty && _clinicalSubjectId != subject) return false;
+      if (!mounted) return false;
+      setState(() { _bookingAccountId = booking; _clinicalSubjectId = subject; });
+      return true;
+    } catch (_) { return false; }
+  }
+
+  Future<bool> _handleSaveDraft() async {
+    if (_isSavingDraft || _patient == null) return false;
     if (_prescriptionItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -540,25 +573,29 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
           backgroundColor: Color(0xFFBA1A1A),
         ),
       );
-      return;
+      return false;
     }
-    if (_bookingAccountId.isEmpty) {
+    if (!await _ensureBookingProfile()) {
+      if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Missing patient booking account identifier.'),
+          content: Text('Patient profile not linked to this appointment. Reopen the authorized appointment.'),
           backgroundColor: Color(0xFFBA1A1A),
         ),
       );
-      return;
+      return false;
     }
 
     setState(() => _isSavingDraft = true);
     try {
-      await DoctorService().addPatientPrescription(
+      final saved = await DoctorService().addPatientPrescription(
         _bookingAccountId,
         _buildDraftPayload(status: 'DRAFT'),
       );
-      if (!mounted) return;
+      if (saved['status'] != 'DRAFT' || saved['id']?.toString().isNotEmpty != true) {
+        throw StateError('Backend did not confirm an unissued draft');
+      }
+      if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Prescription draft saved to CareID backend.'),
@@ -566,8 +603,9 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
           backgroundColor: Color(0xFF28006D),
         ),
       );
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -576,6 +614,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
           backgroundColor: const Color(0xFFBA1A1A),
         ),
       );
+      return false;
     } finally {
       if (mounted) setState(() => _isSavingDraft = false);
     }
@@ -593,6 +632,12 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
       return;
     }
 
+    if (!await _ensureBookingProfile()) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Clinical subject could not be resolved. Reopen the authorized appointment.')));
+      return;
+    }
+    if (!mounted) return;
     setState(() => _isCheckingInteractions = true);
     DrugInteractionCheckResponse? checkResult;
     try {
@@ -600,6 +645,10 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
         patientProfileId:
             _bookingAccountId.isNotEmpty ? _bookingAccountId : null,
         familyMemberId: _familyMemberId,
+        recipientType: _clinicalSubjectType,
+        clinicalSubjectId: _clinicalSubjectId.isNotEmpty ? _clinicalSubjectId : (_familyMemberId ?? _bookingAccountId),
+        appointmentId: _appointmentId,
+        encounterId: _encounterId,
         medications: _prescriptionItems.map((e) => e.toApiItem()).toList(),
       );
       if (!mounted) return;
@@ -622,7 +671,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
 
     setState(() => _isCheckingInteractions = false);
 
-    await Navigator.pushNamed(
+    final action = await Navigator.pushNamed(
       context,
       AppRoutes.drugInteractionReview,
       arguments: {
@@ -640,8 +689,13 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
         'notes': _notesController.text.trim(),
         'facilityName': _facilityName,
         'idempotencyKey': _idempotencyKey,
+        'canSaveDraftAndReturn': true,
       },
     );
+    if (mounted && action == 'saveDraftAndReturn') {
+      final saved = await _handleSaveDraft();
+      if (mounted && saved) Navigator.pop(context, true);
+    }
   }
 
   @override

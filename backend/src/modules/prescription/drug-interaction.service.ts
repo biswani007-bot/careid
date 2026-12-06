@@ -141,19 +141,20 @@ export class DrugInteractionService {
   checkInteractions(
     dto: CheckDrugInteractionRequestDto,
     patientAllergies: string[] = [],
+    currentMedicationNames: string[] = [],
   ): CheckDrugInteractionResponseDto {
     const meds = dto.medications || [];
     const interactions: DrugInteractionAlertDto[] = [];
     const duplicateAlerts: DuplicateTherapyAlertDto[] = [];
     const allergyAlerts: AllergyAlertDto[] = [];
 
-    const normalizedMeds = meds.map((m) => ({
+    const normalizedMeds = [...meds, ...currentMedicationNames.map(drugName => ({ drugName }))].map((m) => ({
       raw: m,
       nameLower: (m.drugName || '').toLowerCase().trim(),
     }));
 
     // 1. Check Drug-Drug Interactions
-    for (let i = 0; i < normalizedMeds.length; i++) {
+    for (let i = 0; i < meds.length; i++) {
       for (let j = i + 1; j < normalizedMeds.length; j++) {
         const medA = normalizedMeds[i];
         const medB = normalizedMeds[j];
@@ -184,7 +185,7 @@ export class DrugInteractionService {
       const matched = normalizedMeds.filter((m) =>
         dClass.keywords.some((k) => m.nameLower.includes(k)),
       );
-      if (matched.length > 1) {
+      if (matched.length > 1 && normalizedMeds.slice(0, meds.length).includes(matched[0])) {
         duplicateAlerts.push({
           drugA: matched[0].raw.drugName,
           drugB: matched[1].raw.drugName,
@@ -195,7 +196,7 @@ export class DrugInteractionService {
     }
 
     // 3. Check Patient Allergies
-    for (const med of normalizedMeds) {
+    for (const med of normalizedMeds.slice(0, meds.length)) {
       for (const allergy of patientAllergies) {
         const allergyLower = allergy.toLowerCase().trim();
         for (const [allergyKey, drugList] of Object.entries(this.allergyCrossReact)) {
@@ -227,6 +228,8 @@ export class DrugInteractionService {
     return {
       hasConflict,
       severity,
+      screeningStatus: 'COMPLETE',
+      missingData: [],
       interactions,
       allergyAlerts,
       duplicateTherapyAlerts: duplicateAlerts,

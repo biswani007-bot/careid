@@ -45,6 +45,7 @@ export class FamilyService {
   private mapMember(m: any): FamilyMemberResponseDto {
     return {
       id: m.id,
+      photoUrl: m.photoKey && m.status !== 'ARCHIVED' ? `/api/v1/family/members/${encodeURIComponent(m.id)}/photo` : null,
       fullName: m.fullName,
       relationship: m.relationship,
       relationshipType: m.relationshipType,

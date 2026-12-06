@@ -39,7 +39,7 @@ void main() {
       // 2. Title Section
       expect(find.text('Notifications'), findsOneWidget);
       expect(find.text('Clinical Notifications'), findsOneWidget);
-      expect(find.text('You have 3 unread messages.'), findsOneWidget);
+      expect(find.text('You are all caught up.'), findsOneWidget);
 
       // 3. Filter Chips
       expect(find.text('All'), findsOneWidget);
@@ -49,52 +49,12 @@ void main() {
       expect(find.text('Prescriptions'), findsOneWidget);
       expect(find.text('System'), findsOneWidget);
 
-      // 4. Section Group Headers
-      expect(find.text('Today'), findsOneWidget);
-      expect(find.text('Yesterday'), findsNWidgets(2)); // Header + Timestamp
-      expect(find.text('Earlier'), findsOneWidget);
-
-      // 5. Card 1: Critical Emergency Alert
-      expect(find.text('Critical lab value detected'), findsOneWidget);
-      expect(find.text('Emergency'), findsOneWidget);
+      // 4. Empty State when no live notifications are loaded
+      expect(find.text('No notifications found'), findsOneWidget);
       expect(
-        find.byWidgetPredicate(
-          (w) => w is RichText && w.text.toPlainText().contains('Robert J. Sterling'),
-        ),
+        find.text('There are no alerts matching your current filter selection.'),
         findsOneWidget,
       );
-      expect(find.text('Start Consultation'), findsOneWidget);
-      expect(find.text('Open Patient Record'), findsOneWidget);
-
-      // 6. Card 2: Referral Update
-      expect(find.text('New referral received'), findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is RichText && w.text.toPlainText().contains('Dr. Sarah Jenkins'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('Action Required'), findsOneWidget);
-
-      // 7. Card 3: Medical Record Update
-      expect(find.text('Radiology report uploaded'), findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is RichText && w.text.toPlainText().contains('Jane Doe'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('New'), findsOneWidget);
-
-      // 8. Card 4: Consultation Completed (Read state)
-      expect(find.text('Consultation completed'), findsOneWidget);
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is RichText && w.text.toPlainText().contains('Eleanor Pena'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('Completed'), findsOneWidget);
 
       // 9. Bottom Navigation Bar items
       expect(find.text('Home'), findsOneWidget);
@@ -122,9 +82,7 @@ void main() {
       await tester.tap(find.text('Clinical'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Critical lab value detected'), findsOneWidget);
-      expect(find.text('New referral received'), findsNothing);
-      expect(find.text('Radiology report uploaded'), findsNothing);
+      expect(find.text('No notifications found'), findsOneWidget);
 
       // Scroll filter chips to reveal 'Referrals' and tap it
       await tester.ensureVisible(find.text('Referrals'));
@@ -132,8 +90,7 @@ void main() {
       await tester.tap(find.text('Referrals'));
       await tester.pumpAndSettle();
 
-      expect(find.text('New referral received'), findsOneWidget);
-      expect(find.text('Critical lab value detected'), findsNothing);
+      expect(find.text('No notifications found'), findsOneWidget);
 
       // Tap 'All' filter chip to restore all
       await tester.ensureVisible(find.text('All'));
@@ -141,13 +98,12 @@ void main() {
       await tester.tap(find.text('All'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Critical lab value detected'), findsOneWidget);
-      expect(find.text('New referral received'), findsOneWidget);
+      expect(find.text('No notifications found'), findsOneWidget);
     },
   );
 
   testWidgets(
-    'Interactive buttons on critical alert navigate to correct destinations',
+    'Preferences button navigates to Notification Preferences',
     (WidgetTester tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -155,24 +111,18 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           routes: {
-            AppRoutes.patientMessages: (context) =>
-                const Scaffold(body: Text('Patient Messages Destination')),
-            AppRoutes.labSummary: (context) =>
-                const Scaffold(body: Text('Lab Summary Destination')),
+            AppRoutes.notificationPreferences: (context) =>
+                const Scaffold(body: Text('Notification Preferences Destination')),
           },
           home: const DoctorNotificationCenterScreen(),
         ),
       );
       await tester.pumpAndSettle();
 
-      // Scroll up slightly or tap Start Consultation which is fully visible
-      final startConsultationBtn = find.text('Start Consultation');
-      expect(startConsultationBtn, findsOneWidget);
-      await tester.ensureVisible(startConsultationBtn);
-      await tester.tap(startConsultationBtn);
+      await tester.tap(find.byKey(const Key('notification_preferences_button')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Patient Messages Destination'), findsOneWidget);
+      expect(find.text('Notification Preferences Destination'), findsOneWidget);
     },
   );
 }

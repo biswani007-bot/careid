@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { MedicalRecord, MedicalAttachment } from '@/services/patientService';
 import { authService } from '@/services/authService';
+import { appendSubjectQueryParams } from '@/utils/clinicalSubject';
 
 interface DocumentPreviewModalProps {
   isOpen: boolean;
@@ -34,11 +35,15 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
   patientNumber,
 }) => {
   const navigate = useNavigate();
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const attachmentKey = `${record?.id ?? ''}:${attachment?.id ?? ''}:${attachment?.fileName ?? ''}:${attachment?.virusScanStatus ?? ''}:${attachment?.checksum ?? ''}`;
+  const blobUrl = loadedKey === attachmentKey && attachment?.virusScanStatus === 'CLEAN' ? loadedUrl : null;
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [rotation, setRotation] = useState<number>(0);
+  const [retry, setRetry] = useState(0);
 
   // Derive attachment type
   const mimeType = (attachment?.mimeType || '').toLowerCase();
@@ -53,10 +58,11 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
   // Authenticated binary attachment fetch
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     let createdUrl: string | null = null;
 
-    if (!isOpen || !attachment?.storageUrl) {
-      setBlobUrl(null);
+    if (!isOpen || !attachment?.fileName) {
+      setLoadedUrl(null);
       setIsLoading(false);
       setError(null);
       setZoomLevel(100);
@@ -64,14 +70,13 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
       return;
     }
 
-    const storageUrl = attachment.storageUrl;
-
-    // Direct data or blob URLs
-    if (storageUrl.startsWith('data:') || storageUrl.startsWith('blob:')) {
-      setBlobUrl(storageUrl);
+    setLoadedUrl(null);
+    if (attachment.virusScanStatus !== 'CLEAN') {
       setIsLoading(false);
+      setError('Original document unavailable until security scanning succeeds.');
       return;
     }
+    const storageUrl = `/api/v1/attachments/file/${encodeURIComponent(attachment.fileName)}`;
 
     setIsLoading(true);
     setError(null);
@@ -79,7 +84,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
     const envUrl =
       (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
       'http://localhost:3001/api/v1';
-    const baseUrl = envUrl.replace(/\/+$/, '');
+    const baseUrl = envUrl.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
     const fullUrl = storageUrl.startsWith('http')
       ? storageUrl
       : `${baseUrl}/${storageUrl.replace(/^\/+/, '')}`;
@@ -90,15 +95,24 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    fetch(fullUrl, { headers })
+    fetch(fullUrl, { headers, signal: controller.signal, redirect: 'error', cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}: Failed to load authentic document binary`);
         }
         const blob = await res.blob();
+        if (attachment.checksum) {
+          if (!/^[a-f0-9]{64}$/i.test(attachment.checksum) || !globalThis.crypto?.subtle) {
+            throw new Error('Original document integrity could not be verified.');
+          }
+          const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+          const actual = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+          if (actual !== attachment.checksum.toLowerCase()) throw new Error('Original document checksum mismatch.');
+        }
         if (active) {
           createdUrl = URL.createObjectURL(blob);
-          setBlobUrl(createdUrl);
+          setLoadedKey(attachmentKey);
+          setLoadedUrl(createdUrl);
           setIsLoading(false);
         }
       })
@@ -112,11 +126,12 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
 
     return () => {
       active = false;
+      controller.abort();
       if (createdUrl) {
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [isOpen, attachment?.storageUrl]);
+  }, [isOpen, attachmentKey, retry]);
 
   if (!isOpen || !attachment) return null;
 
@@ -124,7 +139,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
     if (!blobUrl) return;
     const link = document.createElement('a');
     link.href = blobUrl;
-    link.download = fileName;
+    link.download = fileName.replace(/[\\/\r\n\0]/g, '_');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -133,7 +148,13 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
   const handleOpenFullRecord = () => {
     if (record?.id) {
       onClose();
-      navigate(`/records/${record.id}${record.patientProfileId ? `?patientId=${record.patientProfileId}` : ''}`);
+      navigate(appendSubjectQueryParams(`/records/${record.id}`, {
+        patientProfileId: record.patientProfileId,
+        familyMemberId: record.familyMemberId,
+        recipientType: record.recipientType,
+        clinicalSubjectType: record.clinicalSubjectType,
+        clinicalSubjectId: record.clinicalSubjectId,
+      }));
     }
   };
 
@@ -292,7 +313,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                   setError(null);
                   setIsLoading(true);
                   // Trigger reload
-                  setBlobUrl(null);
+                  setRetry(value => value + 1);
                 }}
                 className="px-4 py-2 bg-[#28006d] text-white rounded-lg text-xs font-semibold hover:bg-[#3f1d8b] cursor-pointer inline-flex items-center gap-1.5"
               >
@@ -305,7 +326,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
               <img
                 src={blobUrl}
                 alt={fileName}
-                className="max-w-none transition-transform duration-150 rounded-lg shadow-md bg-white"
+                className="max-w-full max-h-full object-contain transition-transform duration-150 rounded-lg shadow-md bg-white"
                 style={{
                   transform: `scale(${zoomLevel / 100}) rotate(${rotation}deg)`,
                   transformOrigin: 'center center',
@@ -342,7 +363,7 @@ export const DocumentPreviewModal: React.FC<DocumentPreviewModalProps> = ({
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">Virus Scan:</span>
-                  <span className="font-semibold text-emerald-700">{attachment.virusScanStatus || 'CLEAN'}</span>
+                  <span className={attachment.virusScanStatus === 'CLEAN' ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{attachment.virusScanStatus || 'Unknown — not verified'}</span>
                 </div>
               </div>
               {blobUrl && (

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -204,12 +204,19 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
   // Clinical Safety & Interaction Screening
   const [isCheckingInteractions, setIsCheckingInteractions] = useState(false);
   const [safetyCheckResult, setSafetyCheckResult] = useState<{
+    requestKey: string;
+    screeningStatus: 'COMPLETE' | 'INCOMPLETE';
+    missingData: string[];
     hasConflict: boolean;
     severity: string;
     interactions: Array<{ drugA: string; drugB: string; severity: string; clinicalDescription: string; recommendation: string }>;
     allergyAlerts: Array<{ drugName: string; allergyMatched: string; severity: string; reaction: string }>;
     duplicateTherapyAlerts: Array<{ drugA: string; drugB: string; therapeuticClass: string; warning: string }>;
   } | null>(null);
+  const safetyRequestGeneration = useRef(0);
+  const safetyRequestKey = JSON.stringify([activePatientId, activeFamilyMemberId, activeRecipientType, activeClinicalSubjectId, activeAppointmentId, activeEncounterId, medications]);
+  const currentSafetyResult = safetyCheckResult?.requestKey === safetyRequestKey ? safetyCheckResult : null;
+  const screeningComplete = currentSafetyResult?.screeningStatus === 'COMPLETE' && currentSafetyResult.missingData.length === 0;
 
   // Submission & Result State
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -255,12 +262,16 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
   // Perform Clinical Interaction & Allergy Check
   const runSafetyCheck = useCallback(async () => {
     const validMeds = medications.filter((m) => m.drugName.trim().length > 0);
-    if (validMeds.length === 0) return;
+    const generation = ++safetyRequestGeneration.current;
+    if (validMeds.length === 0) { setSafetyCheckResult(null); setIsCheckingInteractions(false); return; }
 
     setIsCheckingInteractions(true);
     try {
       const res = await prescriptionService.checkInteractions({
         patientProfileId: activePatientId,
+        bookingAccountId: activePatientId,
+        appointmentId: activeAppointmentId,
+        encounterId: activeEncounterId,
         familyMemberId: activeFamilyMemberId,
         recipientType: activeRecipientType,
         clinicalSubjectType: activeRecipientType,
@@ -272,29 +283,29 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
           route: m.route,
         })),
       });
-      setSafetyCheckResult(res);
+      if (generation !== safetyRequestGeneration.current) return;
+      if (res.patientProfileId !== activePatientId || res.recipientType !== activeRecipientType ||
+          (res.familyMemberId ?? null) !== (activeFamilyMemberId ?? null) ||
+          res.clinicalSubjectId !== (activeFamilyMemberId || activePatientId)) throw new Error('Screening subject mismatch');
+      if (typeof res.hasConflict !== 'boolean' || !Array.isArray(res.interactions) ||
+          !Array.isArray(res.allergyAlerts) || !Array.isArray(res.duplicateTherapyAlerts)) throw new Error('Screening response incomplete');
+      setSafetyCheckResult({ ...res, requestKey: safetyRequestKey,
+        screeningStatus: res.screeningStatus === 'COMPLETE' && Array.isArray(res.missingData) && res.missingData.length === 0 ? 'COMPLETE' : 'INCOMPLETE',
+        missingData: Array.isArray(res.missingData) ? res.missingData : ['SCREENING_STATUS_UNAVAILABLE'],
+      });
     } catch {
-      // Surface documented allergies only when backend interaction check is unavailable
-      const allergies = patient?.knownAllergies || [];
-      const localAllergyAlerts = validMeds.flatMap((m) =>
-        allergies
-          .filter((a) => m.drugName.toLowerCase().includes(a.toLowerCase()))
-          .map((a) => ({
-            drugName: m.drugName,
-            allergyMatched: a,
-            severity: 'CRITICAL',
-            reaction: `Patient has documented allergy to ${a}. High risk of adverse hypersensitivity reaction.`,
-          }))
-      );
+      if (generation !== safetyRequestGeneration.current) return;
       setSafetyCheckResult({
-        hasConflict: localAllergyAlerts.length > 0,
-        severity: localAllergyAlerts.length > 0 ? 'MAJOR' : 'NONE',
+        requestKey: safetyRequestKey,
+        screeningStatus: 'INCOMPLETE', missingData: ['SCREENING_UNAVAILABLE'],
+        hasConflict: false,
+        severity: 'UNKNOWN',
         interactions: [],
-        allergyAlerts: localAllergyAlerts,
+        allergyAlerts: [],
         duplicateTherapyAlerts: [],
       });
     } finally {
-      setIsCheckingInteractions(false);
+      if (generation === safetyRequestGeneration.current) setIsCheckingInteractions(false);
     }
   }, [
     medications,
@@ -302,7 +313,9 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
     activeFamilyMemberId,
     activeRecipientType,
     activeClinicalSubjectId,
-    patient?.knownAllergies,
+    activeAppointmentId,
+    activeEncounterId,
+    safetyRequestKey,
   ]);
 
   // Trigger safety check whenever medications change
@@ -310,7 +323,7 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
     const timer = setTimeout(() => {
       runSafetyCheck();
     }, 600);
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); ++safetyRequestGeneration.current; };
   }, [medications, runSafetyCheck]);
 
   // Handle Submit Prescription Order
@@ -320,6 +333,10 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
     const submitPatientId = activePatientId || activeProfileLookupId;
     if (!submitPatientId) {
       setSubmissionError('Active clinical subject context is required.');
+      return;
+    }
+    if (statusMode === 'ACTIVE' && (!screeningComplete || isCheckingInteractions)) {
+      setSubmissionError('Safety screening is incomplete for the selected clinical subject. Review records and retry before issuing.');
       return;
     }
 
@@ -658,7 +675,12 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
       </div>
 
       {/* Real-time Clinical Safety & Allergy Conflict Banner */}
-      {safetyCheckResult && safetyCheckResult.hasConflict && (
+      {currentSafetyResult && !screeningComplete && (
+        <div role="alert" className="bg-amber-50 border border-amber-300 rounded-xl p-4 text-sm text-amber-900">
+          Safety screening incomplete. Allergy or medication history could not be verified for this clinical subject. Review records and retry before issuing.
+        </div>
+      )}
+      {currentSafetyResult && currentSafetyResult.hasConflict && (
         <div className="bg-red-50 border-2 border-red-300 rounded-2xl p-4 shadow-sm animate-in fade-in">
           <div className="flex items-start gap-3">
             <div className="size-8 rounded-full bg-red-100 text-red-700 flex items-center justify-center shrink-0 mt-0.5">
@@ -669,12 +691,12 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
                 <h3 className="text-sm font-bold text-red-900 flex items-center gap-2">
                   <span>CLINICAL SAFETY ALERT: Medication Conflict Detected</span>
                   <span className="px-2 py-0.5 rounded text-[10px] uppercase font-black bg-red-700 text-white">
-                    {safetyCheckResult.severity}
+                    {currentSafetyResult.severity}
                   </span>
                 </h3>
               </div>
 
-              {safetyCheckResult.allergyAlerts.map((alert, idx) => (
+              {currentSafetyResult.allergyAlerts.map((alert, idx) => (
                 <div key={idx} className="p-2.5 rounded-lg bg-white border border-red-200 text-xs text-red-900 space-y-1">
                   <div className="font-bold flex items-center gap-1.5 text-red-800">
                     <AlertTriangle className="size-3.5 text-red-600" />
@@ -684,7 +706,7 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
                 </div>
               ))}
 
-              {safetyCheckResult.interactions.map((inter, idx) => (
+              {currentSafetyResult.interactions.map((inter, idx) => (
                 <div key={idx} className="p-2.5 rounded-lg bg-white border border-red-200 text-xs text-red-900 space-y-1">
                   <div className="font-bold text-red-800">
                     Drug-Drug Interaction: {inter.drugA} + {inter.drugB} [{inter.severity}]
@@ -694,7 +716,7 @@ export const TreatmentOfferPrescriptionPage: React.FC = () => {
                 </div>
               ))}
 
-              {safetyCheckResult.duplicateTherapyAlerts.map((dup, idx) => (
+              {currentSafetyResult.duplicateTherapyAlerts.map((dup, idx) => (
                 <div key={idx} className="p-2.5 rounded-lg bg-white border border-amber-200 text-xs text-amber-900">
                   <div className="font-bold text-amber-800">Duplicate Class Therapy: {dup.therapeuticClass}</div>
                   <p className="text-slate-700">{dup.warning}</p>

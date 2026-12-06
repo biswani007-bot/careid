@@ -69,6 +69,9 @@ class HealthRecordsService {
         : (filenameOrPath.startsWith('/')
             ? filenameOrPath
             : '/attachments/file/$filenameOrPath');
+    if (!RegExp(r'^/attachments/file/att-[a-zA-Z0-9_.-]+$').hasMatch(cleanPath) || cleanPath.contains('..')) {
+      return ApiResponse.error(400, 'Original attachment reference is unavailable or invalid.');
+    }
     return await _client.downloadBytes(cleanPath);
   }
 
@@ -168,9 +171,10 @@ class HealthRecordsService {
     final baseEndpoint = (patientProfileId.isNotEmpty && patientProfileId != 'me')
         ? '/patients/$patientProfileId/prescriptions'
         : '/patients/me/prescriptions';
-    final endpoint = (familyMemberId != null && familyMemberId.isNotEmpty)
-        ? '$baseEndpoint?familyMemberId=${Uri.encodeComponent(familyMemberId)}'
-        : baseEndpoint;
+    final memberId = familyMemberId != null && familyMemberId.isNotEmpty ? familyMemberId : null;
+    final endpoint = memberId != null
+        ? '$baseEndpoint?recipientType=FAMILY_MEMBER&familyMemberId=${Uri.encodeComponent(memberId)}'
+        : '$baseEndpoint?recipientType=SELF';
     final response = await _client.get(endpoint);
     if (response.isSuccess) {
       dynamic listData = response.data;
@@ -181,12 +185,14 @@ class HealthRecordsService {
       if (listData is List) {
         for (final item in listData) {
           if (item is Map) {
-            list.add(
-              RecordDetailData.fromPrescriptionJson(
-                Map<String, dynamic>.from(item),
-                patientName: patientName,
-              ),
+            final status = item['status']?.toString().toUpperCase();
+            if (status == 'DRAFT') continue;
+            final prescription = RecordDetailData.fromPrescriptionJson(
+              Map<String, dynamic>.from(item), patientName: patientName,
             );
+            if (prescription.matchesPrescriptionSubject(memberId)) {
+              list.add(prescription);
+            }
           }
         }
       }
@@ -352,10 +358,11 @@ class HealthRecordsService {
             ? 'application/pdf'
             : (fileName.toLowerCase().endsWith('.png')
                 ? 'image/png'
-                : 'image/jpeg'));
+                : (fileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
 
     final response = await _client.uploadMultipart(
       '/ocr/health-record/extract',
+      receiveTimeout: const Duration(seconds: 80),
       fileBytes: fileBytes,
       fileField: 'file',
       filename: fileName,
@@ -379,10 +386,11 @@ class HealthRecordsService {
             ? 'application/pdf'
             : (fileName.toLowerCase().endsWith('.png')
                 ? 'image/png'
-                : 'image/jpeg'));
+                : (fileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
 
     final response = await _client.uploadMultipart(
       '/ocr/dental-record/extract',
+      receiveTimeout: const Duration(seconds: 80),
       fileBytes: fileBytes,
       fileField: 'file',
       filename: fileName,
@@ -406,10 +414,11 @@ class HealthRecordsService {
             ? 'application/pdf'
             : (fileName.toLowerCase().endsWith('.png')
                 ? 'image/png'
-                : 'image/jpeg'));
+                : (fileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
 
     final response = await _client.uploadMultipart(
       '/ocr/vision-record/extract',
+      receiveTimeout: const Duration(seconds: 80),
       fileBytes: fileBytes,
       fileField: 'file',
       filename: fileName,
@@ -431,6 +440,8 @@ class HealthRecordsService {
     String? doctorName,
     String? facilityName,
     String? notes,
+    String? chiefComplaint,
+    String? serviceDate,
     String? mimeType,
     String? familyMemberId,
   }) async {
@@ -449,6 +460,8 @@ class HealthRecordsService {
         if (doctorName != null) 'doctorName': doctorName,
         if (facilityName != null) 'facilityName': facilityName,
         if (notes != null) 'notes': notes,
+        if (chiefComplaint != null && chiefComplaint.trim().isNotEmpty) 'chiefComplaint': chiefComplaint,
+        if (serviceDate != null && DateTime.tryParse(serviceDate) != null) 'serviceDate': serviceDate,
         if (familyMemberId != null && familyMemberId.isNotEmpty) 'familyMemberId': familyMemberId,
         'recipientType': (familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF',
       },
@@ -462,6 +475,53 @@ class HealthRecordsService {
       return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
     }
     return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to upload record with file');
+  }
+
+  Future<ApiResponse<Map<String, dynamic>>> uploadDirectReport({
+    required String idempotencyKey,
+    required String reportType,
+    required String recordDestination,
+    required String recipientType,
+    String? familyMemberId,
+    required List<int> fileBytes,
+    required String fileName,
+    String? mimeType,
+    String? title,
+    String? notes,
+  }) async {
+    final lowerName = fileName.toLowerCase();
+    final cleanMime = mimeType ??
+        (lowerName.endsWith('.dcm')
+            ? 'application/dicom'
+            : lowerName.endsWith('.pdf')
+                ? 'application/pdf'
+                : lowerName.endsWith('.png')
+                    ? 'image/png'
+                    : lowerName.endsWith('.webp')
+                        ? 'image/webp'
+                        : 'image/jpeg');
+
+    final response = await _client.uploadMultipart(
+      '/records/direct-reports',
+      fields: {
+        'idempotencyKey': idempotencyKey,
+        'reportType': reportType,
+        'recordDestination': recordDestination,
+        'recipientType': recipientType,
+        if (familyMemberId != null && familyMemberId.isNotEmpty) 'familyMemberId': familyMemberId,
+        if (title != null && title.isNotEmpty) 'title': title,
+        if (notes != null && notes.isNotEmpty) 'notes': notes,
+      },
+      fileBytes: fileBytes,
+      fileField: 'file',
+      filename: fileName,
+      mimeType: cleanMime,
+    );
+
+    if (response.isSuccess && response.data is Map) {
+      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+    }
+    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to upload direct report');
   }
 
   ApiResponse<List<RecordDetailData>> _parseRecordsList(

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/routes/app_routes.dart';
+import 'core/services/fcm_service.dart';
 import 'core/theme/app_theme.dart';
 import 'data/models/clinical_models.dart';
 
@@ -90,6 +92,7 @@ import 'features/profile_settings/professional_credentials_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(FcmService.instance.initialize());
   runApp(const CareIdDoctorApp());
 }
 

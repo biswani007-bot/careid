@@ -66,6 +66,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
   String? _familyMemberId;
   String _recipientType = 'SELF';
   String? _clinicalSubjectId;
+  int _prescriptionLoadGeneration = 0;
   ClinicalSubject? _selectedSubject;
   List<ClinicalSubject> _availableSubjects = [];
 
@@ -244,24 +245,35 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
   }
 
   Future<void> _loadLivePrescriptions() async {
+    final generation = ++_prescriptionLoadGeneration;
     final bookingId = _bookingAccountId;
     final fmId = _familyMemberId;
+    final recipientType = _recipientType;
     if (mounted) {
       setState(() {
         _isLoading = true;
         _errorMessage = null;
+        _allRecords = [];
       });
     }
 
     try {
       final List<Map<String, dynamic>> prescs = [];
       final docService = DoctorService();
+      if (recipientType == 'FAMILY_MEMBER' && (fmId == null || fmId.isEmpty)) {
+        throw StateError('Clinical family member identity unavailable');
+      }
       if (fmId != null && fmId.isNotEmpty) {
+        if (bookingId == null || bookingId.isEmpty || bookingId == fmId) {
+          throw StateError('Booking account unavailable for selected family member');
+        }
         final seenIds = <String>{};
         int page = 1;
         while (true) {
-          final pageList = await docService.getFamilyClinicalSubjectPrescriptions(
-            fmId,
+          final pageList = await docService.getPatientPrescriptions(
+            bookingId,
+            familyMemberId: fmId,
+            recipientType: 'FAMILY_MEMBER',
             page: page,
             limit: 50,
           );
@@ -281,6 +293,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
         while (true) {
           final pageList = await docService.getPatientPrescriptions(
             bookingId,
+            recipientType: 'SELF',
             page: page,
             limit: 50,
           );
@@ -299,18 +312,23 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
         prescs.addAll(fallbackList);
       }
 
-      if (!mounted) return;
+      if (!mounted || generation != _prescriptionLoadGeneration) return;
       final List<PrescriptionHistoryModel> liveItems = [];
       for (final p in prescs) {
+        if (bookingId != null && bookingId.isNotEmpty && (p['familyMemberId']?.toString() != fmId)) continue;
         final pid = p['id']?.toString() ?? '';
-        final statusRaw = p['status']?.toString().toUpperCase() ?? 'ACTIVE';
+        final statusRaw = p['status']?.toString().toUpperCase() ?? '';
         final String status;
         if (statusRaw == 'COMPLETED' || statusRaw == 'DISPENSED' || statusRaw == 'COLLECTED') {
           status = 'Completed';
         } else if (statusRaw == 'CANCELLED' || statusRaw == 'DISCONTINUED') {
           status = 'Cancelled';
-        } else {
+        } else if (statusRaw == 'DRAFT') {
+          status = 'Draft — Unissued';
+        } else if (statusRaw == 'ACTIVE' || statusRaw == 'VERIFIED') {
           status = 'Active';
+        } else {
+          status = 'Status not confirmed';
         }
 
         final prescriberObj = p['doctor'] as Map<String, dynamic>?;
@@ -324,9 +342,9 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
             p['createdAt']?.toString() ??
             'Recent';
         final date = dateStr.length >= 10 ? dateStr.substring(0, 10) : dateStr;
-        final itemFmId = p['familyMemberId']?.toString() ?? fmId;
+        final itemFmId = p['familyMemberId']?.toString();
         final itemRecipType = p['recipientType']?.toString() ??
-            ((itemFmId != null && itemFmId.isNotEmpty) ? 'FAMILY_MEMBER' : _recipientType);
+            ((itemFmId != null && itemFmId.isNotEmpty) ? 'FAMILY_MEMBER' : recipientType);
         final itemSubjName = p['clinicalSubjectName']?.toString() ??
             p['patientName']?.toString() ??
             _selectedSubject?.displayName;
@@ -403,7 +421,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
         _isLoading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _prescriptionLoadGeneration) return;
       setState(() {
         _allRecords = [];
         _isLoading = false;
@@ -621,6 +639,7 @@ class _PrescriptionHistoryScreenState extends State<PrescriptionHistoryScreen> {
           child: Row(
             children: [
               _buildFilterPill('Active'),
+              _buildFilterPill('Draft — Unissued'),
               const SizedBox(width: 8),
               _buildFilterPill('Completed'),
               const SizedBox(width: 8),

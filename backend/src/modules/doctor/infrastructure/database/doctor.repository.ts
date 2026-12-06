@@ -1248,8 +1248,7 @@ export class DoctorRepository implements IDoctorRepository {
   }
 
   async createMedicalRecord(patientProfileId: string, data: any): Promise<any> {
-    return this.db.medicalRecord.create({
-      data: {
+    const recordData = {
         patientProfileId,
         familyMemberId: data.familyMemberId ?? null,
         sourceType: data.sourceType || 'Prescribed by Doctor',
@@ -1263,6 +1262,8 @@ export class DoctorRepository implements IDoctorRepository {
         createdById: data.createdById || null,
         encounters: data.encounter ? {
           create: {
+            appointmentId: data.appointmentId || null,
+            doctorProfileId: data.doctorProfileId || null,
             providerName: data.encounter.providerName || null,
             facilityName: data.encounter.facilityName || null,
             encounterType: data.encounter.encounterType || 'CONSULTATION',
@@ -1299,8 +1300,8 @@ export class DoctorRepository implements IDoctorRepository {
             notes: p.notes || null,
           })),
         } : undefined,
-      },
-      include: {
+      };
+    const include = {
         encounters: true,
         diagnoses: true,
         vitalSigns: true,
@@ -1325,8 +1326,33 @@ export class DoctorRepository implements IDoctorRepository {
             updatedAt: true,
           },
         },
-      },
-    });
+      } as const;
+    if (data.appointmentId) {
+      return this.db.$transaction(async tx => {
+        const existing = await tx.medicalEncounter.findUnique({ where: { appointmentId: data.appointmentId } });
+        if (!existing) return tx.medicalRecord.create({ data: recordData, include });
+        if (existing.doctorProfileId !== data.doctorProfileId || (data.encounterId && existing.id !== data.encounterId)) {
+          throw new ConflictException('Consultation encounter does not match verified context');
+        }
+        // Only finalize a fresh, empty Start Visit draft. Never overwrite historical records.
+        const { encounters, patientProfileId: _patient, familyMemberId: _member, createdById: _author, ...noteData } = recordData;
+        return tx.medicalRecord.update({
+          where: {
+            id: existing.medicalRecordId, patientProfileId, familyMemberId: data.familyMemberId ?? null,
+            isDeleted: false, sourceType: 'APPOINTMENT', status: 'DRAFT', title: 'Clinical Visit Record',
+            createdById: data.createdById, clinicalNotes: null, chiefComplaint: null, treatmentPlan: null,
+            followUpInstructions: null, diagnoses: { none: {} }, vitalSigns: { none: {} },
+            procedures: { none: {} }, attachments: { none: {} }, addenda: { none: {} },
+          },
+          data: noteData,
+          include,
+        });
+      }).catch(err => {
+        if (err?.code === 'P2025' || err?.code === 'P2002') throw new ConflictException('Consultation already documented or existing encounter cannot be safely updated');
+        throw err;
+      });
+    }
+    return this.db.medicalRecord.create({ data: recordData, include });
   }
 
   async findMedicalRecordById(recordId: string): Promise<any | null> {

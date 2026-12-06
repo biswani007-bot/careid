@@ -95,7 +95,7 @@ void main() {
       );
       expect(find.text('Location & Facility'), findsOneWidget);
       expect(
-        find.textContaining('Mount Sinai Hospital • Heart Center'),
+        find.textContaining('Clinic Facility (Suite 400, Room 412)'),
         findsOneWidget,
       );
       expect(find.text('Encounter Protocol'), findsOneWidget);

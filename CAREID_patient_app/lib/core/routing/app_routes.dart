@@ -45,6 +45,7 @@ import '../../features/onboarding/presentation/pages/privacy_consents_page.dart'
 import '../../features/family/presentation/pages/add_family_member_access_page.dart';
 import '../../features/family/presentation/pages/add_family_member_form_page.dart';
 import '../../features/family/presentation/pages/add_family_member_review_page.dart';
+import '../../features/family/presentation/pages/edit_family_member_page.dart';
 import '../../features/family/presentation/pages/family_consent_requests_page.dart';
 import '../../features/family/presentation/pages/family_dashboard_page.dart';
 import '../../features/family/presentation/pages/family_member_list_page.dart';
@@ -140,6 +141,7 @@ class AppRoutes {
   static const String addFamilyMemberForm = '/add-family-member-form';
   static const String addFamilyMemberAccess = '/add-family-member-access';
   static const String addFamilyMemberReview = '/add-family-member-review';
+  static const String editFamilyMember = '/edit-family-member';
   static const String invitationSent = '/invitation-sent';
   static const String familyConsentRequests = '/family-consent-requests';
   static const String memberPermissionsSharing = '/member-permissions-sharing';
@@ -250,6 +252,7 @@ class AppRoutes {
         addFamilyMemberForm: (context) => const AddFamilyMemberFormPage(),
         addFamilyMemberAccess: (context) => const AddFamilyMemberAccessPage(),
         addFamilyMemberReview: (context) => const AddFamilyMemberReviewPage(),
+        editFamilyMember: (context) => const EditFamilyMemberPage(),
         invitationSent: (context) => const InvitationSentPage(),
         familyConsentRequests: (context) => const FamilyConsentRequestsPage(),
         memberPermissionsSharing: (context) => const MemberPermissionsSharingPage(),

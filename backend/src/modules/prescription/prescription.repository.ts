@@ -6,6 +6,7 @@ const prescriptionInclude = {
   refills: { orderBy: { refillNumber: 'asc' as const } },
   reminderSchedule: true,
   familyMember: true,
+  encounter: { select: { medicalRecord: { select: { patientProfileId: true, familyMemberId: true, isDeleted: true } } } },
   patientProfile: {
     select: {
       id: true,
@@ -37,6 +38,8 @@ export class PrescriptionRepository {
     patientProfileId: string;
     familyMemberId?: string | null;
     appointmentId?: string | null;
+    encounterId?: string | null;
+    idempotencyKey?: string | null;
     doctorId: string;
     title?: string;
     diagnosis?: string;
@@ -61,6 +64,8 @@ export class PrescriptionRepository {
         patientProfileId: data.patientProfileId,
         familyMemberId: data.familyMemberId || null,
         appointmentId: data.appointmentId || null,
+        encounterId: data.encounterId || null,
+        idempotencyKey: data.idempotencyKey ?? null,
         doctorId: data.doctorId,
         title: data.title || null,
         diagnosis: data.diagnosis || null,
@@ -89,6 +94,13 @@ export class PrescriptionRepository {
   async findById(id: string) {
     return this.db.prescription.findUnique({
       where: { id },
+      include: prescriptionInclude,
+    });
+  }
+
+  async findByDoctorAndIdempotencyKey(doctorId: string, idempotencyKey: string) {
+    return this.db.prescription.findUnique({
+      where: { doctorId_idempotencyKey: { doctorId, idempotencyKey } },
       include: prescriptionInclude,
     });
   }
@@ -242,27 +254,197 @@ export class PrescriptionRepository {
     });
   }
 
-  async getPatientAllergies(patientProfileId: string): Promise<string[]> {
-    const list: string[] = [];
-    try {
-      const profile = await this.db.patientProfile.findUnique({
-        where: { id: patientProfileId },
-        select: { knownAllergies: true },
-      });
-      if (profile?.knownAllergies && Array.isArray(profile.knownAllergies)) {
-        list.push(...profile.knownAllergies);
+  private async getSubjectAllergies(patientProfileId: string, familyMemberId: string | null) {
+    // FamilyMember has no structured allergy array. Never read the guardian profile for a dependent.
+    const [profileResult, diagnosesResult] = await Promise.allSettled([
+      familyMemberId === null
+        ? this.db.patientProfile.findUnique({ where: { id: patientProfileId }, select: { knownAllergies: true } })
+        : Promise.resolve(null),
+      this.db.clinicalDiagnosis.findMany({
+      where: {
+        status: 'ACTIVE',
+        medicalRecord: { patientProfileId, familyMemberId, isDeleted: false, status: 'FINAL' },
+        OR: [
+          { type: 'ALLERGY' },
+          { description: { contains: 'allergy', mode: 'insensitive' } },
+          { description: { contains: 'allergic', mode: 'insensitive' } },
+        ],
+      },
+      select: { description: true },
+      }),
+    ]);
+    const profile = profileResult.status === 'fulfilled' ? profileResult.value : null;
+    const diagnoses = diagnosesResult.status === 'fulfilled' ? diagnosesResult.value : [];
+    const unavailable = profileResult.status === 'rejected' || diagnosesResult.status === 'rejected' || (familyMemberId === null && !profile);
+    const values = [...(profile?.knownAllergies ?? []), ...diagnoses.map(d => d.description)]
+      .map(value => value.trim()).filter(value => value && !/^(unknown|not documented|not available|n\/a)$/i.test(value));
+    const allergies = values.filter(value => !/^(none|nkda|nka|no known (drug )?allerg(?:y|ies))\.?$/i.test(value));
+    return { allergies: [...new Set(allergies)], documented: values.length > 0, unavailable };
+  }
+
+  private async getSubjectCurrentMedications(patientProfileId: string, familyMemberId: string | null) {
+    const rows = await this.db.prescription.findMany({
+      where: { patientProfileId, familyMemberId, status: { in: ['ACTIVE', 'VERIFIED'] } },
+      select: { appointmentId: true, encounterId: true, items: { select: { drugName: true } },
+        encounter: { select: { medicalRecord: { select: { patientProfileId: true, familyMemberId: true, isDeleted: true } } } } },
+    });
+    const appointmentIds = [...new Set(rows.flatMap(r => r.appointmentId ? [r.appointmentId] : []))];
+    const appointments = appointmentIds.length ? await this.db.appointment.findMany({
+      where: { id: { in: appointmentIds }, patientProfileId, familyMemberId, petId: null, isDeleted: false,
+        recipientType: familyMemberId ? 'FAMILY_MEMBER' : 'SELF' }, select: { id: true },
+    }) : [];
+    const validAppointments = new Set(appointments.map(a => a.id));
+    const names: string[] = [];
+    let ambiguous = false;
+    for (const row of rows) {
+      const record = row.encounter?.medicalRecord;
+      const verifiedEncounter = Boolean(record && !record.isDeleted && record.patientProfileId === patientProfileId && record.familyMemberId === familyMemberId);
+      const verifiedAppointment = Boolean(row.appointmentId && validAppointments.has(row.appointmentId));
+      if ((row.encounterId && !verifiedEncounter) || (row.appointmentId && !verifiedAppointment) ||
+          (!familyMemberId && !verifiedEncounter && !verifiedAppointment)) {
+        ambiguous = true;
+        continue;
       }
-      const diagnoses = await this.db.clinicalDiagnosis.findMany({
-        where: {
-          medicalRecord: { patientProfileId },
-          description: { contains: 'allergy', mode: 'insensitive' },
-        },
-        select: { description: true },
-      });
-      list.push(...diagnoses.map((d) => d.description));
-      return list;
-    } catch {
-      return list;
+      if (!row.items.length || row.items.some(item => !item.drugName.trim())) ambiguous = true;
+      names.push(...row.items.map(item => item.drugName.trim()).filter(Boolean));
     }
+    return { names: [...new Set(names)], ambiguous, documented: names.length > 0 };
+  }
+
+  async getSubjectScreeningData(patientProfileId: string, familyMemberId: string | null) {
+    const [allergy, medication] = await Promise.allSettled([
+      this.getSubjectAllergies(patientProfileId, familyMemberId),
+      this.getSubjectCurrentMedications(patientProfileId, familyMemberId),
+    ]);
+    const missingData: string[] = [];
+    if (allergy.status === 'rejected' || allergy.value.unavailable) missingData.push('ALLERGY_DATA_UNAVAILABLE');
+    if (allergy.status === 'fulfilled' && !allergy.value.documented) missingData.push('ALLERGY_HISTORY_NOT_DOCUMENTED');
+    if (medication.status === 'rejected') missingData.push('MEDICATION_DATA_UNAVAILABLE');
+    else {
+      if (!medication.value.documented) missingData.push('MEDICATION_HISTORY_NOT_DOCUMENTED');
+      if (medication.value.ambiguous) missingData.push('MEDICATION_OWNERSHIP_OR_CONTENT_UNVERIFIED');
+    }
+    return {
+      allergies: allergy.status === 'fulfilled' ? allergy.value.allergies : [],
+      currentMedicationNames: medication.status === 'fulfilled' ? medication.value.names : [],
+      missingData,
+    };
+  }
+
+  async findSyntheticRetirementCandidate(id: string) {
+    return this.db.prescription.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        status: true,
+        isVerified: true,
+        patientProfileId: true,
+        familyMemberId: true,
+        appointmentId: true,
+        encounterId: true,
+        title: true,
+        diagnosis: true,
+        discontinueReason: true,
+        _count: { select: { refills: true } },
+        patientProfile: {
+          select: {
+            firstName: true,
+            lastName: true,
+            user: { select: { phone: true } },
+          },
+        },
+      },
+    });
+  }
+
+  async retireSyntheticTestPrescription(
+    id: string,
+    actorUserId: string,
+    reason: string,
+    ipAddress?: string,
+  ) {
+    return this.db.$transaction(async (tx) => {
+      const existing = await tx.prescription.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          status: true,
+          isVerified: true,
+          patientProfileId: true,
+          familyMemberId: true,
+          appointmentId: true,
+          encounterId: true,
+          discontinueReason: true,
+          updatedAt: true,
+        },
+      });
+      if (!existing) return null;
+
+      const beforeState = {
+        id: existing.id,
+        status: existing.status,
+        isVerified: existing.isVerified,
+        patientProfileId: existing.patientProfileId,
+        familyMemberId: existing.familyMemberId,
+        appointmentId: existing.appointmentId,
+        encounterId: existing.encounterId,
+        discontinueReason: existing.discontinueReason,
+      };
+
+      const updated = await tx.prescription.update({
+        where: { id },
+        data: {
+          status: 'RETIRED_SYNTHETIC_TEST_DATA',
+          discontinueReason: reason,
+        },
+        select: {
+          id: true,
+          status: true,
+          isVerified: true,
+          patientProfileId: true,
+          familyMemberId: true,
+          appointmentId: true,
+          encounterId: true,
+          discontinueReason: true,
+          updatedAt: true,
+        },
+      });
+
+      const afterState = {
+        id: updated.id,
+        status: updated.status,
+        isVerified: updated.isVerified,
+        patientProfileId: updated.patientProfileId,
+        familyMemberId: updated.familyMemberId,
+        appointmentId: updated.appointmentId,
+        encounterId: updated.encounterId,
+        discontinueReason: updated.discontinueReason,
+      };
+
+      const audit = await tx.auditLog.create({
+        data: {
+          userId: actorUserId,
+          action: 'SYNTHETIC_TEST_DATA_RETIREMENT',
+          details: JSON.stringify({
+            targetId: id,
+            reason,
+            beforeState,
+            afterState,
+            retiredAt: updated.updatedAt.toISOString(),
+          }),
+          ipAddress: ipAddress || null,
+        },
+      });
+
+      return {
+        id: updated.id,
+        status: updated.status,
+        discontinueReason: updated.discontinueReason,
+        updatedAt: updated.updatedAt,
+        auditLogId: audit.id,
+        beforeState,
+        afterState,
+      };
+    });
   }
 }

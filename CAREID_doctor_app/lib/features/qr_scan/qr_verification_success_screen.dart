@@ -776,7 +776,7 @@ class QrVerificationSuccessScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            patient.name,
+                            'Patient: ${patient.name}',
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                           if (patient.isFamilyMember) ...[

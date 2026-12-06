@@ -74,7 +74,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('Mount Sinai Hospital • Heart Center (Suite 400)'),
+        find.textContaining('Facility unavailable'),
         findsOneWidget,
       );
       expect(
@@ -105,7 +105,7 @@ void main() {
       // Care Continuity Card
       expect(find.text('Care Continuity Protocol'), findsOneWidget);
       expect(find.text('Auto-prompt patient to re-book'), findsOneWidget);
-      expect(find.text('Return referral to Dr. Sarah Jenkins'), findsOneWidget);
+      expect(find.text('Return referral to referring doctor'), findsOneWidget);
 
       // Decision Buttons
       expect(find.text('Continue to Cancel'), findsOneWidget);

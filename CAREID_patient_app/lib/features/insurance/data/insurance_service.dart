@@ -197,6 +197,7 @@ class InsuranceService {
     // 1. Try Gemini OCR endpoint
     var response = await _client.uploadMultipart(
       '/ocr/insurance/extract',
+      receiveTimeout: const Duration(seconds: 80),
       fileField: 'file',
       fileBytes: fileBytes,
       filename: filename,

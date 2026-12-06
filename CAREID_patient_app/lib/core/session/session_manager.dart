@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../features/records/data/record_background_manager.dart';
+import '../services/fcm_service.dart';
 import 'session_cleanup.dart';
 
 class SessionManager extends ChangeNotifier {
@@ -194,6 +196,7 @@ class SessionManager extends ChangeNotifier {
       RecordBackgroundManager.instance.onAccountSwitched(patientId);
     }
     notifyListeners();
+    unawaited(FcmService.instance.initialize());
   }
 
   Future<void> _persistAll() async {
@@ -207,6 +210,10 @@ class SessionManager extends ChangeNotifier {
   }
 
   Future<void> clearSession() async {
+    try {
+      await FcmService.instance.revokeDeviceToken();
+    } catch (_) {}
+
     _accessToken = null;
     _refreshToken = null;
     _lastChallengeId = null;

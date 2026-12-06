@@ -70,6 +70,11 @@ void main() {
       expect(visit.isFamilyMember, isTrue);
       expect(visit.resumed, isTrue);
       expect(visit.encounterId, 'e1');
+      expect(() => StartVisitResult.fromJson({
+        'appointmentId': 'a1', 'encounterId': 'e1', 'doctorId': 'd1',
+        'bookingAccountId': 'b1', 'clinicalSubjectType': 'FAMILY_MEMBER',
+        'clinicalSubjectId': 'b1', 'familyMemberId': null,
+      }), throwsFormatException);
 
       final qr = QrVerificationResult.fromJson({
         'valid': true,
@@ -210,11 +215,15 @@ void main() {
             return http.Response(jsonEncode({'success': true, 'statusCode': 200, 'data': {'id': 'guard-1', 'fullName': 'Guardian Self'}}), 200);
           }
           if (req.method == 'POST' && path.endsWith('/prescriptions/check-interactions')) {
+            final scope = jsonDecode(req.body) as Map<String, dynamic>;
             return http.Response(
               jsonEncode({
                 'success': true,
                 'statusCode': 200,
-                'data': {'hasConflict': false, 'severity': 'NONE', 'interactions': [], 'allergyAlerts': [], 'duplicateTherapyAlerts': []},
+                'data': {'hasConflict': false, 'severity': 'NONE', 'screeningStatus': 'COMPLETE', 'missingData': [],
+                  'patientProfileId': scope['patientProfileId'], 'recipientType': scope['recipientType'],
+                  'familyMemberId': scope['familyMemberId'], 'clinicalSubjectId': scope['clinicalSubjectId'],
+                  'interactions': [], 'allergyAlerts': [], 'duplicateTherapyAlerts': []},
               }),
               200,
             );
@@ -238,12 +247,9 @@ void main() {
             final rxId = rxGet.group(1)!;
             return http.Response(jsonEncode({'success': true, 'statusCode': 200, 'data': createdPrescriptions[rxId]}), 200);
           }
-          if (req.method == 'GET' && path.endsWith('/doctors/clinical-subjects/family/fm-1/prescriptions')) {
-            final list = createdPrescriptions.values.where((r) => r['familyMemberId'] == 'fm-1').toList();
-            return http.Response(jsonEncode({'success': true, 'statusCode': 200, 'data': list}), 200);
-          }
-          if (req.method == 'GET' && path.endsWith('/doctors/clinical-subjects/family/fm-2/prescriptions')) {
-            final list = createdPrescriptions.values.where((r) => r['familyMemberId'] == 'fm-2').toList();
+          if (req.method == 'GET' && path.endsWith('/doctors/patients/guard-1/prescriptions')) {
+            final memberId = req.url.queryParameters['familyMemberId'];
+            final list = createdPrescriptions.values.where((r) => r['familyMemberId'] == memberId).toList();
             return http.Response(jsonEncode({'success': true, 'statusCode': 200, 'data': list}), 200);
           }
           return http.Response('{"success":true,"statusCode":200,"data":[]}', 200);
@@ -312,8 +318,13 @@ void main() {
         await tester.ensureVisible(addBtn);
         await tester.tap(addBtn);
         await tester.pumpAndSettle();
+        // The medication-added snackbar overlays the bottom action buttons for two seconds.
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const Key('prescription_builder_review_interactions_button')));
+        final reviewBtn = find.byKey(const Key('prescription_builder_review_interactions_button'));
+        await tester.ensureVisible(reviewBtn);
+        await tester.tap(reviewBtn);
         await tester.pumpAndSettle();
 
         expect(find.byType(DrugInteractionReviewScreen), findsOneWidget);
@@ -331,6 +342,8 @@ void main() {
         expect(createdPrescriptions['rx-e2e-1']?['encounterId'], 'enc-appt-dep-1');
 
         // 4. Verify Dependent 2 ('fm-2') has ZERO leakage from Dependent 1 ('fm-1')
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
         await tester.pumpWidget(
           MaterialApp(
             onGenerateRoute: (settings) => MaterialPageRoute(
@@ -351,7 +364,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Amoxicillin 250mg'), findsNothing);
-        expect(find.text('No prescriptions found'), findsOneWidget);
+        expect(find.text('No prescriptions found.'), findsOneWidget);
       },
     );
   });

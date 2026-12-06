@@ -65,20 +65,20 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
     setState(() => _isLoading = true);
     try {
       final rawList = await QrService().getDoctorScanHistory();
-      final items = rawList.map((raw) {
+      final seen = <String>{};
+      final items = rawList.where((raw) => seen.add((raw['id'] ?? '').toString())).map((raw) {
         final patientMap = raw['patient'] is Map
             ? Map<String, dynamic>.from(raw['patient'] as Map)
             : <String, dynamic>{};
         final name = (raw['patientName'] ?? patientMap['fullName'] ?? patientMap['name'] ?? 'Patient').toString();
-        final statusStr = (raw['status'] ?? 'VERIFIED').toString().toUpperCase();
-        final status = statusStr.contains('DENIED') || statusStr.contains('REVOKED')
-            ? ScanStatus.denied
-            : (statusStr.contains('EXPIRED') ? ScanStatus.expired : ScanStatus.verified);
-        final scannedAt = DateTime.tryParse((raw['scannedAt'] ?? raw['createdAt'] ?? '').toString()) ?? DateTime.now();
+        final statusStr = (raw['validationResult'] ?? '').toString().toUpperCase();
+        final verified = statusStr == 'VALID' && raw['accessOutcome'] == 'ALLOWED' && raw['patientName'] is String && (raw['patientName'] as String).trim().isNotEmpty;
+        final status = verified ? ScanStatus.verified : (statusStr == 'EXPIRED' ? ScanStatus.expired : ScanStatus.denied);
+        final scannedAt = (DateTime.tryParse((raw['scannedAt'] ?? '').toString()) ?? DateTime.fromMillisecondsSinceEpoch(0)).toLocal();
         final dateStr = '${scannedAt.year}-${scannedAt.month.toString().padLeft(2, '0')}-${scannedAt.day.toString().padLeft(2, '0')}';
         final timeStr = '${scannedAt.hour.toString().padLeft(2, '0')}:${scannedAt.minute.toString().padLeft(2, '0')}';
         final patient = Patient(
-          id: (patientMap['id'] ?? raw['patientId'] ?? '').toString(),
+          id: verified ? (raw['entityId'] ?? '').toString() : '',
           name: name,
           age: int.tryParse((patientMap['age'] ?? '0').toString()) ?? 0,
           gender: (patientMap['gender'] ?? 'Unknown').toString(),
@@ -88,6 +88,11 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
           chronicConditions: const [],
           scheduledTime: timeStr,
           primaryComplaint: 'QR Scan',
+          bookingAccountId: verified ? raw['bookingAccountId']?.toString() : null,
+          familyMemberId: verified ? raw['familyMemberId']?.toString() : null,
+          clinicalSubjectType: verified ? (raw['recipientType']?.toString() ?? 'SELF') : 'SELF',
+          clinicalSubjectId: verified ? raw['entityId']?.toString() : null,
+          guardianName: verified ? raw['guardianName']?.toString() : null,
         );
         return ScanHistoryItem(
           id: (raw['id'] ?? '').toString(),
@@ -95,7 +100,7 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
           date: dateStr,
           time: timeStr,
           status: status,
-          imageAsset: 'assets/images/patient_elena_rodriguez.png',
+          imageAsset: '',
           patient: patient,
         );
       }).toList();
@@ -341,8 +346,9 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
             right: 24,
             bottom: 104,
             child: GestureDetector(
-              onTap: () {
-                Navigator.pushNamed(context, AppRoutes.cameraPermission);
+              onTap: () async {
+                await Navigator.pushNamed(context, AppRoutes.cameraPermission);
+                if (mounted && widget.customItems == null) await _loadScanHistory();
               },
               child: Container(
                 width: 56,
@@ -609,7 +615,7 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: GestureDetector(
-        onTap: () {
+        onTap: item.status != ScanStatus.verified || item.patient.id.isEmpty ? null : () {
           Navigator.pushNamed(
             context,
             AppRoutes.patientProfile,
@@ -703,6 +709,8 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),
+                    if (item.patient.isFamilyMember && item.patient.guardianName?.isNotEmpty == true)
+                      Text('Family member of ${item.patient.guardianName}'),
                     Text(
                       item.formattedTimestamp,
                       style: const TextStyle(

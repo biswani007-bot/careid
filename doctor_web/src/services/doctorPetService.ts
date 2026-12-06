@@ -96,7 +96,7 @@ export const doctorPetService = {
     query.append('page', String(params.page || 1));
     query.append('limit', String(params.limit || 50));
 
-    const res = await apiClient.get<any>(`/api/v1/doctors/pets?${query.toString()}`);
+    const res = await apiClient.get<any>(`/api/v1/doctors/pets/directory?${query.toString()}`);
     const payload = res.data;
     if (payload && 'data' in payload && Array.isArray((payload as any).data)) {
       return payload;

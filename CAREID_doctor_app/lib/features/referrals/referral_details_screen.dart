@@ -569,17 +569,13 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                       ],
                     ),
                     child: ClipOval(
-                      child: Image.asset(
-                        'assets/images/doctor_avatar.png',
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(
-                          color: const Color(0xFFE1E3E4),
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.person,
-                            size: 24,
-                            color: Color(0xFF28006D),
-                          ),
+                      child: Container(
+                        color: const Color(0xFFE1E3E4),
+                        alignment: Alignment.center,
+                        child: const Icon(
+                          Icons.person,
+                          size: 24,
+                          color: Color(0xFF28006D),
                         ),
                       ),
                     ),

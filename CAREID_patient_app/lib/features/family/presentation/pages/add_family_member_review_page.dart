@@ -133,36 +133,23 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
     final bool isGuardian = relType == 'PARENT';
     final bool isDependent = relType == 'CHILD';
 
-    // Step 1: Upload supporting document if attached
-    String? uploadedDocUrl;
+    // Create the family member before uploading; the booking account is not the subject.
     final docBytes = data['documentBytes'];
     final docName = data['document']?.toString();
-    if (docBytes is Uint8List && docName != null && docName.isNotEmpty) {
-      try {
-        final uploadRes = await HealthRecordsService.instance.uploadRecordDirect(
-          title: 'Family Supporting Document - $fullName',
-          fileBytes: docBytes,
-          fileName: docName,
-          category: 'GENERAL_MEDICAL',
-          recordType: 'Family Supporting Document',
-          mimeType: data['documentMime']?.toString(),
-          notes: 'Supporting document for family member $fullName ($relationship)',
-        );
-        if (uploadRes.isSuccess && uploadRes.data != null) {
-          final resData = uploadRes.data!;
-          uploadedDocUrl = resData['fileUrl']?.toString() ??
-              resData['attachment']?['url']?.toString() ??
-              resData['attachment']?['id']?.toString() ??
-              resData['record']?['id']?.toString();
-        }
-      } catch (_) {}
-    }
+    final hasDocument = docBytes is Uint8List && docName != null && docName.isNotEmpty;
+
+    final photoBytes = data['photoBytes'];
+    final photoName = data['photoName']?.toString();
+    final photoMime = data['photoMime']?.toString();
+    final hasPhoto = photoBytes is Uint8List &&
+        photoBytes.isNotEmpty &&
+        photoName != null &&
+        photoName.isNotEmpty;
 
     final String memberPhone = (phone != null && phone.isNotEmpty) ? phone : '+16505550005';
     final List<String> notesParts = [];
     if (notes != null && notes.isNotEmpty) notesParts.add(notes);
     if (dob != null && dob.isNotEmpty) notesParts.add('DOB: $dob');
-    if (uploadedDocUrl != null) notesParts.add('Doc: $uploadedDocUrl');
     final String? combinedNotes = notesParts.isNotEmpty ? notesParts.join(' | ') : null;
 
     // Step 2: Create family member record on backend
@@ -197,7 +184,43 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
       memberId = memberData['id']?.toString() ?? memberData['data']?['id']?.toString();
     }
 
+    var documentSaved = !hasDocument;
+    var photoSaved = !hasPhoto;
+    String? photoErrorMessage;
     if (memberId != null && memberId.isNotEmpty) {
+      if (hasPhoto) {
+        try {
+          final uploadedPhoto = await FamilyService.instance.uploadMemberPhoto(
+            memberId,
+            fileBytes: photoBytes,
+            filename: photoName,
+            mimeType: photoMime,
+          );
+          photoSaved = uploadedPhoto.isSuccess;
+          if (!uploadedPhoto.isSuccess) {
+            photoErrorMessage = uploadedPhoto.errorMessage ?? 'Profile photo upload failed.';
+          }
+        } catch (e) {
+          photoSaved = false;
+          photoErrorMessage = 'Profile photo upload failed: $e';
+        }
+      }
+      if (hasDocument) {
+        try {
+          final uploaded = await HealthRecordsService.instance.uploadRecordDirect(
+            title: 'Family Supporting Document - $fullName',
+            fileBytes: docBytes,
+            fileName: docName,
+            category: 'GENERAL_MEDICAL',
+            recordType: 'Family Supporting Document',
+            mimeType: data['documentMime']?.toString(),
+            familyMemberId: memberId,
+          );
+          documentSaved = uploaded.isSuccess;
+        } catch (_) {
+          documentSaved = false;
+        }
+      }
       String? expiresAt;
       if (data['temporaryAccess'] == true) {
         final durStr = (data['duration'] ?? '12 months').toString().toLowerCase();
@@ -252,13 +275,39 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
 
     if (mounted) {
       setState(() => _isCreating = false);
+      if (memberId != null && memberId.isNotEmpty && !photoSaved) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '$fullName was created, but only the profile photo upload failed (${photoErrorMessage ?? 'error'}). Retry from Edit Family Member.',
+              style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            backgroundColor: const Color(0xFFBA1A1A),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        Navigator.of(context).pushNamedAndRemoveUntil(
+          AppRoutes.editFamilyMember,
+          (route) => route.isFirst || route.settings.name == AppRoutes.familyMemberList || route.settings.name == AppRoutes.familyDashboard,
+          arguments: {
+            'id': memberId,
+            'familyMemberId': memberId,
+            'fullName': fullName.isNotEmpty ? fullName : 'Family Member',
+            'relationship': relationship,
+            'phone': memberPhone,
+            'notes': combinedNotes,
+            'photoUrl': null,
+          },
+        );
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '$fullName added to Family Vault successfully',
+            documentSaved ? '$fullName added to Family Vault successfully' : '$fullName added, but the supporting document was not saved. Open the family profile to retry the document upload.',
             style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
           ),
-          backgroundColor: const Color(0xFF006971),
+          backgroundColor: documentSaved ? const Color(0xFF006971) : const Color(0xFFBA1A1A),
           behavior: SnackBarBehavior.floating,
         ),
       );

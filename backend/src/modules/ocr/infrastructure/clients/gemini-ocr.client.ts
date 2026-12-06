@@ -22,6 +22,7 @@ export interface GeminiOcrHealthRecordResult {
   providerOrFacility?: string;
   testOrReportName?: string;
   prescribingDoctor?: string;
+  patientName?: string;
   documentedDiagnosis?: string;
   vitals?: {
     bloodPressure?: string;
@@ -35,6 +36,10 @@ export interface GeminiOcrHealthRecordResult {
     name: string;
     strength?: string;
     dosageForm?: string;
+    dose?: string;
+    route?: string;
+    quantity?: string;
+    refills?: string;
     frequency?: string;
     duration?: string;
     instructions?: string;
@@ -45,11 +50,16 @@ export interface GeminiOcrHealthRecordResult {
     value: string;
     unit?: string;
     referenceRange?: string;
+    abnormalFlag?: string;
   }>;
   clinicalMeasurements?: Array<{ test: string; value: string; unit?: string; referenceRange?: string }>;
   advisedInvestigations?: string[];
+  recommendations?: string[];
+  clinicalNotes?: string;
   personalNotes?: string;
   summaryText?: string;
+  additionalFields?: Array<{ label: string; value: string }>;
+  extractedFields?: Record<string, string>;
   confidence: number;
 }
 
@@ -99,6 +109,8 @@ export class GeminiOcrClient {
   private readonly apiKey: string | undefined;
   private readonly defaultModel: string;
   private readonly timeoutMs: number = 30000;
+  private readonly totalTimeoutMs = 65000;
+  private readonly maxAttempts = 3;
 
   constructor(private readonly configService: ConfigService) {
     this.apiKey =
@@ -109,7 +121,7 @@ export class GeminiOcrClient {
     this.defaultModel =
       process.env.GEMINI_MODEL ||
       this.configService.get<string>('GEMINI_MODEL') ||
-      'gemini-1.5-flash';
+      'gemini-3.5-flash-lite';
   }
 
   isConfigured(): boolean {
@@ -134,7 +146,7 @@ export class GeminiOcrClient {
     }
 
     const base64Data = buffer.toString('base64');
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${this.defaultModel}:generateContent?key=${this.apiKey}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.defaultModel)}:generateContent`;
 
     const requestBody = {
       systemInstruction: {
@@ -159,53 +171,55 @@ export class GeminiOcrClient {
       },
     };
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.timeoutMs);
-
-    try {
+    const deadline = Date.now() + this.totalTimeoutMs;
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), Math.max(1, Math.min(this.timeoutMs, deadline - Date.now())));
+      let retryAfter = 0;
+      try {
       const response = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey! },
         body: JSON.stringify(requestBody),
         signal: controller.signal,
       });
 
       if (!response.ok) {
-        const errText = await response.text();
-        this.logger.error(`Gemini API error status ${response.status}: ${errText.substring(0, 300)}`);
-        if (response.status === 429) {
-          throw new ServiceUnavailableException('Gemini AI rate limit reached. Please try again shortly or enter details manually.');
+        this.logger.warn(`Gemini OCR upstream HTTP ${response.status}; attempt ${attempt}`);
+        const header = response.headers.get('retry-after');
+        if (header) retryAfter = /^\d+$/.test(header) ? Number(header) * 1000 : Math.max(0, Date.parse(header) - Date.now()) || 0;
+        await response.body?.cancel().catch(() => {});
+        if (![429, 500, 502, 503, 504].includes(response.status)) {
+          throw new ServiceUnavailableException({ message: 'Gemini OCR request or configuration rejected. Please enter details manually.', code: 'OCR_PROVIDER_REJECTED', upstreamStatus: response.status, retryable: false });
         }
-        if (response.status === 400 || response.status === 403) {
-          throw new ServiceUnavailableException('Gemini AI authentication or configuration error. Please enter details manually.');
+        if (attempt === this.maxAttempts) throw new ServiceUnavailableException({ message: 'Gemini OCR is temporarily unavailable. Please retry or enter details manually.', code: 'OCR_PROVIDER_UNAVAILABLE', upstreamStatus: response.status, retryable: true });
+      } else {
+        const json = await response.json();
+        const rawText = json?.candidates?.[0]?.content?.parts?.filter((part: any) => !part.thought && typeof part.text === 'string').map((part: any) => part.text).join('');
+        if (!rawText) throw new BadRequestException('Gemini could not read text from this document.');
+        try {
+          const parsed = JSON.parse(rawText);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid shape');
+          return parsed;
+        } catch {
+          this.logger.warn('Gemini OCR returned invalid structured JSON');
+          throw new BadRequestException('OCR response could not be read. Please retry or enter details manually.');
         }
-        throw new ServiceUnavailableException(`Gemini OCR failed with status ${response.status}. Please enter details manually.`);
-      }
-
-      const json = await response.json();
-      const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) {
-        throw new BadRequestException('Gemini could not read text from this document.');
-      }
-
-      try {
-        return JSON.parse(rawText);
-      } catch (e) {
-        this.logger.warn(`Failed to parse Gemini response as JSON: ${rawText.substring(0, 200)}`);
-        return { rawText };
       }
     } catch (err: any) {
-      if (err.name === 'AbortError') {
-        throw new ServiceUnavailableException('Gemini AI request timed out. Please check image quality or enter details manually.');
-      }
       if (err instanceof ServiceUnavailableException || err instanceof BadRequestException) {
         throw err;
       }
-      this.logger.error(`Gemini request failed: ${err.message}`);
-      throw new ServiceUnavailableException('Gemini AI OCR is currently unavailable. Please enter details manually.');
+      this.logger.warn(`Gemini OCR transport failure; attempt ${attempt}; timeout=${controller.signal.aborted}`);
+      if (attempt === this.maxAttempts) throw new ServiceUnavailableException({ message: 'Gemini OCR is temporarily unavailable. Please retry or enter details manually.', code: 'OCR_TRANSPORT_FAILURE', retryable: true });
     } finally {
       clearTimeout(timeoutId);
     }
+      const delay = Math.max(retryAfter, 500 * 2 ** (attempt - 1) + Math.floor(Math.random() * 250));
+      if (Date.now() + delay >= deadline) break;
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+    throw new ServiceUnavailableException({ message: 'Gemini OCR retry budget exhausted. Please retry or enter details manually.', code: 'OCR_RETRY_BUDGET_EXHAUSTED', retryable: true });
   }
 
   /**
@@ -242,7 +256,7 @@ Valid insuranceType options are: "Health", "Dental", "Vision", "Other".`;
       planName: parsed.planName || undefined,
       effectiveDate: parsed.effectiveDate || undefined,
       copayDetails: parsed.copayDetails || undefined,
-      confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.95,
+      confidence: 0, // No calibrated confidence is supplied by this extraction pipeline.
     };
   }
 
@@ -258,17 +272,19 @@ CRITICAL SAFETY & MEDICAL INTEGRITY INSTRUCTIONS:
 3. NEVER invent symptoms (do not assume Headache, Fever, etc.). Extract only explicitly documented chief complaints or symptoms.
 4. FAITHFULLY extract medication names, strengths, dosages, frequencies, and durations. If any medication detail is unclear or handwritten illegibly, set isUncertain: true.
 5. Extract laboratory investigation results with test names, measured values, units, and reference ranges if present.
-6. Extract advised future tests, investigations, or follow-up instructions if written.
-7. If any field is absent from the document, set it to null or empty list. NEVER fabricate or insert placeholder data.`;
+6. Extract advised future tests, investigations, recommendations, or follow-up instructions if written.
+7. For any other explicitly written document-specific details (e.g., vaccination lot/dose, discharge condition, ward/room, referral ID, dental tooth/procedure, vision Rx), extract them into "additionalFields" as { "label": "Readable Label", "value": "Exact Value" }.
+8. If any field is absent from the document, set it to null or empty list []. NEVER fabricate or insert placeholder data.`;
 
     const userPrompt = `Extract medical document information into this exact JSON structure:
 {
   "title": string or null,
-  "documentType": "Prescription" | "Laboratory Report" | "Clinical Consultation" | "Discharge Summary" | "Medical Report" | null,
+  "documentType": "Prescription" | "Laboratory Report" | "Clinical Consultation" | "Discharge Summary" | "Vaccination Record" | "Dental Record" | "Vision Record" | "Medical Report" | null,
   "documentDate": "YYYY-MM-DD" or null,
   "providerOrFacility": string or null,
   "testOrReportName": string or null,
   "prescribingDoctor": string or null,
+  "patientName": string or null,
   "documentedDiagnosis": string or null,
   "vitals": {
     "bloodPressure": string or null,
@@ -283,6 +299,10 @@ CRITICAL SAFETY & MEDICAL INTEGRITY INSTRUCTIONS:
       "name": string,
       "strength": string or null,
       "dosageForm": string or null,
+      "dose": string or null,
+      "route": string or null,
+      "quantity": string or null,
+      "refills": string or null,
       "frequency": string or null,
       "duration": string or null,
       "instructions": string or null,
@@ -290,11 +310,16 @@ CRITICAL SAFETY & MEDICAL INTEGRITY INSTRUCTIONS:
     }
   ],
   "laboratoryInvestigations": [
-    { "test": string, "value": string, "unit": string or null, "referenceRange": string or null }
+    { "test": string, "value": string, "unit": string or null, "referenceRange": string or null, "abnormalFlag": string or null }
   ],
   "advisedInvestigations": string[],
+  "recommendations": string[],
+  "clinicalNotes": string or null,
   "personalNotes": string or null,
   "summaryText": string or null,
+  "additionalFields": [
+    { "label": string, "value": string }
+  ],
   "confidence": number between 0.0 and 1.0
 }`;
 
@@ -307,6 +332,17 @@ CRITICAL SAFETY & MEDICAL INTEGRITY INSTRUCTIONS:
           ? parsed.clinicalMeasurements
           : [];
 
+    const additionalFields: Array<{ label: string; value: string }> = Array.isArray(parsed.additionalFields)
+      ? parsed.additionalFields
+          .filter((f: any) => f && typeof f.label === 'string' && f.value != null && String(f.value).trim() !== '')
+          .map((f: any) => ({ label: String(f.label).trim(), value: String(f.value).trim() }))
+      : [];
+
+    const extractedFields: Record<string, string> = {};
+    for (const f of additionalFields) {
+      extractedFields[f.label] = f.value;
+    }
+
     return {
       title: parsed.title || parsed.testOrReportName || (parsed.documentType ? `${parsed.documentType} Document` : 'Medical Record'),
       documentType: parsed.documentType || 'Medical Report',
@@ -314,6 +350,7 @@ CRITICAL SAFETY & MEDICAL INTEGRITY INSTRUCTIONS:
       providerOrFacility: parsed.providerOrFacility || undefined,
       testOrReportName: parsed.testOrReportName || undefined,
       prescribingDoctor: parsed.prescribingDoctor || undefined,
+      patientName: parsed.patientName || undefined,
       documentedDiagnosis: parsed.documentedDiagnosis || undefined,
       vitals: (vitals.bloodPressure || vitals.heartRate || vitals.temperature || vitals.respiratoryRate || vitals.oxygenSaturation)
         ? {
@@ -329,9 +366,13 @@ CRITICAL SAFETY & MEDICAL INTEGRITY INSTRUCTIONS:
       laboratoryInvestigations: labResults,
       clinicalMeasurements: labResults,
       advisedInvestigations: Array.isArray(parsed.advisedInvestigations) ? parsed.advisedInvestigations : [],
+      recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
+      clinicalNotes: parsed.clinicalNotes || parsed.summaryText || parsed.personalNotes || undefined,
       personalNotes: parsed.personalNotes || undefined,
-      summaryText: parsed.summaryText || undefined,
-      confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.95,
+      summaryText: parsed.summaryText || parsed.clinicalNotes || undefined,
+      additionalFields: additionalFields.length > 0 ? additionalFields : undefined,
+      extractedFields: Object.keys(extractedFields).length > 0 ? extractedFields : undefined,
+      confidence: 0,
     };
   }
 
@@ -362,7 +403,7 @@ Do not diagnose dental conditions from images. Extract only written text. If a f
       dentistName: parsed.dentistName || undefined,
       procedureOrTooth: parsed.procedureOrTooth || undefined,
       summaryText: parsed.summaryText || undefined,
-      confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.93,
+      confidence: 0,
     };
   }
 
@@ -409,7 +450,7 @@ Preserve OD (Right Eye) and OS (Left Eye) distinctions strictly. Extract only ex
       pupillaryDistance: parsed.pupillaryDistance || undefined,
       prism: parsed.prism || undefined,
       summaryText: parsed.summaryText || undefined,
-      confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.94,
+      confidence: 0,
     };
   }
 
@@ -457,7 +498,7 @@ CRITICAL SECURITY & PRIVACY RULES:
       documentDate: parsed.documentDate || undefined,
       summaryText: parsed.summaryText || undefined,
       fields: Array.isArray(parsed.fields) ? parsed.fields : [],
-      confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.95,
+      confidence: 0,
     };
   }
 }

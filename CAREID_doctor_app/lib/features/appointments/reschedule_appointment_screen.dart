@@ -31,9 +31,9 @@ class _RescheduleAppointmentScreenState
   List<String> _allSlotsForSelectedDate = [];
   String _scheduleTimezone = '';
 
-  String _selectedReason = 'Physician Emergency Duty';
+  String _selectedReason = 'Clinical Schedule Adjustment';
   final List<String> _clinicalReasons = [
-    'Physician Emergency Duty',
+    'Clinical Schedule Adjustment',
     'Clinic Equipment Maintenance',
     'Patient Mutual Request',
     'Schedule Rebalance',

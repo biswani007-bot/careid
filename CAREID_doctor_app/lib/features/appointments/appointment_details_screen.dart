@@ -343,6 +343,15 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
     try {
       final result = await AppointmentService().startVisit(_liveApt!.id);
       if (!mounted) return;
+      final appointment = _liveApt!;
+      if (result.appointmentId != appointment.id ||
+          result.bookingAccountId != appointment.patientProfileId ||
+          result.doctorId != appointment.doctorProfileId ||
+          appointment.pet != null ||
+          result.clinicalSubjectType != (appointment.clinicalSubjectType ?? appointment.recipientType) ||
+          result.familyMemberId != appointment.familyMemberId) {
+        throw StateError('Visit clinical subject does not match appointment');
+      }
 
       setState(() {
         _statusOverride = result.status.isNotEmpty ? result.status : 'IN_PROGRESS';
@@ -1016,16 +1025,20 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
           const Divider(height: 24),
           Row(
             children: [
-              const Text(
-                'Pre-authorized Vault Records',
-                style: TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF191C1D),
+              const Expanded(
+                child: Text(
+                  'Pre-authorized Vault Records',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF191C1D),
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -1083,6 +1096,58 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
     );
   }
 
+  bool _isCompletingConsultation = false;
+  bool _isDocumentingConsultation = false;
+
+  Future<void> _documentConsultation() async {
+    if (_isDocumentingConsultation || !_isAuthorizedDoctor || _liveApt == null || _effectiveStatus != 'IN_PROGRESS') return;
+    final appointment = _liveApt!;
+    String notes = '';
+    final confirmed = await showDialog<bool>(context: context, builder: (dialogContext) => AlertDialog(
+      title: const Text('Finalize consultation documentation'),
+      content: TextFormField(initialValue: '', maxLines: 6, decoration: const InputDecoration(labelText: 'Clinical notes'), onChanged: (value) => notes = value),
+      actions: [TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Cancel')), TextButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Finalize notes'))],
+    ));
+    if (!mounted || confirmed != true) return;
+    if (notes.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter actual consultation notes before finalizing.')));
+      return;
+    }
+    setState(() => _isDocumentingConsultation = true);
+    try {
+      final visit = await AppointmentService().startVisit(appointment.id);
+      final booking = appointment.patientProfileId;
+      if (booking == null || booking.isEmpty || visit.appointmentId != appointment.id || visit.clinicalSubjectId != (visit.familyMemberId ?? booking)) throw StateError('Clinical subject could not be verified');
+      final saved = await DoctorService().documentConsultation(booking, {
+        'title': 'Clinical consultation', 'clinicalNotes': notes.trim(), 'status': 'FINAL',
+        'appointmentId': appointment.id, 'encounterId': visit.encounterId,
+        'recipientType': visit.clinicalSubjectType, 'clinicalSubjectId': visit.clinicalSubjectId,
+        if (visit.familyMemberId != null) 'familyMemberId': visit.familyMemberId,
+      });
+      if (saved['status'] != 'FINAL' || saved['id'] == null) throw StateError('Server did not confirm finalized notes');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Consultation notes finalized.')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Unable to finalize notes: $error')));
+    } finally {
+      if (mounted) setState(() => _isDocumentingConsultation = false);
+    }
+  }
+
+  Future<void> _completeDocumentedConsultation() async {
+    if (_isCompletingConsultation || !_isAuthorizedDoctor || _liveApt == null || _effectiveStatus != 'IN_PROGRESS') return;
+    setState(() => _isCompletingConsultation = true);
+    try {
+      final updated = await AppointmentService().completeDocumentedConsultation(_liveApt!.id);
+      if (!mounted) return;
+      await _loadAll(updated.id, updated.patientProfileId ?? '');
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Documented consultation completed. Unissued prescriptions remain drafts.')));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Unable to complete consultation: $error')));
+    } finally {
+      if (mounted) setState(() => _isCompletingConsultation = false);
+    }
+  }
+
   Widget _buildClinicalActions(BuildContext context) {
     final eff = _effectiveAppointment();
     final isReferred =
@@ -1105,6 +1170,10 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_isAuthorizedDoctor && _effectiveStatus == 'IN_PROGRESS')
+          OutlinedButton(onPressed: _isDocumentingConsultation ? null : _documentConsultation, child: const Text('Document and Finalize Consultation')),
+        if (_isAuthorizedDoctor && _effectiveStatus == 'IN_PROGRESS')
+          OutlinedButton(key: const Key('complete_documented_consultation'), onPressed: _isCompletingConsultation ? null : _completeDocumentedConsultation, child: const Text('Complete Documented Consultation')),
         ElevatedButton(
           onPressed: () {
             Navigator.pushNamed(

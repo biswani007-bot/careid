@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-careid_test_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-684d2f2cc7f34c932c20816e945bddd4}
       POSTGRES_DB: ${POSTGRES_DB:-careid_integration_db}
     ports:
       - "5433:5432"
@@ -31,29 +31,44 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    env_file:
+      - .env.docker.local
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?schema=public
+      DATABASE_URL: postgresql://${POSTGRES_USER:-careid_test_user}:${POSTGRES_PASSWORD:-684d2f2cc7f34c932c20816e945bddd4}@postgres:5432/${POSTGRES_DB:-careid_integration_db}?schema=public
       PORT: 3000
       HOST: 0.0.0.0
       NODE_ENV: staging
       GLOBAL_PREFIX: api
       SWAGGER_PATH: docs
       ENABLE_SWAGGER: "true"
-      JWT_SECRET: ${JWT_SECRET}
+      JWT_SECRET: ${JWT_SECRET:-careid_integration_jwt_secret_key_staging_2026_secure}
       JWT_EXPIRATION: 15m
       REFRESH_TOKEN_EXPIRATION: 7d
-      ENABLE_TEST_OTP: ${ENABLE_TEST_OTP:-false}
+      ENABLE_TEST_OTP: ${ENABLE_TEST_OTP:-true}
       TEST_OTP_CODE: ${TEST_OTP_CODE:-123456}
-      TEST_PHONE_NUMBERS: ${TEST_PHONE_NUMBERS:-}
-      ENABLE_LOCAL_SMS_INBOX: ${ENABLE_LOCAL_SMS_INBOX:-false}
+      TEST_PHONE_NUMBERS: ${TEST_PHONE_NUMBERS:-+16505550001,+16505550002,+16505550003,+16505550004,+16505550005,+16505553388,+16505555120}
+      ENABLE_LOCAL_SMS_INBOX: ${ENABLE_LOCAL_SMS_INBOX:-true}
       AUTO_MIGRATE: ${AUTO_MIGRATE:-false}
       AUTO_SEED: ${AUTO_SEED:-false}
       CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3000,http://127.0.0.1:3000"
       STRICT_PET_PERSISTENCE: "true"
       LOG_LEVEL: debug
       FINANCING_ENCRYPTION_KEY: ${FINANCING_ENCRYPTION_KEY}
+      QR_DEPLOYMENT_MODE: ${QR_DEPLOYMENT_MODE:-LOCAL}
+      QR_PUBLIC_BASE_URL: ${QR_PUBLIC_BASE_URL:-http://192.168.10.110:3001}
+      QR_TOKEN_PEPPER: ${QR_TOKEN_PEPPER:-careid_integration_qr_pepper_secure_key_2026}
+      QR_TOKEN_ENC_KEY: ${QR_TOKEN_ENC_KEY:-0000000000000000000000000000000000000000000000000000000000000001}
+      QR_DEFAULT_TTL_HOURS: ${QR_DEFAULT_TTL_HOURS:-24}
+      GOOGLE_WALLET_CREDENTIALS_PATH: ${GOOGLE_WALLET_CREDENTIALS_PATH:-/app/secrets/careid-516522-7078a7d86d90.json}
+      GOOGLE_WALLET_ISSUER_ID: ${GOOGLE_WALLET_ISSUER_ID:-3388000000023253229}
+      GOOGLE_WALLET_ENVIRONMENT: ${GOOGLE_WALLET_ENVIRONMENT:-TEST}
+      FIREBASE_CREDENTIALS_PATH: /app/firebase-secrets/careid-6bee5-firebase-adminsdk-fbsvc-a46953d21c.json
     ports:
       - "3001:3000"
+    volumes:
+      - careid_integration_uploads:/app/data/uploads
+      - ./backend/secrets:/app/secrets:ro
+      - D:\careid-secrets\firebase:/app/firebase-secrets:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -f http://localhost:3000/api/v1/health || exit 1"]
       interval: 10s
@@ -108,6 +123,8 @@ services:
 volumes:
   careid_integration_postgres_data:
     name: careid_integration_postgres_data
+  careid_integration_uploads:
+    name: careid_integration_uploads
 
 networks:
   careid-integration-net:

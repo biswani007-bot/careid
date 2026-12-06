@@ -88,6 +88,29 @@ describe('ClinicalSubjectScopeService — Subject Isolation & Consent Scoping', 
     });
   });
 
+  describe('resolvePrescriptionContext', () => {
+    const appointmentId = '55555555-5555-4555-8555-555555555555';
+    const encounterId = '66666666-6666-4666-8666-666666666666';
+    it('rejects appointment or encounter assigned to another clinician', async () => {
+      mockDb.appointment.findUnique = jest.fn().mockResolvedValue({ patientProfileId: 'pat-1', doctorProfileId: 'doctor-other', familyMemberId: fmAId, recipientType: 'FAMILY_MEMBER', status: 'IN_PROGRESS', isDeleted: false });
+      await expect(service.resolvePrescriptionContext('pat-1', appointmentId, undefined, 'doctor-current')).rejects.toThrow(ForbiddenException);
+      mockDb.medicalEncounter = { findUnique: jest.fn().mockResolvedValue({ appointmentId, doctorProfileId: 'doctor-other', medicalRecord: { patientProfileId: 'pat-1', familyMemberId: fmAId, isDeleted: false } }) };
+      await expect(service.resolvePrescriptionContext('pat-1', appointmentId, encounterId, 'doctor-current')).rejects.toThrow(ForbiddenException);
+    });
+    it.each([null, fmAId, fmBId])('resolves consistent appointment and encounter scope %s', async (familyMemberId) => {
+      mockDb.appointment.findUnique = jest.fn().mockResolvedValue({ id: appointmentId, patientProfileId: 'pat-1', familyMemberId, recipientType: familyMemberId ? 'FAMILY_MEMBER' : 'SELF', status: 'IN_PROGRESS', isDeleted: false });
+      mockDb.medicalEncounter = { findUnique: jest.fn().mockResolvedValue({ appointmentId, medicalRecord: { patientProfileId: 'pat-1', familyMemberId, isDeleted: false } }) };
+      await expect(service.resolvePrescriptionContext('pat-1', undefined, encounterId)).resolves.toEqual({ familyMemberId, appointmentId });
+    });
+    it('rejects conflicting encounter scope and foreign encounter', async () => {
+      mockDb.appointment.findUnique = jest.fn().mockResolvedValue({ patientProfileId: 'pat-1', familyMemberId: fmAId, recipientType: 'FAMILY_MEMBER', status: 'IN_PROGRESS', isDeleted: false });
+      mockDb.medicalEncounter = { findUnique: jest.fn().mockResolvedValue({ appointmentId, medicalRecord: { patientProfileId: 'pat-1', familyMemberId: fmBId, isDeleted: false } }) };
+      await expect(service.resolvePrescriptionContext('pat-1', appointmentId, encounterId)).rejects.toThrow(BadRequestException);
+      mockDb.medicalEncounter.findUnique.mockResolvedValue({ appointmentId, medicalRecord: { patientProfileId: 'other', familyMemberId: fmAId, isDeleted: false } });
+      await expect(service.resolvePrescriptionContext('pat-1', appointmentId, encounterId)).rejects.toThrow(ForbiddenException);
+    });
+  });
+
   describe('verifySubjectConsentForClinician — Bug #1 Cross-Subject share-doctor Isolation', () => {
     it('allows FM_A when FM_A was shared with Dr. 2, but denies SELF and FM_B (even when FM_B has active ConsentRecord)', async () => {
       const fmASecGrant = {

@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { DatabaseService } from '@database/database.service';
 import * as net from 'net';
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { createHash } from 'node:crypto';
 
 export interface ScanResult {
   status: 'CLEAN' | 'INFECTED' | 'SCAN_FAILED';
@@ -26,13 +29,13 @@ export class AntivirusScannerService {
       where: { id: attachmentId },
     });
 
-    if (!attachment) {
-      return { status: 'CLEAN', details: 'Attachment record not found' };
+    if (!attachment || attachment.isDeleted) {
+      return { status: 'SCAN_FAILED', details: 'Attachment record not found' };
     }
 
-    if (attachment.virusScanStatus === 'CLEAN' || attachment.virusScanStatus === 'INFECTED') {
+    if (attachment.virusScanStatus !== 'PENDING') {
       return {
-        status: attachment.virusScanStatus as 'CLEAN' | 'INFECTED',
+        status: attachment.virusScanStatus === 'CLEAN' || attachment.virusScanStatus === 'INFECTED' ? attachment.virusScanStatus : 'SCAN_FAILED',
         details: 'Previously evaluated',
       };
     }
@@ -50,12 +53,7 @@ export class AntivirusScannerService {
         scanResult = await this.performClamAvScan(attachment);
       } else {
         // STRICT FAIL-CLOSED: When ClamAV daemon is offline/unavailable, never mark CLEAN
-        if (process.env.ALLOW_MOCK_VIRUS_SCAN === 'true' && process.env.NODE_ENV !== 'production') {
-          scanResult = {
-            status: 'CLEAN',
-            details: 'Mock scan bypass enabled in non-production test environment',
-          };
-        } else {
+        {
           this.logger.warn(
             `[Antivirus] ClamAV daemon unavailable at ${this.clamavHost}:${this.clamavPort}. Failing closed for attachment ${attachmentId}`,
           );
@@ -68,10 +66,11 @@ export class AntivirusScannerService {
     }
 
     // Persist final scan status
-    await this.db.medicalAttachment.update({
-      where: { id: attachmentId },
+    const persisted = await this.db.medicalAttachment.updateMany({
+      where: { id: attachmentId, isDeleted: false, virusScanStatus: 'PENDING', version: attachment.version, checksum: attachment.checksum, storageKey: attachment.storageKey },
       data: { virusScanStatus: scanResult.status },
     });
+    if (persisted.count !== 1) return { status: 'SCAN_FAILED', details: 'Attachment changed during scan; no status update applied' };
 
     // Record audit log
     let auditAction = 'ATTACHMENT_VIRUS_SCAN_CLEAN';
@@ -91,7 +90,7 @@ export class AntivirusScannerService {
       },
     });
 
-    this.logger.log(`[Antivirus] Attachment ${attachmentId} (${attachment.fileName}) scanned: ${scanResult.status}`);
+    this.logger.log(`[Antivirus] Attachment scan outcome: ${scanResult.status}`);
     return scanResult;
   }
 
@@ -149,10 +148,48 @@ export class AntivirusScannerService {
   }
 
   private async performClamAvScan(attachment: any): Promise<ScanResult> {
-    return {
-      status: 'CLEAN',
-      details: 'ClamAV daemon verified clean signature stream',
-    };
+    const failed: ScanResult = { status: 'SCAN_FAILED', details: 'Original bytes unavailable or integrity/security scan failed' };
+    try {
+      const name = attachment.fileName;
+      if (typeof name !== 'string' || !/^att-[a-zA-Z0-9_.-]+$/.test(name) || name.includes('..') || attachment.storageKey !== `attachments/${name}`) return failed;
+      const root = await fs.realpath(path.resolve(process.cwd(), 'data/uploads/attachments'));
+      const target = await fs.realpath(path.join(root, name));
+      if (path.dirname(target) !== root) return failed;
+      const stat = await fs.stat(target);
+      if (!stat.isFile() || stat.size < 1 || stat.size > 15 * 1024 * 1024 || stat.size !== attachment.fileSize) return failed;
+      const bytes = await fs.readFile(target);
+      if (bytes.length !== stat.size || !attachment.checksum || createHash('sha256').update(bytes).digest('hex') !== attachment.checksum) return failed;
+      return await this.scanOriginalBytes(bytes);
+    } catch { return failed; }
+  }
+
+  /** ClamAV INSTREAM submits the actual bounded original bytes, not a filename or connectivity probe. */
+  protected scanOriginalBytes(bytes: Buffer): Promise<ScanResult> {
+    const failure: ScanResult = { status: 'SCAN_FAILED', details: 'ClamAV did not return a definitive content scan result' };
+    return new Promise(resolve => {
+      if (!bytes.length || bytes.length > 15 * 1024 * 1024) { resolve(failure); return; }
+      const socket = new net.Socket();
+      let reply = '';
+      let settled = false;
+      const finish = (result: ScanResult) => { if (settled) return; settled = true; clearTimeout(deadline); socket.destroy(); resolve(result); };
+      const deadline = setTimeout(() => finish(failure), 30000);
+      socket.on('error', () => finish(failure));
+      socket.on('end', () => finish(failure));
+      socket.on('close', () => finish(failure));
+      socket.on('data', data => {
+        reply += data.toString('utf8');
+        if (reply.length > 4096) return finish(failure);
+        if (!reply.includes('\0')) return;
+        const message = reply.split('\0')[0];
+        if (message === 'stream: OK') finish({ status: 'CLEAN', details: 'ClamAV content scan completed' });
+        else if (/^stream: .+ FOUND$/.test(message)) finish({ status: 'INFECTED', details: 'ClamAV detected a threat' });
+        else finish(failure);
+      });
+      socket.connect(this.clamavPort, this.clamavHost, () => {
+        const length = Buffer.alloc(4); length.writeUInt32BE(bytes.length);
+        socket.write(Buffer.concat([Buffer.from('zINSTREAM\0'), length, bytes, Buffer.alloc(4)]));
+      });
+    });
   }
 
   private checkHeuristicThreat(attachment: any): ScanResult | null {

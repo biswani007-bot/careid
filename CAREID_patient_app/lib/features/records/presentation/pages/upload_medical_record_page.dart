@@ -39,6 +39,8 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
   int? _pickedFileSize;
   bool _isUploading = false;
   bool _initializedFromArgs = false;
+  bool _isDirectReportMode = false;
+  String _selectedReportType = 'IMAGING';
 
   @override
   void didChangeDependencies() {
@@ -227,8 +229,50 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
         ? _pickedFileName!
         : '$subCategory Document';
 
-    // If user selected "Scan Camera" (source 0), route through Gemini AI OCR pipeline with review
-    if (_selectedDocumentSource == 0) {
+    // Reports direct-upload mode: upload without OCR
+    if (_isDirectReportMode) {
+      final recordDestination = switch (_selectedCategoryIndex) {
+        1 => 'DENTAL',
+        2 => 'VISION',
+        3 => 'PET',
+        _ => 'GENERAL_MEDICAL',
+      };
+      final idempotencyKey = 'direct-report-${DateTime.now().microsecondsSinceEpoch}';
+      final res = await HealthRecordsService.instance.uploadDirectReport(
+        idempotencyKey: idempotencyKey,
+        reportType: _selectedReportType,
+        recordDestination: recordDestination,
+        recipientType: 'SELF',
+        fileBytes: _pickedFileBytes!,
+        fileName: _pickedFileName ?? 'report_${DateTime.now().millisecondsSinceEpoch}.pdf',
+        mimeType: _pickedMimeType,
+        title: title,
+        notes: 'Uploaded securely via CareID Vault',
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _isUploading = false;
+      });
+
+      if (res.isSuccess) {
+        AppDataSyncManager.instance.notifyRecordsUpdated();
+        Navigator.of(context).pushReplacementNamed(AppRoutes.recordSavedSuccess);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res.errorMessage ?? 'Failed to upload report. Please try again.'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+      return;
+    }
+
+    // Records use OCR review regardless of capture source. The explicit Reports
+    // branch above is the only direct-upload workflow.
+    {
       if (!mounted) return;
       setState(() {
         _isUploading = false;
@@ -243,36 +287,6 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
           'category': categoryStr,
           if (_pickedMimeType != null) 'mimeType': _pickedMimeType,
         },
-      );
-      return;
-    }
-
-    // Existing "Upload PDF / Medical Image" (source 2) and Gallery (source 1) direct upload workflow remains unchanged
-    final res = await HealthRecordsService.instance.uploadRecordDirect(
-      title: title,
-      fileBytes: _pickedFileBytes!,
-      fileName: _pickedFileName ?? 'record_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      category: categoryStr,
-      recordType: subCategory,
-      mimeType: _pickedMimeType,
-      notes: 'Uploaded securely via CareID Vault',
-    );
-
-    if (!mounted) return;
-
-    setState(() {
-      _isUploading = false;
-    });
-
-    if (res.isSuccess) {
-      AppDataSyncManager.instance.notifyRecordsUpdated();
-      Navigator.of(context).pushReplacementNamed(AppRoutes.recordSavedSuccess);
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res.errorMessage ?? 'Failed to upload document. Please try again.'),
-          backgroundColor: Colors.red.shade700,
-        ),
       );
     }
   }
@@ -358,6 +372,16 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
 
                   // Instruction Banner Card (Figma node 20:21460)
                   _buildInstructionBanner(),
+
+                  const SizedBox(height: 16),
+
+                  // Upload Mode Toggle: Records (OCR) vs Reports (Direct Upload)
+                  _buildUploadModeSection(),
+
+                  if (_isDirectReportMode) ...[
+                    const SizedBox(height: 16),
+                    _buildReportTypeSection(),
+                  ],
 
                   const SizedBox(height: 20),
 
@@ -857,6 +881,119 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
   }
 
   /// Document Source Selection Section (Figma node 20:21582)
+  Widget _buildUploadModeSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'UPLOAD MODE',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.8,
+            color: const Color(0xFF7A7583),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: GestureDetector(
+                onTap: () => setState(() => _isDirectReportMode = false),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    color: !_isDirectReportMode ? const Color(0xFF28006D) : Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: !_isDirectReportMode ? const Color(0xFF28006D) : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    'Records',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: !_isDirectReportMode ? Colors.white : const Color(0xFF494552),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: GestureDetector(
+                onTap: () => setState(() => _isDirectReportMode = true),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(
+                    color: _isDirectReportMode ? const Color(0xFF28006D) : Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: _isDirectReportMode ? const Color(0xFF28006D) : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    'Reports',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: _isDirectReportMode ? Colors.white : const Color(0xFF494552),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildReportTypeSection() {
+    const reportTypes = [
+      {'label': 'Imaging', 'value': 'IMAGING'},
+      {'label': 'Clinical Report', 'value': 'CLINICAL_REPORT'},
+      {'label': 'Lab Report', 'value': 'LAB_REPORT'},
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'REPORT TYPE',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.8,
+            color: const Color(0xFF7A7583),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: reportTypes.map((type) {
+            final isSelected = _selectedReportType == type['value'];
+            return ChoiceChip(
+              label: Text(type['label']!),
+              selected: isSelected,
+              onSelected: (_) => setState(() => _selectedReportType = type['value']!),
+              selectedColor: const Color(0xFF28006D),
+              labelStyle: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: isSelected ? Colors.white : const Color(0xFF494552),
+              ),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+
   Widget _buildDocumentSourceSection() {
     final sources = [
       {
@@ -1028,6 +1165,8 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
     }
 
     final isPdf = _pickedFileName?.toLowerCase().endsWith('.pdf') ?? false;
+    final isDicom = (_pickedMimeType?.toLowerCase() == 'application/dicom') ||
+        (_pickedFileName?.toLowerCase().endsWith('.dcm') ?? false);
     final sizeKb = ((_pickedFileSize ?? _pickedFileBytes!.length) / 1024).toStringAsFixed(1);
 
     return Container(
@@ -1084,6 +1223,17 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
                     color: const Color(0xFF16A34A),
                   ),
                 ),
+                if (isDicom) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'DICOM preview is not currently supported. Upload will preserve the original DICOM file.',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: const Color(0xFF494552),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),

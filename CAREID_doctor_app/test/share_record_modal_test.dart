@@ -59,7 +59,7 @@ void main() {
       // 2. Record Information Card (Figma Node 10:7525)
       expect(find.byIcon(Icons.article_outlined), findsWidgets);
       expect(find.text(testRecord.title), findsOneWidget);
-      expect(find.text('2 Pages • PDF • 1.2 MB'), findsOneWidget);
+      expect(find.text('${testRecord.category} • ${testRecord.date}'), findsOneWidget);
       expect(find.text('VERIFIED'), findsOneWidget);
 
       // 3. SELECT METHOD Section (Figma Node 10:7537)

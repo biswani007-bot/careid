@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/constants/api_constants.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/clinical_subject_selector.dart';
 import '../../core/widgets/patient_avatar_helper.dart';
@@ -143,6 +144,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   void _onSubjectChanged(ClinicalSubject subject) {
     final isFam = subject.isFamilyMember;
     final fmId = isFam ? subject.familyMemberId : null;
+    if (isFam && (fmId == null || fmId.isEmpty)) return;
     final nextId = (isFam && fmId != null && fmId.isNotEmpty)
         ? fmId
         : subject.patientProfileId;
@@ -179,6 +181,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   List<Map<String, dynamic>> _timelineEvents = [];
 
   Future<void> _loadPatientData(Patient patient) async {
+    final requestSubjectKey = _subjectKeyFor(patient);
     if (patient.id.isNotEmpty && !patient.id.startsWith('p-figma')) {
       try {
         final docService = DoctorService();
@@ -242,7 +245,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
           times = results[5] as List<Map<String, dynamic>>;
         }
 
-        if (mounted) {
+        if (mounted && _loadedSubjectKey == requestSubjectKey) {
           final List<Map<String, dynamic>> activeMeds = [];
           for (final presc in prescList) {
             final items = (presc['medications'] as List?) ?? (presc['items'] as List?);
@@ -1040,7 +1043,15 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
           final rawUrl = att['storageUrl'] ?? att['url'] ?? att['fileUrl'];
           if (rawUrl != null && rawUrl.toString().isNotEmpty) {
             final s = rawUrl.toString();
-            docUrl = s.startsWith('http') ? s : 'http://127.0.0.1:3001$s';
+            if (s.startsWith('http')) {
+              docUrl = s;
+            } else {
+              var base = ApiConstants.baseUrl;
+              if (base.endsWith('/api/v1') && s.startsWith('/api/v1/')) {
+                base = base.substring(0, base.length - '/api/v1'.length);
+              }
+              docUrl = '$base${s.startsWith('/') ? s : '/$s'}';
+            }
           }
           mime = att['mimeType']?.toString();
           origName = att['originalName']?.toString() ?? att['fileName']?.toString();

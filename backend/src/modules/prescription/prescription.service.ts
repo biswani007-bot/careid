@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, ForbiddenException, BadRequestException, Optional } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, BadRequestException, ConflictException, Optional } from '@nestjs/common';
 import { PrescriptionRepository } from './prescription.repository';
 import { DrugInteractionService } from './drug-interaction.service';
 import { PrescriptionReminderService } from './prescription-reminder.service';
@@ -139,12 +139,15 @@ export class PrescriptionService {
       instructions: it.instructions,
     }));
 
-    const isVerified = p.isVerified !== undefined && p.isVerified !== null ? Boolean(p.isVerified) : true;
+    const isVerified = p.status !== 'DRAFT' && (p.isVerified !== undefined && p.isVerified !== null ? Boolean(p.isVerified) : true);
     const sourceType: 'Prescribed by Doctor' | 'Uploaded by Patient' =
       p.sourceType === 'Uploaded by Patient' ? 'Uploaded by Patient' : 'Prescribed by Doctor';
+    const encounterRecord = p.encounter?.medicalRecord;
+    const verifiedSelf = !familyMemberId && encounterRecord && !encounterRecord.isDeleted &&
+      encounterRecord.patientProfileId === p.patientProfileId && encounterRecord.familyMemberId === null;
     const ownershipStatus: 'SCOPED' | 'UNSCOPED_LEGACY' | 'SELF_VERIFIED' = familyMemberId
       ? 'SCOPED'
-      : 'SELF_VERIFIED';
+      : verifiedSelf ? 'SELF_VERIFIED' : 'UNSCOPED_LEGACY';
 
     return {
       id: p.id,
@@ -164,7 +167,7 @@ export class PrescriptionService {
       verificationStatus: isVerified ? 'VERIFIED' : 'UNVERIFIED',
       isVerified,
       isLegacyMedicalReport: false,
-      isAmbiguousOwnership: false,
+      isAmbiguousOwnership: ownershipStatus === 'UNSCOPED_LEGACY',
       ownershipStatus,
       status: p.status,
       discontinueReason: p.discontinueReason || undefined,
@@ -319,6 +322,7 @@ export class PrescriptionService {
     patientProfileId: string,
     roles: string[],
     familyMemberId: string | null,
+    requireFullAccess = false,
   ): Promise<void> {
     const upper = this.normalizeRoles(roles);
     if (upper.includes('ADMIN') || upper.includes('SUPER_ADMIN')) {
@@ -329,12 +333,43 @@ export class PrescriptionService {
       await this.doctorAccessService.verifyAccess(userId, patientProfileId, upper, {
         includeAppointment: true,
         familyMemberId,
+        ...(requireFullAccess ? { requireFullAccess: true } : {}),
       } as any);
     }
 
     if (this.scopeService) {
       await this.scopeService.verifySubjectConsentForClinician(userId, patientProfileId, upper, familyMemberId);
     }
+  }
+
+  private async resolvePrescriptionOwnership(patient: { id: string; userId?: string }, dto: Pick<CreatePrescriptionDto, 'bookingAccountId' | 'recipientType' | 'clinicalSubjectType' | 'familyMemberId' | 'appointmentId' | 'encounterId' | 'clinicalSubjectId'>, userId: string) {
+    if (dto.bookingAccountId != null && dto.bookingAccountId !== patient.id && dto.bookingAccountId !== patient.userId) {
+      throw new ForbiddenException('Booking account does not match resolved patient profile');
+    }
+    if (dto.recipientType && dto.clinicalSubjectType && dto.recipientType !== dto.clinicalSubjectType) {
+      throw new BadRequestException('Conflicting clinical subject types');
+    }
+    const requestedType = dto.recipientType ?? dto.clinicalSubjectType;
+    const hasContext = Boolean(dto.appointmentId || dto.encounterId);
+    if (hasContext && !this.scopeService) throw new BadRequestException('Clinical context cannot be verified');
+    const clinician = hasContext ? await this.repo.findDoctorProfileByUserId(userId) : null;
+    if (hasContext && !clinician?.id) throw new ForbiddenException('Assigned clinician cannot be verified');
+    const context = hasContext ? await this.scopeService!.resolvePrescriptionContext(patient.id, dto.appointmentId, dto.encounterId, clinician!.id) : null;
+    if (!context && !requestedType && !dto.familyMemberId) {
+      throw new BadRequestException('Prescription requires explicit clinical subject or verified appointment/encounter');
+    }
+    const resolvedSubject = await this.resolveSubject(
+      patient.id, patient,
+      requestedType ?? (context ? (context.familyMemberId ? 'FAMILY_MEMBER' : 'SELF') : undefined),
+      dto.familyMemberId ?? (context?.familyMemberId || undefined), true,
+    );
+    if (context && resolvedSubject.familyMemberId !== context.familyMemberId) throw new BadRequestException('Prescription clinical subject mismatch');
+    if (resolvedSubject.familyMemberId && !this.scopeService) throw new BadRequestException('Family member ownership cannot be verified');
+    const verifiedSubjectId = resolvedSubject.familyMemberId ?? patient.id;
+    if (dto.clinicalSubjectId != null && dto.clinicalSubjectId !== verifiedSubjectId) {
+      throw new BadRequestException('Clinical subject ID does not match verified ownership');
+    }
+    return { context, resolvedSubject, verifiedSubjectId };
   }
 
   async createForPatient(
@@ -358,21 +393,7 @@ export class PrescriptionService {
       throw new NotFoundException(`Patient profile '${patientProfileId}' not found`);
     }
 
-    const resolvedSubject = await this.resolveSubject(
-      patient.id,
-      patient,
-      dto.recipientType,
-      dto.familyMemberId,
-      true,
-    );
-
-    if (this.scopeService && dto.appointmentId) {
-      await this.scopeService.validateAppointmentSubjectConsistency(
-        patient.id,
-        resolvedSubject.familyMemberId,
-        dto.appointmentId,
-      );
-    }
+    const { context, resolvedSubject } = await this.resolvePrescriptionOwnership(patient, dto, userId);
 
     await this.verifyDoctorAuthorization(userId, patient.id, upper, resolvedSubject.familyMemberId);
 
@@ -419,7 +440,9 @@ export class PrescriptionService {
 
     let finalNotes = dto.notes || '';
     const reminderHours = dto.pickupReminderHours || 2;
-    const reminderEnabled = Boolean(dto.pickupReminderEnabled);
+    const isDraft = dto.status === 'DRAFT';
+    if (dto.status && !['DRAFT', 'ACTIVE'].includes(dto.status)) throw new BadRequestException('Invalid prescription creation status');
+    const reminderEnabled = !isDraft && Boolean(dto.pickupReminderEnabled);
 
     if (reminderEnabled) {
       if (this.reminderService) {
@@ -437,10 +460,12 @@ export class PrescriptionService {
       }
     }
 
-    const created = await this.repo.create({
+    const data = {
       patientProfileId: patient.id,
       familyMemberId: resolvedSubject.familyMemberId,
-      appointmentId: dto.appointmentId || null,
+      appointmentId: context?.appointmentId || dto.appointmentId || null,
+      encounterId: dto.encounterId || null,
+      idempotencyKey: dto.idempotencyKey ?? null,
       doctorId,
       title: dto.title,
       diagnosis: dto.diagnosis,
@@ -449,9 +474,46 @@ export class PrescriptionService {
       notes: finalNotes || undefined,
       status: dto.status || 'ACTIVE',
       sourceType: 'Prescribed by Doctor',
-      isVerified: true,
+      isVerified: !isDraft,
       items: normalizedItems,
-    });
+    };
+
+    // The existing doctor/key unique constraint also protects simultaneous retries.
+    // Never return an earlier record unless its owner, context and content match.
+    const replay = async () => {
+      if (!data.idempotencyKey) return null;
+      const existing = await this.repo.findByDoctorAndIdempotencyKey(doctorId, data.idempotencyKey);
+      if (!existing) return null;
+      if (this.creationSignature(existing) !== this.creationSignature(data)) {
+        throw new ConflictException('Idempotency key already used for a different prescription request');
+      }
+      return this.mapDto(existing, patient);
+    };
+    const previous = await replay();
+    if (previous) return previous;
+    if (!isDraft) {
+      // Re-run authoritative screening for the exact submitted items and subject.
+      // Client-side approval is not evidence of a completed check.
+      const screening = await this.checkInteractions(userId, {
+        patientProfileId: patient.id, recipientType: resolvedSubject.recipientType,
+        familyMemberId: resolvedSubject.familyMemberId ?? undefined,
+        appointmentId: context?.appointmentId ?? dto.appointmentId, encounterId: dto.encounterId,
+        medications: normalizedItems,
+      }, roles);
+      if (screening.screeningStatus !== 'COMPLETE' || screening.severity === 'MAJOR') {
+        throw new BadRequestException('Prescription issuance requires completed clinical safety screening and resolution of major findings');
+      }
+    }
+    let created: Awaited<ReturnType<PrescriptionRepository['create']>>;
+    try {
+      created = await this.repo.create(data);
+    } catch (error) {
+      if (data.idempotencyKey && (error as { code?: string })?.code === 'P2002') {
+        const concurrent = await replay();
+        if (concurrent) return concurrent;
+      }
+      throw error;
+    }
 
     if (reminderEnabled && this.reminderService) {
       try {
@@ -468,6 +530,19 @@ export class PrescriptionService {
     }
 
     return this.mapDto(created, patient);
+  }
+
+  private creationSignature(p: any): string {
+    const items = (p.items ?? []).map((i: any) => JSON.stringify([
+      i.drugName, i.dosage, i.form || 'Tablet', i.route || 'ORAL',
+      i.frequency, i.durationDays, i.instructions || null,
+    ])).sort();
+    return JSON.stringify([
+      p.patientProfileId, p.familyMemberId ?? null, p.appointmentId ?? null,
+      p.encounterId ?? null, p.doctorId, p.title || null, p.diagnosis || null,
+      p.diagnosisCode || null, p.facilityName || null, p.notes || null,
+      p.status || 'ACTIVE', items,
+    ]);
   }
 
   async getMyPrescriptions(
@@ -540,7 +615,10 @@ export class PrescriptionService {
     }
 
     const list = await this.repo.findByPatient(patient.id, resolvedSubject.familyMemberId);
-    const canonicalMapped = list.map((item) => this.mapDto(item, patient));
+    const visibleList = isClinicianOrAdmin
+      ? list
+      : list.filter((item) => String(item.status || '').toUpperCase() !== 'DRAFT');
+    const canonicalMapped = visibleList.map((item) => this.mapDto(item, patient));
 
     // Legacy read-only bridge for SELF only: preserve historical medical_reports category=PRESCRIPTION rows without reassigning
     if (
@@ -550,7 +628,7 @@ export class PrescriptionService {
       const legacyReports = await this.repo.findLegacyMedicalReportPrescriptions(patient.id);
       const canonicalIds = new Set(canonicalMapped.map((c) => c.id));
       const legacyMapped = (legacyReports || [])
-        .filter((lr: any) => !canonicalIds.has(lr.id))
+        .filter((lr: any) => !canonicalIds.has(lr.id) && (isClinicianOrAdmin || String(lr.status || '').toUpperCase() !== 'DRAFT'))
         .map((lr: any) => this.mapLegacyMedicalReportPrescription(lr, patient));
 
       return [...canonicalMapped, ...legacyMapped].sort(
@@ -568,6 +646,11 @@ export class PrescriptionService {
         const legacy = await this.repo.findLegacyMedicalReportById(id);
         if (legacy) {
           await this.assertEntityAccess(userId, legacy.patientProfileId, roles, null);
+          const upper = this.normalizeRoles(roles);
+          const isClinicianOrAdmin = upper.some(r => ['DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r));
+          if (!isClinicianOrAdmin && String(legacy.status || '').toUpperCase() === 'DRAFT') {
+            throw new NotFoundException(`Prescription '${id}' not found`);
+          }
           return this.mapLegacyMedicalReportPrescription(legacy);
         }
       }
@@ -575,6 +658,13 @@ export class PrescriptionService {
     }
 
     await this.assertEntityAccess(userId, p.patientProfileId, roles, p.familyMemberId ?? null);
+    const upper = this.normalizeRoles(roles);
+    const isClinicianOrAdmin = upper.some((r) =>
+      ['DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r),
+    );
+    if (!isClinicianOrAdmin && String(p.status || '').toUpperCase() === 'DRAFT') {
+      throw new NotFoundException(`Prescription '${id}' not found`);
+    }
     return this.mapDto(p);
   }
 
@@ -633,7 +723,7 @@ export class PrescriptionService {
         instructions: it.instructions,
       })),
       refills: p.refills,
-      legalDisclaimer: 'This prescription is digitally verified and legally binding under telemedicine and healthcare governance guidelines.',
+      legalDisclaimer: p.status === 'DRAFT' ? 'Draft — Unissued. Not valid for dispensing.' : 'Prescription record. Refer to its current status and verification information.',
     };
   }
 
@@ -656,6 +746,9 @@ export class PrescriptionService {
 
     await this.verifyDoctorAuthorization(userId, existing.patientProfileId, upper, existing.familyMemberId ?? null);
 
+    if (!['ACTIVE', 'VERIFIED'].includes(existing.status)) {
+      throw new BadRequestException('Discontinuation requires an issued prescription');
+    }
     const updated = await this.repo.discontinue(id, dto.reason);
     return this.mapDto(updated);
   }
@@ -672,6 +765,9 @@ export class PrescriptionService {
     }
     if (existing.status === 'DISCONTINUED') {
       throw new BadRequestException('Cannot refill a discontinued prescription');
+    }
+    if (String(existing.status || '').toUpperCase() === 'DRAFT') {
+      throw new BadRequestException('Cannot refill an unissued draft prescription');
     }
 
     await this.assertEntityAccess(userId, existing.patientProfileId, roles, existing.familyMemberId ?? null);
@@ -715,6 +811,9 @@ export class PrescriptionService {
         const legacy = await this.repo.findLegacyMedicalReportById(id);
         if (legacy) {
           await this.verifyDoctorAuthorization(userId, legacy.patientProfileId, upper, null);
+          if (!['ACTIVE', 'VERIFIED'].includes(legacy.status)) {
+            throw new BadRequestException('Collection requires an issued prescription');
+          }
           const now = new Date().toISOString();
           const trailer = JSON.stringify({ enabled: false, hours: 2, collected: true, collectedAt: now });
           const base = (legacy.notes || '').split('[PICKUP_REMINDER]:')[0].trim();
@@ -727,6 +826,10 @@ export class PrescriptionService {
     }
 
     await this.verifyDoctorAuthorization(userId, existing.patientProfileId, upper, existing.familyMemberId ?? null);
+
+    if (!['ACTIVE', 'VERIFIED'].includes(existing.status)) {
+      throw new BadRequestException('Collection requires an issued prescription');
+    }
 
     const now = new Date().toISOString();
     let updatedNotes = existing.notes || '';
@@ -794,6 +897,10 @@ export class PrescriptionService {
       await this.verifyDoctorAuthorization(userId, existing.patientProfileId, upper, existing.familyMemberId ?? null);
     }
 
+    if (!['ACTIVE', 'VERIFIED'].includes(existing.status)) {
+      throw new BadRequestException('Reminders require an issued prescription');
+    }
+
     if (this.reminderService) {
       await this.reminderService.updateReminderSettings(id, enabled, hours);
     }
@@ -802,11 +909,91 @@ export class PrescriptionService {
     return this.mapDto(reloaded || existing);
   }
 
-  async checkInteractions(dto: CheckDrugInteractionRequestDto): Promise<CheckDrugInteractionResponseDto> {
-    let patientAllergies: string[] = [];
-    if (dto.patientProfileId) {
-      patientAllergies = await this.repo.getPatientAllergies(dto.patientProfileId);
+  async checkInteractions(userId: string, dto: CheckDrugInteractionRequestDto, roles: string[] = []): Promise<CheckDrugInteractionResponseDto> {
+    const upper = this.normalizeRoles(roles);
+    if (!userId || !upper.some(r => ['DOCTOR', 'PRACTITIONER', 'ADMIN', 'SUPER_ADMIN'].includes(r)) ||
+        (upper.includes('VETERINARIAN') && !upper.includes('DOCTOR_VET') && !upper.includes('ADMIN') && !upper.includes('SUPER_ADMIN'))) {
+      throw new ForbiddenException('Clinician authorization is required for prescription screening');
     }
-    return this.interactionService.checkInteractions(dto, patientAllergies);
+    // Fail closed if the subject/authorization services are unavailable.
+    if (!this.scopeService || !this.doctorAccessService) throw new ForbiddenException('Clinical authorization unavailable');
+    const target = dto.patientProfileId || dto.bookingAccountId || await this.scopeService.resolvePrescriptionBookingProfile(dto.appointmentId, dto.encounterId);
+    const patient = await this.repo.findPatientProfile(target);
+    if (!patient) throw new NotFoundException('Patient profile not found');
+    const { resolvedSubject, verifiedSubjectId } = await this.resolvePrescriptionOwnership(patient, dto, userId);
+    // A grant to one medical record cannot authorize whole-subject medication/allergy retrieval.
+    await this.verifyDoctorAuthorization(userId, patient.id, upper, resolvedSubject.familyMemberId, true);
+    const data = await this.repo.getSubjectScreeningData(patient.id, resolvedSubject.familyMemberId);
+    const result = this.interactionService.checkInteractions(dto, data.allergies, data.currentMedicationNames);
+    const incomplete = data.missingData.length > 0;
+    return {
+      ...result,
+      severity: incomplete && !result.hasConflict ? 'UNKNOWN' : result.severity,
+      screeningStatus: incomplete ? 'INCOMPLETE' : 'COMPLETE',
+      missingData: data.missingData,
+      patientProfileId: patient.id, recipientType: resolvedSubject.recipientType,
+      familyMemberId: resolvedSubject.familyMemberId, clinicalSubjectId: verifiedSubjectId,
+    };
+  }
+
+  async retireSyntheticTestPrescription(
+    userId: string,
+    id: string,
+    reason: string,
+    roles: string[] = [],
+    ipAddress?: string,
+  ) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenException('Synthetic test-data retirement is disabled in production runtime');
+    }
+    if (
+      process.env.NODE_ENV !== 'test' &&
+      !process.env.DATABASE_URL?.includes('careid_integration_db')
+    ) {
+      throw new ForbiddenException('Synthetic test-data retirement is restricted to local integration');
+    }
+    const upper = this.normalizeRoles(roles);
+    if (!userId || !upper.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r))) {
+      throw new ForbiddenException('Admin authorization is required for synthetic test-data retirement');
+    }
+    const trimmedReason = String(reason || '').trim();
+    if (trimmedReason.length < 10) {
+      throw new BadRequestException('A documented retirement reason (at least 10 characters) is required');
+    }
+
+    const candidate = await this.repo.findSyntheticRetirementCandidate(id);
+    if (!candidate) {
+      throw new NotFoundException(`Prescription '${id}' not found`);
+    }
+    if (!['ACTIVE', 'VERIFIED'].includes(candidate.status)) {
+      throw new ConflictException(`Prescription '${id}' is already in non-active status '${candidate.status}'`);
+    }
+    if (candidate.appointmentId !== null || candidate.encounterId !== null) {
+      throw new ForbiddenException('Cannot retire a prescription that has an associated clinical appointment or encounter');
+    }
+    if ((candidate._count?.refills ?? 0) > 0) {
+      throw new ForbiddenException('Cannot retire a prescription with downstream refill records');
+    }
+
+    const labelText = `${candidate.title || ''} ${candidate.diagnosis || ''}`;
+    const hasSyntheticLabel = /(phasec web self|synthetic)/i.test(labelText);
+    const hasSyntheticPatient =
+      /synthetic/i.test(candidate.patientProfile?.firstName || '') ||
+      String(candidate.patientProfile?.user?.phone || '').startsWith('+1650555');
+
+    if (!hasSyntheticLabel || !hasSyntheticPatient) {
+      throw new ForbiddenException('Target prescription does not meet strict disposable synthetic test-data criteria');
+    }
+
+    const retired = await this.repo.retireSyntheticTestPrescription(
+      id,
+      userId,
+      trimmedReason,
+      ipAddress,
+    );
+    if (!retired) {
+      throw new NotFoundException(`Prescription '${id}' not found`);
+    }
+    return retired;
   }
 }

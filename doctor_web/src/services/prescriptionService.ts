@@ -25,6 +25,7 @@ import {
   TimelineEvent,
   unwrapMedicalRecords,
   unwrapTimelineEvents,
+  resolveRecordBookingId,
 } from './patientService';
 import {
   convertUnifiedJsonToCsv,
@@ -356,7 +357,9 @@ export const prescriptionService = {
     if (!patientProfileId && !fmId) return [];
 
     try {
-      const endpoint = buildPrescriptionsUrl(patientProfileId, {
+      if ((recipientType === 'FAMILY_MEMBER' && !fmId) || (recipientType === 'SELF' && fmId)) throw new Error('Conflicting clinical subject.');
+      const bookingId = await resolveRecordBookingId(patientProfileId, fmId);
+      const endpoint = buildPrescriptionsUrl(bookingId, {
         familyMemberId: fmId,
         recipientType: recipientType || (fmId ? 'FAMILY_MEMBER' : undefined),
         page: 1,
@@ -364,7 +367,7 @@ export const prescriptionService = {
       });
       const response = await apiClient.get<unknown>(endpoint);
       const payload = response.data !== undefined ? response.data : response;
-      return unwrapPrescriptions(payload);
+      return unwrapPrescriptions(payload).filter(r => (r.familyMemberId ?? null) === fmId);
     } catch (err: unknown) {
       console.warn('[prescriptionService] Failed to load prescriptions:', err);
       throw err;
@@ -649,6 +652,9 @@ export const prescriptionService = {
    */
   async checkInteractions(payload: {
     patientProfileId?: string;
+    bookingAccountId?: string;
+    appointmentId?: string | null;
+    encounterId?: string | null;
     familyMemberId?: string | null;
     recipientType?: 'SELF' | 'FAMILY_MEMBER';
     clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
@@ -662,6 +668,12 @@ export const prescriptionService = {
   }): Promise<{
     hasConflict: boolean;
     severity: string;
+    screeningStatus: 'COMPLETE' | 'INCOMPLETE';
+    missingData: string[];
+    patientProfileId?: string;
+    recipientType?: 'SELF' | 'FAMILY_MEMBER';
+    familyMemberId?: string | null;
+    clinicalSubjectId?: string;
     interactions: Array<{
       drugA: string;
       drugB: string;
@@ -692,6 +704,9 @@ export const prescriptionService = {
       clinicalSubjectType:
         payload.clinicalSubjectType || (payload.familyMemberId ? 'FAMILY_MEMBER' : undefined),
       clinicalSubjectId: payload.clinicalSubjectId || undefined,
+      bookingAccountId: payload.bookingAccountId || undefined,
+      appointmentId: payload.appointmentId || undefined,
+      encounterId: payload.encounterId || undefined,
       medications: payload.medications,
     });
     const res = await apiClient.post<Record<string, unknown>>(
@@ -705,6 +720,12 @@ export const prescriptionService = {
         : data) as {
         hasConflict: boolean;
         severity: string;
+        screeningStatus: 'COMPLETE' | 'INCOMPLETE';
+        missingData: string[];
+        patientProfileId?: string;
+        recipientType?: 'SELF' | 'FAMILY_MEMBER';
+        familyMemberId?: string | null;
+        clinicalSubjectId?: string;
         interactions: Array<{
           drugA: string;
           drugB: string;

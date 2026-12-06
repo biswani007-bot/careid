@@ -629,12 +629,22 @@ describe('MedicalRecordService', () => {
       }
     });
 
+    it('refuses a legacy scanned attachment without a recorded checksum', async () => {
+      const filename = `att-${mockProfileId}-synthetic.pdf`;
+      const historical = { id: 'synthetic-att', patientProfileId: mockProfileId, fileName: filename, category: 'SCANNED_DOC', virusScanStatus: 'CLEAN' };
+      mockRepo.findAttachmentByFileName.mockResolvedValue(historical);
+      mockRepo.findAttachmentById.mockResolvedValue(historical);
+      await expect(hardenedService.serveAttachmentFile(filename, 'synthetic-admin', ['ADMIN'])).rejects.toThrow(ForbiddenException);
+      await expect(hardenedService.getPresignedAttachmentUrl(historical.id, 'synthetic-admin', ['ADMIN'])).rejects.toThrow(ForbiddenException);
+    });
+
     it('serveAttachmentFile should block vets, enforce DoctorPatientAccessService for STAFF and DOCTOR, and pass attachmentId/fileName', async () => {
       const filename = `att-${mockProfileId}-1700000000-lab.pdf`;
       mockRepo.findAttachmentByFileName.mockResolvedValue({
         id: 'att-db-1',
         patientProfileId: mockProfileId,
         fileName: filename,
+        virusScanStatus: 'CLEAN',
       });
 
       await expect(
@@ -670,6 +680,7 @@ describe('MedicalRecordService', () => {
         patientProfileId: mockProfileId,
         fileName: `att-${mockProfileId}-missing.pdf`,
         storageKey: `attachments/att-${mockProfileId}-missing.pdf`,
+        virusScanStatus: 'CLEAN',
       });
 
       await expect(

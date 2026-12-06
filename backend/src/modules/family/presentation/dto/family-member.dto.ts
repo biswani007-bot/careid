@@ -93,6 +93,7 @@ export class UpdateFamilyMemberDto {
 }
 
 export class FamilyMemberResponseDto {
+  @ApiProperty({ type: String, nullable: true }) photoUrl?: string | null;
   @ApiProperty() id!: string;
   @ApiProperty() fullName!: string;
   @ApiProperty() relationship!: string;

@@ -86,7 +86,7 @@ void main() {
       expect(find.text('Wednesday, Oct 18, 2026'), findsOneWidget);
       expect(find.text('10:30 AM – 11:15 AM EST (45 Mins)'), findsOneWidget);
       expect(find.text('LOCATION & DESK'), findsOneWidget);
-      expect(find.text('Mount Sinai Heart Center'), findsOneWidget);
+      expect(find.text('Clinic Facility'), findsOneWidget);
       expect(
         find.text('Suite 400, Check-in Kiosk 2, Room 412'),
         findsOneWidget,

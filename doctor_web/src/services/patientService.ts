@@ -337,6 +337,7 @@ export interface MedicalAttachment {
   storageUrl?: string;
   version?: number;
   virusScanStatus?: string;
+  checksum?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -348,6 +349,7 @@ export interface MedicalRecord {
   recipientType?: 'SELF' | 'FAMILY_MEMBER' | string;
   clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER' | string;
   clinicalSubjectId?: string;
+  reportType?: 'IMAGING' | 'CLINICAL_REPORT' | 'LAB_REPORT' | string;
   title: string;
   chiefComplaint?: string;
   clinicalNotes?: string;
@@ -997,6 +999,24 @@ export function timelineEventToMedicalRecord(
   };
 }
 
+/** Resolve a family-only route through the authorized profile endpoint, never through the guardian fallback. */
+export async function resolveRecordBookingId(patientId: string, familyMemberId?: string | null): Promise<string> {
+  const id = stripFamilyPrefix(patientId);
+  if (!familyMemberId) {
+    if (!id || patientId.startsWith('family:')) throw new ApiError(400, 'Clinical subject is missing.', 'BadRequestException');
+    return id;
+  }
+  if (id && id !== familyMemberId && !patientId.startsWith('family:')) return id;
+  const response = await apiClient.get<unknown>(buildPatientProfileUrl(`family:${familyMemberId}`));
+  const payload = response.data as { data?: Record<string, unknown> } | Record<string, unknown>;
+  const profile = (payload?.data || payload) as Record<string, unknown>;
+  if (profile?.id !== familyMemberId || profile.familyMemberId !== familyMemberId || profile.recipientType !== 'FAMILY_MEMBER' ||
+      typeof profile.patientProfileId !== 'string' || !profile.patientProfileId || profile.patientProfileId === familyMemberId) {
+    throw new ApiError(403, 'Clinical subject could not be verified.', 'ForbiddenException');
+  }
+  return profile.patientProfileId;
+}
+
 export const patientService = {
   /**
    * Search and list patients with live server-side integration.
@@ -1351,6 +1371,7 @@ export const patientService = {
         throw new ApiError(404, `Patient record #${cleanId} was not found in CareID registry.`, 'NotFoundException');
       }
     } catch (err: unknown) {
+      if (isFamilyRequest) throw err;
       if (err instanceof ApiError) {
         if (err.statusCode === 404) {
           throw new ApiError(
@@ -1440,11 +1461,15 @@ export const patientService = {
     }
 
     // 2. Map authentic demographics into canonical PatientProfileDetail
-    const detail = mapRawToProfileDetail(rawProfile, { requestedFamilyMemberId: requestedFmId });
+    if (requestedFmId && (rawProfile.id !== requestedFmId || rawProfile.familyMemberId !== requestedFmId ||
+        rawProfile.recipientType !== 'FAMILY_MEMBER' || !rawProfile.patientProfileId || rawProfile.patientProfileId === requestedFmId)) {
+      throw new ApiError(403, 'Clinical subject could not be verified.', 'ForbiddenException');
+    }
+    const detail = mapRawToProfileDetail(rawProfile);
 
     // Seed vitals/conditions from embedded medicalRecords if returned on family profile
     const embeddedRecords = Array.isArray(rawProfile.medicalRecords)
-      ? (rawProfile.medicalRecords as MedicalRecord[])
+      ? (rawProfile.medicalRecords as MedicalRecord[]).filter(r => requestedFmId ? r.familyMemberId === requestedFmId : !r.familyMemberId)
       : [];
     if (embeddedRecords.length > 0) {
       detail.vitals = extractLatestVitalsFromRecords(embeddedRecords);
@@ -1464,7 +1489,7 @@ export const patientService = {
         (!fmId ? stripFamilyPrefix(cleanId) : '');
 
       const shouldFetchInsurance = Boolean(
-        guardianId && (!fmId || guardianId.toLowerCase() !== fmId.toLowerCase())
+        guardianId && !fmId
       );
 
       const recordsPromise = fmId
@@ -1566,7 +1591,9 @@ export const patientService = {
     }
   ): Promise<MedicalRecord[]> {
     const fmId = extractFamilyMemberIdFromTarget(patientId, params?.familyMemberId);
-    const baseUrl = buildMedicalRecordsUrl(patientId, {
+    if ((params?.recipientType === 'FAMILY_MEMBER' && !fmId) || (params?.recipientType === 'SELF' && fmId)) throw new ApiError(400, 'Conflicting clinical subject.', 'BadRequestException');
+    const bookingId = await resolveRecordBookingId(patientId, fmId);
+    const baseUrl = buildMedicalRecordsUrl(bookingId, {
       familyMemberId: fmId,
       recipientType: params?.recipientType || (fmId ? 'FAMILY_MEMBER' : undefined),
       page: params?.page ?? 1,
@@ -1584,15 +1611,9 @@ export const patientService = {
       const response = await apiClient.get<unknown>(url);
       const records = unwrapMedicalRecords(response.data);
       if (fmId) {
-        return records.map((r) => ({
-          ...r,
-          familyMemberId: r.familyMemberId ?? fmId,
-          recipientType: r.recipientType || 'FAMILY_MEMBER',
-          clinicalSubjectType: r.clinicalSubjectType || 'FAMILY_MEMBER',
-          clinicalSubjectId: r.clinicalSubjectId || fmId,
-        }));
+        return records.filter(r => r.familyMemberId === fmId);
       }
-      return records;
+      return records.filter(r => !r.familyMemberId);
     } catch (err: unknown) {
       if (err instanceof ApiError && (err.statusCode === 404 || err.statusCode === 204)) {
         return [];
@@ -1691,11 +1712,7 @@ export const patientService = {
   ): Promise<TimelineEvent[]> {
     const explicitFmId = typeof options === 'string' ? options : options?.familyMemberId;
     const fmId = extractFamilyMemberIdFromTarget(patientId, explicitFmId);
-    const cleanPatientId = stripFamilyPrefix(patientId);
-    // Avoid sending family:<id> or a bare familyMemberId to /doctors/patients/:patientProfileId/medical-records/timeline
-    if (!cleanPatientId || patientId.trim().toLowerCase().startsWith('family:')) {
-      return [];
-    }
+    const cleanPatientId = await resolveRecordBookingId(patientId, fmId);
 
     const timelineUrl = buildTimelineUrl(cleanPatientId, {
       familyMemberId: fmId,
@@ -1709,7 +1726,7 @@ export const patientService = {
       limit: 100,
     });
 
-    if (authService.isUserAdmin()) {
+    if (authService.isUserAdmin() && !fmId) {
       try {
         const adminRes = await apiClient.get<unknown>(
           `/api/v1/admin/patients/${encodeURIComponent(cleanPatientId)}/medical-records/timeline?page=1&limit=100`
@@ -1987,7 +2004,16 @@ export const patientService = {
       if (current.length === 0) return [];
 
       const results = await Promise.allSettled(
-        current.map((item) => patientService.getPatientById(item.id))
+        current.map((item) => {
+          const isFamilyItem =
+            item.clinicalSubjectType === 'FAMILY_MEMBER' ||
+            item.subjectType === 'FAMILY_MEMBER' ||
+            Boolean(item.familyMemberId);
+          const lookupId = isFamilyItem
+            ? `family:${item.familyMemberId || item.id}`
+            : item.id;
+          return patientService.getPatientById(lookupId);
+        })
       );
 
       const freshProfiles: PatientProfileDetail[] = [];
@@ -2073,7 +2099,9 @@ export const patientService = {
     }
   ): Promise<VitalSignsDTO[]> {
     const fmId = extractFamilyMemberIdFromTarget(patientProfileId, params?.familyMemberId);
-    const baseUrl = buildVitalsUrl(patientProfileId, {
+    if ((params?.recipientType === 'FAMILY_MEMBER' && !fmId) || (params?.recipientType === 'SELF' && fmId)) throw new ApiError(400, 'Conflicting clinical subject.', 'BadRequestException');
+    const bookingId = await resolveRecordBookingId(patientProfileId, fmId);
+    const baseUrl = buildVitalsUrl(bookingId, {
       familyMemberId: fmId,
       recipientType: params?.recipientType || (fmId ? 'FAMILY_MEMBER' : undefined),
       limit: params?.limit,

@@ -67,11 +67,9 @@ void main() {
       expect(find.byIcon(Icons.verified), findsOneWidget);
 
       // Quick stats (Node 10:3017)
-      expect(find.text('12'), findsOneWidget);
+      expect(find.text('—'), findsNWidgets(3));
       expect(find.text("Today's\nPatients"), findsOneWidget);
-      expect(find.text('8'), findsOneWidget);
       expect(find.text('Completed'), findsOneWidget);
-      expect(find.text('4'), findsOneWidget);
       expect(find.text('Pending'), findsOneWidget);
 
       // 3. Card 2: Settings Navigation Menu (Node 10:3037)
@@ -96,9 +94,6 @@ void main() {
       expect(find.text('Professional Information'), findsOneWidget);
       expect(find.text('Medical License'), findsOneWidget);
       expect(find.text('State Medical Board'), findsOneWidget);
-      expect(find.text('License Expiring Soon'), findsOneWidget);
-      expect(find.text('Renewal required by Oct 31, 2024'), findsOneWidget);
-      expect(find.text('Renew Now'), findsOneWidget);
       expect(find.text('More information'), findsOneWidget);
       expect(find.text('Hospital Affiliations'), findsOneWidget);
       expect(find.text('Metropolitan General Hospital'), findsOneWidget);

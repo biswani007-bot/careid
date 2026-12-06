@@ -144,7 +144,7 @@ export const consultationService = {
     // 1. Fetch live appointments from backend
     let rawAppts: Record<string, unknown>[] = [];
     try {
-      const apptRes = await apiClient.get<unknown>('/api/v1/appointments/doctor/me');
+      const apptRes = await apiClient.get<unknown>('/api/v1/appointments/doctor/me?limit=100');
       if (Array.isArray(apptRes.data)) {
         rawAppts = apptRes.data as Record<string, unknown>[];
       } else if (apptRes.data && typeof apptRes.data === 'object' && Array.isArray((apptRes.data as { data: unknown[] }).data)) {
@@ -180,14 +180,23 @@ export const consultationService = {
     // 3. Normalize live appointments into ConsultationItem[]
     for (const appt of rawAppts) {
       const p = (appt.patient as Record<string, unknown>) || {};
+      const fm = (appt.familyMember as Record<string, unknown>) || null;
+      const isFamilyAppt =
+        String(appt.recipientType || '').toUpperCase() === 'FAMILY_MEMBER' ||
+        Boolean(appt.familyMemberId || fm);
       const pId = String(p.id || appt.patientProfileId || appt.patientId || '');
       if (!pId) continue;
 
-      const firstName = String(p.firstName || '');
-      const lastName = String(p.lastName || '');
-      const fullName = (p.fullName as string) || `${firstName} ${lastName}`.trim() || 'Patient Record';
+      const subjectObj = isFamilyAppt && fm ? fm : p;
+      const firstName = String(subjectObj.firstName || '');
+      const lastName = String(subjectObj.lastName || '');
+      const fullName =
+        (subjectObj.fullName as string) ||
+        `${firstName} ${lastName}`.trim() ||
+        (p.fullName as string) ||
+        'Patient Record';
       const mrn = String(p.mrn || p.patientNumber || appt.patientMrn || '');
-      const gender = (p.gender as string) || (appt.gender as string) || undefined;
+      const gender = (subjectObj.gender as string) || (p.gender as string) || (appt.gender as string) || undefined;
       const phone = (p.phone as string) || (appt.phone as string) || undefined;
 
       const fac = (appt.facility as Record<string, unknown>) || {};
@@ -197,7 +206,8 @@ export const consultationService = {
       const doctorName = String(doc.fullName || appt.doctorName || '');
       const doctorSpecialty = (doc.specialty as string) || (doc.primarySpecialization as string) || (appt.doctorSpecialty as string) || undefined;
 
-      const apptDate = String(appt.appointmentDate || '');
+      const rawApptDate = String(appt.appointmentDate || '');
+      const apptDate = rawApptDate.includes('T') ? rawApptDate.split('T')[0] : rawApptDate;
       const apptTime = String(appt.startTime || appt.appointmentTime || '');
       const rawStatus = String(appt.status || 'CONFIRMED').toUpperCase();
 

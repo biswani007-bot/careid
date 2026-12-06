@@ -9,6 +9,7 @@ import { RolesGuard } from '@modules/auth/infrastructure/guards/roles.guard';
 import { Roles } from '@modules/auth/infrastructure/decorators/roles.decorator';
 import { OCRJobService } from '../../application/use-cases/ocr.service';
 import { GeminiOcrClient } from '../../infrastructure/clients/gemini-ocr.client';
+import { validateDocumentBuffer, MAX_ATTACHMENT_FILE_SIZE } from '@common/utils/file-security.util';
 import {
   OCRJobResponseDto, ExtractedFieldResponseDto, OCRTemplateResponseDto,
   OCRVerificationResponseDto, OCRDashboardResponseDto, OCRReviewHistoryItemDto,
@@ -27,6 +28,14 @@ export class OCRController {
     private readonly ocrJobService: OCRJobService,
     private readonly geminiOcrClient: GeminiOcrClient,
   ) {}
+
+  private normalizeClinicalDocumentMime(file: any): string {
+    if (!Buffer.isBuffer(file?.buffer) || file.buffer.length > MAX_ATTACHMENT_FILE_SIZE) {
+      throw new BadRequestException('Select a supported image or PDF no larger than 15 MiB');
+    }
+    const format = validateDocumentBuffer(file.buffer);
+    return ({ jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp', pdf: 'application/pdf' })[format];
+  }
 
   // ─── Analytics & Dashboard ───────────────────────────────────────────────
 
@@ -268,7 +277,7 @@ export class OCRController {
       userId: req?.user?.userId || req?.user?.id,
       documentType: 'INSURANCE',
       fields,
-      overallConfidence: result.confidence || 0.95,
+      overallConfidence: result.confidence ?? 0,
       filename: file.originalname,
       fileBuffer: file.buffer,
       mimeType: file.mimetype || 'image/jpeg',
@@ -299,13 +308,15 @@ export class OCRController {
     if (!file?.buffer) {
       throw new BadRequestException('A medical document image or PDF file is required for OCR extraction');
     }
-    const result = await this.geminiOcrClient.extractHealthRecord(file.buffer, file.mimetype || 'image/jpeg');
+    const actualMime = this.normalizeClinicalDocumentMime(file);
+    const result = await this.geminiOcrClient.extractHealthRecord(file.buffer, actualMime);
     const fields: Array<{ label: string; value: string; confidence?: number }> = [];
     if (result.title) fields.push({ label: 'title', value: result.title, confidence: result.confidence });
     if (result.documentType) fields.push({ label: 'documentType', value: result.documentType, confidence: result.confidence });
     if (result.documentDate) fields.push({ label: 'documentDate', value: result.documentDate, confidence: result.confidence });
     if (result.providerOrFacility) fields.push({ label: 'providerOrFacility', value: result.providerOrFacility, confidence: result.confidence });
     if (result.prescribingDoctor) fields.push({ label: 'prescribingDoctor', value: result.prescribingDoctor, confidence: result.confidence });
+    if (result.patientName) fields.push({ label: 'patientName', value: result.patientName, confidence: result.confidence });
     if (result.documentedDiagnosis) fields.push({ label: 'documentedDiagnosis', value: result.documentedDiagnosis, confidence: result.confidence });
     if (result.vitals?.bloodPressure) fields.push({ label: 'bloodPressure', value: result.vitals.bloodPressure, confidence: result.confidence });
     if (result.vitals?.heartRate) fields.push({ label: 'heartRate', value: result.vitals.heartRate, confidence: result.confidence });
@@ -313,15 +324,24 @@ export class OCRController {
     if (result.medications && result.medications.length > 0) {
       fields.push({ label: 'medicationsCount', value: result.medications.length.toString(), confidence: result.confidence });
       result.medications.forEach((m, idx) => {
-        fields.push({ label: `medication_${idx + 1}`, value: `${m.name} ${m.strength || ''} (${m.frequency || ''} - ${m.duration || ''})`.trim(), confidence: result.confidence });
+        fields.push({ label: `medication_${idx + 1}`, value: JSON.stringify(m), confidence: result.confidence });
       });
     }
     if (result.laboratoryInvestigations && result.laboratoryInvestigations.length > 0) {
-      result.laboratoryInvestigations.forEach((l) => {
-        fields.push({ label: `lab_${l.test}`, value: `${l.value} ${l.unit || ''}`.trim(), confidence: result.confidence });
+      result.laboratoryInvestigations.forEach((l, idx) => {
+        fields.push({ label: `lab_${idx + 1}`, value: JSON.stringify(l), confidence: result.confidence });
       });
     }
-    if (result.summaryText) fields.push({ label: 'summaryText', value: result.summaryText, confidence: result.confidence });
+    if (result.clinicalNotes) fields.push({ label: 'clinicalNotes', value: result.clinicalNotes, confidence: result.confidence });
+    if (result.summaryText && result.summaryText !== result.clinicalNotes) fields.push({ label: 'summaryText', value: result.summaryText, confidence: result.confidence });
+    if (result.recommendations && result.recommendations.length > 0) {
+      fields.push({ label: 'recommendations', value: result.recommendations.join('; '), confidence: result.confidence });
+    }
+    if (result.additionalFields && result.additionalFields.length > 0) {
+      result.additionalFields.forEach((af) => {
+        fields.push({ label: af.label, value: af.value, confidence: result.confidence });
+      });
+    }
 
     const job = await this.ocrJobService.registerAiOcrJob({
       userId: req?.user?.userId || req?.user?.id,
@@ -329,10 +349,10 @@ export class OCRController {
       targetPatientName: body?.targetPatientName,
       documentType: 'HEALTH_RECORD',
       fields,
-      overallConfidence: result.confidence || 0.95,
+      overallConfidence: result.confidence ?? 0,
       filename: file.originalname,
       fileBuffer: file.buffer,
-      mimeType: file.mimetype || 'image/jpeg',
+      mimeType: actualMime,
       engineModel: this.geminiOcrClient.getModelName(),
     });
 
@@ -360,7 +380,8 @@ export class OCRController {
     if (!file?.buffer) {
       throw new BadRequestException('A dental document image or PDF file is required for OCR extraction');
     }
-    const result = await this.geminiOcrClient.extractDentalRecord(file.buffer, file.mimetype || 'image/jpeg');
+    const actualMime = this.normalizeClinicalDocumentMime(file);
+    const result = await this.geminiOcrClient.extractDentalRecord(file.buffer, actualMime);
     const fields: Array<{ label: string; value: string; confidence?: number }> = [];
     if (result.title) fields.push({ label: 'title', value: result.title, confidence: result.confidence });
     if (result.documentDate) fields.push({ label: 'documentDate', value: result.documentDate, confidence: result.confidence });
@@ -374,10 +395,10 @@ export class OCRController {
       targetPatientName: body?.targetPatientName,
       documentType: 'DENTAL',
       fields,
-      overallConfidence: result.confidence || 0.95,
+      overallConfidence: result.confidence ?? 0,
       filename: file.originalname,
       fileBuffer: file.buffer,
-      mimeType: file.mimetype || 'image/jpeg',
+      mimeType: actualMime,
       engineModel: this.geminiOcrClient.getModelName(),
     });
 
@@ -405,7 +426,8 @@ export class OCRController {
     if (!file?.buffer) {
       throw new BadRequestException('A vision prescription document image or PDF file is required for OCR extraction');
     }
-    const result = await this.geminiOcrClient.extractVisionRecord(file.buffer, file.mimetype || 'image/jpeg');
+    const actualMime = this.normalizeClinicalDocumentMime(file);
+    const result = await this.geminiOcrClient.extractVisionRecord(file.buffer, actualMime);
     const fields: Array<{ label: string; value: string; confidence?: number }> = [];
     if (result.title) fields.push({ label: 'title', value: result.title, confidence: result.confidence });
     if (result.clinicOrOptometrist) fields.push({ label: 'clinicOrOptometrist', value: result.clinicOrOptometrist, confidence: result.confidence });
@@ -420,10 +442,10 @@ export class OCRController {
       targetPatientName: body?.targetPatientName,
       documentType: 'VISION',
       fields,
-      overallConfidence: result.confidence || 0.95,
+      overallConfidence: result.confidence ?? 0,
       filename: file.originalname,
       fileBuffer: file.buffer,
-      mimeType: file.mimetype || 'image/jpeg',
+      mimeType: actualMime,
       engineModel: this.geminiOcrClient.getModelName(),
     });
 
@@ -459,7 +481,7 @@ export class OCRController {
       targetPatientName: body?.targetPatientName,
       documentType: result.documentCategory,
       fields: result.fields,
-      overallConfidence: result.confidence || 0.95,
+      overallConfidence: result.confidence ?? 0,
       rawText: result.summaryText,
       filename: file.originalname,
       fileBuffer: file.buffer,

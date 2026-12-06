@@ -58,12 +58,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Please enter your Doctor ID or Mobile Number'),
+      find.text('Mobile number is required'),
       findsOneWidget,
     );
 
-    // Enter valid ID and submit
-    await tester.enterText(find.byType(TextFormField), 'MED-NY-849204');
+    // Enter valid mobile number and submit
+    await tester.enterText(find.byType(TextFormField), '9876543210');
     await tester.tap(find.text('Send OTP'));
     await tester.pumpAndSettle();
 

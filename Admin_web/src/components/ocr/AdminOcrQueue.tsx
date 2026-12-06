@@ -584,26 +584,44 @@ export const AdminOcrQueue: React.FC<AdminOcrQueueProps> = ({ onNavigate, onLogo
 
                         {/* Confidence */}
                         <td>
-                          <span
-                            className={`ocr-confidence-badge ${
-                              item.confidenceLevel === 'high'
-                                ? 'ocr-confidence-high'
-                                : item.confidenceLevel === 'medium'
-                                ? 'ocr-confidence-medium'
-                                : 'ocr-confidence-low'
-                            }`}
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                item.confidenceLevel === 'high'
-                                  ? 'bg-[#006a60]'
-                                  : item.confidenceLevel === 'medium'
-                                  ? 'bg-[#92400e]'
-                                  : 'bg-[#ba1a1a]'
-                              }`}
-                            />
-                            <span>{item.confidence}%</span>
-                          </span>
+                          {(() => {
+                            const displayConfidence =
+                              item.confidence > 0
+                                ? item.confidence
+                                : item.isSimulatedConfidence && item.simulatedConfidence
+                                ? item.simulatedConfidence
+                                : 0;
+                            const displayLevel =
+                              item.confidence > 0
+                                ? item.confidenceLevel
+                                : displayConfidence >= 80
+                                ? 'high'
+                                : displayConfidence >= 50
+                                ? 'medium'
+                                : 'low';
+                            return (
+                              <span
+                                className={`ocr-confidence-badge ${
+                                  displayLevel === 'high'
+                                    ? 'ocr-confidence-high'
+                                    : displayLevel === 'medium'
+                                    ? 'ocr-confidence-medium'
+                                    : 'ocr-confidence-low'
+                                }`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full ${
+                                    displayLevel === 'high'
+                                      ? 'bg-[#006a60]'
+                                      : displayLevel === 'medium'
+                                      ? 'bg-[#92400e]'
+                                      : 'bg-[#ba1a1a]'
+                                  }`}
+                                />
+                                <span>{displayConfidence > 0 ? `${displayConfidence}%` : 'N/A'}</span>
+                              </span>
+                            );
+                          })()}
                         </td>
 
                         {/* Upload Date */}
@@ -772,7 +790,7 @@ export const AdminOcrQueue: React.FC<AdminOcrQueueProps> = ({ onNavigate, onLogo
                         : 'ocr-confidence-low'
                     }`}
                   >
-                    {selectedReviewItem.confidence}% Confidence
+                    {selectedReviewItem.confidence > 0 ? `${selectedReviewItem.confidence}% Confidence` : 'Confidence unavailable'}
                   </span>
                 </div>
                 <p className="text-xs text-[#494552]">

@@ -87,6 +87,16 @@ describe('Prescription Refill (D01), Export (D02) & Unified Clinical Export (Pha
     service = module.get<DoctorService>(DoctorService);
   });
 
+  it('rejects issued-only actions for an unissued draft', async () => {
+    mockRepo.findPrescriptionById.mockResolvedValue({ ...basePrescription, status: 'DRAFT' });
+    await expect(service.refillPrescription(mockDoctorUserId, mockPrescriptionId, { quantity: 1 }, ['DOCTOR'])).rejects.toThrow('unissued draft');
+    await expect(service.discontinuePrescription(mockDoctorUserId, mockPrescriptionId, { reason: 'Synthetic test' }, ['DOCTOR'])).rejects.toThrow('unissued draft');
+    await expect(service.markPrescriptionCollected(mockDoctorUserId, mockPrescriptionId, ['DOCTOR'])).rejects.toThrow('issued prescription');
+    await expect(service.exportPrescription(mockDoctorUserId, mockPrescriptionId, ['DOCTOR'])).rejects.toThrow('unissued draft');
+    expect(mockRepo.refillPrescriptionAtomic).not.toHaveBeenCalled();
+    expect(mockRepo.updatePrescription).not.toHaveBeenCalled();
+  });
+
   // ─── D01: Prescription Refill ───────────────────────────────────────────────
 
   describe('D01: Prescription Refill (POST /api/v1/prescriptions/:prescriptionId/refill)', () => {

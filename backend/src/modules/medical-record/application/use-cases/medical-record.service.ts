@@ -1098,11 +1098,13 @@ export class MedicalRecordService {
         ? await this.repository.findAttachmentByFileName(filename)
         : null;
 
-    // Authorization against attachment owner/patient
-    const uuidMatch = filename.match(/^att-([0-9a-fA-F-]{36})-/);
-    const fileTargetProfileId =
-      attachment?.patientProfileId ||
-      (uuidMatch ? uuidMatch[1] : filename.split('-')[1] || null);
+    if (!attachment) throw new NotFoundException('Attachment not found');
+    if (attachment.virusScanStatus !== 'CLEAN') throw new ForbiddenException('Original attachment unavailable pending successful security scanning');
+    if (attachment.category === 'SCANNED_DOC' && !attachment.checksum) throw new ForbiddenException('Original scanned document lacks integrity evidence');
+
+    // The persisted attachment owner is authoritative; a filename is never identity evidence.
+    const fileTargetProfileId = attachment.patientProfileId;
+    if (!fileTargetProfileId) throw new ForbiddenException('Attachment ownership unavailable');
 
     const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
     const isClinicianOrStaff = upperRoles.some((r) =>
@@ -1271,7 +1273,7 @@ export class MedicalRecordService {
       recipientType: dto?.recipientType,
       familyMemberId: dto?.familyMemberId,
       appointmentId: dto?.appointmentId,
-      chiefComplaint: dto?.chiefComplaint || dto?.recordType || undefined,
+      chiefComplaint: dto?.chiefComplaint || undefined,
       clinicalNotes: dto?.notes || undefined,
       encounter: (dto?.doctorName || dto?.facilityName) ? {
         providerName: dto.doctorName,
@@ -1500,6 +1502,8 @@ export class MedicalRecordService {
     if (!attachment) {
       throw new NotFoundException('Attachment not found');
     }
+    if (attachment.virusScanStatus !== 'CLEAN') throw new ForbiddenException('Original attachment unavailable pending successful security scanning');
+    if (attachment.category === 'SCANNED_DOC' && !attachment.checksum) throw new ForbiddenException('Original scanned document lacks integrity evidence');
 
     const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
     const isClinicianOrStaff = upperRoles.some((r) =>

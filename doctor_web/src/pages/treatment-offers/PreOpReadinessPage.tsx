@@ -127,6 +127,12 @@ export const PreOpReadinessPage: React.FC = () => {
     }
   }, [location.search, offer.appointmentId, offer.patientId]);
 
+  // Gate states for interactive clinical evaluation
+  const [labCleared, setLabCleared] = useState<boolean>(false);
+  const [anesthesiaCleared, setAnesthesiaCleared] = useState<boolean>(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [patientVitals, setPatientVitals] = useState<VitalSignsDTO[]>([]);
+
   const appointment: AppointmentRecord = {
     appointmentId: offer.offerId ? `#PROC-${offer.offerId.slice(0, 8).toUpperCase()}` : '',
     offerId: offer.offerId || id || '',
@@ -138,9 +144,7 @@ export const PreOpReadinessPage: React.FC = () => {
     facilityAddress: offer.facility || realAppointment?.facility?.address || user?.organization || 'Clinical Facility',
     suite: offer.department || realAppointment?.consultationType || 'Procedure Suite',
     scheduledDate: offer.expirationDate || 'Pending Final Confirmation',
-    scheduledTime: realAppointment?.scheduledAt
-      ? new Date(realAppointment.scheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      : 'Time Pending',
+    scheduledTime: realAppointment?.startTime || 'Time Pending',
     arrivalWindow: 'Per pre-op instructions',
     attendingDoctor: user?.fullName || offer.attendingDoctor || 'Attending Physician',
     attendingLicense: user?.specialty || 'Clinical Specialist',
@@ -169,12 +173,6 @@ export const PreOpReadinessPage: React.FC = () => {
     .join('')
     .slice(0, 2)
     .toUpperCase();
-
-  // Gate states for interactive clinical evaluation
-  const [labCleared, setLabCleared] = useState<boolean>(false);
-  const [anesthesiaCleared, setAnesthesiaCleared] = useState<boolean>(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [patientVitals, setPatientVitals] = useState<VitalSignsDTO[]>([]);
 
   useEffect(() => {
     if (offer.patientId) {

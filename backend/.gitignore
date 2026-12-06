@@ -3,4 +3,7 @@ dist
 .env
 .env.*
 !.env.example
+secrets/
+*-7078a7d86d90.json
+google-wallet-service.json
 

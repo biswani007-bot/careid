@@ -92,6 +92,10 @@ export function normalizeClinicalSubject(
     input.clinicalSubjectType || input.recipientType || input.subjectType,
     familyMemberId
   );
+  const declaredTypes = [input.clinicalSubjectType, input.recipientType, input.subjectType]
+    .map(cleanStr).filter(Boolean).map(t => t.toUpperCase() === 'PATIENT' ? 'SELF' : t.toUpperCase());
+  if (declaredTypes.some(t => t !== canonicalType) ||
+      (canonicalType === 'FAMILY_MEMBER' && !familyMemberId)) return null;
 
   const rawPatientProfileId = stripFamilyPrefix(
     cleanStr(input.bookingAccountId) || cleanStr(input.patientProfileId) || (familyMemberId ? '' : rawId)
@@ -101,7 +105,9 @@ export function normalizeClinicalSubject(
 
   const clinicalSubjectId =
     cleanStr(input.clinicalSubjectId) ||
-    (canonicalType === 'FAMILY_MEMBER' ? familyMemberId || patientProfileId : patientProfileId);
+    (canonicalType === 'FAMILY_MEMBER' ? familyMemberId! : patientProfileId);
+  if (canonicalType === 'FAMILY_MEMBER' && (clinicalSubjectId !== familyMemberId ||
+      !bookingAccountId || bookingAccountId === familyMemberId)) return null;
 
   if (!clinicalSubjectId && !patientProfileId && !familyMemberId) {
     return null;
@@ -155,22 +161,26 @@ export function getSubjectCompositeKey(subject: {
 export function resolveProfileRoute(
   patientProfileId?: string | null,
   familyMemberId?: string | null,
-  subSection?: 'history' | 'vitals' | 'financing'
+  subSection?: 'history' | 'vitals' | 'financing',
+  context?: { appointmentId?: string | null; encounterId?: string | null }
 ): string {
   const fmId = extractFamilyMemberIdFromTarget(patientProfileId, familyMemberId);
   const cleanPatientId = stripFamilyPrefix(patientProfileId);
   const suffix = subSection ? `/${subSection}` : '';
+  const params = new URLSearchParams();
+  if (context?.appointmentId) params.set('appointmentId', context.appointmentId);
+  if (context?.encounterId) params.set('encounterId', context.encounterId);
 
   if (fmId) {
     const base = `/clinical-subjects/family/${encodeURIComponent(fmId)}${suffix}`;
     if (cleanPatientId && cleanPatientId.toLowerCase() !== fmId.toLowerCase()) {
-      return `${base}?patientProfileId=${encodeURIComponent(cleanPatientId)}`;
+      params.set('patientProfileId', cleanPatientId);
     }
-    return base;
+    return params.size ? `${base}?${params}` : base;
   }
 
   if (cleanPatientId) {
-    return `/patients/${encodeURIComponent(cleanPatientId)}${suffix}`;
+    return `/patients/${encodeURIComponent(cleanPatientId)}${suffix}${params.size ? `?${params}` : ''}`;
   }
 
   return '/patients';
@@ -277,7 +287,7 @@ export function resolveSubjectFromSearchParams(
     cleanStr(searchParams.get('recipientType')) ||
     cleanStr(searchParams.get('subjectType'));
 
-  const hasExplicitUrlSubject = Boolean(queryFmId || routeFmId || queryPatientId || routePatientId);
+  const hasExplicitUrlSubject = Boolean(queryFmId || routeFmId || queryPatientId || routePatientId || explicitType || searchParams.get('appointmentId') || searchParams.get('encounterId') || searchParams.get('clinicalSubjectId'));
 
   const rawFmId =
     routeFmId ||
@@ -319,19 +329,23 @@ export function resolveSubjectFromSearchParams(
     (!hasExplicitUrlSubject ? fallbackSubject?.encounterId || null : null) ||
     null;
 
-  const profileLookupId = rawFmId
+  const types = ['clinicalSubjectType', 'recipientType', 'subjectType'].map(k => cleanStr(searchParams.get(k)).toUpperCase()).filter(Boolean).map(t => t === 'PATIENT' ? 'SELF' : t);
+  const declaredSubject = cleanStr(searchParams.get('clinicalSubjectId'));
+  const invalid = (isFamilyMember && !rawFmId) || (routeFmId && queryFmId && routeFmId !== queryFmId) ||
+    types.some(t => t !== clinicalSubjectType) || (declaredSubject && declaredSubject !== clinicalSubjectId);
+  const profileLookupId = invalid ? undefined : rawFmId
     ? `family:${rawFmId}`
     : guardianId
       ? guardianId
       : undefined;
 
   return {
-    patientProfileId: guardianId,
-    bookingAccountId: guardianId,
-    familyMemberId: isFamilyMember ? rawFmId || null : null,
+    patientProfileId: invalid ? '' : guardianId,
+    bookingAccountId: invalid ? '' : guardianId,
+    familyMemberId: !invalid && isFamilyMember ? rawFmId || null : null,
     clinicalSubjectType,
     recipientType: clinicalSubjectType,
-    clinicalSubjectId,
+    clinicalSubjectId: invalid ? '' : clinicalSubjectId,
     appointmentId,
     encounterId,
     isFamilyMember,
@@ -372,9 +386,8 @@ export function buildMedicalRecordsUrl(
   if (options?.category && options.category !== 'ALL') query.set('category', options.category);
 
   if (fmId) {
-    // Prefer dedicated dependent endpoint (PROJECT.md §5) when routing by familyMemberId
-    const qs = query.toString();
-    return `/api/v1/doctors/clinical-subjects/family/${encodeURIComponent(fmId)}/medical-records${qs ? `?${qs}` : ''}`;
+    query.set('familyMemberId', fmId);
+    query.set('recipientType', 'FAMILY_MEMBER');
   }
 
   const cleanPatientId = stripFamilyPrefix(patientId);
@@ -398,8 +411,8 @@ export function buildVitalsUrl(
   if (options?.limit) query.set('limit', String(options.limit));
 
   if (fmId) {
-    const qs = query.toString();
-    return `/api/v1/doctors/clinical-subjects/family/${encodeURIComponent(fmId)}/vitals${qs ? `?${qs}` : ''}`;
+    query.set('familyMemberId', fmId);
+    query.set('recipientType', 'FAMILY_MEMBER');
   }
 
   const cleanPatientId = stripFamilyPrefix(patientId);
@@ -546,11 +559,7 @@ export function filterRecordsByClinicalSubject<
       if (recFm) {
         return recFm === cleanFm;
       }
-      if (criteria.scopedToDedicatedFamilyEndpoint) {
-        return true;
-      }
-      const recId = cleanStr(r.patientProfileId || r.patientId || r.patient?.id).toLowerCase();
-      return recId === cleanFm;
+      return false;
     });
   }
 

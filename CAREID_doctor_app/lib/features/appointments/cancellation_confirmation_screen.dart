@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/app_bottom_nav.dart';
-import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
 
@@ -14,19 +13,35 @@ class CancellationConfirmationScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rawArg = appointmentArg ?? ModalRoute.of(context)?.settings.arguments;
+    final routeArg = ModalRoute.of(context)?.settings.arguments;
+    final rawArg = routeArg ?? appointmentArg;
+
+    const emptyApt = Appointment(
+      id: '',
+      patient: Patient(
+        id: '',
+        name: '',
+        age: 0,
+        gender: '',
+        bloodGroup: '',
+        careId: '',
+        allergies: [],
+        chronicConditions: [],
+      ),
+      time: '',
+      date: '',
+      type: '',
+      status: '',
+    );
 
     Appointment apt;
-    String recordedReason = 'Physician Emergency Duty';
-    String physicianRemarks =
-        '“Doctor called into emergency cardiac catheterization lab. Slot release verified by Department Attending.”';
+    String recordedReason = '';
+    String physicianRemarks = '';
     bool autoPromptActive = true;
     bool returnReferralEnabled = true;
 
-    if (rawArg is Appointment) {
-      apt = rawArg;
-    } else if (rawArg is Map) {
-      apt = (rawArg['appointment'] as Appointment?) ?? MockData.appointments[0];
+    if (rawArg is Map) {
+      apt = (rawArg['appointment'] as Appointment?) ?? appointmentArg ?? emptyApt;
       if (rawArg['reason'] != null) {
         recordedReason = rawArg['reason'].toString();
       }
@@ -39,8 +54,12 @@ class CancellationConfirmationScreen extends StatelessWidget {
       if (rawArg['returnReferral'] != null) {
         returnReferralEnabled = rawArg['returnReferral'] as bool;
       }
+    } else if (appointmentArg != null) {
+      apt = appointmentArg!;
+    } else if (rawArg is Appointment) {
+      apt = rawArg;
     } else {
-      apt = MockData.appointments[0];
+      apt = emptyApt;
     }
 
     return Scaffold(
@@ -479,7 +498,7 @@ class CancellationConfirmationScreen extends StatelessWidget {
 
     final displayName = patient.name.isNotEmpty
         ? patient.name
-        : 'Robert J. Sterling';
+        : 'Patient';
     final ageStr = patient.age > 0 ? '${patient.age}y' : '45y';
     final genderStr = patient.gender.isNotEmpty ? patient.gender : 'Male';
     final careIdStr = patient.careId.isNotEmpty ? patient.careId : '#8472-9901';
@@ -1071,7 +1090,7 @@ class CancellationConfirmationScreen extends StatelessWidget {
   Widget _buildGovernanceNotice(Appointment apt) {
     final patientName = apt.patient.name.isNotEmpty
         ? apt.patient.name
-        : 'Robert J. Sterling';
+        : 'Patient';
     final aptId = apt.id.isNotEmpty
         ? (apt.id.startsWith('#')
               ? apt.id.toUpperCase()
@@ -1177,7 +1196,7 @@ class CancellationConfirmationScreen extends StatelessWidget {
                   if (apt.id.isNotEmpty && !apt.id.startsWith('apt-figma')) {
                     await AppointmentService().cancelAppointment(
                       apt.id,
-                      reason: 'Physician Emergency Duty',
+                      reason: 'Schedule Adjustment',
                     );
                   }
                 } catch (_) {}

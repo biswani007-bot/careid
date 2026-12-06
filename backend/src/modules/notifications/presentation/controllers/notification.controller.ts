@@ -1,11 +1,12 @@
 import {
-  Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuards, Req, HttpCode, HttpStatus,
+  Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuards, Req, HttpCode, HttpStatus, Optional,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { RolesGuard } from '@modules/auth/infrastructure/guards/roles.guard';
 import { Roles } from '@modules/auth/infrastructure/decorators/roles.decorator';
 import { NotificationService } from '../../application/use-cases/notification.service';
+import { FcmService } from '../../infrastructure/fcm.service';
 import {
   NotificationTemplateResponseDto, NotificationResponseDto, NotificationPreferenceResponseDto,
   NotificationQueueResponseDto, NotificationAuditLogResponseDto, NotificationDashboardResponseDto,
@@ -20,7 +21,36 @@ import {
 @UseGuards(AuthGuard('jwt'), RolesGuard)
 @ApiBearerAuth('JWT-Auth')
 export class NotificationController {
-  constructor(private readonly notificationService: NotificationService) {}
+  constructor(
+    private readonly notificationService: NotificationService,
+    @Optional() private readonly fcmService?: FcmService,
+  ) {}
+
+  // ─── Device Tokens (FCM) ─────────────────────────────────────────────────
+
+  @Post('device-token')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Register FCM device token for current user' })
+  async registerDeviceToken(
+    @Req() req: any,
+    @Body() body: { token: string },
+  ): Promise<{ success: boolean }> {
+    const userId = req.user?.userId || req.user?.id;
+    this.fcmService?.registerDeviceToken(userId, body?.token);
+    return { success: true };
+  }
+
+  @Delete('device-token')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Unregister FCM device token for current user' })
+  async unregisterDeviceToken(
+    @Req() req: any,
+    @Body() body?: { token?: string },
+  ): Promise<{ success: boolean }> {
+    const userId = req.user?.userId || req.user?.id;
+    this.fcmService?.unregisterDeviceToken(userId, body?.token);
+    return { success: true };
+  }
 
   // ─── Dashboard Stats ─────────────────────────────────────────────────────
 

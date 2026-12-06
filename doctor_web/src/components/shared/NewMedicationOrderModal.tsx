@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Pill,
   X,
@@ -8,12 +8,16 @@ import {
   CheckCircle2,
   User,
   Phone,
+  ShieldCheck,
+  ShieldAlert,
+  Save,
 } from 'lucide-react';
 import {
   prescriptionService,
   CreatePrescriptionPayload,
   BackendPrescription,
 } from '@/services/prescriptionService';
+import { requireCompletedScreening, validateScreeningSubject } from '@/utils/prescriptionScreening';
 
 function createIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -72,13 +76,38 @@ export const NewMedicationOrderModal: React.FC<NewMedicationOrderModalProps> = (
   const [isPatientConfirmed, setIsPatientConfirmed] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isScreening, setIsScreening] = useState(false);
+  const [screeningError, setScreeningError] = useState<string | null>(null);
+  const [screeningResult, setScreeningResult] = useState<{
+    signature: string;
+    hasConflict: boolean;
+    severity: string;
+    screeningStatus: 'COMPLETE' | 'INCOMPLETE';
+    missingData: string[];
+    patientProfileId?: string;
+    recipientType?: 'SELF' | 'FAMILY_MEMBER';
+    familyMemberId?: string | null;
+    clinicalSubjectId?: string;
+    interactions: Array<{ drugA: string; drugB: string; severity: string; clinicalDescription: string; recommendation: string }>;
+    allergyAlerts: Array<{ drugName: string; allergyMatched: string; severity: string; reaction: string }>;
+    duplicateTherapyAlerts: Array<{ drugA: string; drugB: string; therapeuticClass: string; warning: string }>;
+  } | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() => createIdempotencyKey());
+  const submitting = useRef(false);
+  const screeningRequestId = useRef(0);
 
-  const targetSubjectKey = `${patient?.bookingAccountId || patient?.id || ''}:${patient?.familyMemberId || 'SELF'}`;
+  const targetSubjectKey = JSON.stringify([patient?.bookingAccountId, patient?.patientProfileId, patient?.id, patient?.familyMemberId, patient?.recipientType, patient?.clinicalSubjectType, patient?.clinicalSubjectId, appointmentId, encounterId, isOpen]);
+  const currentSubjectKey = useRef(targetSubjectKey);
+  currentSubjectKey.current = targetSubjectKey;
   useEffect(() => {
     if (isOpen) {
       setIdempotencyKey(createIdempotencyKey());
       setFormError(null);
+      setIsPatientConfirmed(false);
+      setScreeningResult(null);
+      setScreeningError(null);
+      setIsScreening(false);
+      screeningRequestId.current += 1;
     }
   }, [isOpen, targetSubjectKey]);
 
@@ -105,10 +134,183 @@ export const NewMedicationOrderModal: React.FC<NewMedicationOrderModalProps> = (
 
   const careId = patient.patientNumber || 'CAREID-PT';
   const hasDocumentedAllergies = Boolean(patient.knownAllergies && patient.knownAllergies.length > 0);
+  const currentScreeningSignature = JSON.stringify([
+    targetSubjectKey,
+    medication.trim().toLowerCase(),
+    dosage.trim().toLowerCase(),
+    frequency.trim().toLowerCase(),
+  ]);
+  const activeScreening =
+    screeningResult && screeningResult.signature === currentScreeningSignature
+      ? screeningResult
+      : null;
+
+  const isCurrentScreeningApproved = (() => {
+    if (!activeScreening) return false;
+    try {
+      const subject = {
+        bookingAccountId: resolvedBookingAccountId,
+        recipientType: resolvedRecipientType,
+        familyMemberId: resolvedFamilyMemberId,
+        clinicalSubjectId: resolvedClinicalSubjectId,
+      };
+      requireCompletedScreening(subject, activeScreening);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  const buildOrderPayload = (statusOverride?: 'DRAFT'): CreatePrescriptionPayload => ({
+    title: `Prescription for ${indication.trim()}`,
+    medicationName: medication.trim(),
+    dosage: dosage.trim(),
+    frequency: frequency.trim(),
+    duration: duration.trim() || undefined,
+    indication: indication.trim(),
+    instructions: instructions.trim() || undefined,
+    facilityName: facilityName?.trim() || undefined,
+    providerName: doctorDisplayName,
+    pickupReminderEnabled: pickupReminder,
+    pickupReminderHours: pickupReminder ? pickupReminderHours : undefined,
+    appointmentId: appointmentId || undefined,
+    encounterId: encounterId || undefined,
+    recipientType: resolvedRecipientType,
+    familyMemberId: resolvedFamilyMemberId,
+    clinicalSubjectType: resolvedRecipientType,
+    clinicalSubjectId: resolvedClinicalSubjectId,
+    bookingAccountId: resolvedBookingAccountId || undefined,
+    status: statusOverride,
+    idempotencyKey: statusOverride === 'DRAFT' ? `${idempotencyKey}-draft` : idempotencyKey,
+  });
+
+  const handleRunScreening = async () => {
+    if (isScreening || isSubmitting) return;
+    setFormError(null);
+    setScreeningError(null);
+
+    if (!medication.trim()) {
+      setScreeningError('Enter a medication name before running safety screening.');
+      return;
+    }
+
+    const reqId = ++screeningRequestId.current;
+    const subjectSnapshotKey = targetSubjectKey;
+    const signatureSnapshot = currentScreeningSignature;
+    setIsScreening(true);
+    try {
+      if (
+        (patient.recipientType && patient.recipientType !== resolvedRecipientType) ||
+        (patient.clinicalSubjectType && patient.clinicalSubjectType !== resolvedRecipientType) ||
+        (patient.bookingAccountId &&
+          patient.patientProfileId &&
+          patient.bookingAccountId !== patient.patientProfileId)
+      ) {
+        throw new Error('Conflicting clinical subject identifiers.');
+      }
+      const subject = {
+        bookingAccountId: resolvedBookingAccountId,
+        recipientType: resolvedRecipientType,
+        familyMemberId: resolvedFamilyMemberId,
+        clinicalSubjectId: resolvedClinicalSubjectId,
+      };
+      validateScreeningSubject(subject);
+
+      const screening = await prescriptionService.checkInteractions({
+        ...subject,
+        patientProfileId: subject.bookingAccountId,
+        clinicalSubjectType: subject.recipientType,
+        appointmentId,
+        encounterId,
+        medications: [
+          {
+            drugName: medication.trim(),
+            dosage: dosage.trim() || undefined,
+            frequency: frequency.trim() || undefined,
+          },
+        ],
+      });
+
+      if (
+        reqId !== screeningRequestId.current ||
+        currentSubjectKey.current !== subjectSnapshotKey
+      ) {
+        return;
+      }
+
+      setScreeningResult({
+        ...screening,
+        signature: signatureSnapshot,
+      });
+    } catch (err: unknown) {
+      if (
+        reqId !== screeningRequestId.current ||
+        currentSubjectKey.current !== subjectSnapshotKey
+      ) {
+        return;
+      }
+      const msg =
+        err instanceof Error ? err.message : 'Unable to complete clinical safety screening.';
+      setScreeningError(msg);
+      setScreeningResult(null);
+    } finally {
+      if (reqId === screeningRequestId.current) {
+        setIsScreening(false);
+      }
+    }
+  };
+
+  const handleSaveDraft = async () => {
+    if (submitting.current || isSubmitting) return;
+    setFormError(null);
+
+    if (!submitTargetPatientId) {
+      setFormError('No valid patient record attached to this medication order.');
+      return;
+    }
+    if (!medication.trim()) {
+      setFormError('Please enter medication name.');
+      return;
+    }
+    if (!dosage.trim()) {
+      setFormError('Please enter dosage (e.g. 20mg, 500mg).');
+      return;
+    }
+    if (!indication.trim()) {
+      setFormError('Please enter clinical indication or diagnosis for this prescription.');
+      return;
+    }
+
+    submitting.current = true;
+    setIsSubmitting(true);
+    try {
+      const subject = {
+        bookingAccountId: resolvedBookingAccountId,
+        recipientType: resolvedRecipientType,
+        familyMemberId: resolvedFamilyMemberId,
+        clinicalSubjectId: resolvedClinicalSubjectId,
+      };
+      validateScreeningSubject(subject);
+      const payload = buildOrderPayload('DRAFT');
+      const result = await prescriptionService.createPrescription(
+        subject.bookingAccountId,
+        payload
+      );
+      setIdempotencyKey(createIdempotencyKey());
+      onSuccess(result);
+      onClose();
+    } catch (err: unknown) {
+      const errorMsg = err instanceof Error ? err.message : 'Failed to save draft prescription.';
+      setFormError(errorMsg);
+    } finally {
+      submitting.current = false;
+      setIsSubmitting(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
+    if (submitting.current) return;
     setFormError(null);
 
     if (!submitTargetPatientId) {
@@ -136,31 +338,30 @@ export const NewMedicationOrderModal: React.FC<NewMedicationOrderModalProps> = (
       return;
     }
 
+    submitting.current = true;
     setIsSubmitting(true);
     try {
-      const payload: CreatePrescriptionPayload = {
-        title: `Prescription for ${indication.trim()}`,
-        medicationName: medication.trim(),
-        dosage: dosage.trim(),
-        frequency: frequency.trim(),
-        duration: duration.trim() || undefined,
-        indication: indication.trim(),
-        instructions: instructions.trim() || undefined,
-        facilityName: facilityName?.trim() || undefined,
-        providerName: doctorDisplayName,
-        pickupReminderEnabled: pickupReminder,
-        pickupReminderHours: pickupReminder ? pickupReminderHours : undefined,
-        appointmentId: appointmentId || undefined,
-        encounterId: encounterId || undefined,
-        recipientType: resolvedRecipientType,
-        familyMemberId: resolvedFamilyMemberId,
-        clinicalSubjectType: resolvedRecipientType,
-        clinicalSubjectId: resolvedClinicalSubjectId,
-        bookingAccountId: resolvedBookingAccountId || undefined,
-        idempotencyKey,
-      };
+      if ((patient.recipientType && patient.recipientType !== resolvedRecipientType) ||
+          (patient.clinicalSubjectType && patient.clinicalSubjectType !== resolvedRecipientType) ||
+          (patient.bookingAccountId && patient.patientProfileId && patient.bookingAccountId !== patient.patientProfileId)) {
+        throw new Error('Conflicting clinical subject identifiers.');
+      }
+      const subject = { bookingAccountId: resolvedBookingAccountId, recipientType: resolvedRecipientType, familyMemberId: resolvedFamilyMemberId, clinicalSubjectId: resolvedClinicalSubjectId };
+      validateScreeningSubject(subject);
+      const payload = buildOrderPayload();
 
-      const result = await prescriptionService.createPrescription(submitTargetPatientId, payload);
+      let screening = activeScreening;
+      if (!screening) {
+        const fetched = await prescriptionService.checkInteractions({
+          ...subject, patientProfileId: subject.bookingAccountId, clinicalSubjectType: subject.recipientType,
+          appointmentId, encounterId, medications: [{ drugName: payload.medicationName, dosage: payload.dosage, frequency: payload.frequency }],
+        });
+        screening = { ...fetched, signature: currentScreeningSignature };
+        setScreeningResult(screening);
+      }
+      requireCompletedScreening(subject, screening);
+      if (currentSubjectKey.current !== targetSubjectKey) throw new Error('Clinical subject changed during screening. Please review again.');
+      const result = await prescriptionService.createPrescription(subject.bookingAccountId, payload);
 
       // Reset form and rotate idempotency key for any subsequent order
       setMedication('');
@@ -180,6 +381,7 @@ export const NewMedicationOrderModal: React.FC<NewMedicationOrderModalProps> = (
       const errorMsg = err instanceof Error ? err.message : 'Failed to issue medication order.';
       setFormError(errorMsg);
     } finally {
+      submitting.current = false;
       setIsSubmitting(false);
     }
   };
@@ -211,6 +413,7 @@ export const NewMedicationOrderModal: React.FC<NewMedicationOrderModalProps> = (
           <button
             type="button"
             onClick={onClose}
+            disabled={isSubmitting}
             className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
             aria-label="Close dialog"
           >
@@ -323,6 +526,7 @@ export const NewMedicationOrderModal: React.FC<NewMedicationOrderModalProps> = (
 
         {/* Medication Order Form */}
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+          <fieldset disabled={isSubmitting} className="space-y-3.5">
           <div className="space-y-1">
             <label className="font-semibold text-slate-700 block">
               Medication Name <span className="text-rose-500">*</span>
@@ -467,18 +671,136 @@ export const NewMedicationOrderModal: React.FC<NewMedicationOrderModalProps> = (
             </label>
           </div>
 
+          {/* 3. Pre-Submit RX-09 Safety Screening Section */}
+          <div
+            data-testid="rx09-screening-panel"
+            className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5 text-xs"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1.5 font-bold text-slate-800">
+                <ShieldCheck className="size-4 text-[#5b14b8]" />
+                <span>RX-09 Clinical Safety Screening</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleRunScreening}
+                disabled={isScreening || isSubmitting || !medication.trim()}
+                className="px-3 py-1.5 rounded-lg bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 cursor-pointer"
+              >
+                {isScreening ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" />
+                    <span>Screening...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="size-3.5" />
+                    <span>{activeScreening ? 'Re-run Safety Screening' : 'Run Safety Screening'}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {screeningError && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 flex items-start gap-2">
+                <AlertCircle className="size-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{screeningError}</span>
+              </div>
+            )}
+
+            {!activeScreening && !screeningError && (
+              <p className="text-[11px] text-slate-600">
+                Run authoritative interaction and allergy screening before issuing an ACTIVE prescription. You can still save an unissued draft at any time.
+              </p>
+            )}
+
+            {activeScreening && (activeScreening.screeningStatus !== 'COMPLETE' || activeScreening.missingData.length > 0) && (
+              <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 space-y-1.5">
+                <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                  <ShieldAlert className="size-4 text-amber-700 shrink-0" />
+                  <span>Safety Screening Incomplete — Issuance Blocked</span>
+                </div>
+                <p className="text-[11px] text-amber-900">
+                  Authoritative clinical screening returned <span className="font-mono font-bold">{activeScreening.screeningStatus}</span>. ACTIVE issuance is disabled; an unissued draft can still be saved.
+                </p>
+                {activeScreening.missingData.length > 0 && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {activeScreening.missingData.map((code) => (
+                      <span
+                        key={code}
+                        className="px-2 py-0.5 rounded bg-amber-100 border border-amber-300 font-mono text-[10px] font-bold text-amber-950"
+                      >
+                        {code}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeScreening &&
+              activeScreening.screeningStatus === 'COMPLETE' &&
+              activeScreening.missingData.length === 0 &&
+              (activeScreening.hasConflict ||
+                activeScreening.interactions.length > 0 ||
+                activeScreening.allergyAlerts.length > 0 ||
+                activeScreening.duplicateTherapyAlerts.length > 0) && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-900 space-y-1.5">
+                  <div className="flex items-center gap-1.5 font-bold text-rose-800">
+                    <AlertTriangle className="size-4 text-rose-600 shrink-0" />
+                    <span>Clinical Conflicts Detected — Issuance Blocked</span>
+                  </div>
+                  {activeScreening.allergyAlerts.map((a, idx) => (
+                    <p key={`alg-${idx}`} className="text-[11px]">
+                      Allergy Alert: {a.drugName} ({a.allergyMatched}) — {a.reaction}
+                    </p>
+                  ))}
+                  {activeScreening.interactions.map((i, idx) => (
+                    <p key={`int-${idx}`} className="text-[11px]">
+                      Interaction: {i.drugA} + {i.drugB} ({i.severity}) — {i.clinicalDescription}
+                    </p>
+                  ))}
+                  {activeScreening.duplicateTherapyAlerts.map((d, idx) => (
+                    <p key={`dup-${idx}`} className="text-[11px]">
+                      Duplicate Therapy: {d.drugA} / {d.drugB} — {d.warning}
+                    </p>
+                  ))}
+                </div>
+              )}
+
+            {isCurrentScreeningApproved && (
+              <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 flex items-center gap-2">
+                <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
+                <span className="font-semibold">
+                  Safety Screening Complete — No Drug Interactions or Allergy Conflicts Detected.
+                </span>
+              </div>
+            )}
+          </div>
+
+          </fieldset>
           {/* Action Buttons */}
-          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100 flex-wrap">
             <button
               type="button"
               onClick={onClose}
+              disabled={isSubmitting}
               className="px-4 py-2 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
             >
               Cancel
             </button>
             <button
+              type="button"
+              onClick={handleSaveDraft}
+              disabled={isSubmitting || isScreening}
+              className="px-4 py-2 rounded-xl border border-[#5b14b8]/30 bg-purple-50 text-[#5b14b8] hover:bg-purple-100 text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Save className="size-3.5" />
+              <span>Save Draft</span>
+            </button>
+            <button
               type="submit"
-              disabled={isSubmitting || !isPatientConfirmed}
+              disabled={isSubmitting || isScreening || !isPatientConfirmed || !isCurrentScreeningApproved}
               className="px-5 py-2 rounded-xl bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-bold hover:opacity-95 transition-all shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? (

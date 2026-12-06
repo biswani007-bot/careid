@@ -101,16 +101,12 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
     try {
       final tempDir = await getTemporaryDirectory();
       final safeName = title.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
-      final file = File('${tempDir.path}/$safeName');
+      final viewDir = await tempDir.createTemp('careid-original-');
+      final file = File('${viewDir.path}/$safeName');
       if (bytes != null && bytes.isNotEmpty) {
         await file.writeAsBytes(bytes);
       } else if (fileUrl != null && fileUrl.isNotEmpty) {
         final res = await HealthRecordsService.instance.downloadAttachmentBytes(fileUrl);
-        if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
-          await file.writeAsBytes(res.data!);
-        }
-      } else {
-        final res = await HealthRecordsService.instance.exportRecordsPdf();
         if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
           await file.writeAsBytes(res.data!);
         }
@@ -164,12 +160,6 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
       List<int>? bytes = existingBytes;
       if ((bytes == null || bytes.isEmpty) && fileUrl != null && fileUrl.isNotEmpty) {
         final res = await HealthRecordsService.instance.downloadAttachmentBytes(fileUrl);
-        if (res.isSuccess && res.data != null) {
-          bytes = res.data;
-        }
-      }
-      if (bytes == null || bytes.isEmpty) {
-        final res = await HealthRecordsService.instance.exportRecordsPdf();
         if (res.isSuccess && res.data != null) {
           bytes = res.data;
         }
@@ -379,13 +369,16 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
                                                 resolved = '$base$resolved';
                                               }
                                               final tok = SessionManager.instance.accessToken ?? '';
-                                              if (tok.isNotEmpty) {
-                                                resolved = '$resolved${resolved.contains('?') ? '&' : '?'}token=$tok';
+                                              final expected = Uri.parse(ApiConstants.baseUrl);
+                                              final uri = Uri.tryParse(resolved);
+                                              if (uri == null || (!uri.isScheme('http') && !uri.isScheme('https'))) {
+                                                return _buildDocumentUnavailable();
                                               }
+                                              final isSameOrigin = uri.origin == expected.origin;
                                               return Image.network(
                                                 resolved,
                                                 fit: BoxFit.contain,
-                                                headers: tok.isNotEmpty ? {'Authorization': 'Bearer $tok'} : null,
+                                                headers: (isSameOrigin && tok.isNotEmpty) ? {'Authorization': 'Bearer $tok'} : null,
                                                 errorBuilder: (ctx, err, st) => _buildDocumentUnavailable(),
                                               );
                                             },

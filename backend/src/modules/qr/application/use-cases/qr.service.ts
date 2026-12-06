@@ -1466,7 +1466,7 @@ export class QrService {
         entityType: 'DEPENDENT_IDENTITY',
         verifierUserId,
         validationResult: 'VALID',
-        accessOutcome: 'ALLOWED',
+        accessOutcome: clinicalAccess.granted ? 'ALLOWED' : 'DENIED_UNAUTHORIZED',
         disclosedFields: ['id', 'fullName', 'relationship', 'careIdNumber'],
         viewerIdentity,
         deviceInfo: dto.deviceInfo,
@@ -1595,7 +1595,7 @@ export class QrService {
       entityType: 'PATIENT_IDENTITY',
       verifierUserId,
       validationResult: 'VALID',
-      accessOutcome: 'ALLOWED',
+      accessOutcome: clinicalAccess.granted ? 'ALLOWED' : 'DENIED_UNAUTHORIZED',
       disclosedFields: ['id', 'patientNumber', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl'],
       viewerIdentity,
       deviceInfo: dto.deviceInfo,
@@ -1967,21 +1967,39 @@ export class QrService {
     return { processed: count, message: `Successfully revoked ${count} QR codes` };
   }
 
-  async getDoctorScanHistory(verifierUserId: string): Promise<QrScanLogItemDto[]> {
+  async getDoctorScanHistory(verifierUserId: string, roles: string[] = []): Promise<QrScanLogItemDto[]> {
+    const caller = await this.verifyCallerEligibility(verifierUserId, roles);
     const logs = await this.repository.findScanLogsByVerifier(verifierUserId);
-    return logs.map((l) => ({
+    return Promise.all(logs.map(async (l) => {
+      let subject: Partial<QrScanLogItemDto> = {};
+      if (l.validationResult === 'VALID' && l.accessOutcome === 'ALLOWED' && Array.isArray(l.disclosedFields) && l.disclosedFields.includes('fullName')) {
+        if (l.entityType === 'DEPENDENT_IDENTITY') {
+          const member = await this.repository.findFamilyMemberForGuardian?.(l.entityId);
+          const access = member?.patientProfile ? await this.evaluateReadOnlyDependentClinicalAccess({ ...caller, doctorUserId: verifierUserId, patientProfileId: member.patientProfileId, patientUserId: member.patientProfile.userId, familyMemberId: member.id }) : null;
+          if (access?.granted && member && member.id === l.entityId && !member.archivedAt && member.status === 'ACTIVE') {
+            subject = { patientName: member.fullName, bookingAccountId: member.patientProfileId, familyMemberId: member.id, recipientType: 'FAMILY_MEMBER', guardianName: member.patientProfile ? [member.patientProfile.firstName, member.patientProfile.lastName].filter(Boolean).join(' ') : undefined };
+          }
+        } else if (l.entityType === 'PATIENT_IDENTITY') {
+          const patient = await this.repository.findPatientIdentityProfileById?.(l.entityId);
+          const access = patient ? await this.evaluateReadOnlyClinicalAccess({ ...caller, doctorUserId: verifierUserId, patientProfileId: patient.id, patientUserId: patient.userId }) : null;
+          if (access?.granted && patient?.id === l.entityId) subject = { patientName: [patient.firstName, patient.lastName].filter(Boolean).join(' '), bookingAccountId: patient.id, familyMemberId: null, recipientType: 'SELF' };
+        }
+      }
+      return {
+      ...subject,
       id: l.id,
       qrCodeId: l.qrCodeId || '',
       entityId: l.entityId,
       entityType: l.entityType,
       verifierUserId: l.verifierUserId || undefined,
       validationResult: l.validationResult,
+      accessOutcome: l.accessOutcome || undefined,
       failureReason: l.failureReason || undefined,
       deviceInfo: l.deviceInfo || undefined,
       ipAddress: l.ipAddress || undefined,
       location: l.location || undefined,
       platform: l.platform || undefined,
       scannedAt: l.scannedAt.toISOString(),
-    }));
+    }; }));
   }
 }

@@ -191,6 +191,22 @@ export class CreateMedicalRecordDto {
   @IsString()
   appointmentId?: string;
 
+  @IsOptional()
+  @IsString()
+  encounterId?: string;
+
+  @IsOptional()
+  @IsString()
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @IsOptional()
+  @IsString()
+  clinicalSubjectId?: string;
+
+  @IsOptional()
+  @IsString()
+  bookingAccountId?: string;
+
   @ApiProperty({ example: 'Mild fatigue and occasional headache', required: false })
   @IsOptional()
   @IsString()

@@ -20,6 +20,12 @@ export class QrScanLogItemDto {
   @ApiProperty() entityType!: string;
   @ApiProperty({ nullable: true }) verifierUserId?: string;
   @ApiProperty() validationResult!: string;
+  @ApiProperty({ nullable: true }) accessOutcome?: string;
+  @ApiProperty({ nullable: true }) patientName?: string;
+  @ApiProperty({ nullable: true }) guardianName?: string;
+  @ApiProperty({ nullable: true }) bookingAccountId?: string;
+  @ApiProperty({ nullable: true }) familyMemberId?: string | null;
+  @ApiProperty({ nullable: true }) recipientType?: 'SELF' | 'FAMILY_MEMBER';
   @ApiProperty({ nullable: true }) failureReason?: string;
   @ApiProperty({ nullable: true }) deviceInfo?: string;
   @ApiProperty({ nullable: true }) ipAddress?: string;

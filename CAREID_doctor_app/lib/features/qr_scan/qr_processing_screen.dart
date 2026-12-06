@@ -441,21 +441,20 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
     final fallbackMap = isFamilyMember
         ? (verifyResult.familyMember ?? <String, dynamic>{})
         : (verifyResult.patient ?? <String, dynamic>{});
-    final source = profileMap.isNotEmpty ? profileMap : fallbackMap;
+    final source = profileMap['id']?.toString() == subjectId ? profileMap : fallbackMap;
 
-    final firstName = (source['firstName'] ?? fallbackMap['firstName'] ?? '').toString().trim();
-    final lastName = (source['lastName'] ?? fallbackMap['lastName'] ?? '').toString().trim();
-    final combined = ('$firstName $lastName').trim();
-    final rawFullName = (source['fullName'] ??
-            source['name'] ??
-            fallbackMap['fullName'] ??
+    final rawFullName = (fallbackMap['fullName'] ??
             fallbackMap['name'] ??
             '')
         .toString()
         .trim();
     final resolvedName = rawFullName.isNotEmpty
         ? rawFullName
-        : (combined.isNotEmpty ? combined : 'CareID Patient');
+        : ('${fallbackMap['firstName'] ?? ''} ${fallbackMap['lastName'] ?? ''}').trim();
+    if (resolvedName.isEmpty || subjectId.isEmpty || bookingAccountId.isEmpty ||
+        (isFamilyMember ? verifyResult.familyMemberId != subjectId || subjectId == bookingAccountId : verifyResult.familyMemberId != null || subjectId != bookingAccountId)) {
+      throw StateError('Verified clinical subject unavailable');
+    }
 
     final computedAge = PatientAvatarHelper.calculateAge(
       source['age'] ?? fallbackMap['age'],
@@ -519,7 +518,7 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
     final args = ModalRoute.of(context)?.settings.arguments;
 
     bool shouldFail = widget.shouldFail ?? false;
-    bool? explicitRetryable;
+    bool? explicitRetryable = shouldFail ? true : null;
     String? failureTitle = widget.failureTitle;
     String? failureMessage = widget.failureMessage;
     String? primaryActionLabel;
@@ -533,6 +532,7 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
         shouldFail = false;
       } else if (args['shouldFail'] == true || args['isError'] == true) {
         shouldFail = true;
+        explicitRetryable ??= true;
       }
       if (args['title'] is String) {
         failureTitle = args['title'] as String;

@@ -98,7 +98,7 @@ export const DashboardPage: React.FC = () => {
       ? appt.patient?.fullName || appt.patientName
       : undefined;
 
-    if (guardianId || fmId) {
+    if (guardianId && (isFamily ? fmId && fmId !== guardianId && appt.recipientType === 'FAMILY_MEMBER' : appt.recipientType === 'SELF')) {
       setSelectedSubject({
         subjectType: isFamily ? 'FAMILY_MEMBER' : 'PATIENT',
         clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
@@ -111,7 +111,7 @@ export const DashboardPage: React.FC = () => {
         relationship: appt.familyMember?.relationship || null,
         appointmentId: appt.id,
       });
-      navigate(resolveProfileRoute(guardianId, fmId));
+      navigate(resolveProfileRoute(guardianId, fmId, undefined, { appointmentId: appt.id }));
     }
   };
 
@@ -388,7 +388,7 @@ export const DashboardPage: React.FC = () => {
             </h3>
             <button
               type="button"
-              onClick={() => navigate('/dashboard')}
+              onClick={() => navigate('/treatment-offers')}
               className="text-xs font-semibold text-[#5b14b8] hover:underline cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#5b14b8] rounded"
             >
               View Full Calendar

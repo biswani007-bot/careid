@@ -34,8 +34,24 @@ void main() {
     ApiClient.instance.resetHttpClientForTesting();
   });
 
-  group('UploadMedicalRecordPage Direct Upload Category Mapping', () {
-    Future<RecordedHttpCall> runDirectUploadTest(
+  testWidgets('OCR HTTP 503 never displays completed progress and offers retry', (tester) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() => tester.view.resetPhysicalSize());
+    final fakeClient = FakeHttpClient((call) => StubHttpResponse.json(503, {'message': 'OCR temporarily unavailable'}));
+    ApiClient.instance.configureHttpClientForTesting(client: fakeClient);
+    await tester.pumpWidget(MaterialApp(onGenerateRoute: (_) => MaterialPageRoute(settings: RouteSettings(arguments: {'fileBytes': Uint8List.fromList([1,2,3,4]), 'filename': 'synthetic.png', 'category': 'GENERAL_MEDICAL'}), builder: (_) => const OcrProcessingReportPage()), onGenerateInitialRoutes: (_) => [MaterialPageRoute(settings: RouteSettings(arguments: {'fileBytes': Uint8List.fromList([1,2,3,4]), 'filename': 'synthetic.png', 'category': 'GENERAL_MEDICAL'}), builder: (_) => const OcrProcessingReportPage())]));
+    await tester.pumpAndSettle();
+    expect(find.text('Processing Error'), findsOneWidget);
+    expect(find.text('FAILED'), findsOneWidget);
+    expect(find.text('100%'), findsNothing);
+    expect(find.text('ACTIVE'), findsNothing);
+    expect(find.text('Retry OCR'), findsOneWidget);
+    expect(find.text('Enter details manually'), findsOneWidget);
+  });
+
+  group('UploadMedicalRecordPage OCR Route Category Mapping', () {
+    Future<Map<String, dynamic>> runDirectUploadTest(
       WidgetTester tester, {
       required String categoryCardTitle,
       String? subCategoryLabel,
@@ -66,10 +82,15 @@ void main() {
       });
       ApiClient.instance.configureHttpClientForTesting(client: fakeClient);
 
+      Map<String, dynamic>? ocrArgs;
       await tester.pumpWidget(
         MaterialApp(
           home: const UploadMedicalRecordPage(),
           routes: {
+            AppRoutes.ocrProcessingReport: (context) {
+              ocrArgs = Map<String, dynamic>.from(ModalRoute.of(context)!.settings.arguments as Map);
+              return const Scaffold(body: Text('OCR review'));
+            },
             AppRoutes.recordSavedSuccess: (_) => const Scaffold(
                   body: Text('SavedSuccess'),
                 ),
@@ -100,12 +121,10 @@ void main() {
       await tester.tap(submitFinder);
       await tester.pumpAndSettle();
 
-      expect(find.text('SavedSuccess'), findsOneWidget);
-      final uploadCalls = fakeClient.calls
-          .where((c) => c.method == 'POST' && c.uri.path.endsWith('/records/upload'))
-          .toList();
-      expect(uploadCalls, hasLength(1));
-      return uploadCalls.single;
+      expect(fakeClient.calls.where((c) => c.uri.path.endsWith('/records/upload')), isEmpty);
+      expect(find.text('OCR review'), findsOneWidget);
+      expect(ocrArgs, isNotNull);
+      return ocrArgs!;
     }
 
     testWidgets('Pet Record -> Vaccination sends category PET and recordType Vaccination', (tester) async {
@@ -115,8 +134,8 @@ void main() {
         subCategoryLabel: 'Vaccination',
         filename: 'pet_vax.jpg',
       );
-      expect(_extractMultipartField(call.bodyUtf8, 'category'), equals('PET'));
-      expect(_extractMultipartField(call.bodyUtf8, 'recordType'), equals('Vaccination'));
+      expect(call['category'], equals('PET'));
+      expect(call['documentType'], equals('Vaccination'));
     });
 
     testWidgets('Medical Record -> Lab Report sends category LAB_REPORT', (tester) async {
@@ -128,8 +147,8 @@ void main() {
         filename: 'cbc.pdf',
         mimeType: 'application/pdf',
       );
-      expect(_extractMultipartField(call.bodyUtf8, 'category'), equals('LAB_REPORT'));
-      expect(_extractMultipartField(call.bodyUtf8, 'recordType'), equals('Lab Report'));
+      expect(call['category'], equals('LAB_REPORT'));
+      expect(call['documentType'], equals('Lab Report'));
     });
 
     testWidgets('Medical Record -> Clinical Note sends category CLINICAL_NOTE', (tester) async {
@@ -139,8 +158,8 @@ void main() {
         subCategoryLabel: 'Clinical Note',
         filename: 'soap_note.jpg',
       );
-      expect(_extractMultipartField(call.bodyUtf8, 'category'), equals('CLINICAL_NOTE'));
-      expect(_extractMultipartField(call.bodyUtf8, 'recordType'), equals('Clinical Note'));
+      expect(call['category'], equals('CLINICAL_NOTE'));
+      expect(call['documentType'], equals('Clinical Note'));
     });
 
     testWidgets('Medical Record -> Prescription sends category GENERAL_MEDICAL', (tester) async {
@@ -150,8 +169,8 @@ void main() {
         subCategoryLabel: 'Prescription',
         filename: 'rx.jpg',
       );
-      expect(_extractMultipartField(call.bodyUtf8, 'category'), equals('GENERAL_MEDICAL'));
-      expect(_extractMultipartField(call.bodyUtf8, 'recordType'), equals('Prescription'));
+      expect(call['category'], equals('GENERAL_MEDICAL'));
+      expect(call['documentType'], equals('Prescription'));
     });
 
     testWidgets('Dental Record sends category DENTAL', (tester) async {
@@ -160,8 +179,8 @@ void main() {
         categoryCardTitle: 'Dental Record',
         filename: 'dental_xray.jpg',
       );
-      expect(_extractMultipartField(call.bodyUtf8, 'category'), equals('DENTAL'));
-      expect(_extractMultipartField(call.bodyUtf8, 'recordType'), equals('Dental X-Ray'));
+      expect(call['category'], equals('DENTAL'));
+      expect(call['documentType'], equals('Dental X-Ray'));
     });
 
     testWidgets('Vision Record sends category VISION', (tester) async {
@@ -170,13 +189,13 @@ void main() {
         categoryCardTitle: 'Vision Record',
         filename: 'oct_scan.jpg',
       );
-      expect(_extractMultipartField(call.bodyUtf8, 'category'), equals('VISION'));
-      expect(_extractMultipartField(call.bodyUtf8, 'recordType'), equals('Retinal Scan'));
+      expect(call['category'], equals('VISION'));
+      expect(call['documentType'], equals('Retinal Scan'));
     });
   });
 
   group('UploadMedicalRecordPage Initial Arguments Mapping', () {
-    Future<RecordedHttpCall> runWithInitialArgs(
+    Future<Map<String, dynamic>> runWithInitialArgs(
       WidgetTester tester, {
       required Map<String, dynamic> args,
     }) async {
@@ -203,6 +222,7 @@ void main() {
       });
       ApiClient.instance.configureHttpClientForTesting(client: fakeClient);
 
+      Map<String, dynamic>? ocrArgs;
       await tester.pumpWidget(
         MaterialApp(
           initialRoute: AppRoutes.uploadMedicalRecord,
@@ -224,13 +244,17 @@ void main() {
                 builder: (_) => const Scaffold(body: Text('SavedSuccess')),
               );
             }
+            if (settings.name == AppRoutes.ocrProcessingReport) {
+              ocrArgs = Map<String, dynamic>.from(settings.arguments as Map);
+              return MaterialPageRoute(settings: settings, builder: (_) => const Scaffold(body: Text('OCR review')));
+            }
             return null;
           },
         ),
       );
       await tester.pumpAndSettle();
 
-      // Select Gallery so upload runs directly instead of camera OCR
+      // Gallery must enter the same review flow instead of uploading directly.
       final galleryFinder = find.text('Gallery');
       await tester.ensureVisible(galleryFinder);
       await tester.tap(galleryFinder);
@@ -241,9 +265,10 @@ void main() {
       await tester.tap(submitFinder);
       await tester.pumpAndSettle();
 
-      return fakeClient.calls
-          .where((c) => c.method == 'POST' && c.uri.path.endsWith('/records/upload'))
-          .single;
+      expect(fakeClient.calls.where((c) => c.uri.path.endsWith('/records/upload')), isEmpty);
+      expect(find.text('OCR review'), findsOneWidget);
+      expect(ocrArgs, isNotNull);
+      return ocrArgs!;
     }
 
     testWidgets('Initial args PET + Vet Visit selects Pet Record and uploads PET', (tester) async {
@@ -251,8 +276,8 @@ void main() {
         tester,
         args: {'category': 'PET', 'subCategory': 'Vet Visit', 'filename': 'vet.jpg'},
       );
-      expect(_extractMultipartField(call.bodyUtf8, 'category'), equals('PET'));
-      expect(_extractMultipartField(call.bodyUtf8, 'recordType'), equals('Vet Visit'));
+      expect(call['category'], equals('PET'));
+      expect(call['documentType'], equals('Vet Visit'));
     });
 
     testWidgets('Initial args LAB_REPORT uploads LAB_REPORT', (tester) async {
@@ -260,8 +285,8 @@ void main() {
         tester,
         args: {'category': 'LAB_REPORT', 'filename': 'cbc.pdf'},
       );
-      expect(_extractMultipartField(call.bodyUtf8, 'category'), equals('LAB_REPORT'));
-      expect(_extractMultipartField(call.bodyUtf8, 'recordType'), equals('Lab Report'));
+      expect(call['category'], equals('LAB_REPORT'));
+      expect(call['documentType'], equals('Lab Report'));
     });
 
     testWidgets('Initial args CLINICAL_NOTE uploads CLINICAL_NOTE', (tester) async {
@@ -269,8 +294,8 @@ void main() {
         tester,
         args: {'category': 'CLINICAL_NOTE', 'filename': 'soap.pdf'},
       );
-      expect(_extractMultipartField(call.bodyUtf8, 'category'), equals('CLINICAL_NOTE'));
-      expect(_extractMultipartField(call.bodyUtf8, 'recordType'), equals('Clinical Note'));
+      expect(call['category'], equals('CLINICAL_NOTE'));
+      expect(call['documentType'], equals('Clinical Note'));
     });
   });
 
@@ -417,7 +442,7 @@ void main() {
         // Tap Dental then back to Medical / Health Records to confirm preserved medical subcategory
         await tester.tap(find.text('Dental Records'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Medical / Health Records'));
+        await tester.tap(find.text('Medical Report'));
         await tester.pumpAndSettle();
 
         await tester.tap(find.text('Confirm & Save'));

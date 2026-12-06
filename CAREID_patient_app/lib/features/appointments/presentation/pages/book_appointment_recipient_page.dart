@@ -23,6 +23,52 @@ class _BookAppointmentRecipientPageState
   bool _loadingMembers = false;
   String? _loadError;
 
+  List<Map<String, dynamic>> _pets = [];
+  Map<String, dynamic>? _selectedPet;
+  bool _loadingPets = false;
+  String? _petsLoadError;
+
+  bool get _isVeterinary => widget.doctor?.isVeterinary == true;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedPet = widget.pet;
+    if (_isVeterinary) {
+      _fetchPets();
+    }
+  }
+
+  Future<void> _fetchPets() async {
+    setState(() {
+      _loadingPets = true;
+      _petsLoadError = null;
+    });
+    try {
+      final res = await ApiClient().get('/pets');
+      final raw = res.data;
+      final list = raw is List
+          ? raw.whereType<Map<String, dynamic>>().toList()
+          : (raw is Map && raw['data'] is List)
+              ? (raw['data'] as List).whereType<Map<String, dynamic>>().toList()
+              : <Map<String, dynamic>>[];
+      if (!mounted) return;
+      setState(() {
+        _pets = list;
+        if (_selectedPet == null && list.length == 1) {
+          _selectedPet = list.first;
+        }
+        _loadingPets = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingPets = false;
+        _petsLoadError = e.toString();
+      });
+    }
+  }
+
   Future<void> _fetchFamilyMembers() async {
     setState(() {
       _loadingMembers = true;
@@ -51,6 +97,28 @@ class _BookAppointmentRecipientPageState
   }
 
   void _onContinue() {
+    if (_isVeterinary) {
+      if (_selectedPet == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select a pet')),
+        );
+        return;
+      }
+      Navigator.pushNamed(
+        context,
+        AppRoutes.bookAppointmentType,
+        arguments: {
+          if (widget.doctor != null) 'doctor': widget.doctor,
+          if (widget.doctor != null) 'doctorId': widget.doctor!.id,
+          'pet': _selectedPet,
+          if (_selectedPet!['id'] != null)
+            'petId': _selectedPet!['id'].toString(),
+          'recipientType': 'PET',
+        },
+      );
+      return;
+    }
+
     if (_recipientType == 'FAMILY_MEMBER' && _selectedMember == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Please select a family member')),
@@ -58,11 +126,23 @@ class _BookAppointmentRecipientPageState
       return;
     }
 
-    AppointmentsRepository.instance.pendingRecipientType = _recipientType;
-    AppointmentsRepository.instance.pendingFamilyMemberId = _recipientType == 'FAMILY_MEMBER'
+    final familyMemberId = _recipientType == 'FAMILY_MEMBER'
         ? (_selectedMember?['id']?.toString() ??
             _selectedMember?['patientProfileId']?.toString())
         : null;
+    final patientName = _recipientType == 'FAMILY_MEMBER'
+        ? (_selectedMember?['fullName']?.toString() ??
+            _selectedMember?['name']?.toString() ??
+            'Family Member')
+        : null;
+    final relationship = _recipientType == 'FAMILY_MEMBER'
+        ? (_selectedMember?['relationship']?.toString() ?? '')
+        : null;
+
+    AppointmentsRepository.instance.pendingRecipientType = _recipientType;
+    AppointmentsRepository.instance.pendingFamilyMemberId = familyMemberId;
+    AppointmentsRepository.instance.pendingPatientName = patientName;
+    AppointmentsRepository.instance.pendingRelationship = relationship;
 
     Navigator.pushNamed(
       context,
@@ -71,22 +151,98 @@ class _BookAppointmentRecipientPageState
         if (widget.doctor != null) 'doctor': widget.doctor,
         if (widget.pet != null) 'pet': widget.pet,
         'recipientType': _recipientType,
-        if (_selectedMember != null) ...{
-          'familyMemberId':
-              _selectedMember!['id']?.toString() ??
-              _selectedMember!['patientProfileId']?.toString(),
-          'patientName':
-              _selectedMember!['fullName']?.toString() ??
-              _selectedMember!['name']?.toString() ??
-              'Family Member',
-          'relationship': _selectedMember!['relationship']?.toString() ?? '',
-        },
+        if (familyMemberId != null) 'familyMemberId': familyMemberId,
+        if (patientName != null) 'patientName': patientName,
+        if (relationship != null && relationship.isNotEmpty)
+          'relationship': relationship,
       },
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (_isVeterinary) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Select Pet for Appointment')),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (_loadingPets)
+              const Center(child: CircularProgressIndicator())
+            else if (_petsLoadError != null)
+              Column(
+                children: [
+                  Text('Failed to load pets: $_petsLoadError'),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: _fetchPets,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              )
+            else if (_pets.isEmpty)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      const Text(
+                        'No registered pets found. Register a pet to continue.',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        onPressed: () =>
+                            Navigator.pushNamed(context, AppRoutes.addPet),
+                        child: const Text('Register Pet'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              ..._pets.map((p) {
+                final id = p['id']?.toString();
+                final selectedId = _selectedPet?['id']?.toString();
+                final isSelected = id != null && id == selectedId;
+                final name = p['name']?.toString() ?? 'Pet';
+                final species = p['species']?.toString() ?? 'PET';
+                final breed = p['breed']?.toString() ?? '';
+                return Card(
+                  color: isSelected ? const Color(0xFFEDE7F6) : null,
+                  child: ListTile(
+                    leading: const CircleAvatar(
+                      child: Icon(Icons.pets, color: Color(0xFF28006D)),
+                    ),
+                    title: Text(name),
+                    subtitle: Text(
+                      '$species${breed.isNotEmpty ? ' • $breed' : ''}',
+                    ),
+                    trailing: isSelected
+                        ? const Icon(Icons.check_circle, color: Color(0xFF28006D))
+                        : null,
+                    onTap: () => setState(() => _selectedPet = p),
+                  ),
+                );
+              }),
+            const SizedBox(height: 24),
+            SizedBox(
+              height: 48,
+              child: ElevatedButton(
+                key: const Key('recipient_continue_button'),
+                onPressed: _onContinue,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF28006D),
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Continue'),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(title: const Text('Who is this appointment for?')),
       body: ListView(

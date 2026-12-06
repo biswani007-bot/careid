@@ -32,6 +32,10 @@ class _BookAppointmentDateTimePageState
   late Doctor _doctor;
   late ConsultationOption _consultationType;
   Map<String, dynamic>? _pet;
+  String? _recipientType;
+  String? _familyMemberId;
+  String? _patientName;
+  String? _relationship;
 
   late DateTime _currentMonth;
   late DateTime _selectedDate;
@@ -118,6 +122,23 @@ class _BookAppointmentDateTimePageState
       }
       if (args['petContext'] is Map) {
         _pet = Map<String, dynamic>.from(args['petContext'] as Map);
+      }
+      if (args.containsKey('recipientType')) {
+        _recipientType = args['recipientType']?.toString();
+        if (_recipientType == 'SELF') {
+          _familyMemberId = null;
+          _patientName = null;
+          _relationship = null;
+        }
+      }
+      if (args.containsKey('familyMemberId')) {
+        _familyMemberId = args['familyMemberId']?.toString();
+      }
+      if (args.containsKey('patientName')) {
+        _patientName = args['patientName']?.toString();
+      }
+      if (args.containsKey('relationship')) {
+        _relationship = args['relationship']?.toString();
       }
     }
   }
@@ -407,6 +428,14 @@ class _BookAppointmentDateTimePageState
                               'selectedSlot': _selectedSlot,
                               'timezone': _doctorTimezone,
                               if (_pet != null) 'pet': _pet,
+                              if (_recipientType != null)
+                                'recipientType': _recipientType,
+                              if (_familyMemberId != null)
+                                'familyMemberId': _familyMemberId,
+                              if (_patientName != null)
+                                'patientName': _patientName,
+                              if (_relationship != null)
+                                'relationship': _relationship,
                             },
                           );
                         }

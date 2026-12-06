@@ -4,6 +4,7 @@ import { NotificationTemplateController } from './presentation/controllers/notif
 import { NotificationService } from './application/use-cases/notification.service';
 import { NotificationRepository } from './infrastructure/database/notification.repository';
 import { SmsGatewayService } from './infrastructure/sms-gateway.service';
+import { FcmService } from './infrastructure/fcm.service';
 import { DatabaseModule } from '@database/database.module';
 
 @Module({
@@ -12,11 +13,12 @@ import { DatabaseModule } from '@database/database.module';
   providers: [
     NotificationService,
     SmsGatewayService,
+    FcmService,
     {
       provide: 'INotificationRepository',
       useClass: NotificationRepository,
     },
   ],
-  exports: [NotificationService, SmsGatewayService],
+  exports: [NotificationService, SmsGatewayService, FcmService],
 })
 export class NotificationsModule {}

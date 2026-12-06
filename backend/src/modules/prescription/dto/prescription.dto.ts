@@ -10,6 +10,9 @@ import {
   IsBoolean,
   IsInt,
   IsIn,
+  IsUUID,
+  Matches,
+  ArrayMinSize,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -130,7 +133,7 @@ export class CreatePrescriptionDto {
 
   @ApiPropertyOptional({ description: 'Prescription lifecycle status (DRAFT or ACTIVE)', default: 'ACTIVE' })
   @IsOptional()
-  @IsString()
+  @IsIn(['DRAFT', 'ACTIVE'])
   status?: string;
 
   @ApiPropertyOptional({ enum: ['SELF', 'FAMILY_MEMBER'], description: 'Clinical subject scope (SELF or FAMILY_MEMBER)' })
@@ -148,6 +151,32 @@ export class CreatePrescriptionDto {
   @IsOptional()
   @IsString()
   appointmentId?: string;
+
+  @ApiPropertyOptional({ description: 'Associated encounter UUID for clinical subject validation' })
+  @IsOptional()
+  @IsString()
+  encounterId?: string;
+
+  @ApiPropertyOptional({ enum: ['SELF', 'FAMILY_MEMBER'], description: 'Client assertion of the clinical subject type; must match verified ownership' })
+  @IsOptional()
+  @IsIn(['SELF', 'FAMILY_MEMBER'])
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+
+  @ApiPropertyOptional({ description: 'Client assertion of the exact clinical subject UUID' })
+  @IsOptional()
+  @IsUUID()
+  clinicalSubjectId?: string;
+
+  @ApiPropertyOptional({ description: 'Client assertion of the booking account profile UUID' })
+  @IsOptional()
+  @IsUUID()
+  bookingAccountId?: string;
+
+  @ApiPropertyOptional({ description: 'Per-doctor creation retry key; identical retries return the existing prescription' })
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,128}$/)
+  idempotencyKey?: string;
 
   @ApiPropertyOptional({ example: true, description: 'CR-08: Whether patient should receive pharmacy pickup reminder' })
   @IsOptional()
@@ -188,17 +217,38 @@ export class CreateRefillDto {
   notes?: string;
 }
 
+export class ScreeningMedicationDto {
+  @IsString()
+  @Matches(/\S/)
+  drugName!: string;
+  @IsOptional() @IsString() dosage?: string;
+  @IsOptional() @IsString() form?: string;
+  @IsOptional() @IsString() route?: string;
+  @IsOptional() @IsString() frequency?: string;
+  @IsOptional() @IsNumber() @Min(1) durationDays?: number;
+  @IsOptional() @IsString() instructions?: string;
+}
+
 export class CheckDrugInteractionRequestDto {
   @ApiPropertyOptional({ description: 'Patient Profile UUID to verify documented allergies and active medications' })
   @IsOptional()
   @IsString()
   patientProfileId?: string;
 
-  @ApiProperty({ type: [CreatePrescriptionItemDto], description: 'List of proposed medications to screen' })
+  @IsOptional() @IsUUID() bookingAccountId?: string;
+  @IsOptional() @IsUUID() familyMemberId?: string;
+  @IsOptional() @IsIn(['SELF', 'FAMILY_MEMBER']) recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  @IsOptional() @IsIn(['SELF', 'FAMILY_MEMBER']) clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+  @IsOptional() @IsUUID() clinicalSubjectId?: string;
+  @IsOptional() @IsUUID() appointmentId?: string;
+  @IsOptional() @IsUUID() encounterId?: string;
+
+  @ApiProperty({ type: [ScreeningMedicationDto], description: 'List of proposed medications to screen' })
   @IsArray()
+  @ArrayMinSize(1)
   @ValidateNested({ each: true })
-  @Type(() => CreatePrescriptionItemDto)
-  medications!: CreatePrescriptionItemDto[];
+  @Type(() => ScreeningMedicationDto)
+  medications!: ScreeningMedicationDto[];
 }
 
 export class DrugInteractionAlertDto {
@@ -253,8 +303,19 @@ export class CheckDrugInteractionResponseDto {
   @ApiProperty()
   hasConflict!: boolean;
 
-  @ApiProperty({ enum: ['MAJOR', 'MODERATE', 'MINOR', 'NONE'] })
-  severity!: 'MAJOR' | 'MODERATE' | 'MINOR' | 'NONE';
+  @ApiProperty({ enum: ['MAJOR', 'MODERATE', 'MINOR', 'NONE', 'UNKNOWN'] })
+  severity!: 'MAJOR' | 'MODERATE' | 'MINOR' | 'NONE' | 'UNKNOWN';
+
+  @ApiProperty({ enum: ['COMPLETE', 'INCOMPLETE'] })
+  screeningStatus!: 'COMPLETE' | 'INCOMPLETE';
+
+  @ApiProperty({ type: [String] })
+  missingData!: string[];
+
+  @ApiPropertyOptional() patientProfileId?: string;
+  @ApiPropertyOptional() recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  @ApiPropertyOptional({ nullable: true }) familyMemberId?: string | null;
+  @ApiPropertyOptional() clinicalSubjectId?: string;
 
   @ApiProperty({ type: [DrugInteractionAlertDto] })
   interactions!: DrugInteractionAlertDto[];

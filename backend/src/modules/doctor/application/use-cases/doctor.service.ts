@@ -1053,11 +1053,24 @@ export class DoctorService {
     dto: CreateMedicalRecordDto,
     ipAddress?: string,
   ): Promise<MedicalRecordResponseDto> {
+    if (dto.recipientType && dto.clinicalSubjectType && dto.recipientType !== dto.clinicalSubjectType) {
+      throw new BadRequestException('Conflicting clinical subject types');
+    }
+    const requestedType = dto.recipientType ?? dto.clinicalSubjectType;
+    if (!requestedType && !dto.familyMemberId && !dto.appointmentId && !dto.encounterId) {
+      throw new BadRequestException('Consultation requires an explicit clinical subject or verified appointment');
+    }
+    if ((dto.appointmentId || dto.encounterId) && !this.scopeService) {
+      throw new BadRequestException('Clinical context cannot be verified');
+    }
+    const context = await this.scopeService?.resolvePrescriptionContext(patientProfileId, dto.appointmentId, dto.encounterId);
+    const effectiveType = requestedType ?? (context ? (context.familyMemberId ? 'FAMILY_MEMBER' : 'SELF') : undefined);
+    const effectiveMemberId = dto.familyMemberId ?? context?.familyMemberId ?? undefined;
     const preSubject = await this.resolveDoctorSubject(patientProfileId, {
-      recipientType: dto.recipientType,
-      familyMemberId: dto.familyMemberId,
+      recipientType: effectiveType,
+      familyMemberId: effectiveMemberId,
     });
-    const { doctor, patient, authSource } = await this.verifyDoctorPatientAccess(
+    const { doctor, patient, authSource, scopedRecordId, scopedRecordIds } = await this.verifyDoctorPatientAccess(
       userId,
       patientProfileId,
       ipAddress,
@@ -1066,17 +1079,25 @@ export class DoctorService {
     );
     const resolvedSubject = patient?.id && patient.id !== patientProfileId
       ? await this.resolveDoctorSubject(patient.id, {
-          recipientType: dto.recipientType,
-          familyMemberId: dto.familyMemberId,
+          recipientType: effectiveType,
+          familyMemberId: effectiveMemberId,
         })
       : preSubject;
 
-    if (this.scopeService && dto.appointmentId) {
-      await this.scopeService.validateAppointmentSubjectConsistency(
-        patient.id,
-        resolvedSubject.familyMemberId,
-        dto.appointmentId,
-      );
+    if (scopedRecordId || scopedRecordIds?.length) throw new ForbiddenException('Record-only access cannot create consultations');
+    if (dto.bookingAccountId && dto.bookingAccountId !== patient.id || dto.patientProfileId && dto.patientProfileId !== patient.id || dto.patientId && dto.patientId !== patient.id) {
+      throw new ForbiddenException('Booking account does not match consultation patient');
+    }
+    if (context && context.familyMemberId !== resolvedSubject.familyMemberId ||
+        dto.clinicalSubjectId && dto.clinicalSubjectId !== (resolvedSubject.familyMemberId ?? patient.id)) {
+      throw new BadRequestException('Consultation clinical subject mismatch');
+    }
+    if (resolvedSubject.familyMemberId && !this.scopeService) throw new BadRequestException('Family subject cannot be verified');
+    if (context) {
+      const db = (this.repository as any).db;
+      if (!context.appointmentId || !db) throw new BadRequestException('Consultation appointment cannot be verified');
+      const appointment = await db.appointment.findUnique({ where: { id: context.appointmentId }, select: { doctorProfileId: true } });
+      if (!appointment || appointment.doctorProfileId !== doctor.id) throw new ForbiddenException('Appointment is not assigned to this doctor');
     }
 
     // Calculate BMI if height and weight are provided
@@ -1097,6 +1118,8 @@ export class DoctorService {
 
     const record = await this.repository.createMedicalRecord(patient.id, {
       ...dto,
+      appointmentId: context?.appointmentId,
+      doctorProfileId: doctor.id,
       familyMemberId: resolvedSubject.familyMemberId,
       sourceType: 'Prescribed by Doctor',
       isVerified: true,
@@ -1788,6 +1811,12 @@ export class DoctorService {
       throw new NotFoundException('Family member not found or archived');
     }
 
+    // This endpoint returns the entire subject profile, not just a shared record.
+    const accessService = this.doctorAccessService || new DoctorPatientAccessService(this.repository, db, this.scopeService);
+    await accessService.verifyAccess(userId, fm.patientProfileId, ['DOCTOR'], {
+      ipAddress, familyMemberId: fm.id, requireFullAccess: true,
+    });
+
     if (this.scopeService) {
       await this.scopeService.verifySubjectConsentForClinician(
         userId,
@@ -1816,7 +1845,7 @@ export class DoctorService {
         ? db.medicalRecord.findMany({
             where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id, isDeleted: false },
             orderBy: { createdAt: 'desc' },
-            include: { encounters: true, diagnoses: true, attachments: { where: { isDeleted: false } } },
+            include: { encounters: true, diagnoses: true, attachments: { where: { isDeleted: false, patientProfileId: fm.patientProfileId, familyMemberId: fm.id } } },
           })
         : [],
       db.prescription?.findMany
@@ -2529,6 +2558,9 @@ export class DoctorService {
       ) {
         throw new ForbiddenException('Access denied: You do not have permission to view this prescription');
       }
+      if (String(prescription.status || '').toUpperCase() === 'DRAFT') {
+        throw new NotFoundException(`Prescription with ID ${prescriptionId} not found`);
+      }
     } else {
       throw new ForbiddenException('Access denied: You do not have permission to view this prescription');
     }
@@ -2563,8 +2595,8 @@ export class DoctorService {
     if (prescription.status === 'DISCONTINUED') {
       throw new BadRequestException('Cannot update a discontinued prescription');
     }
-    if (prescription.status === 'VERIFIED') {
-      throw new BadRequestException('Cannot update a finalized prescription');
+    if (prescription.status !== 'DRAFT') {
+      throw new BadRequestException('Only unissued prescription drafts can be edited');
     }
 
     const { cleanNotes, medications, refills, discontinuation } = this.parsePrescriptionNotes(prescription.notes);
@@ -2734,22 +2766,12 @@ export class DoctorService {
       throw new BadRequestException('Cannot finalize a discontinued prescription');
     }
 
-    const updated = await this.repository.updatePrescription(prescriptionId, {
-      status: 'VERIFIED',
-      verificationStatus: 'VERIFIED',
-      verifiedBy: userId,
-      verifiedAt: new Date(),
-      updatedAt: new Date(),
-    });
-
-    await this.repository.createMedicalRecordAuditLog({
-      action: 'PRESCRIPTION_FINALIZED',
-      performedBy: userId,
-      details: `Doctor ${userId} finalized prescription ${prescriptionId}`,
-      ipAddress,
-    });
-
-    return this.mapPrescriptionDetails(updated);
+    // Legacy finalization has no authoritative screening evidence contract.
+    // Fail closed rather than treating a status update as clinical issuance.
+    if (prescription.status !== 'VERIFIED') {
+      throw new BadRequestException('Prescription finalization requires verified clinical safety screening');
+    }
+    return this.mapPrescriptionDetails(prescription);
   }
 
   async refillPrescription(
@@ -2771,6 +2793,9 @@ export class DoctorService {
 
     if (prescription.status === 'DISCONTINUED') {
       throw new BadRequestException('Cannot refill a discontinued prescription');
+    }
+    if (String(prescription.status || '').toUpperCase() === 'DRAFT') {
+      throw new BadRequestException('Cannot refill an unissued draft prescription');
     }
 
     const { cleanNotes, medications, refills, discontinuation } = this.parsePrescriptionNotes(prescription.notes);
@@ -2902,6 +2927,10 @@ export class DoctorService {
       throw new NotFoundException(`Prescription with ID ${prescriptionId} not found`);
     }
 
+    if (prescription.status === 'DRAFT') {
+      throw new BadRequestException('Cannot discontinue an unissued draft prescription');
+    }
+
     if (prescription.status === 'DISCONTINUED') {
       throw new BadRequestException('Prescription is already discontinued');
     }
@@ -2964,6 +2993,10 @@ export class DoctorService {
       throw new NotFoundException(`Prescription with ID ${prescriptionId} not found`);
     }
 
+    if (!['ACTIVE', 'VERIFIED'].includes(prescription.status)) {
+      throw new BadRequestException('Collection requires an issued prescription');
+    }
+
     const { cleanNotes, medications, refills, discontinuation, pickupReminder } = this.parsePrescriptionNotes(prescription.notes);
 
     const now = new Date().toISOString();
@@ -3015,6 +3048,10 @@ export class DoctorService {
       throw new NotFoundException(`Prescription with ID ${prescriptionId} not found`);
     }
 
+    if (prescription.status === 'DRAFT') {
+      throw new BadRequestException('An unissued draft cannot be exported as an official prescription');
+    }
+
     const isDoctor = roles.includes('DOCTOR') || roles.includes('PRACTITIONER');
     const isAdmin = roles.includes('ADMIN') || roles.includes('STAFF') || roles.includes('SUPER_ADMIN');
     const isPatient = roles.includes('PATIENT');
@@ -3037,6 +3074,9 @@ export class DoctorService {
         prescription.patientProfileId !== userId
       ) {
         throw new ForbiddenException('Access denied: You do not have permission to export this prescription');
+      }
+      if (String(prescription.status || '').toUpperCase() === 'DRAFT') {
+        throw new NotFoundException(`Prescription with ID ${prescriptionId} not found`);
       }
     } else {
       throw new ForbiddenException('Access denied: You do not have permission to export this prescription');
@@ -3135,6 +3175,9 @@ export class DoctorService {
         prescription.patientProfileId !== userId
       ) {
         throw new ForbiddenException('Access denied');
+      }
+      if (String(prescription.status || '').toUpperCase() === 'DRAFT') {
+        throw new NotFoundException(`Prescription with ID ${prescriptionId} not found`);
       }
     } else {
       throw new ForbiddenException('Access denied');

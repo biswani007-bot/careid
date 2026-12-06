@@ -82,29 +82,8 @@ void main() {
       expect(find.text('Dental'), findsOneWidget);
       expect(find.text('Vision'), findsOneWidget);
 
-      // 5. Timeline Section (Figma Node 10:7860)
-      // Card 1: Comprehensive Eye Exam
-      expect(find.text('Dec 05, 2023'), findsNWidgets(2));
-      expect(find.text('Comprehensive Eye Exam'), findsOneWidget);
-      expect(find.text('Standard Checkup'), findsOneWidget);
-      expect(find.text('ClearView Optometry'), findsNWidgets(2));
-      expect(find.text('Dr. Alice Wong'), findsNWidgets(2));
-      expect(find.text('VERIFIED'), findsNWidgets(3));
-
-      // Card 2: Contact Lens Fitting
-      expect(find.text('Contact Lens Fitting'), findsOneWidget);
-      expect(find.text('Specialized Exam'), findsOneWidget);
-
-      // Card 3: Retinal Imaging
-      expect(find.text('May 12, 2023'), findsOneWidget);
-      expect(find.text('Retinal Imaging'), findsOneWidget);
-      expect(find.text('Advanced Diagnostics'), findsOneWidget);
-      expect(find.text('Vision Care Center'), findsOneWidget);
-      expect(find.text('Dr. James Carter'), findsOneWidget);
-
-      // Metadata labels
-      expect(find.text('FACILITY'), findsNWidgets(3));
-      expect(find.text('PHYSICIAN'), findsNWidgets(3));
+      // 5. Empty State (no hardcoded demo records)
+      expect(find.text('No Vision Records Found'), findsOneWidget);
 
       // 6. Floating Bottom Navigation Shell (Figma Node 10:7804)
       expect(find.text('Home'), findsOneWidget);
@@ -114,26 +93,7 @@ void main() {
       expect(find.byIcon(Icons.qr_code_scanner_rounded), findsOneWidget);
     });
 
-    testWidgets('Tapping a vision card navigates to medical record details', (
-      WidgetTester tester,
-    ) async {
-      tester.view.physicalSize = const Size(440, 1800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      await tester.pumpWidget(createTestWidget());
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Comprehensive Eye Exam'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Record Details Page'), findsOneWidget);
-    });
-
-    testWidgets('Search query filters vision records dynamically', (
+    testWidgets('Search query preserves empty state when no records exist', (
       WidgetTester tester,
     ) async {
       tester.view.physicalSize = const Size(440, 1800);
@@ -149,9 +109,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Retinal');
       await tester.pumpAndSettle();
 
-      expect(find.text('Retinal Imaging'), findsOneWidget);
-      expect(find.text('Comprehensive Eye Exam'), findsNothing);
-      expect(find.text('Contact Lens Fitting'), findsNothing);
+      expect(find.text('No Vision Records Found'), findsOneWidget);
     });
 
     testWidgets('Tapping category chips triggers proper navigation', (

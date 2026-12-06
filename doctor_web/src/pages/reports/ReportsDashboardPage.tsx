@@ -33,7 +33,12 @@ function getInitials(name?: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-function mapToReportType(category?: string, title?: string): ReportType {
+function mapToReportType(category?: string, title?: string, persistedReportType?: string): ReportType {
+  const rt = (persistedReportType || '').toUpperCase();
+  if (rt === 'IMAGING') return 'MRI Scan';
+  if (rt === 'LAB_REPORT') return 'CBC Panel';
+  if (rt === 'CLINICAL_REPORT') return 'Consult Note';
+
   const c = (category || '').toUpperCase();
   const t = (title || '').toLowerCase();
   if (t.includes('metabolic') || t.includes('cmp')) return 'Comprehensive Metabolic Panel (CMP)';
@@ -118,7 +123,7 @@ export const ReportsDashboardPage: React.FC = () => {
       const mapped: ReportRecord[] = res.reports.map((item: ReportItemDTO) => {
         const pName = item.patientName || 'Authorized Patient';
         const pInit = getInitials(pName);
-        const repType = mapToReportType(item.category, item.title);
+        const repType = mapToReportType(item.category, item.title, item.reportType);
         const isStat = item.status?.toLowerCase() === 'critical' || item.status === 'CRITICAL';
         const isVer = item.status?.toLowerCase() === 'verified' || item.isVerified || item.status === 'FINAL';
 

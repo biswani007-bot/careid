@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../data/appointments_repository.dart';
 import '../../domain/models/appointment_models.dart';
@@ -219,7 +220,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                               _pet = p;
                             });
                             Navigator.of(context).pushNamed(
-                              AppRoutes.bookAppointmentRecipient,
+                              AppRoutes.bookAppointmentType,
                               arguments: {
                                 'doctor': _doctor,
                                 'pet': p,
@@ -554,19 +555,17 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                             ],
                           ),
                           child: ClipOval(
-                            child: Image.asset(
-                              'assets/images/d2cf11cdc73d53107f6f7ca91cb50e80129d6109.png',
+                            child: CareIDAvatarImage(
+                              avatarUrl: _doctor.profilePhotoUrl ?? _doctor.avatarAsset,
+                              width: 80,
+                              height: 80,
                               fit: BoxFit.cover,
-                              errorBuilder: (ctx, err, stack) => Image.asset(
-                                _doctor.avatarAsset,
-                                fit: BoxFit.cover,
-                                errorBuilder: (ctx, err, stack) => Container(
-                                  color: const Color(0xFFDCE9FF),
-                                  child: const Icon(
-                                    Icons.person,
-                                    size: 44,
-                                    color: Color(0xFF28006D),
-                                  ),
+                              placeholder: Container(
+                                color: const Color(0xFFDCE9FF),
+                                child: const Icon(
+                                  Icons.person,
+                                  size: 44,
+                                  color: Color(0xFF28006D),
                                 ),
                               ),
                             ),
@@ -1458,7 +1457,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                   if (_doctor.isVeterinary) {
                     if (_pet != null) {
                       Navigator.of(context).pushNamed(
-                        AppRoutes.bookAppointmentRecipient,
+                        AppRoutes.bookAppointmentType,
                         arguments: {
                           'doctor': _doctor,
                           'pet': _pet,

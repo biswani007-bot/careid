@@ -955,6 +955,7 @@ describe('DoctorService', () => {
       });
 
       const result = await service.createPatientEncounter(mockUserId, 'patient-uuid-1', {
+        recipientType: 'SELF',
         title: 'New Clinical Consultation',
         chiefComplaint: 'Headache',
         clinicalNotes: 'Tension headache diagnosed',
@@ -989,9 +990,41 @@ describe('DoctorService', () => {
 
       await expect(
         service.createPatientEncounter(mockUserId, 'patient-uuid-1', {
+          recipientType: 'SELF',
           title: 'Unauthorized Consultation',
         }),
       ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('rejects missing or conflicting consultation clinical subject before writing', async () => {
+      await expect(service.createPatientEncounter(mockUserId, 'patient-uuid-1', { title: 'Synthetic' }))
+        .rejects.toThrow(BadRequestException);
+      await expect(service.createPatientEncounter(mockUserId, 'patient-uuid-1', {
+        title: 'Synthetic', recipientType: 'SELF', clinicalSubjectType: 'FAMILY_MEMBER',
+      })).rejects.toThrow(BadRequestException);
+    });
+
+    it('persists a family appointment consultation with the exact verified member and encounter context', async () => {
+      const appointmentFind = jest.fn().mockResolvedValue({ doctorProfileId: mockDoctor.id });
+      const familyRepo = { ...mockRepo, db: { appointment: { findUnique: appointmentFind } },
+        createMedicalRecord: jest.fn().mockResolvedValue({ ...mockRecord, id: 'family-note', familyMemberId: 'member-a' }),
+      };
+      const access = { verifyAccess: jest.fn().mockResolvedValue({ doctor: mockDoctor, patient: mockPatient, authSource: 'ACTIVE_CONSENT' }) };
+      const scope = {
+        resolvePrescriptionContext: jest.fn().mockResolvedValue({ familyMemberId: 'member-a', appointmentId: 'visit-a' }),
+        resolveSubjectScope: jest.fn().mockImplementation(async (_id, input) => ({ recipientType: input.recipientType, familyMemberId: input.familyMemberId ?? null })),
+        computeAmbiguousOwnership: jest.fn().mockReturnValue({ isAmbiguousOwnership: false, ownershipStatus: 'SCOPED' }),
+      };
+      const familyService = new DoctorService(familyRepo as any, mockQrService as any, mockLogger as any, access as any, scope as any);
+      const payload = { title: 'Synthetic consultation', recipientType: 'FAMILY_MEMBER' as const, familyMemberId: 'member-a',
+        clinicalSubjectType: 'FAMILY_MEMBER' as const, clinicalSubjectId: 'member-a', bookingAccountId: mockPatient.id,
+        appointmentId: 'visit-a', encounterId: 'enc-a' };
+      const result = await familyService.createPatientEncounter(mockUserId, mockPatient.id, payload);
+      expect(result.familyMemberId).toBe('member-a');
+      expect(access.verifyAccess).toHaveBeenCalledWith(mockUserId, mockPatient.id, ['DOCTOR'], expect.objectContaining({ familyMemberId: 'member-a' }));
+      expect(familyRepo.createMedicalRecord).toHaveBeenCalledWith(mockPatient.id, expect.objectContaining({ familyMemberId: 'member-a', appointmentId: 'visit-a', encounterId: 'enc-a', doctorProfileId: mockDoctor.id }));
+      await expect(familyService.createPatientEncounter(mockUserId, mockPatient.id, { ...payload, clinicalSubjectId: 'member-b' })).rejects.toThrow(BadRequestException);
+      expect(familyRepo.createMedicalRecord).toHaveBeenCalledTimes(1);
     });
 
     it('should successfully update clinical record authored by doctor', async () => {

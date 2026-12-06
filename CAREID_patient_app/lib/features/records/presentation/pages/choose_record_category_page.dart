@@ -5,6 +5,7 @@ import 'package:care_id_patient_app/core/routing/app_routes.dart';
 import 'package:care_id_patient_app/core/theme/app_colors.dart';
 import 'package:care_id_patient_app/core/state/app_data_sync_manager.dart';
 import '../../data/health_records_service.dart';
+import '../../data/confirmed_ocr_notes.dart';
 
 /// Screen enabling patient to explicitly confirm which CareID Record Category
 /// the verified extracted document should be saved into.
@@ -79,24 +80,16 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
     setState(() => _isSaving = true);
 
     final title = _data['title']?.toString() ?? 'Clinical Health Document';
-    final doctor = _data['attendingDoctor']?.toString() ?? 'Attending Clinician';
-    final facility = _data['facilityName']?.toString() ?? 'Medical Center';
-    final notes = _data['clinicalNotes']?.toString() ?? _data['summaryText']?.toString() ?? 'Extracted via CareID Gemini AI OCR.';
+    final doctor = _data['attendingDoctor']?.toString() ?? '';
+    final facility = _data['facilityName']?.toString() ?? '';
+    final notes = confirmedOcrNotes(_data);
     final rawBytes = _data['fileBytes'];
     final fileBytes = rawBytes is Uint8List
         ? rawBytes
         : (rawBytes is List<int> ? Uint8List.fromList(rawBytes) : null);
     final filename = _data['filename']?.toString() ?? 'scanned_record.jpg';
     final mimeType = _data['mimeType']?.toString() ?? 'image/jpeg';
-    final recordType = _selectedCategory == 'VISION'
-        ? 'Optometry Prescription'
-        : _selectedCategory == 'DENTAL'
-            ? 'Dental Examination'
-            : _selectedCategory == 'PET'
-                ? (_data['documentType']?.toString() ?? 'Veterinary Record')
-                : _selectedCategory == 'CLINICAL_NOTE'
-                    ? (_data['documentType']?.toString() ?? 'Clinical Note')
-                    : (_data['documentType']?.toString() ?? 'Laboratory Report');
+    final recordType = _data['documentType']?.toString() ?? 'Medical Document';
 
     try {
       dynamic response;
@@ -110,6 +103,8 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
           doctorName: doctor,
           facilityName: facility,
           notes: notes,
+          chiefComplaint: _data['documentedDiagnosis']?.toString(),
+          serviceDate: _data['documentDate']?.toString(),
           mimeType: mimeType,
         );
       } else {
@@ -117,9 +112,9 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
           title: title,
           category: _selectedCategory,
           recordType: recordType,
-          chiefComplaint: _data['documentedDiagnosis']?.toString() ?? 'Clinical Record Extraction',
+          chiefComplaint: _data['documentedDiagnosis']?.toString() ?? '',
           clinicalNotes: notes,
-          treatmentPlan: 'Document stored in CareID patient profile.',
+          treatmentPlan: '',
           attendingDoctor: doctor,
           facilityName: facility,
           date: _data['documentDate']?.toString() ?? DateTime.now().toIso8601String(),
@@ -209,7 +204,7 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
                     // Category Option 1: Medical / Health Records
                     _buildCategoryOption(
                       keyId: 'GENERAL_MEDICAL',
-                      title: 'Medical / Health Records',
+                      title: 'Medical Report',
                       description: 'Prescriptions, lab reports, discharge summaries, hospital records',
                       icon: Icons.medical_services_outlined,
                       color: const Color(0xFF0284C7),

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { AntivirusScannerService } from '../infrastructure/antivirus-scanner.service';
 import { DatabaseService } from '@database/database.service';
+import * as net from 'net';
 
 describe('AntivirusScannerService', () => {
   let service: AntivirusScannerService;
@@ -12,6 +13,7 @@ describe('AntivirusScannerService', () => {
         findUnique: jest.fn(),
         findMany: jest.fn(),
         update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       medicalRecordAuditLog: {
         create: jest.fn(),
@@ -31,8 +33,9 @@ describe('AntivirusScannerService', () => {
     service = module.get<AntivirusScannerService>(AntivirusScannerService);
   });
 
-  it('should scan clean PDF file and transition status to CLEAN when ClamAV daemon is available', async () => {
+  it('should persist CLEAN only when the content scanner reports CLEAN', async () => {
     jest.spyOn(service as any, 'checkClamAvDaemon').mockResolvedValue(true);
+    jest.spyOn(service as any, 'performClamAvScan').mockResolvedValue({ status: 'CLEAN', details: 'Synthetic content scan result' });
     const mockAtt = {
       id: 'att-1',
       fileName: 'lab_results.pdf',
@@ -46,8 +49,8 @@ describe('AntivirusScannerService', () => {
     const result = await service.scanAttachment('att-1');
 
     expect(result.status).toBe('CLEAN');
-    expect(db.medicalAttachment.update).toHaveBeenCalledWith({
-      where: { id: 'att-1' },
+    expect(db.medicalAttachment.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 'att-1', virusScanStatus: 'PENDING', isDeleted: false }),
       data: { virusScanStatus: 'CLEAN' },
     });
     expect(db.medicalRecordAuditLog.create).toHaveBeenCalledWith(
@@ -77,8 +80,8 @@ describe('AntivirusScannerService', () => {
     const result = await service.scanAttachment('att-safe-unscanned');
 
     expect(result.status).toBe('SCAN_FAILED');
-    expect(db.medicalAttachment.update).toHaveBeenCalledWith({
-      where: { id: 'att-safe-unscanned' },
+    expect(db.medicalAttachment.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 'att-safe-unscanned', virusScanStatus: 'PENDING', isDeleted: false }),
       data: { virusScanStatus: 'SCAN_FAILED' },
     });
     expect(db.medicalRecordAuditLog.create).toHaveBeenCalledWith(
@@ -105,8 +108,8 @@ describe('AntivirusScannerService', () => {
     const result = await service.scanAttachment('att-malware');
 
     expect(result.status).toBe('INFECTED');
-    expect(db.medicalAttachment.update).toHaveBeenCalledWith({
-      where: { id: 'att-malware' },
+    expect(db.medicalAttachment.updateMany).toHaveBeenCalledWith({
+      where: expect.objectContaining({ id: 'att-malware', virusScanStatus: 'PENDING', isDeleted: false }),
       data: { virusScanStatus: 'INFECTED' },
     });
     expect(db.medicalRecordAuditLog.create).toHaveBeenCalledWith(
@@ -136,6 +139,7 @@ describe('AntivirusScannerService', () => {
 
   it('should process batch of pending attachments', async () => {
     jest.spyOn(service as any, 'checkClamAvDaemon').mockResolvedValue(true);
+    jest.spyOn(service as any, 'performClamAvScan').mockResolvedValue({ status: 'CLEAN', details: 'Synthetic content scan result' });
     db.medicalAttachment.findMany.mockResolvedValue([
       { id: 'att-1', fileName: 'scan1.pdf', virusScanStatus: 'PENDING' },
       { id: 'att-2', fileName: 'scan2.jpg', virusScanStatus: 'PENDING' },
@@ -149,6 +153,35 @@ describe('AntivirusScannerService', () => {
     expect(result.scanned).toBe(2);
     expect(result.clean).toBe(2);
     expect(result.infected).toBe(0);
+  });
+  it('does not treat a reachable daemon as proof of a clean file', async () => {
+    jest.spyOn(service as any, 'checkClamAvDaemon').mockResolvedValue(true);
+    db.medicalAttachment.findUnique.mockResolvedValue({ id: 'att-1', fileName: 'synthetic.pdf', virusScanStatus: 'PENDING' });
+    expect((await service.scanAttachment('att-1')).status).toBe('SCAN_FAILED');
+  });
+  it('does not automatically retry historical failed attachments', async () => {
+    db.medicalAttachment.findUnique.mockResolvedValue({ id: 'att-1', virusScanStatus: 'SCAN_FAILED' });
+    expect((await service.scanAttachment('att-1')).status).toBe('SCAN_FAILED');
+    expect(db.medicalAttachment.updateMany).not.toHaveBeenCalled();
+  });
+  it.each([['stream: OK', 'CLEAN'], ['stream: Synthetic-Test FOUND', 'INFECTED'], ['stream: ERROR', 'SCAN_FAILED']])('sends original bytes and maps definitive scanner response %s', async (reply, expected) => {
+    const bytes = Buffer.from('synthetic original attachment');
+    const server = net.createServer(socket => {
+      let received = Buffer.alloc(0);
+      socket.on('data', chunk => {
+        received = Buffer.concat([received, Buffer.from(chunk)]);
+        const command = Buffer.from('zINSTREAM\0');
+        if (received.length < command.length + 4 + bytes.length + 4) return;
+        const size = received.readUInt32BE(command.length);
+        if (received.subarray(0, command.length).equals(command) && size === bytes.length && received.subarray(command.length + 4, command.length + 4 + size).equals(bytes)) socket.end(reply + '\0');
+        else socket.end('stream: ERROR\0');
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      Object.assign(service, { clamavHost: '127.0.0.1', clamavPort: (server.address() as net.AddressInfo).port });
+      expect((await (service as any).scanOriginalBytes(bytes)).status).toBe(expected);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
   });
 });
 

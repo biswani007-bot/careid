@@ -7,6 +7,7 @@ class RecordAttachment {
   final String? filename;
   final String? mimeType;
   final String? fileUrl;
+  final String? category;
 
   const RecordAttachment({
     required this.name,
@@ -16,6 +17,7 @@ class RecordAttachment {
     this.filename,
     this.mimeType,
     this.fileUrl,
+    this.category,
   });
 }
 
@@ -48,6 +50,12 @@ class RecordDetailData {
   final String verificationId;
   final String id;
   final bool isFamilySupportingDocument;
+  final String? familyMemberId;
+  final String? recipientType;
+  final String? clinicalSubjectName;
+  final String? ownershipStatus;
+  final bool isAmbiguousOwnership;
+  final bool isLegacyMedicalReport;
 
   String get recordDate => serviceDate;
   String get hospital => providerClinic;
@@ -80,7 +88,17 @@ class RecordDetailData {
     this.verificationId = '#VIS-512-094',
     this.id = '',
     this.isFamilySupportingDocument = false,
+    this.familyMemberId,
+    this.recipientType,
+    this.clinicalSubjectName,
+    this.ownershipStatus,
+    this.isAmbiguousOwnership = false,
+    this.isLegacyMedicalReport = false,
   });
+
+  bool matchesPrescriptionSubject(String? memberId) => memberId == null
+      ? recipientType == 'SELF' && familyMemberId == null
+      : recipientType == 'FAMILY_MEMBER' && familyMemberId == memberId;
 
   bool get effectiveIsFamilySupportingDocument =>
       isFamilySupportingDocument ||
@@ -279,10 +297,14 @@ class RecordDetailData {
     final firstDiag = diagnoses.isNotEmpty && diagnoses.first is Map
         ? diagnoses.first as Map
         : null;
+    final rawSummary = json['summary']?.toString().trim();
+    final safeSummary = (rawSummary != null && rawSummary.isNotEmpty && !rawSummary.startsWith('{'))
+        ? rawSummary
+        : null;
     final diagnosis = firstDiag?['description']?.toString() ??
         json['chiefComplaint']?.toString() ??
         json['diagnosis']?.toString() ??
-        json['summary']?.toString() ??
+        safeSummary ??
         (isPatientUploaded ? 'Patient Uploaded Document' : 'Clinical Evaluation');
 
     final notesParts = <String>[];
@@ -332,6 +354,7 @@ class RecordDetailData {
               filename: attFileName,
               mimeType: mime,
               fileUrl: effectiveUrl,
+              category: att['category']?.toString(),
             ),
           );
         }
@@ -423,36 +446,56 @@ class RecordDetailData {
         ? rawId.substring(0, rawId.length > 8 ? 8 : rawId.length).toUpperCase()
         : 'RX-2026';
 
+    final ambiguous = json['isAmbiguousOwnership'] == true ||
+        json['ownershipStatus'] == 'UNSCOPED_LEGACY';
+    final rawStatus = json['status']?.toString().trim().toUpperCase();
+    final status = const {'DRAFT', 'ACTIVE', 'VERIFIED', 'DISCONTINUED', 'COMPLETED', 'UPLOADED', 'ARCHIVED', 'CANCELLED', 'DISPENSED', 'COLLECTED'}.contains(rawStatus) ? rawStatus! : 'UNKNOWN';
+    final isDraft = status == 'DRAFT';
+    final isUnknown = status == 'UNKNOWN';
+    final medicationLines = items.whereType<Map>().map((item) => [
+      item['drugName'], item['dosage'], item['frequency'],
+      if (item['durationDays'] != null) '${item['durationDays']} days',
+      item['route'], item['instructions'],
+    ].where((value) => value != null && value.toString().trim().isNotEmpty).join(' • ')).where((line) => line.isNotEmpty);
+    final recordedNotes = [
+      ...medicationLines,
+      if (json['notes'] != null && json['notes'].toString().trim().isNotEmpty) json['notes'].toString(),
+    ].join('\n');
     return RecordDetailData(
       title: title,
       category: 'Prescription',
-      recordType: 'Electronic Prescription',
+      recordType: ambiguous ? 'Prescription — ownership unverified' : (isDraft ? 'Draft prescription — not issued' : (isUnknown ? 'Prescription — status unconfirmed' : 'Electronic Prescription')),
       serviceDate: serviceDate,
       lastAccessed: 'Synced',
-      patientName: patientName ?? 'Patient',
+      patientName: ambiguous ? 'Ownership unverified' : (json['clinicalSubjectName']?.toString() ?? patientName ?? 'Patient'),
       patientId: json['patientProfileId']?.toString() ?? '',
-      primaryDiagnosis: json['diagnosisCode']?.toString() ?? 'Active Medication Regimen',
+      familyMemberId: json['familyMemberId']?.toString(),
+      recipientType: json['recipientType']?.toString(),
+      clinicalSubjectName: json['clinicalSubjectName']?.toString(),
+      ownershipStatus: json['ownershipStatus']?.toString(),
+      isAmbiguousOwnership: ambiguous,
+      isLegacyMedicalReport: json['isLegacyMedicalReport'] == true,
+      primaryDiagnosis: json['diagnosis']?.toString() ?? json['diagnosisCode']?.toString() ?? 'Not provided',
       providerName: safeDoctor,
-      providerLicense: 'Status: ${json['status']?.toString() ?? 'ACTIVE'}',
+      providerLicense: 'Status: $status',
       providerSpecialty: frequency.isNotEmpty ? frequency : 'As directed',
-      providerSubSpecialty: json['collected'] == true ? 'Collected' : 'Pending Pickup',
+      providerSubSpecialty: isDraft ? 'Not issued' : (isUnknown ? 'Status unconfirmed' : (json['collected'] == true ? 'Collected' : 'Pending Pickup')),
       providerInitials: 'RX',
       providerClinic: 'CareID Pharmacy Network',
       providerSuite: 'Read-Only Prescription Record',
       previewImage: '',
-      previewTag: 'Digital Rx',
+      previewTag: isDraft ? 'Unissued draft' : (isUnknown ? 'Status unconfirmed' : 'Digital Rx'),
       previewBadge: 'Care ID',
       previewExportTag: 'DIGITAL PRESCRIPTION RECORD',
       previewCode: 'RX-$shortId',
-      attachments: [
+      attachments: isDraft || isUnknown ? [] : [
         RecordAttachment(
           name: 'Prescription_$shortId.pdf',
           meta: 'Official E-Prescription Record',
           isPdf: true,
         ),
       ],
-      doctorObservations:
-          json['notes']?.toString() ?? '$drugName $dosage • $frequency',
+      doctorObservations: recordedNotes.isNotEmpty ? recordedNotes : 'Not provided',
       observationsDate: serviceDate,
       verificationId: 'ID: #RX-$shortId',
       id: rawId,

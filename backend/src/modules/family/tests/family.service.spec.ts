@@ -231,6 +231,7 @@ describe('FamilyService', () => {
       expect(result.fullName).toBe('Maya Thompson');
       expect(result.relationship).toBe('Sister');
       expect(result.notes).toBe('Attached supporting doc');
+      expect(result.photoUrl).toBeNull();
       expect(mockRepo.createFamilyMember).toHaveBeenCalledWith(mockProfileId, expect.objectContaining({
         fullName: 'Maya Thompson',
         phone: '+16505550005',

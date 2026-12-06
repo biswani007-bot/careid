@@ -2,10 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:careid_doctor/features/medical_records/medical_document_viewer_screen.dart';
 import 'package:careid_doctor/core/routes/app_routes.dart';
-import 'package:careid_doctor/data/mock_data.dart';
 import 'package:careid_doctor/data/models/clinical_models.dart';
 
 void main() {
+  const testRecord = MedicalRecordItem(
+    id: 'rec-test-1',
+    patientId: 'pat-test-1',
+    patientName: 'Doe, John',
+    title: 'Annual Cardiac Echo',
+    category: 'Diagnostics',
+    date: 'Oct 14, 2026',
+    facility: 'CareID Heart Center',
+    doctor: 'Dr. Test',
+    summary: 'Normal left ventricular systolic function.',
+  );
   Widget createTestWidget({
     MedicalRecordItem? recordArg,
     NavigatorObserver? observer,
@@ -39,7 +49,6 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
-      final testRecord = MockData.records[0];
       await tester.pumpWidget(createTestWidget(recordArg: testRecord));
       await tester.pumpAndSettle();
 
@@ -61,9 +70,8 @@ void main() {
       expect(find.byType(InteractiveViewer), findsOneWidget);
       expect(find.byIcon(Icons.chevron_left_rounded), findsOneWidget);
       expect(find.byIcon(Icons.chevron_right_rounded), findsOneWidget);
-      expect(find.text('1'), findsOneWidget);
+      expect(find.text('1'), findsNWidgets(2));
       expect(find.text('/'), findsOneWidget);
-      expect(find.text('3'), findsOneWidget);
       expect(find.byIcon(Icons.remove_rounded), findsOneWidget);
       expect(find.text('100%'), findsOneWidget);
       expect(find.byIcon(Icons.add_rounded), findsOneWidget);
@@ -80,10 +88,8 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
-      await tester.pumpWidget(createTestWidget());
+      await tester.pumpWidget(createTestWidget(recordArg: testRecord));
       await tester.pumpAndSettle();
-
-      expect(find.text('100%'), findsOneWidget);
 
       // Zoom in (+25%)
       await tester.tap(find.byIcon(Icons.add_rounded));
@@ -106,7 +112,20 @@ void main() {
       expect(find.text('100%'), findsOneWidget);
     });
 
-    testWidgets('pagination controls update page number', (
+    testWidgets('shows empty state when no record is provided', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(createTestWidget());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Document Viewer'), findsOneWidget);
+      expect(
+        find.text('Original document unavailable: no record provided.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('pagination controls remain bounded on single-page document', (
       WidgetTester tester,
     ) async {
       tester.view.physicalSize = const Size(390, 860);
@@ -116,33 +135,18 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
-      await tester.pumpWidget(createTestWidget());
+      await tester.pumpWidget(createTestWidget(recordArg: testRecord));
       await tester.pumpAndSettle();
 
-      expect(find.text('1'), findsOneWidget);
+      expect(find.text('1'), findsNWidgets(2));
 
-      // Tap Next Page -> Page 2
       await tester.tap(find.byIcon(Icons.chevron_right_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('2'), findsOneWidget);
+      expect(find.text('1'), findsNWidgets(2));
 
-      // Tap Next Page -> Page 3 (Current page 3 is weight 600)
-      await tester.tap(find.byIcon(Icons.chevron_right_rounded));
-      await tester.pumpAndSettle();
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w is Text &&
-              w.data == '3' &&
-              w.style?.fontWeight == FontWeight.w600,
-        ),
-        findsOneWidget,
-      );
-
-      // Tap Previous Page -> Page 2
       await tester.tap(find.byIcon(Icons.chevron_left_rounded));
       await tester.pumpAndSettle();
-      expect(find.text('2'), findsOneWidget);
+      expect(find.text('1'), findsNWidgets(2));
     });
 
     testWidgets('action buttons trigger SnackBar messages', (
@@ -155,7 +159,7 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
-      await tester.pumpWidget(createTestWidget());
+      await tester.pumpWidget(createTestWidget(recordArg: testRecord));
       await tester.pumpAndSettle();
 
       // Tap Download
@@ -192,7 +196,8 @@ void main() {
           navigatorObservers: [observer],
           home: const Scaffold(body: Text('Home')),
           routes: {
-            '/doc': (context) => const MedicalDocumentViewerScreen(),
+            '/doc': (context) =>
+                const MedicalDocumentViewerScreen(recordArg: testRecord),
           },
         ),
       );

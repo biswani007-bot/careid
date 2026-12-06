@@ -22,6 +22,10 @@ class BookAppointmentTypePage extends StatefulWidget {
 class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
   late Doctor _doctor;
   Map<String, dynamic>? _pet;
+  String? _recipientType;
+  String? _familyMemberId;
+  String? _patientName;
+  String? _relationship;
   String _selectedTypeId = '';
   String _loadedDoctorId = '';
   bool _isLoading = false;
@@ -73,6 +77,23 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
       }
       if (args['pet'] is Map) {
         _pet = Map<String, dynamic>.from(args['pet'] as Map);
+      }
+      if (args.containsKey('recipientType')) {
+        _recipientType = args['recipientType']?.toString();
+        if (_recipientType == 'SELF') {
+          _familyMemberId = null;
+          _patientName = null;
+          _relationship = null;
+        }
+      }
+      if (args.containsKey('familyMemberId')) {
+        _familyMemberId = args['familyMemberId']?.toString();
+      }
+      if (args.containsKey('patientName')) {
+        _patientName = args['patientName']?.toString();
+      }
+      if (args.containsKey('relationship')) {
+        _relationship = args['relationship']?.toString();
       }
     }
   }
@@ -784,6 +805,11 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
                     'doctor': _doctor,
                     'consultationType': selectedOption,
                     if (_pet != null) 'pet': _pet,
+                    if (_recipientType != null) 'recipientType': _recipientType,
+                    if (_familyMemberId != null)
+                      'familyMemberId': _familyMemberId,
+                    if (_patientName != null) 'patientName': _patientName,
+                    if (_relationship != null) 'relationship': _relationship,
                   },
                 );
               }

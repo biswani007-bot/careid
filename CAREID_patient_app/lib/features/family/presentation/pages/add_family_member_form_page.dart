@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/utils/document_picker_helper.dart';
+import '../../data/family_service.dart';
 
 /// Page 40: Add Family Member - Form (Figma node 20:22023)
 /// Exact implementation matching Figma node 20:22023
@@ -27,7 +28,12 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
   int? _uploadedFileSize;
   Uint8List? _uploadedFileBytes;
   String? _uploadedFileMime;
+  String? _photoName;
+  Uint8List? _photoBytes;
+  String? _photoMime;
   bool _initializedFromArgs = false;
+  bool _isPickingSupportingDocument = false;
+  bool _isPickingPhoto = false;
 
   final List<String> _relationshipOptions = [
     'Child / Minor',
@@ -56,6 +62,9 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
         if (args['documentSize'] is int) _uploadedFileSize = args['documentSize'] as int;
         if (args['documentBytes'] is Uint8List) _uploadedFileBytes = args['documentBytes'] as Uint8List;
         if (args['documentMime'] != null) _uploadedFileMime = args['documentMime'].toString();
+        if (args['photoName'] != null) _photoName = args['photoName'].toString();
+        if (args['photoBytes'] is Uint8List) _photoBytes = args['photoBytes'] as Uint8List;
+        if (args['photoMime'] != null) _photoMime = args['photoMime'].toString();
       }
     }
   }
@@ -70,13 +79,95 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
     super.dispose();
   }
 
+  void _showProfilePhotoOptions() {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined, color: Color(0xFF28006D)),
+              title: const Text('Choose from Gallery / Files'),
+              subtitle: const Text('JPG, PNG, or WebP (max 5 MiB)'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickProfilePhoto(fromCamera: false);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF28006D)),
+              title: const Text('Take Photo'),
+              onTap: () {
+                Navigator.of(ctx).pop();
+                _pickProfilePhoto(fromCamera: true);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickProfilePhoto({required bool fromCamera}) async {
+    if (_isPickingPhoto) return;
+    setState(() => _isPickingPhoto = true);
+    try {
+      final result = fromCamera
+          ? await DocumentPickerHelper.instance.captureFromCamera(
+              maxSizeBytes: FamilyService.maxPhotoBytes,
+            )
+          : await DocumentPickerHelper.instance.pickDocument(
+              maxSizeBytes: FamilyService.maxPhotoBytes,
+              allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
+            );
+      if (!mounted || result.isCancelled) return;
+      if (result.errorMessage != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.errorMessage!),
+            backgroundColor: const Color(0xFFBA1A1A),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+      final doc = result.document;
+      if (doc == null) return;
+      final mime = FamilyService.normalizePhotoMime(doc.mimeType, doc.name);
+      if (mime == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unsupported image format. Please select a JPG, PNG, or WebP file.'),
+            backgroundColor: Color(0xFFBA1A1A),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+      setState(() {
+        _photoBytes = doc.bytes;
+        _photoName = doc.name;
+        _photoMime = mime;
+      });
+    } finally {
+      if (mounted) setState(() => _isPickingPhoto = false);
+    }
+  }
+
   Future<void> _pickSupportingDocument() async {
+    if (_isPickingSupportingDocument) return;
+    setState(() => _isPickingSupportingDocument = true);
+    try {
     final result = await DocumentPickerHelper.instance.pickDocument(
       maxSizeBytes: 5 * 1024 * 1024, // 5 MB maximum
-      allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg'],
+      allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
     );
 
-    if (result.isCancelled) return;
+    if (!mounted || result.isCancelled) return;
 
     if (result.errorMessage != null) {
       if (!mounted) return;
@@ -94,6 +185,7 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
     }
 
     if (result.document != null) {
+      if (!mounted) return;
       setState(() {
         _uploadedFileName = result.document!.name;
         _uploadedFileSize = result.document!.size;
@@ -116,6 +208,9 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
           behavior: SnackBarBehavior.floating,
         ),
       );
+    }
+    } finally {
+      if (mounted) setState(() => _isPickingSupportingDocument = false);
     }
   }
 
@@ -155,6 +250,9 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
       'documentSize': _uploadedFileSize,
       'documentBytes': _uploadedFileBytes,
       'documentMime': _uploadedFileMime,
+      'photoName': _photoName,
+      'photoBytes': _photoBytes,
+      'photoMime': _photoMime,
     };
 
     Navigator.of(context).pushNamed(
@@ -355,6 +453,75 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
                   color: const Color(0xFF0B1C30),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Optional Profile Photo Picker
+          Row(
+            children: [
+              ClipOval(
+                child: _photoBytes != null
+                    ? Image.memory(
+                        _photoBytes!,
+                        width: 64,
+                        height: 64,
+                        fit: BoxFit.cover,
+                      )
+                    : Container(
+                        width: 64,
+                        height: 64,
+                        color: const Color(0xFFDCE9FF),
+                        alignment: Alignment.center,
+                        child: const Icon(
+                          Icons.person_outline_rounded,
+                          size: 32,
+                          color: Color(0xFF28006D),
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Profile Photo (Optional)',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF0B1C30),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        OutlinedButton(
+                          onPressed: _isPickingPhoto ? null : _showProfilePhotoOptions,
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            minimumSize: Size.zero,
+                          ),
+                          child: Text(_photoBytes == null ? 'Add Photo' : 'Change Photo'),
+                        ),
+                        if (_photoBytes != null)
+                          TextButton(
+                            onPressed: () => setState(() {
+                              _photoBytes = null;
+                              _photoName = null;
+                              _photoMime = null;
+                            }),
+                            child: const Text(
+                              'Remove',
+                              style: TextStyle(color: Color(0xFFBA1A1A)),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -656,7 +823,7 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
                 elevation: 0,
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
               ),
-              onPressed: _pickSupportingDocument,
+              onPressed: _isPickingSupportingDocument ? null : _pickSupportingDocument,
               icon: const Icon(Icons.file_upload_outlined, size: 18),
               label: Text(
                 'Browse Files',
@@ -676,7 +843,7 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   ),
-                  onPressed: _pickSupportingDocument,
+                  onPressed: _isPickingSupportingDocument ? null : _pickSupportingDocument,
                   icon: const Icon(Icons.refresh_rounded, size: 16, color: Color(0xFF006971)),
                   label: Text(
                     'Replace',

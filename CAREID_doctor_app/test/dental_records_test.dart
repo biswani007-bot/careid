@@ -82,31 +82,8 @@ void main() {
       expect(find.text('Dental'), findsOneWidget);
       expect(find.text('Vision'), findsOneWidget);
 
-      // 5. Timeline Section (Figma Node 10:7680)
-      // Card 1: Routine Cleaning & Exam
-      expect(find.text('Nov 12, 2023'), findsOneWidget);
-      expect(find.text('Routine Cleaning & Exam'), findsOneWidget);
-      expect(find.text('Prevention'), findsOneWidget);
-      expect(find.text('Smile Dental Clinic'), findsWidgets);
-      expect(find.text('Dr. Mark Thompson'), findsWidgets);
-      expect(find.text('Verified'), findsWidgets);
-
-      // Card 2: Panoramic X-Ray
-      expect(find.text('June 15, 2023'), findsOneWidget);
-      expect(find.text('Panoramic X-Ray'), findsOneWidget);
-      expect(find.text('Diagnostic Imaging'), findsOneWidget);
-
-      // Card 3: Wisdom Tooth Extraction
-      expect(find.text('Jan 20, 2023'), findsOneWidget);
-      expect(find.text('Wisdom Tooth Extraction'), findsOneWidget);
-      expect(find.text('Oral Surgery'), findsOneWidget);
-      expect(find.text('City Oral Surgery'), findsOneWidget);
-      expect(find.text('Dr. Sarah Lee'), findsOneWidget);
-      expect(find.text('Archived'), findsOneWidget);
-
-      // Metadata labels
-      expect(find.text('FACILITY'), findsNWidgets(3));
-      expect(find.text('PHYSICIAN'), findsNWidgets(3));
+      // 5. Empty State (no hardcoded demo records)
+      expect(find.text('No matching dental records found.'), findsOneWidget);
 
       // 6. Floating Bottom Navigation Shell (Figma Node 10:7624)
       expect(find.text('Home'), findsOneWidget);
@@ -116,26 +93,7 @@ void main() {
       expect(find.byIcon(Icons.qr_code_scanner_rounded), findsOneWidget);
     });
 
-    testWidgets('Tapping a dental card navigates to medical record details', (
-      WidgetTester tester,
-    ) async {
-      tester.view.physicalSize = const Size(440, 1800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      await tester.pumpWidget(createTestWidget());
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Routine Cleaning & Exam'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Record Details Page'), findsOneWidget);
-    });
-
-    testWidgets('Search query filters dental records dynamically', (
+    testWidgets('Search query preserves empty state when no records exist', (
       WidgetTester tester,
     ) async {
       tester.view.physicalSize = const Size(440, 1800);
@@ -151,9 +109,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Extraction');
       await tester.pumpAndSettle();
 
-      expect(find.text('Wisdom Tooth Extraction'), findsOneWidget);
-      expect(find.text('Routine Cleaning & Exam'), findsNothing);
-      expect(find.text('Panoramic X-Ray'), findsNothing);
+      expect(find.text('No matching dental records found.'), findsOneWidget);
     });
 
     testWidgets('Tapping category chips triggers proper navigation', (

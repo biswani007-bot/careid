@@ -74,31 +74,25 @@ void main() {
       expect(find.text('Profile'), findsNWidgets(2)); // Header + BottomNav
 
       // 2. Section 3.1: Profile Header Card (Node 10:3884)
-      expect(find.text('Dr. Sarah Jenkins,\nMD'), findsOneWidget);
-      expect(find.text('Senior Cardiologist • HV360 Verified'), findsOneWidget);
-      expect(find.text('Reg No: MED-8942-TX'), findsOneWidget);
-      expect(find.text('City General Hospital'), findsOneWidget);
+      expect(find.text('Doctor Profile'), findsOneWidget);
+      expect(find.text('Specialty not specified'), findsOneWidget);
+      expect(find.text('Reg No: —'), findsOneWidget);
+      expect(find.text('Not specified'), findsWidgets);
       expect(find.text('Edit Profile'), findsOneWidget);
       expect(find.byIcon(Icons.verified_rounded), findsOneWidget);
 
       // 3. Section 3.2: Professional Information Card (Node 10:3911)
       expect(find.text('Professional Information'), findsOneWidget);
       expect(find.text('Specialty'), findsOneWidget);
-      expect(find.text('Cardiology, Internal Medicine'), findsOneWidget);
       expect(find.text('Years of Experience'), findsOneWidget);
-      expect(find.text('14 Years'), findsOneWidget);
       expect(find.text('Consultation Fee (Standard)'), findsOneWidget);
-      expect(find.text(r'$150.00 USD'), findsOneWidget);
       expect(find.text('Languages Spoken'), findsOneWidget);
-      expect(find.text('English, Spanish'), findsOneWidget);
       expect(find.text('Bio'), findsOneWidget);
+      expect(find.text('—'), findsWidgets);
 
       // 4. Section 3.3: Current Status Card (Node 10:3946)
       expect(find.text('Current Status'), findsOneWidget);
-      expect(find.text('Accepting Consultations'), findsOneWidget);
-      expect(find.text('24'), findsOneWidget);
       expect(find.text('Patients Today'), findsOneWidget);
-      expect(find.text('4.9'), findsOneWidget);
       expect(find.text('Avg Rating'), findsOneWidget);
 
       // 5. Section 3.4: Availability Card (Node 10:3966)
@@ -273,7 +267,7 @@ void main() {
       await tester.tap(find.text('Go to Settings Hub'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Dr. Sarah Jenkins,\nMD'), findsOneWidget);
+      expect(find.text('Doctor Profile'), findsOneWidget);
 
       await tester.tap(find.byIcon(Icons.arrow_back_rounded));
       await tester.pumpAndSettle();

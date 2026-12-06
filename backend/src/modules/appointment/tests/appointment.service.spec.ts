@@ -63,6 +63,35 @@ describe('AppointmentService', () => {
     },
   };
 
+  it.each([null, 'family-a'])('returns persisted visit context on resume for %s', async (familyMemberId) => {
+    const appointment = { ...sampleAppointment, status: AppointmentStatus.IN_PROGRESS, recipientType: familyMemberId ? 'FAMILY_MEMBER' : 'SELF', familyMemberId };
+    repository.findById.mockResolvedValue(appointment as any);
+    const encounter = { id: 'encounter-test', doctorProfileId: appointment.doctorProfileId, medicalRecord: { patientProfileId: appointment.patientProfileId, familyMemberId, isDeleted: false } };
+    const db = { medicalEncounter: { findUnique: jest.fn().mockResolvedValue(encounter), create: jest.fn() } };
+    Object.assign(service as any, { db, scopeService: { resolveSubjectScope: jest.fn().mockResolvedValue({}) }, doctorAccessService: { verifyAccess: jest.fn().mockResolvedValue({}) } });
+    await expect(service.startVisit('user-doc-1', appointment.id, ['DOCTOR'])).resolves.toMatchObject({ appointmentId: appointment.id, encounterId: encounter.id, doctorId: appointment.doctorProfileId, bookingAccountId: appointment.patientProfileId, clinicalSubjectId: familyMemberId ?? appointment.patientProfileId, familyMemberId });
+    expect(db.medicalEncounter.create).not.toHaveBeenCalled();
+    repository.findById.mockResolvedValue({ ...appointment, petId: 'pet-test' } as any);
+    await expect(service.startVisit('user-doc-1', appointment.id, ['DOCTOR'])).rejects.toThrow(BadRequestException);
+  });
+
+  it('completes only a documented exact-subject consultation without changing prescriptions', async () => {
+    const appointment = { ...sampleAppointment, status: AppointmentStatus.IN_PROGRESS, recipientType: 'SELF', familyMemberId: null };
+    repository.findById.mockResolvedValue(appointment as any);
+    const record = { patientProfileId: appointment.patientProfileId, familyMemberId: null, status: 'DRAFT', clinicalNotes: 'Synthetic note', isDeleted: false };
+    const db = { appointmentProcedureLink: { findFirst: jest.fn().mockResolvedValue(null) }, medicalEncounter: { findUnique: jest.fn().mockResolvedValue({ encounterType: 'CONSULTATION', doctorProfileId: appointment.doctorProfileId, medicalRecord: record }) } };
+    Object.assign(service as any, { db, scopeService: { resolveSubjectScope: jest.fn().mockResolvedValue({}) }, doctorAccessService: { verifyAccess: jest.fn().mockResolvedValue({}) } });
+    const transition = jest.spyOn(service, 'updateAppointmentStatus').mockResolvedValue({ status: AppointmentStatus.COMPLETED } as any);
+    await expect(service.completeDocumentedConsultation('user-doc-1', appointment.id, ['DOCTOR'])).rejects.toThrow(BadRequestException);
+    expect(transition).not.toHaveBeenCalled();
+    record.status = 'FINAL';
+    await expect(service.completeDocumentedConsultation('user-doc-1', appointment.id, ['DOCTOR'])).resolves.toMatchObject({ status: AppointmentStatus.COMPLETED });
+    expect(transition).toHaveBeenCalledWith('user-doc-1', ['DOCTOR'], appointment.id, { status: AppointmentStatus.COMPLETED });
+    db.appointmentProcedureLink.findFirst.mockResolvedValueOnce({ id: 'procedure' });
+    await expect(service.completeDocumentedConsultation('user-doc-1', appointment.id, ['DOCTOR'])).rejects.toThrow(BadRequestException);
+    transition.mockRestore();
+  });
+
   beforeEach(async () => {
     const mockRepo: Partial<jest.Mocked<IAppointmentRepository>> = {
       create: jest.fn().mockResolvedValue(sampleAppointment),

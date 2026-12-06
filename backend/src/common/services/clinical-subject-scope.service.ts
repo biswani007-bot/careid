@@ -187,6 +187,56 @@ export class ClinicalSubjectScopeService {
     return appt;
   }
 
+  /** Resolve prescription ownership from persisted context, never a display name or booking ID. */
+  async resolvePrescriptionBookingProfile(appointmentId?: string, encounterId?: string): Promise<string> {
+    if (!this.db || (!appointmentId && !encounterId)) throw new BadRequestException('Select an appointment or consultation linked to a patient profile');
+    if (appointmentId && !UUID_REGEX.test(appointmentId)) throw new BadRequestException('Invalid appointmentId format');
+    if (encounterId && !UUID_REGEX.test(encounterId)) throw new BadRequestException('Invalid encounterId format');
+    const appointment = appointmentId ? await this.db.appointment.findUnique({ where: { id: appointmentId }, select: { patientProfileId: true, isDeleted: true } }) : null;
+    const encounter = encounterId ? await this.db.medicalEncounter.findUnique({ where: { id: encounterId }, select: { medicalRecord: { select: { patientProfileId: true, isDeleted: true } } } }) : null;
+    if (appointmentId && (!appointment || appointment.isDeleted)) throw new NotFoundException('Appointment not found');
+    if (encounterId && (!encounter || encounter.medicalRecord.isDeleted)) throw new NotFoundException('Encounter not found');
+    const target = appointment?.patientProfileId ?? encounter?.medicalRecord.patientProfileId;
+    if (!target) throw new BadRequestException('Patient profile not linked to this appointment or consultation');
+    if (encounter && encounter.medicalRecord.patientProfileId !== target) throw new ForbiddenException('Appointment and consultation patient profiles do not match');
+    // The caller must still validate context and authorization before accessing history.
+    return target;
+  }
+
+  async resolvePrescriptionContext(patientProfileId: string, appointmentId?: string, encounterId?: string, doctorProfileId?: string): Promise<{ familyMemberId: string | null; appointmentId?: string } | null> {
+    if (!appointmentId && !encounterId) return null;
+    if (!this.db) throw new BadRequestException('Clinical context cannot be verified');
+    let encounterScope: { familyMemberId: string | null; appointmentId?: string } | undefined;
+    if (encounterId) {
+      if (!UUID_REGEX.test(encounterId)) throw new BadRequestException('Invalid encounterId format');
+      const encounter = await this.db.medicalEncounter.findUnique({
+        where: { id: encounterId },
+        select: { appointmentId: true, doctorProfileId: true, medicalRecord: { select: { patientProfileId: true, familyMemberId: true, isDeleted: true } } },
+      });
+      if (!encounter || encounter.medicalRecord.isDeleted) throw new NotFoundException('Encounter not found');
+      if (doctorProfileId && encounter.doctorProfileId !== doctorProfileId) throw new ForbiddenException('Encounter belongs to a different clinician');
+      if (encounter.medicalRecord.patientProfileId !== patientProfileId) throw new ForbiddenException('Encounter belongs to a different patient profile');
+      if (appointmentId && encounter.appointmentId !== appointmentId) throw new BadRequestException('Encounter appointment mismatch');
+      encounterScope = { familyMemberId: encounter.medicalRecord.familyMemberId, appointmentId: encounter.appointmentId ?? undefined };
+    }
+    const effectiveAppointmentId = appointmentId || encounterScope?.appointmentId;
+    if (!effectiveAppointmentId) return encounterScope ?? null;
+    if (!UUID_REGEX.test(effectiveAppointmentId)) throw new BadRequestException('Invalid appointmentId format');
+    const appointment = await this.db.appointment.findUnique({
+      where: { id: effectiveAppointmentId },
+      select: { familyMemberId: true, recipientType: true, patientProfileId: true, isDeleted: true, status: true, petId: true, doctorProfileId: true },
+    });
+    if (!appointment || appointment.isDeleted) throw new NotFoundException('Appointment not found');
+    if (doctorProfileId && appointment.doctorProfileId !== doctorProfileId) throw new ForbiddenException('Appointment belongs to a different clinician');
+    if (appointment.petId) throw new BadRequestException('Veterinary appointments cannot be used for human clinical prescriptions');
+    if (appointment.patientProfileId !== patientProfileId) throw new ForbiddenException('Appointment belongs to a different patient profile');
+    if (['CANCELLED', 'NO_SHOW'].includes(String(appointment.status).toUpperCase())) throw new BadRequestException('Cannot associate prescription with inactive appointment');
+    const familyMemberId = appointment.familyMemberId ?? null;
+    if (appointment.recipientType !== (familyMemberId ? 'FAMILY_MEMBER' : 'SELF')) throw new BadRequestException('Appointment has ambiguous clinical ownership');
+    if (encounterScope && encounterScope.familyMemberId !== familyMemberId) throw new BadRequestException('Encounter clinical subject mismatch');
+    return { familyMemberId, appointmentId: effectiveAppointmentId };
+  }
+
   /**
    * Verifies subject-scoped clinician authorization when familyMemberId is provided or when SELF is requested.
    * For FAMILY_MEMBER: checks active appointment for that family member OR active family ConsentRecord + SecurityConsent/ShareGrant/Referral.

@@ -299,40 +299,6 @@ class _PrescriptionPreviewScreenState extends State<PrescriptionPreviewScreen> {
     }
   }
 
-  Future<void> _handleFinalize() async {
-    final id = _prescription?['id']?.toString() ?? _loadedPrescriptionId;
-    if (id == null || id.isEmpty) return;
-    setState(() => _isActionBusy = true);
-    try {
-      final updated = await PrescriptionService().finalizePrescription(id);
-      if (!mounted) return;
-      setState(() {
-        if (updated.isNotEmpty) {
-          _prescription = updated;
-        } else if (_prescription != null) {
-          _prescription!['status'] = 'VERIFIED';
-          _prescription!['verificationStatus'] = 'VERIFIED';
-        }
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Prescription finalized and verified in backend.'),
-          backgroundColor: Color(0xFF28006D),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Finalize failed: ${e.toString().replaceFirst('Exception: ', '')}'),
-          backgroundColor: const Color(0xFFDC2626),
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _isActionBusy = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -510,11 +476,11 @@ class _PrescriptionPreviewScreenState extends State<PrescriptionPreviewScreen> {
     final prescriptionDate = _formatDate(
       rx['reportDate']?.toString() ?? rx['createdAt']?.toString() ?? rx['prescriptionDate']?.toString(),
     );
-    final status = rx['status']?.toString() ?? 'ACTIVE';
+    final status = rx['status']?.toString() ?? '';
     final verificationStatus = rx['verificationStatus']?.toString().toUpperCase() ?? '';
-    final isVerified = rx['isVerified'] == true ||
+    final isVerified = status.toUpperCase() != 'DRAFT' && (rx['isVerified'] == true ||
         verificationStatus == 'VERIFIED' ||
-        status.toUpperCase() == 'VERIFIED';
+        status.toUpperCase() == 'VERIFIED');
 
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
@@ -542,7 +508,11 @@ class _PrescriptionPreviewScreenState extends State<PrescriptionPreviewScreen> {
           const SizedBox(height: 24),
           _buildSharingOptions(context),
           const SizedBox(height: 20),
-          _buildPrimaryAction(context, isFinalized: isVerified),
+          _buildPrimaryAction(
+            context,
+            isFinalized: isVerified,
+            isDraft: status.toUpperCase() == 'DRAFT',
+          ),
           const SizedBox(height: 32),
         ],
       ),
@@ -1116,39 +1086,44 @@ class _PrescriptionPreviewScreenState extends State<PrescriptionPreviewScreen> {
     );
   }
 
-  Widget _buildPrimaryAction(BuildContext context, {required bool isFinalized}) {
+  Widget _buildPrimaryAction(
+    BuildContext context, {
+    required bool isFinalized,
+    bool isDraft = false,
+  }) {
+    final String label = isFinalized
+        ? 'Finalized & Verified'
+        : (isDraft ? 'Draft — Unissued' : 'Unverified Record');
     return Align(
       alignment: Alignment.centerRight,
       child: Container(
         height: 44,
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(9999),
-          gradient: LinearGradient(
+          gradient: const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: isFinalized
-                ? const [Color(0xFF6B7280), Color(0xFF4B5563)]
-                : const [Color(0xFFA44CFF), Color(0xFF5B14B8)],
+            colors: [Color(0xFF6B7280), Color(0xFF4B5563)],
           ),
         ),
         child: Material(
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(9999),
-            onTap: (isFinalized || _isActionBusy) ? null : _handleFinalize,
+            onTap: null,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 22),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    isFinalized ? Icons.verified_outlined : Icons.edit_outlined,
+                    isFinalized ? Icons.verified_outlined : Icons.edit_note_outlined,
                     size: 16,
                     color: Colors.white,
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    isFinalized ? 'Finalized & Verified' : 'Finalize & Sign',
+                    label,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,

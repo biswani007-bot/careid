@@ -6,6 +6,7 @@ import 'package:care_id_patient_app/core/routing/app_routes.dart';
 import 'package:care_id_patient_app/core/theme/app_colors.dart';
 import '../../data/health_records_service.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
+import '../widgets/structured_clinical_notes_view.dart';
 
 /// 100% Document-Driven Clinical Record Review
 /// Strictly renders only information extracted from the source document by Gemini AI.
@@ -46,6 +47,88 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
     );
   }
 
+  String _formatReadableLabel(String raw) {
+    final spaced = raw
+        .replaceAllMapped(RegExp(r'([a-z])([A-Z])'), (m) => '${m.group(1)} ${m.group(2)}')
+        .replaceAll('_', ' ')
+        .replaceAll('-', ' ')
+        .trim();
+    if (spaced.isEmpty) return raw;
+    return spaced
+        .split(RegExp(r'\s+'))
+        .map((w) => w.isEmpty ? '' : '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' ');
+  }
+
+  Future<void> _editExtractedDetails() async {
+    final data = _extractedData;
+    if (data == null) return;
+    const fields = {
+      'title': 'Document title',
+      'documentDate': 'Document date (YYYY-MM-DD)',
+      'patientName': 'Patient name on document',
+      'attendingDoctor': 'Doctor name',
+      'facilityName': 'Hospital or clinic',
+      'documentedDiagnosis': 'Documented diagnosis',
+      'clinicalNotes': 'Clinical notes',
+    };
+    final controllers = fields.map((key, _) => MapEntry(key, TextEditingController(
+      text: (data[key] ?? (key == 'clinicalNotes' ? data['summaryText'] : null))?.toString() ?? '',
+    )));
+    final rowControllers = <String, List<Map<String, TextEditingController>>>{};
+    for (final section in ['medications', 'laboratoryInvestigations', 'additionalFields']) {
+      final rows = data[section];
+      if (rows is! List) continue;
+      rowControllers[section] = rows.whereType<Map>().map((row) => <String, TextEditingController>{
+        for (final field in row.entries)
+          if (field.value is String || field.value is num)
+            field.key.toString(): TextEditingController(text: field.value.toString()),
+      }).toList();
+    }
+    try {
+      final navigator = Navigator.of(context, rootNavigator: true);
+      final route = DialogRoute<Map<String, dynamic>>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Review and edit document details'),
+          content: SingleChildScrollView(child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [...fields.entries.map((field) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: TextField(controller: controllers[field.key], decoration: InputDecoration(labelText: field.value), maxLines: field.key == 'clinicalNotes' ? 3 : 1),
+            )), for (final section in rowControllers.entries) ...[
+              Text(_formatReadableLabel(section.key)),
+              for (final row in section.value) ...[
+                for (final field in row.entries) TextField(controller: field.value, decoration: InputDecoration(labelText: _formatReadableLabel(field.key))),
+                const Divider(),
+              ],
+            ]],
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(dialogContext, <String, dynamic>{for (final entry in controllers.entries) entry.key: entry.value.text.trim()}), child: const Text('Apply edits')),
+          ],
+        ),
+      );
+      final edited = await navigator.push(route);
+      // Popping a dialog resolves its result before its reverse animation and
+      // subtree are disposed. Keep text controllers alive until route removal.
+      await route.completed;
+      if (mounted && edited != null) {
+        for (final section in rowControllers.entries) {
+          final original = (data[section.key] as List).whereType<Map>().toList();
+          edited[section.key] = [for (var i = 0; i < section.value.length; i++) {...original[i], ...section.value[i].map((key, controller) => MapEntry(key, controller.text.trim()))}];
+        }
+        setState(() => _extractedData = {...data, ...edited});
+      }
+    } finally {
+      for (final controller in controllers.values) { controller.dispose(); }
+      for (final section in rowControllers.values) {
+        for (final row in section) { for (final controller in row.values) { controller.dispose(); } }
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = _extractedData ?? {};
@@ -57,9 +140,33 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
     final diagnosis = data['documentedDiagnosis']?.toString();
     final vitals = data['vitals'] is Map ? data['vitals'] as Map : null;
     final symptoms = data['symptoms'] is List ? List.from(data['symptoms'] as List) : <dynamic>[];
-    final medications = data['medications'] is List ? List.from(data['medications'] as List) : <dynamic>[];
-    final labs = data['laboratoryInvestigations'] is List ? List.from(data['laboratoryInvestigations'] as List) : <dynamic>[];
+    final medications = data['medications'] is List
+        ? List.from(data['medications'] as List)
+        : (data['medicines'] is List ? List.from(data['medicines'] as List) : <dynamic>[]);
+    final labs = data['laboratoryInvestigations'] is List
+        ? List.from(data['laboratoryInvestigations'] as List)
+        : (data['results'] is List ? List.from(data['results'] as List) : <dynamic>[]);
     final advisedTests = data['advisedInvestigations'] is List ? List.from(data['advisedInvestigations'] as List) : <dynamic>[];
+    final recommendations = data['recommendations'] is List ? List.from(data['recommendations'] as List) : <dynamic>[];
+    final clinicalNotes = (data['clinicalNotes'] ?? data['summaryText'])?.toString();
+    final List<Map<String, String>> additionalFields = [];
+    if (data['additionalFields'] is List) {
+      for (final item in (data['additionalFields'] as List)) {
+        if (item is Map && item['label'] != null && item['value'] != null) {
+          final val = item['value'].toString().trim();
+          if (val.isNotEmpty) {
+            additionalFields.add({'label': _formatReadableLabel(item['label'].toString()), 'value': val});
+          }
+        }
+      }
+    } else if (data['extractedFields'] is Map) {
+      (data['extractedFields'] as Map).forEach((k, v) {
+        final val = v?.toString().trim() ?? '';
+        if (val.isNotEmpty) {
+          additionalFields.add({'label': _formatReadableLabel(k.toString()), 'value': val});
+        }
+      });
+    }
     final fileBytes = data['fileBytes'] as Uint8List?;
     final filename = data['filename']?.toString() ?? 'Scanned Document';
 
@@ -310,6 +417,8 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
                                       color: const Color(0xFF1E293B),
                                     ),
                                   ),
+                                  if (item['abnormalFlag']?.toString().trim().isNotEmpty == true)
+                                    Text('Reported flag: ${item['abnormalFlag']}'),
                                   if (ref != null && ref.isNotEmpty)
                                     Text(
                                       'Ref: $ref',
@@ -419,6 +528,9 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
                                 ),
                               ),
                             ],
+                            for (final key in ['dose', 'route', 'quantity', 'refills', 'dosageForm'])
+                              if (med[key] != null && med[key].toString().trim().isNotEmpty)
+                                Text('${_formatReadableLabel(key)}: ${med[key]}'),
                             if (instructions != null && instructions.isNotEmpty) ...[
                               const SizedBox(height: 4),
                               Text(
@@ -496,6 +608,103 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
                 const SizedBox(height: 16),
               ],
 
+              // Clinical Notes Section
+              if (clinicalNotes != null && clinicalNotes.trim().isNotEmpty) ...[
+                _buildSectionCard(
+                  title: 'CLINICAL NOTES',
+                  icon: Icons.notes_outlined,
+                  color: const Color(0xFF0F766E),
+                  child: StructuredClinicalNotesView(
+                    rawText: clinicalNotes.trim(),
+                    plainTextStyle: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      height: 1.5,
+                      color: const Color(0xFF334155),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Recommendations Section
+              if (recommendations.isNotEmpty) ...[
+                _buildSectionCard(
+                  title: 'RECOMMENDATIONS & FOLLOW-UP',
+                  icon: Icons.recommend_outlined,
+                  color: const Color(0xFF7C3AED),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: recommendations.map((r) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Icon(Icons.check_circle_outline, color: Color(0xFF7C3AED), size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                r.toString(),
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14,
+                                  color: const Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Dynamic Additional Extracted Fields
+              if (additionalFields.isNotEmpty) ...[
+                _buildSectionCard(
+                  title: 'ADDITIONAL EXTRACTED DETAILS',
+                  icon: Icons.list_alt_outlined,
+                  color: const Color(0xFF334155),
+                  child: Column(
+                    children: additionalFields.map((field) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                field['label'] ?? '',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF64748B),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                field['value'] ?? '',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: const Color(0xFF0F172A),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
               // Original Captured Document (Actual Image)
               _buildSectionCard(
                 title: 'ORIGINAL CAPTURED DOCUMENT',
@@ -558,6 +767,13 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
               ),
 
               const SizedBox(height: 32),
+              if (data['patientName']?.toString().trim().isNotEmpty == true)
+                Text('Patient name on document: ${data['patientName']}'),
+              OutlinedButton.icon(
+                onPressed: _editExtractedDetails,
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('Edit extracted details'),
+              ),
 
               // Bottom Proceed Button
               ElevatedButton.icon(

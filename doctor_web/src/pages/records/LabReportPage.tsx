@@ -15,7 +15,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { patientService, MedicalRecord, PatientProfileDetail } from '@/services/patientService';
+import { patientService, MedicalRecord, MedicalAttachment, PatientProfileDetail } from '@/services/patientService';
+import { DocumentPreviewModal } from '@/components/shared/DocumentPreviewModal';
 import { reportService } from '@/services/reportService';
 import { usePatientList } from '@/hooks/usePatients';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
@@ -42,6 +43,7 @@ export const LabReportPage: React.FC = () => {
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [zoomLevel, setZoomLevel] = useState(100);
   const [record, setRecord] = useState<MedicalRecord | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<MedicalAttachment | null>(null);
   const [patient, setPatient] = useState<PatientProfileDetail | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +57,7 @@ export const LabReportPage: React.FC = () => {
     fallbackFirst?.id ||
     undefined;
   const activeFamilyMemberId = queryFamilyMemberId || fallbackFirst?.familyMemberId || null;
+  useEffect(() => { setPreviewAttachment(null); }, [activePatientId, activeFamilyMemberId, id]);
   const activeProfileLookupId = activeFamilyMemberId
     ? `family:${activeFamilyMemberId}`
     : activePatientId;
@@ -460,11 +463,11 @@ export const LabReportPage: React.FC = () => {
 
               {record.attachments && record.attachments.length > 0 && (
                 <div className="space-y-1.5 pt-2">
-                  <span className="font-bold text-slate-700">Verified Specimen / Document:</span>
+                  <span className="font-bold text-slate-700">Original document:</span>
                   {record.attachments.map((att) => (
                     <div key={att.id} className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between">
-                      <span className="font-medium text-[#191c1d]">{att.fileName}</span>
-                      <span className="text-[10px] text-emerald-700 font-semibold">{att.virusScanStatus || 'CLEAN'}</span>
+                      <button type="button" className="font-medium text-[#5b14b8] underline text-left" onClick={() => setPreviewAttachment(att)}>{att.originalName || att.fileName} — Preview Original</button>
+                      <span className={att.virusScanStatus === 'CLEAN' ? 'text-[10px] text-emerald-700 font-semibold' : 'text-[10px] text-amber-700 font-semibold'}>{att.virusScanStatus === 'SCAN_FAILED' ? 'Security scan failed — not OCR status' : att.virusScanStatus || 'Security scan unknown'}</span>
                     </div>
                   ))}
                 </div>
@@ -534,6 +537,14 @@ export const LabReportPage: React.FC = () => {
           </div>
         </div>
       </div>
+      <DocumentPreviewModal
+        isOpen={Boolean(previewAttachment && record.attachments?.some((item) => item.id === previewAttachment.id) && record.patientProfileId === activePatientId && (record.familyMemberId ?? null) === activeFamilyMemberId)}
+        onClose={() => setPreviewAttachment(null)}
+        record={record}
+        attachment={previewAttachment}
+        patientName={patientName}
+        patientNumber={patientNumber}
+      />
     </div>
   );
 };

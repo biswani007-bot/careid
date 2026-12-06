@@ -2423,6 +2423,27 @@ export class AppointmentService {
     return result;
   }
 
+  async completeDocumentedConsultation(callerUserId: string, appointmentId: string, roles: string[]): Promise<AppointmentResponseDto> {
+    const appointment = await this.repository.findById(appointmentId);
+    if (!appointment || !this.db) throw new BadRequestException('Consultation is unavailable');
+    const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
+    if (!doctor || doctor.id !== appointment.doctorProfileId || !roles.includes('DOCTOR')) throw new ForbiddenException('Only the assigned clinician may complete this consultation');
+    const member = (appointment as any).familyMemberId ?? null;
+    const type = member ? 'FAMILY_MEMBER' : 'SELF';
+    if ((appointment as any).recipientType !== type || (appointment as any).petId) throw new BadRequestException('Consultation subject cannot be verified');
+    if (!this.doctorAccessService) throw new ForbiddenException('Clinical authorization unavailable');
+    await (this.scopeService || new ClinicalSubjectScopeService(this.db)).resolveSubjectScope(appointment.patientProfileId, { recipientType: type, familyMemberId: member ?? undefined }, { requireActiveMember: true });
+    await this.doctorAccessService.verifyAccess(callerUserId, appointment.patientProfileId, roles, { familyMemberId: member, requireFullAccess: true });
+    const procedure = await this.db.appointmentProcedureLink.findFirst({ where: { appointmentId } });
+    if (procedure || /\[Treatment Offer:/i.test(appointment.notes ?? '')) throw new BadRequestException('Use the procedural completion workflow for this appointment');
+    const encounter = await this.db.medicalEncounter.findUnique({ where: { appointmentId }, include: { medicalRecord: true } });
+    if (!encounter || encounter.encounterType !== 'CONSULTATION' || encounter.doctorProfileId !== doctor.id || encounter.medicalRecord.isDeleted || encounter.medicalRecord.patientProfileId !== appointment.patientProfileId || encounter.medicalRecord.familyMemberId !== member || encounter.medicalRecord.status !== 'FINAL' || !encounter.medicalRecord.clinicalNotes?.trim()) {
+      throw new BadRequestException('Finalize the clinical consultation documentation before completing this visit');
+    }
+    // No prescription is issued or modified by this independent appointment transition.
+    return this.updateAppointmentStatus(callerUserId, roles, appointmentId, { status: AppointmentStatus.COMPLETED });
+  }
+
   async startVisit(
     callerUserId: string,
     appointmentId: string,
@@ -2431,6 +2452,7 @@ export class AppointmentService {
     appointmentId: string;
     encounterId: string;
     doctorId: string;
+    bookingAccountId: string;
     clinicalSubjectType: 'SELF' | 'FAMILY_MEMBER';
     clinicalSubjectId: string;
     familyMemberId: string | null;
@@ -2465,45 +2487,49 @@ export class AppointmentService {
       ? 'FAMILY_MEMBER'
       : 'SELF';
     const clinicalSubjectId = familyMemberId ?? appointment.patientProfileId;
+    if ((appointment as any).recipientType !== clinicalSubjectType || (appointment as any).petId) {
+      throw new BadRequestException('Appointment has ambiguous clinical ownership');
+    }
 
     if (!this.db) {
       throw new BadRequestException('Database service is unavailable');
     }
 
+    const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
+    if (!doctor || doctor.id !== appointment.doctorProfileId) {
+      throw new ForbiddenException('Only the assigned clinician may start this consultation');
+    }
+    const scope = this.scopeService || new ClinicalSubjectScopeService(this.db);
+    await scope.resolveSubjectScope(appointment.patientProfileId, { recipientType: clinicalSubjectType, familyMemberId: familyMemberId ?? undefined }, { requireActiveMember: true });
+    if (!this.doctorAccessService) throw new ForbiddenException('Clinical authorization cannot be verified');
+    await this.doctorAccessService.verifyAccess(callerUserId, appointment.patientProfileId, ['DOCTOR'], { familyMemberId, requireFullAccess: true });
+
     let encounter = await this.db.medicalEncounter.findUnique({
       where: { appointmentId: appointment.id },
+      include: { medicalRecord: true },
     });
 
     if (!encounter) {
-      let medicalRecord = await this.db.medicalRecord.findFirst({
-        where: {
-          patientProfileId: appointment.patientProfileId,
-          familyMemberId,
-          isDeleted: false,
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-
-      if (!medicalRecord) {
-        medicalRecord = await this.db.medicalRecord.create({
-          data: {
+      encounter = await this.db.medicalEncounter.create({
+        data: {
+          medicalRecord: { create: {
             patientProfileId: appointment.patientProfileId,
             familyMemberId,
             title: 'Clinical Visit Record',
             sourceType: 'APPOINTMENT',
+            status: 'DRAFT',
             createdById: callerUserId,
-          },
-        });
-      }
-
-      encounter = await this.db.medicalEncounter.create({
-        data: {
-          medicalRecordId: medicalRecord.id,
-          appointmentId: appointment.id,
-          doctorProfileId: appointment.doctorProfileId,
+          } },
+          appointment: { connect: { id: appointment.id } },
+          doctorProfile: { connect: { id: appointment.doctorProfileId } },
           encounterType: 'CONSULTATION',
         },
+        include: { medicalRecord: true },
       });
+    }
+    if (encounter.medicalRecord.isDeleted || encounter.medicalRecord.patientProfileId !== appointment.patientProfileId ||
+        encounter.medicalRecord.familyMemberId !== familyMemberId || encounter.doctorProfileId !== appointment.doctorProfileId) {
+      throw new BadRequestException('Existing encounter clinical ownership cannot be verified');
     }
 
     let status = appointment.status;
@@ -2518,6 +2544,7 @@ export class AppointmentService {
       appointmentId: appointment.id,
       encounterId: encounter.id,
       doctorId: appointment.doctorProfileId,
+      bookingAccountId: appointment.patientProfileId,
       clinicalSubjectType,
       clinicalSubjectId,
       familyMemberId,

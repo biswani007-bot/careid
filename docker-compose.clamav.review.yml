@@ -1,0 +1,24 @@
+# REVIEW ONLY — do not run until deployment approval.
+# Pin a reviewed ClamAV image digest before applying this overlay.
+services:
+  clamav:
+    image: clamav/clamav:stable@sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56
+    container_name: careid-integration-clamav
+    restart: unless-stopped
+    networks:
+      - careid-integration-net
+    volumes:
+      - careid_integration_clamav_signatures:/var/lib/clamav
+    # No host port or clinical attachment mounts; backend streams bounded bytes.
+  backend:
+    environment:
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: "3310"
+      ALLOW_MOCK_VIRUS_SCAN: "false"
+      AUTO_MIGRATE: "false"
+      AUTO_SEED: "false"
+      RUN_MIGRATIONS: "false"
+      RUN_SEED: "false"
+volumes:
+  careid_integration_clamav_signatures:
+    name: careid_integration_clamav_signatures

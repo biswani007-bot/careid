@@ -41,7 +41,8 @@ void main() {
     expect(find.text('Print'), findsOneWidget);
     expect(find.text('Send to Patient'), findsOneWidget);
     expect(find.text('Save to Records'), findsOneWidget);
-    expect(find.text('Finalize & Sign'), findsOneWidget);
+    expect(find.text('Unverified Record'), findsOneWidget);
+    expect(find.text('Finalize & Sign'), findsNothing);
 
     expect(find.textContaining('John Doe'), findsNothing);
     expect(find.textContaining('Sarah Jenkins'), findsNothing);
@@ -62,5 +63,34 @@ void main() {
     expect(find.text('Unable to load prescription'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
     expect(find.textContaining('John Doe'), findsNothing);
+  });
+
+  testWidgets('PrescriptionPreviewScreen renders DRAFT as Draft — Unissued without Finalize & Sign', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: PrescriptionPreviewScreen(
+          prescriptionData: {
+            'id': '61028dcd-733d-4a03-9823-e1905cadb7a7',
+            'patientProfileId': 'aa2ede22-e198-4283-aa73-dbdfc3e01429',
+            'patientName': 'PhaseThreeA Synthetic',
+            'title': 'Rx: Draft Test',
+            'status': 'DRAFT',
+            'isVerified': false,
+            'medications': [
+              {
+                'name': 'Cetirizine',
+                'dosage': '10mg',
+                'frequency': 'Once daily',
+                'duration': '5 days',
+              },
+            ],
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Draft — Unissued'), findsOneWidget);
+    expect(find.text('Finalize & Sign'), findsNothing);
   });
 }

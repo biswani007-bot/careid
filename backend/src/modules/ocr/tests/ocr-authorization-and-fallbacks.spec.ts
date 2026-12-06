@@ -39,6 +39,25 @@ describe('OCR Authorization & Fallbacks Elimination (Phase 1 & Phase 2)', () => 
     updatedAt: new Date(),
   };
 
+  it('rejects OCR registration for an unrelated requested subject before writing bytes', async () => {
+    mockRepo.findPatientProfileByUserId.mockResolvedValue({ id: 'profile-a' });
+    await expect(service.registerAiOcrJob({
+      userId: 'patient-a-user-id', targetProfileId: 'profile-b',
+      documentType: 'HEALTH_RECORD', fields: [], overallConfidence: 0,
+      fileBuffer: Buffer.from('synthetic'),
+    })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mockRepo.createJob).not.toHaveBeenCalled();
+  });
+
+  it('does not choose another profile when the authenticated patient profile is missing', async () => {
+    mockRepo.findPatientProfileByUserId.mockResolvedValue(null);
+    await expect(service.registerAiOcrJob({
+      userId: 'unknown-user', documentType: 'HEALTH_RECORD', fields: [],
+      overallConfidence: 0, fileBuffer: Buffer.from('synthetic'),
+    })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(mockRepo.createJob).not.toHaveBeenCalled();
+  });
+
   beforeEach(async () => {
     mockRepo = {
       createJob: jest.fn(),

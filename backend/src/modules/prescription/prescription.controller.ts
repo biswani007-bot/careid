@@ -30,13 +30,17 @@ export class PrescriptionController {
   // ─── Drug Interaction Clinical Screening ──────────────────────────────────
 
   @Post('prescriptions/check-interactions')
+  @Roles('DOCTOR', 'PRACTITIONER', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Screen proposed medications for severe drug-drug interactions, duplicate therapies, and patient allergy conflicts' })
   @SwaggerResponse({ status: 200, type: CheckDrugInteractionResponseDto })
   async checkInteractions(
+    @Req() req: any,
     @Body() dto: CheckDrugInteractionRequestDto,
   ): Promise<CheckDrugInteractionResponseDto> {
-    return this.service.checkInteractions(dto);
+    const userId = req.user?.userId || req.user?.id;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.service.checkInteractions(userId, dto, roles);
   }
 
   // ─── Doctor Scoped Patient Routes ──────────────────────────────────────────
@@ -173,6 +177,27 @@ export class PrescriptionController {
       return { success: true, mode: 'scheduler_cycle', result: batchResult };
     }
     return { success: false, message: 'Scheduler not initialized' };
+  }
+
+  @Post('prescriptions/test-data/:id/retire')
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Auditably retire an obsolete synthetic test prescription (Local Integration Only)' })
+  @ApiParam({ name: 'id', description: 'Synthetic Prescription UUID' })
+  async retireSyntheticTestPrescription(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() dto: { reason: string },
+  ) {
+    const userId = req.user?.userId || req.user?.id;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.service.retireSyntheticTestPrescription(
+      userId,
+      id,
+      dto?.reason,
+      roles,
+      req.ip,
+    );
   }
 }
 

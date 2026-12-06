@@ -107,9 +107,6 @@ export const CreateClinicalNotePage: React.FC = () => {
             consentStatus: p.consentStatus || null,
           }))
         );
-        if (!selectedSubjectKey && list.length > 0) {
-          setSelectedSubjectKey(getSubjectCompositeKey(list[0]));
-        }
       } catch (err) {
         console.error('Failed to load patients for SOAP notes:', err);
       } finally {
@@ -127,7 +124,7 @@ export const CreateClinicalNotePage: React.FC = () => {
     selectedListPatient?.familyMemberId ||
     (selectedSubjectKey.startsWith('FAMILY_MEMBER:')
       ? selectedSubjectKey.split(':')[2] || null
-      : initialFamilyMemberId);
+      : null);
   const activeGuardianId =
     selectedListPatient?.bookingAccountId ||
     selectedListPatient?.patientProfileId ||
@@ -145,6 +142,8 @@ export const CreateClinicalNotePage: React.FC = () => {
 
   // Hydrate selected patient/dependent profile
   useEffect(() => {
+    let active = true;
+    setPatientDetail(null);
     if (!activeProfileLookupId) {
       setPatientDetail(null);
       return;
@@ -152,6 +151,12 @@ export const CreateClinicalNotePage: React.FC = () => {
     const fetchDetail = async () => {
       try {
         const detail = await patientService.getPatientById(activeProfileLookupId);
+        if (!active) return;
+        if ((detail.familyMemberId ?? null) !== activeFamilyMemberId ||
+            (detail.bookingAccountId || detail.patientProfileId || detail.id) !== activeGuardianId) {
+          setError('Clinical subject could not be verified.');
+          return;
+        }
         setPatientDetail(detail);
         const guardianId =
           detail.bookingAccountId || detail.patientProfileId || activeGuardianId || detail.id;
@@ -175,6 +180,7 @@ export const CreateClinicalNotePage: React.FC = () => {
       }
     };
     fetchDetail();
+    return () => { active = false; };
   }, [
     activeProfileLookupId,
     activeGuardianId,
@@ -209,7 +215,10 @@ export const CreateClinicalNotePage: React.FC = () => {
       patientDetail?.bookingAccountId ||
       patientDetail?.patientProfileId ||
       activeGuardianId;
-    if (!targetGuardianId && !activeFamilyMemberId) {
+    if (!targetGuardianId || !patientDetail || (patientDetail.familyMemberId ?? null) !== activeFamilyMemberId ||
+        targetGuardianId !== activeGuardianId ||
+        ((resolvedSubject.appointmentId || resolvedSubject.encounterId) &&
+          (resolvedSubject.clinicalSubjectId !== (activeFamilyMemberId || activeGuardianId) || resolvedSubject.bookingAccountId !== activeGuardianId))) {
       setError('Please select an authorized patient or family member.');
       return;
     }
@@ -302,7 +311,7 @@ export const CreateClinicalNotePage: React.FC = () => {
 
   return (
     <div className="p-6 max-w-6xl mx-auto space-y-6">
-      <ClinicalPatientSelector
+      {!resolvedSubject.appointmentId && !resolvedSubject.encounterId && <ClinicalPatientSelector
         onSelect={(subj) => {
           setSelectedSubjectKey(getSubjectCompositeKey(subj));
           setSearchParams({
@@ -315,7 +324,7 @@ export const CreateClinicalNotePage: React.FC = () => {
               : { recipientType: 'SELF' }),
           });
         }}
-      />
+      />}
 
       {/* Toast Notification */}
       {toastMessage && (
@@ -384,6 +393,7 @@ export const CreateClinicalNotePage: React.FC = () => {
             ) : (
               <select
                 value={selectedSubjectKey}
+                disabled={Boolean(resolvedSubject.appointmentId || resolvedSubject.encounterId)}
                 onChange={(e) => setSelectedSubjectKey(e.target.value)}
                 className="text-xs border border-gray-300 rounded-lg p-2.5 bg-white min-w-[280px] focus:outline-none focus:border-[#5b14b8]"
               >

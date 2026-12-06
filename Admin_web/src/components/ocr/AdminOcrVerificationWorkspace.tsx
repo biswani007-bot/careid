@@ -94,6 +94,7 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
   const [rejectionReason, setRejectionReason] = useState('');
   const [rejectionError, setRejectionError] = useState<string | null>(null);
   const [authenticatedBlobUrl, setAuthenticatedBlobUrl] = useState<string | null>(null);
+  const [originalMime, setOriginalMime] = useState('');
   const [isImageLoading, setIsImageLoading] = useState<boolean>(false);
 
   // Toast Helper
@@ -115,13 +116,10 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
     let objectUrlToRevoke: string | null = null;
 
     async function loadAuthImage() {
+      setAuthenticatedBlobUrl(null);
+      setOriginalMime('');
       if (!ocrRecord?.documentUrl) {
         setAuthenticatedBlobUrl(null);
-        return;
-      }
-
-      if (ocrRecord.documentUrl.startsWith('data:') || ocrRecord.documentUrl.startsWith('blob:')) {
-        setAuthenticatedBlobUrl(ocrRecord.documentUrl);
         return;
       }
 
@@ -132,19 +130,24 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
         if (token) {
           headers['Authorization'] = `Bearer ${token}`;
         }
-        const res = await fetch(ocrRecord.documentUrl, { headers });
+        const base = import.meta.env.VITE_API_BASE_URL;
+        if (!base || !token) return;
+        const url = new URL(ocrRecord.documentUrl, base);
+        if (url.origin !== new URL(base).origin || !url.pathname.startsWith('/api/v1/attachments/file/') || url.search) return;
+        const res = await fetch(url, { headers, redirect: 'error', cache: 'no-store' });
         if (res.ok) {
           const blob = await res.blob();
           if (active) {
             objectUrlToRevoke = URL.createObjectURL(blob);
             setAuthenticatedBlobUrl(objectUrlToRevoke);
+            setOriginalMime(blob.type);
           }
         } else {
           // If direct fetch fails, fallback to documentUrl
-          if (active) setAuthenticatedBlobUrl(ocrRecord.documentUrl);
+          if (active) setAuthenticatedBlobUrl(null);
         }
       } catch (err) {
-        if (active) setAuthenticatedBlobUrl(ocrRecord.documentUrl);
+        if (active) setAuthenticatedBlobUrl(null);
       } finally {
         if (active) setIsImageLoading(false);
       }
@@ -449,6 +452,7 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
 
   const taskId = ocrRecord.ocrId;
   const taskStatus = ocrRecord.status;
+  const canReview = taskStatus === 'Under Review';
   const documentTitle = ocrRecord.documentType;
 
   return (
@@ -537,7 +541,7 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
               <button
                 type="button"
                 onClick={handleSubmit(handleSaveDraft, onFormError)}
-                disabled={saveDraftMutation.isPending}
+                disabled={!canReview || saveDraftMutation.isPending}
                 className="ocr-btn-save-draft"
                 id="ocr-save-draft-btn"
               >
@@ -556,6 +560,7 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                   setIsRejectDialogOpen(true);
                 }}
                 className="ocr-btn-reject"
+                disabled={!canReview || rejectMutation.isPending}
                 id="ocr-reject-btn"
               >
                 <span>{t('ocrWorkspace.actions.rejectOcr', 'Reject OCR')}</span>
@@ -564,7 +569,7 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
               <button
                 type="button"
                 onClick={handleSubmit(handleApproveAndFile, onFormError)}
-                disabled={approveMutation.isPending}
+                disabled={!canReview || approveMutation.isPending}
                 className="ocr-btn-approve"
                 id="ocr-approve-btn"
               >
@@ -689,14 +694,18 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                           <RefreshCw className="w-6 h-6 animate-spin text-[#28006d]" />
                           <span className="text-xs font-medium">Loading document image...</span>
                         </div>
-                      ) : (
+                      ) : !authenticatedBlobUrl ? (
+                        <p role="alert">Original unavailable or security scanning incomplete.</p>
+                      ) : originalMime === 'application/pdf' ? (
+                        <iframe src={authenticatedBlobUrl} title="Original PDF" className="w-full h-[720px] border-0" />
+                      ) : ['image/png', 'image/jpeg', 'image/webp'].includes(originalMime) ? (
                         <img
-                          src={authenticatedBlobUrl || ocrRecord.documentUrl}
+                          src={authenticatedBlobUrl}
                           alt={`Scanned document for ${ocrRecord.ocrId}`}
                           className="max-w-full h-auto rounded shadow-md object-contain border border-slate-200"
                           style={{ maxHeight: '720px' }}
                         />
-                      )}
+                      ) : <p>Original preview unavailable for this file format.</p>}
                     </div>
                   ) : ocrRecord.extractedText ? (
                     /* Raw Extracted Text Output from Gemini OCR */
@@ -1076,7 +1085,7 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                         strokeLinecap="round"
                       />
                     </svg>
-                    <span className="ocr-circle-meter-text">{recordConfidence}%</span>
+                    <span className="ocr-circle-meter-text">{recordConfidence > 0 ? `${recordConfidence}%` : 'N/A'}</span>
                   </div>
 
                   <div className="ocr-global-confidence-label">
@@ -1092,8 +1101,24 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                     <span>Multimodal AI OCR</span>
                   </div>
                   <p className="text-[11px] text-[#494552] leading-relaxed">
-                    Extracted using <strong>{ocrRecord.reviewer || 'Google Gemini AI'}</strong>. Overall document confidence is <strong>{recordConfidence}%</strong>.
+                    {recordConfidence > 0 ? `Reported confidence: ${recordConfidence}%.` : 'Confidence unavailable.'} Confidence is not clinical verification.
                   </p>
+                  {(ocrRecord.confidenceSource || ocrRecord.scoringMethod) && (
+                    <div className="pt-1 border-t border-[#e2e8f0] text-[10px] text-[#494552] space-y-0.5">
+                      {ocrRecord.confidenceSource && (
+                        <div>
+                          <span className="font-semibold text-[#191c1e]">Source:</span>{' '}
+                          {ocrRecord.confidenceSource === 'GEMINI' ? 'Gemini AI' : 'Measured Extraction Quality'}
+                        </div>
+                      )}
+                      {ocrRecord.scoringMethod && (
+                        <div>
+                          <span className="font-semibold text-[#191c1e]">Scoring:</span>{' '}
+                          {ocrRecord.scoringMethod}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* Alerts Section */}

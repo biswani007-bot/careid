@@ -7,6 +7,23 @@ import '../../data/models/clinical_models.dart' hide PrescriptionItem;
 import '../../data/services/careid_api_services.dart';
 import 'prescription_builder_screen.dart';
 
+String screeningMissingDataMessage(String code) {
+  switch (code) {
+    case 'ALLERGY_HISTORY_NOT_DOCUMENTED':
+      return 'Allergy history is not documented for this clinical subject.';
+    case 'MEDICATION_HISTORY_NOT_DOCUMENTED':
+      return 'Current medication history is not documented for this clinical subject.';
+    case 'MEDICATION_OWNERSHIP_OR_CONTENT_UNVERIFIED':
+      return 'Medication history contains records with unverified clinical ownership or content. Authorized clinical reconciliation is required.';
+    case 'ALLERGY_DATA_UNAVAILABLE':
+      return 'Allergy data is unavailable. Retry after clinical data access is restored.';
+    case 'MEDICATION_DATA_UNAVAILABLE':
+      return 'Medication data is unavailable. Retry after clinical data access is restored.';
+    default:
+      return 'Required screening evidence could not be verified.';
+  }
+}
+
 /// Drug Interaction Review screen — Real clinical safety check & prescription submission (F14).
 class DrugInteractionReviewScreen extends StatefulWidget {
   final DrugInteractionCheckResponse? interactionResult;
@@ -45,6 +62,7 @@ class _DrugInteractionReviewScreenState
   String _notes = '';
   String? _facilityName;
   String _idempotencyKey = '';
+  bool _canSaveDraftAndReturn = false;
 
   @override
   void didChangeDependencies() {
@@ -83,10 +101,7 @@ class _DrugInteractionReviewScreenState
       final rawType = rawArgs['clinicalSubjectType']?.toString() ??
           rawArgs['recipientType']?.toString() ??
           _patient?.clinicalSubjectType;
-      _clinicalSubjectType = (rawType?.toUpperCase() == 'FAMILY_MEMBER' ||
-              (_familyMemberId != null && _familyMemberId!.isNotEmpty))
-          ? 'FAMILY_MEMBER'
-          : 'SELF';
+      _clinicalSubjectType = rawType?.toUpperCase() ?? ((_familyMemberId != null && _familyMemberId!.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF');
       _bookingAccountId = (rawArgs['bookingAccountId'] ??
               rawArgs['patientProfileId'] ??
               _patient?.resolvedBookingAccountId ??
@@ -103,6 +118,7 @@ class _DrugInteractionReviewScreenState
       _notes = (rawArgs['notes'] ?? '').toString();
       _facilityName = rawArgs['facilityName']?.toString();
       _idempotencyKey = rawArgs['idempotencyKey']?.toString() ?? '';
+      _canSaveDraftAndReturn = rawArgs['canSaveDraftAndReturn'] == true;
     }
 
     if (_idempotencyKey.isEmpty) {
@@ -110,6 +126,9 @@ class _DrugInteractionReviewScreenState
       _idempotencyKey = 'rx_${DateTime.now().microsecondsSinceEpoch}_$rand';
     }
 
+    if (_result != null && !_result!.matchesSubject(_bookingAccountId, _clinicalSubjectType, _familyMemberId)) {
+      _result = null;
+    }
     if (_result == null && _items.isNotEmpty) {
       _runInteractionCheck();
     }
@@ -117,9 +136,14 @@ class _DrugInteractionReviewScreenState
 
   Future<void> _runInteractionCheck() async {
     if (_items.isEmpty) return;
+    if (!_hasExactSubject) {
+      setState(() { _result = null; _checkError = 'Clinical subject could not be verified.'; });
+      return;
+    }
     setState(() {
       _isChecking = true;
       _checkError = null;
+      _result = null;
     });
     try {
       final res = await InteractionService().checkInteractions(
@@ -129,6 +153,10 @@ class _DrugInteractionReviewScreenState
             (_familyMemberId != null && _familyMemberId!.isNotEmpty)
                 ? _familyMemberId
                 : null,
+        recipientType: _clinicalSubjectType,
+        clinicalSubjectId: _clinicalSubjectId.isNotEmpty ? _clinicalSubjectId : (_familyMemberId ?? _bookingAccountId),
+        appointmentId: _appointmentId,
+        encounterId: _encounterId,
         medications: _items.map((e) => e.toApiItem()).toList(),
       );
       if (!mounted) return;
@@ -145,8 +173,20 @@ class _DrugInteractionReviewScreenState
     }
   }
 
+  bool get _hasExactSubject => _bookingAccountId.isNotEmpty &&
+      (_clinicalSubjectType == 'SELF' && _familyMemberId == null && _clinicalSubjectId == _bookingAccountId ||
+       _clinicalSubjectType == 'FAMILY_MEMBER' && _familyMemberId != null && _familyMemberId!.isNotEmpty && _familyMemberId != _bookingAccountId && _clinicalSubjectId == _familyMemberId);
+
+  bool get _screeningReady => _hasExactSubject && !_isChecking && _checkError == null &&
+      _result?.isComplete == true &&
+      _result!.matchesSubject(_bookingAccountId, _clinicalSubjectType, _familyMemberId);
+
   Future<void> _submitPrescription() async {
     if (_isSubmitting) return;
+    if (!_screeningReady) {
+      setState(() => _submitError = 'Safety screening is incomplete for the selected clinical subject. Review clinical records and retry.');
+      return;
+    }
     if (_bookingAccountId.isEmpty) {
       setState(() {
         _submitError = 'Cannot submit prescription without a verified patient account.';
@@ -327,10 +367,21 @@ class _DrugInteractionReviewScreenState
                                     textAlign: TextAlign.center,
                                   ),
                                 ),
-                              ] else if (!hasConflict) ...[
-                                _buildNoConflictCard(),
+                              ] else if (result == null) ...[
+                                const Text('Safety screening unavailable. Please retry. You may still save an unissued draft.'),
                               ] else ...[
-                                _buildAlertHeaderSection(result!),
+                                if (!result.isComplete) ...[
+                                  const Text('Safety screening incomplete — allergy or medication history could not be verified. Issuance is blocked; an unissued draft can still be saved.'),
+                                  for (final message in result.missingData.map(screeningMissingDataMessage).toSet())
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: Text(message),
+                                    ),
+                                  TextButton(onPressed: _runInteractionCheck, child: const Text('Retry Safety Check')),
+                                ],
+                                if (result.isComplete && !hasConflict) _buildNoConflictCard(),
+                                if (hasConflict) ...[
+                                _buildAlertHeaderSection(result),
                                 const SizedBox(height: 16),
                                 ...result.interactions.map(
                                   (i) => Padding(
@@ -350,6 +401,7 @@ class _DrugInteractionReviewScreenState
                                     child: _buildAllergyConflictCard(a),
                                   ),
                                 ),
+                                ],
                               ],
                             ],
                           ),
@@ -407,7 +459,7 @@ class _DrugInteractionReviewScreenState
           ),
           const SizedBox(height: 8),
           Text(
-            'Safety check passed for ${_items.length} medication(s). You may confirm and submit the prescription.',
+            'No conflicts were detected for ${_items.length} medication(s) using the documented CareID history. Review the patient’s current medications and allergies before confirming.',
             textAlign: TextAlign.center,
             style: GoogleFonts.plusJakartaSans(
               fontSize: 14,
@@ -1011,46 +1063,59 @@ class _DrugInteractionReviewScreenState
       padding: const EdgeInsets.fromLTRB(24, 17, 24, 16),
       child: SafeArea(
         top: false,
-        child: Row(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_canSaveDraftAndReturn)
+            TextButton.icon(
+              key: const Key('interaction_review_save_draft_return'),
+              onPressed: _isSubmitting ? null : () => Navigator.pop(context, 'saveDraftAndReturn'),
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Save Draft & Return to Consultation'),
+            ),
+          Row(
           mainAxisAlignment: MainAxisAlignment.end,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(9999),
-              child: InkWell(
-                key: const Key('interaction_review_submit_button'),
+            Flexible(
+              child: Material(
+                color: Colors.transparent,
                 borderRadius: BorderRadius.circular(9999),
-                onTap: _isSubmitting ? null : _submitPrescription,
-                child: Container(
-                  height: 60,
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  child: _isSubmitting
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Text(
-                          hasConflict ? 'Ignore &\nProceed' : 'Confirm &\nSubmit',
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: const Color(0xFF28006D),
-                            letterSpacing: 0.1,
-                            height: 20 / 14,
+                child: InkWell(
+                  key: const Key('interaction_review_submit_button'),
+                  borderRadius: BorderRadius.circular(9999),
+                  onTap: _isSubmitting || !_screeningReady ? null : _submitPrescription,
+                  child: Container(
+                    height: 60,
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: _isSubmitting
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Text(
+                            !_screeningReady ? 'Screening\nincomplete' : (hasConflict ? 'Ignore &\nProceed' : 'Confirm &\nSubmit'),
+                            textAlign: TextAlign.center,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 2,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: const Color(0xFF28006D),
+                              letterSpacing: 0.1,
+                              height: 20 / 14,
+                            ),
                           ),
-                        ),
+                  ),
                 ),
               ),
             ),
             const SizedBox(width: 16),
 
-            Container(
-              width: 167.33,
-              height: 60,
+            Flexible(
+              child: Container(
+                width: 167.33,
+                height: 60,
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   begin: Alignment.topCenter,
@@ -1093,8 +1158,10 @@ class _DrugInteractionReviewScreenState
                 ),
               ),
             ),
+            ),
           ],
-        ),
+          ),
+        ]),
       ),
     );
   }

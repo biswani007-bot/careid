@@ -9,6 +9,7 @@ import 'package:care_id_patient_app/features/records/data/health_records_service
 import 'package:care_id_patient_app/features/records/presentation/models/record_detail_data.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
+import 'member_record_request.dart';
 
 /// Page 47: Shared Medical Records (Figma node 20:22594)
 /// Dynamic implementation linked to real family member records
@@ -29,6 +30,8 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
   bool _isLoadingMembers = false;
   List<RecordDetailData> _memberRecords = [];
   bool _isLoadingRecords = false;
+  final _recordRequest = MemberRecordRequest();
+  int _memberRequest = 0;
 
   @override
   void initState() {
@@ -42,12 +45,16 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
   }
 
   Future<void> _loadMembers() async {
+    final request = ++_memberRequest;
+    final selectedId = _members.isNotEmpty ? _members[_selectedMemberIndex]['id'] : null;
     if (mounted) setState(() => _isLoadingMembers = true);
     try {
       final res = await FamilyService.instance.getMembers();
+      if (!mounted || request != _memberRequest) return;
       if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
         final List<Map<String, String>> loaded = [];
         for (final m in res.data!) {
+          if ((m['id']?.toString() ?? '').isEmpty) continue;
           final fullName = m['fullName']?.toString() ?? m['name']?.toString() ?? 'Family Member';
           final rel = m['relationship']?.toString() ?? 'Member';
           final initial = fullName.trim().isNotEmpty ? fullName.trim()[0].toUpperCase() : 'F';
@@ -63,9 +70,8 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
         if (mounted) {
           setState(() {
             _members = loaded;
-            if (_selectedMemberIndex >= _members.length) {
-              _selectedMemberIndex = 0;
-            }
+            final index = _members.indexWhere((m) => m['id'] == selectedId);
+            _selectedMemberIndex = index >= 0 ? index : 0;
             _isLoadingMembers = false;
           });
           _fetchRecordsForSelectedMember();
@@ -73,26 +79,34 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
       } else {
         if (mounted) {
           setState(() {
-            _members = [
-              {'id': 'fam-default', 'name': 'Leo (Child)', 'rawName': 'Leo', 'initial': 'L', 'avatar': 'assets/images/patient_avatar.png'},
-            ];
+            _members = [];
+            _memberRecords = [];
+            _selectedMemberIndex = 0;
             _isLoadingMembers = false;
           });
           _fetchRecordsForSelectedMember();
         }
       }
     } catch (_) {
-      if (mounted) setState(() => _isLoadingMembers = false);
+      if (mounted && request == _memberRequest) setState(() => _isLoadingMembers = false);
     }
   }
 
   Future<void> _fetchRecordsForSelectedMember() async {
     if (!mounted) return;
-    setState(() => _isLoadingRecords = true);
+    final request = _recordRequest.begin();
+    setState(() {
+      _memberRecords = [];
+      _isLoadingRecords = true;
+    });
 
     try {
       final selectedMember = _members.isNotEmpty ? _members[_selectedMemberIndex] : null;
       final memberId = selectedMember?['id']?.toString();
+      if (memberId == null || memberId.isEmpty) {
+        setState(() => _isLoadingRecords = false);
+        return;
+      }
       final memberName = selectedMember?['rawName']?.toString() ?? 'Family Member';
 
       final recFuture = HealthRecordsService.instance.getRecords(
@@ -114,14 +128,14 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
         if (rxRes.isSuccess && rxRes.data != null) ...rxRes.data!,
       ];
 
-      if (mounted) {
+      if (mounted && _recordRequest.isCurrent(request) && _members.isNotEmpty && _members[_selectedMemberIndex]['id'] == memberId) {
         setState(() {
           _memberRecords = combined;
           _isLoadingRecords = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _isLoadingRecords = false);
+      if (mounted && _recordRequest.isCurrent(request)) setState(() => _isLoadingRecords = false);
     }
   }
 

@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
+import '../../core/services/fcm_service.dart';
 import '../../core/services/session_service.dart';
 import '../models/api_models.dart';
 
@@ -57,6 +59,7 @@ class AuthService {
         practiceType: result.doctorProfile!['clinicalPracticeType']?.toString(),
       );
     }
+    unawaited(FcmService.instance.initialize());
     return result;
   }
 
@@ -113,6 +116,9 @@ class AuthService {
   }
 
   Future<void> logout() async {
+    try {
+      await FcmService.instance.revokeDeviceToken();
+    } catch (_) {}
     final refreshToken = await _session.getRefreshToken();
     if (refreshToken != null) {
       try {
@@ -477,6 +483,16 @@ class DoctorService {
     return response.data ?? {};
   }
 
+  Future<Map<String, dynamic>> documentConsultation(String bookingProfileId, Map<String, dynamic> data) async {
+    final response = await _client.post<Map<String, dynamic>>(
+      '/doctors/patients/$bookingProfileId/encounters',
+      body: data,
+      fromJsonT: (json) => Map<String, dynamic>.from(json as Map),
+    );
+    if (!response.success || response.data == null) throw StateError('Consultation documentation was not saved');
+    return response.data!;
+  }
+
   /// Get patient medical records
   /// GET /api/v1/doctors/patients/:id/medical-records
   Future<List<Map<String, dynamic>>> getPatientMedicalRecords(
@@ -820,6 +836,15 @@ class AppointmentService {
       ApiConstants.appointmentStartVisit(appointmentId),
       body: {},
       fromJsonT: (json) => StartVisitResult.fromJson(json as Map<String, dynamic>),
+    );
+    return response.data!;
+  }
+
+  Future<AppointmentModel> completeDocumentedConsultation(String appointmentId) async {
+    final response = await _client.post<AppointmentModel>(
+      '/appointments/$appointmentId/complete-consultation',
+      body: {},
+      fromJsonT: (json) => AppointmentModel.fromJson(json as Map<String, dynamic>),
     );
     return response.data!;
   }
@@ -1895,6 +1920,10 @@ class InteractionService {
   Future<DrugInteractionCheckResponse> checkInteractions({
     String? patientProfileId,
     String? familyMemberId,
+    String? recipientType,
+    String? clinicalSubjectId,
+    String? appointmentId,
+    String? encounterId,
     required List<Map<String, dynamic>> medications,
   }) async {
     final body = <String, dynamic>{
@@ -1903,6 +1932,12 @@ class InteractionService {
         'patientProfileId': patientProfileId,
       if (familyMemberId != null && familyMemberId.isNotEmpty)
         'familyMemberId': familyMemberId,
+      if (patientProfileId != null && patientProfileId.isNotEmpty) 'bookingAccountId': patientProfileId,
+      if (recipientType != null && recipientType.isNotEmpty) 'recipientType': recipientType,
+      if (recipientType != null && recipientType.isNotEmpty) 'clinicalSubjectType': recipientType,
+      if (clinicalSubjectId != null && clinicalSubjectId.isNotEmpty) 'clinicalSubjectId': clinicalSubjectId,
+      if (appointmentId != null && appointmentId.isNotEmpty) 'appointmentId': appointmentId,
+      if (encounterId != null && encounterId.isNotEmpty) 'encounterId': encounterId,
     };
     final response = await _client.post<DrugInteractionCheckResponse>(
       ApiConstants.prescriptionCheckInteractions,
@@ -1911,8 +1946,15 @@ class InteractionService {
         json is Map<String, dynamic> ? json : <String, dynamic>{},
       ),
     );
-    return response.data ??
-        DrugInteractionCheckResponse(hasConflict: false, severity: 'NONE');
+    final result = response.data;
+    if (!response.success || result == null) {
+      throw ApiException(statusCode: response.statusCode, message: 'Safety screening unavailable. Please retry.');
+    }
+    if (patientProfileId == null || recipientType == null || !result.matchesSubject(patientProfileId, recipientType, familyMemberId)) {
+      throw ApiException(statusCode: 409, message: 'Screening response does not match the selected clinical subject.');
+    }
+    unawaited(FcmService.instance.initialize());
+    return result;
   }
 }
 

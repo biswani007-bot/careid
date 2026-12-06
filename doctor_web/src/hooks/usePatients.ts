@@ -7,7 +7,7 @@
  * - Medical Records & Timeline
  */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   patientService,
   PatientListItem,
@@ -262,8 +262,16 @@ export function usePatientRecords(
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(Boolean(patientId || familyMemberId));
   const [error, setError] = useState<string | null>(null);
+  const scopeKey = JSON.stringify([patientId, familyMemberId]);
+  const scopeRef = useRef(scopeKey);
+  scopeRef.current = scopeKey;
+  const generation = useRef(0);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
 
   const fetchRecords = useCallback(async () => {
+    const request = ++generation.current;
+    const current = () => scopeRef.current === scopeKey && generation.current === request;
+    setLoadedScope(null);
     const targetPatientId = patientId || (familyMemberId ? `family:${familyMemberId}` : undefined);
     if (!targetPatientId) {
       setRecords([]);
@@ -290,6 +298,7 @@ export function usePatientRecords(
           recipientType: resolvedFmId ? 'FAMILY_MEMBER' : undefined,
         }),
       ]);
+      if (!current()) return;
 
       const recordsList: MedicalRecord[] =
         recordsData.status === 'fulfilled' ? [...recordsData.value] : [];
@@ -315,24 +324,26 @@ export function usePatientRecords(
 
       setRecords(recordsList);
       setTimeline(timelineList);
+      setLoadedScope(scopeKey);
     } catch (err: unknown) {
+      if (!current()) return;
       const message =
         err instanceof Error
           ? err.message
           : 'Failed to retrieve patient medical records';
       setError(message);
     } finally {
-      setIsLoading(false);
+      if (current()) setIsLoading(false);
     }
-  }, [patientId, familyMemberId]);
+  }, [patientId, familyMemberId, scopeKey]);
 
   useEffect(() => {
     fetchRecords();
   }, [fetchRecords]);
 
   return {
-    records,
-    timeline,
+    records: loadedScope === scopeKey ? records : [],
+    timeline: loadedScope === scopeKey ? timeline : [],
     isLoading,
     error,
     refetch: fetchRecords,

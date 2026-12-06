@@ -1,0 +1,10 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { requireCompletedScreening, validateScreeningSubject } from '../src/utils/prescriptionScreening.ts';
+const self = { bookingAccountId: 'guardian', recipientType: 'SELF' as const, familyMemberId: null, clinicalSubjectId: 'guardian' };
+const family = { bookingAccountId: 'guardian', recipientType: 'FAMILY_MEMBER' as const, familyMemberId: 'a', clinicalSubjectId: 'a' };
+const complete = (s: typeof self | typeof family) => ({ ...s, patientProfileId: s.bookingAccountId, screeningStatus: 'COMPLETE', missingData: [], hasConflict: false, severity: 'NONE', interactions: [], allergyAlerts: [], duplicateTherapyAlerts: [] });
+test('complete SELF and exact family screening accepted', () => { requireCompletedScreening(self, complete(self)); requireCompletedScreening(family, complete(family)); });
+test('missing or mismatched subject rejected', () => { assert.throws(() => validateScreeningSubject({ ...family, familyMemberId: null })); assert.throws(() => requireCompletedScreening(family, complete(self))); });
+test('incomplete, unavailable or unknown screening rejected', () => { for (const r of [null, {}, { ...complete(family), screeningStatus: 'INCOMPLETE' }, { ...complete(family), severity: 'UNKNOWN' }]) assert.throws(() => requireCompletedScreening(family, r)); });
+test('unresolved findings block issuance even when complete', () => { for (const r of [{ ...complete(family), hasConflict: true, severity: 'MAJOR' }, { ...complete(family), allergyAlerts: [{}] }, { ...complete(family), duplicateTherapyAlerts: [{}] }]) assert.throws(() => requireCompletedScreening(family, r)); });

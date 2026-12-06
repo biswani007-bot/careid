@@ -47,46 +47,55 @@ void main() {
     notes: 'Follow-up cardiology review',
   );
 
+  Appointment? extractAppointment(Object? args) {
+    if (args is Appointment) return args;
+    if (args is Map && args['appointment'] is Appointment) {
+      return args['appointment'] as Appointment;
+    }
+    return null;
+  }
+
   Widget buildCancelRescheduleApp({required String initialRoute, Object? initialArgs}) {
     return MaterialApp(
       key: UniqueKey(),
       initialRoute: initialRoute,
       onGenerateRoute: (settings) {
         final args = settings.arguments ?? (settings.name == initialRoute ? initialArgs : null);
+        final appointmentArg = extractAppointment(args);
         switch (settings.name) {
           case AppRoutes.cancelAppointment:
             return MaterialPageRoute(
               settings: settings,
               builder: (_) => CancelAppointmentScreen(
-                appointmentArg: args is Appointment ? args : null,
+                appointmentArg: appointmentArg,
               ),
             );
           case AppRoutes.cancellationConfirmation:
             return MaterialPageRoute(
               settings: settings,
               builder: (_) => CancellationConfirmationScreen(
-                appointmentArg: args is Appointment ? args : null,
+                appointmentArg: appointmentArg,
               ),
             );
           case AppRoutes.appointmentCancelled:
             return MaterialPageRoute(
               settings: settings,
               builder: (_) => AppointmentCancelledScreen(
-                appointmentArg: args is Appointment ? args : null,
+                appointmentArg: appointmentArg,
               ),
             );
           case AppRoutes.rescheduleAppointment:
             return MaterialPageRoute(
               settings: settings,
               builder: (_) => RescheduleAppointmentScreen(
-                appointmentArg: args is Appointment ? args : null,
+                appointmentArg: appointmentArg,
               ),
             );
           default:
             return MaterialPageRoute(
               settings: settings,
               builder: (_) => CancelAppointmentScreen(
-                appointmentArg: args is Appointment ? args : null,
+                appointmentArg: appointmentArg,
               ),
             );
         }

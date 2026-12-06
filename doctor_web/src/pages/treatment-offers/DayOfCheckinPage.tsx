@@ -544,7 +544,7 @@ export const DayOfCheckinPage: React.FC = () => {
                 <div className="bg-slate-50 rounded-lg p-2.5 flex justify-between text-xs border border-slate-100">
                   <span className="text-slate-700 font-semibold">Anesthesia Clearance</span>
                   <strong className="text-teal-800 font-bold">
-                    {anesthesiaCleared ? 'Protocol Cleared' : 'Pending Verification'}
+                    {isCheckedIn ? 'Protocol Cleared' : 'Pending Verification'}
                   </strong>
                 </div>
               </div>
@@ -566,7 +566,7 @@ export const DayOfCheckinPage: React.FC = () => {
                 <div className="bg-slate-50 rounded-lg p-2.5 text-xs border border-slate-100 flex flex-col gap-0.5">
                   <span className="text-[11px] text-slate-500">Fasting Window Status:</span>
                   <span className="font-bold text-slate-900">
-                    {consentSigned ? 'Pre-Op Fasting Verified on Check-In' : 'Pending Check-In Verification'}
+                    {isCheckedIn ? 'Pre-Op Fasting Verified on Check-In' : 'Pending Check-In Verification'}
                   </span>
                 </div>
               </div>

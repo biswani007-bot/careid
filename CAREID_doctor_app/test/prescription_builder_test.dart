@@ -170,6 +170,9 @@ void main() {
               'data': {
                 'hasConflict': false,
                 'severity': 'NONE',
+                'screeningStatus': 'COMPLETE', 'missingData': [],
+                'patientProfileId': 'guard-pb-001', 'recipientType': 'FAMILY_MEMBER',
+                'familyMemberId': 'fm-pb-001', 'clinicalSubjectId': 'fm-pb-001',
                 'interactions': [],
                 'allergyAlerts': [],
                 'duplicateTherapyAlerts': [],
@@ -215,8 +218,11 @@ void main() {
       await tester.tap(addBtn);
       await tester.pumpAndSettle();
 
-      expect(find.text('Azithromycin 250mg'), findsOneWidget);
+      expect(find.text('Azithromycin'), findsOneWidget);
+      expect(find.textContaining('250mg'), findsOneWidget);
 
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('prescription_builder_save_draft_button')));
       await tester.pumpAndSettle();
 
@@ -226,7 +232,15 @@ void main() {
       expect(postedPayloads['draft']!['appointmentId'], 'appt-1');
       expect(postedPayloads['draft']!['encounterId'], 'enc-1');
       expect(postedPayloads['draft']!['idempotencyKey'], isNotEmpty);
+      final firstDraftKey = postedPayloads['draft']!['idempotencyKey'];
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('prescription_builder_save_draft_button')));
+      await tester.pumpAndSettle();
+      expect(postedPayloads['draft']!['idempotencyKey'], firstDraftKey);
 
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('prescription_builder_review_interactions_button')));
       await tester.pumpAndSettle();
 
@@ -240,7 +254,7 @@ void main() {
       expect(reviewMap['encounterId'], 'enc-1');
       expect(reviewMap['bookingAccountId'], 'guard-pb-001');
       expect(reviewMap['familyMemberId'], 'fm-pb-001');
-      expect(reviewMap['idempotencyKey'], postedPayloads['draft']!['idempotencyKey']);
+      expect(postedPayloads['draft']!['idempotencyKey'], '${reviewMap['idempotencyKey']}_draft');
     });
   });
 }

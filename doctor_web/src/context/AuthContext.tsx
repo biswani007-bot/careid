@@ -114,9 +114,16 @@ export function resolveWorkspaceDetails(
     ['VET', 'VETERINARIAN'].includes(r)
   );
   const isExplicitDualRoleFlag = rolesUpper.includes('DOCTOR_VET');
+  const hasExplicitHumanOnlyRole = rolesUpper.some((r) =>
+    ['PHYSICIAN', 'SURGEON'].includes(r)
+  );
   const hasExplicitDoctorRole = rolesUpper.some((r) =>
     ['DOCTOR', 'PHYSICIAN', 'SURGEON'].includes(r)
   );
+
+  const practiceUpper = String((doctorMe as any)?.clinicalPracticeType || '').trim().toUpperCase();
+  const isVetPractice = practiceUpper.includes('VET');
+  const isHumanPractice = practiceUpper.includes('HUMAN');
 
   const specTerms = [
     doctorMe?.primarySpecialization,
@@ -141,8 +148,14 @@ export function resolveWorkspaceDetails(
     return matchesHumanClinical && !isVetQualified;
   });
 
-  const hasVetCredential = hasExplicitVetRole || hasVetSpec;
-  const hasHumanCredential = hasExplicitDoctorRole || hasHumanSpec;
+  const hasVetCredential = hasExplicitVetRole || hasVetSpec || isVetPractice;
+  // Generic 'DOCTOR' role is shared by both human and veterinary doctors in the backend.
+  // Only treat it as a human-doctor credential when no veterinary credential is present.
+  const hasHumanCredential =
+    hasExplicitHumanOnlyRole ||
+    hasHumanSpec ||
+    isHumanPractice ||
+    (!hasVetCredential && hasExplicitDoctorRole);
 
   // Genuine dual-credential ambiguity:
   // - Holds explicit DOCTOR_VET role

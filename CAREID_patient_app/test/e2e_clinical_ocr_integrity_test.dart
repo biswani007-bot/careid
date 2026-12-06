@@ -7,6 +7,27 @@ import 'package:care_id_patient_app/features/records/presentation/pages/review_h
 import 'package:care_id_patient_app/features/records/presentation/pages/choose_record_category_page.dart';
 
 void main() {
+  testWidgets('review edit dialog retains controllers until pop animation completes', (tester) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() => tester.view.resetPhysicalSize());
+    await tester.pumpWidget(MaterialApp(home: ReviewHealthRecordPage(initialData: {
+      'title': 'Synthetic document', 'documentType': 'Prescription',
+      'medications': [{'name': 'Fixture A', 'quantity': '2'}],
+    })));
+    for (final apply in [true, false, true]) {
+      final edit = find.text('Edit extracted details');
+      await tester.ensureVisible(edit);
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.widgetWithText(TextField, 'Document title'), 'Updated synthetic document');
+      await tester.tap(find.text(apply ? 'Apply edits' : 'Cancel'));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+    expect(find.text('Updated synthetic document'), findsWidgets);
+  });
   testWidgets('ReviewHealthRecordPage renders ONLY document-driven clinical fields', (WidgetTester tester) async {
     // Read the real synthetic image bytes so Image.memory codec does not throw
     final testFile = File('D:/careid/test_docs/synthetic_prescription_exact.png');

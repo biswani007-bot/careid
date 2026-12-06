@@ -82,26 +82,8 @@ void main() {
       expect(find.text('Pets'), findsOneWidget);
       expect(find.text('Dental'), findsOneWidget);
 
-      // 5. Timeline Section (Figma Node 10:8045)
-      expect(find.text('Annual Vaccination - Buddy'), findsOneWidget);
-      expect(find.text('Vaccination Record'), findsOneWidget);
-      expect(find.text('Flea & Tick Prevention'), findsOneWidget);
-      expect(find.text('Routine Preventive'), findsOneWidget);
-      expect(find.text('Dental Scaling (Canine)'), findsOneWidget);
-      expect(find.text('Specialized Treatment'), findsOneWidget);
-
-      // 6. Dates matching Figma Node 10:7985
-      expect(find.text('Jan 10, 2024'), findsNWidgets(2));
-      expect(find.text('Aug 22, 2023'), findsOneWidget);
-
-      // 7. Verified Badges
-      expect(find.text('Verified'), findsNWidgets(3));
-
-      // 8. Facilities & Doctors
-      expect(find.text('Paws & Claws Vet'), findsNWidgets(2));
-      expect(find.text('Dr. Kevin Miller'), findsNWidgets(2));
-      expect(find.text('Pet Health Center'), findsOneWidget);
-      expect(find.text('Dr. Susan Gray'), findsOneWidget);
+      // 5. Empty State (no hardcoded demo records)
+      expect(find.text('No pet records found'), findsOneWidget);
 
       // 9. Floating Bottom Navigation (Figma Node 10:7986)
       expect(find.text('Home'), findsOneWidget);
@@ -111,26 +93,7 @@ void main() {
       expect(find.byIcon(Icons.qr_code_scanner_rounded), findsOneWidget);
     });
 
-    testWidgets('Tapping a pet card navigates to medical record details', (
-      WidgetTester tester,
-    ) async {
-      tester.view.physicalSize = const Size(440, 1800);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
-
-      await tester.pumpWidget(createTestWidget());
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Annual Vaccination - Buddy'));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Record Details Page'), findsOneWidget);
-    });
-
-    testWidgets('Search query filters pet records dynamically', (
+    testWidgets('Search query preserves empty state when no records exist', (
       WidgetTester tester,
     ) async {
       tester.view.physicalSize = const Size(440, 1800);
@@ -146,9 +109,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Flea');
       await tester.pumpAndSettle();
 
-      expect(find.text('Flea & Tick Prevention'), findsOneWidget);
-      expect(find.text('Annual Vaccination - Buddy'), findsNothing);
-      expect(find.text('Dental Scaling (Canine)'), findsNothing);
+      expect(find.text('No pet records found'), findsOneWidget);
     });
 
     testWidgets('Tapping category chips triggers proper navigation', (

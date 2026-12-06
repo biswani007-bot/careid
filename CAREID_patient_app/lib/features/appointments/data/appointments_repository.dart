@@ -15,6 +15,8 @@ class AppointmentsRepository {
 
   String? pendingRecipientType;
   String? pendingFamilyMemberId;
+  String? pendingPatientName;
+  String? pendingRelationship;
 
   final List<Doctor> _doctors = [
     const Doctor(
@@ -174,6 +176,8 @@ class AppointmentsRepository {
     isTestMode = false;
     pendingRecipientType = null;
     pendingFamilyMemberId = null;
+    pendingPatientName = null;
+    pendingRelationship = null;
     _appointments = [];
     _supplementalDoctors = [];
     _isSyncing = false;

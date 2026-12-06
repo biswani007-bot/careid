@@ -1761,7 +1761,10 @@ void main() {
     expect(find.text('Leo (Son)'), findsOneWidget);
   });
 
-  testWidgets('AddFamilyMemberFormPage renders 6-field form inputs', (WidgetTester tester) async {
+  testWidgets('AddFamilyMemberFormPage renders current six-field form contract', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(800, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() { tester.view.resetPhysicalSize(); tester.view.resetDevicePixelRatio(); });
     await tester.pumpWidget(
       const MaterialApp(
         home: AddFamilyMemberFormPage(),
@@ -1770,12 +1773,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Add Family Member'), findsOneWidget);
-    expect(find.text('Legal Full Name'), findsOneWidget);
+    expect(find.text('Full Name'), findsOneWidget);
     expect(find.text('Relationship'), findsOneWidget);
     expect(find.text('Date of Birth'), findsOneWidget);
-    expect(find.text('Gender'), findsOneWidget);
-    expect(find.text('Blood Type'), findsOneWidget);
-    expect(find.text('Emergency Contact Phone'), findsOneWidget);
+    expect(find.text('SSN (Last 4)'), findsOneWidget);
+    expect(find.text('Medical Notes'), findsOneWidget);
+    expect(find.text('Emergency Contact'), findsOneWidget);
   });
 
   testWidgets('AddFamilyMemberAccessPage renders access tiers and granular domain switches', (WidgetTester tester) async {

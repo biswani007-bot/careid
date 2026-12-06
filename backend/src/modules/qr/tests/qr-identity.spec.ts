@@ -509,7 +509,7 @@ describe('M1 CareID QR Identity Sharing — Backend Acceptance Tests (1–15)', 
       findScanLogsByQrId: jest.fn(async (qrCodeId: string) => {
         return qrScanLogsStore.filter((l) => l.qrCodeId === qrCodeId);
       }),
-      findScanLogsByVerifier: jest.fn(async () => []),
+      findScanLogsByVerifier: jest.fn(async (verifierUserId: string) => qrScanLogsStore.filter(l => l.verifierUserId === verifierUserId).sort((a,b) => b.scannedAt.getTime() - a.scannedAt.getTime())),
       findIdentityScanHistory: jest.fn(async (patientProfileId: string, limit = 100) => {
         const matched = qrScanLogsStore
           .filter((l) => l.entityId === patientProfileId && l.entityType === 'PATIENT_IDENTITY')
@@ -1182,11 +1182,17 @@ describe('M1 CareID QR Identity Sharing — Backend Acceptance Tests (1–15)', 
     expect(histJson.data.items[0]).toEqual(
       expect.objectContaining({
         qrStatus: 'ACTIVE',
-        accessOutcome: 'ALLOWED',
+        accessOutcome: 'DENIED_UNAUTHORIZED',
         viewerIdentity: 'Dr. Vikram Rao',
       }),
     );
     expect(JSON.stringify(histJson)).not.toContain(rawToken);
+    const doctorHistory = await fetch(`${apiUrl}/qr/history/doctor`, { headers: { Authorization: `Bearer ${doctorToken}` } });
+    expect(doctorHistory.status).toBe(200);
+    const doctorHistoryJson: any = await doctorHistory.json();
+    expect(doctorHistoryJson.data[0]).toEqual(expect.objectContaining({ validationResult: 'VALID', accessOutcome: 'DENIED_UNAUTHORIZED' }));
+    expect(doctorHistoryJson.data[0].patientName).toBeUndefined();
+    expect(JSON.stringify(doctorHistoryJson)).not.toContain(rawToken);
   });
 
   it('Test 12: public rate limiting returns 429 Too Many Requests when threshold is exceeded', async () => {

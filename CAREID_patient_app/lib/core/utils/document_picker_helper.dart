@@ -24,6 +24,10 @@ class PickedDocument {
       name.toLowerCase().endsWith('.pdf');
 
   bool get isImage => mimeType.toLowerCase().startsWith('image/');
+
+  bool get isDicom =>
+      mimeType.toLowerCase() == 'application/dicom' ||
+      name.toLowerCase().endsWith('.dcm');
 }
 
 class DocumentPickerResult {
@@ -59,6 +63,7 @@ class DocumentPickerHelper {
     'jpeg',
     'webp',
     'pdf',
+    'dcm',
   };
 
   static const Set<String> imageExtensions = {
@@ -128,10 +133,10 @@ class DocumentPickerHelper {
   }
 
 
-  /// Picks a document file (PDF, PNG, JPG, WEBP) via system document/file picker
+  /// Picks a document file (PDF, PNG, JPG, WEBP, DCM) via system document/file picker
   Future<DocumentPickerResult> pickDocument({
     int maxSizeBytes = maxMedicalFileSizeBytes,
-    List<String> allowedExtensions = const ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
+    List<String> allowedExtensions = const ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'dcm'],
   }) async {
     if (!kReleaseMode && testDocumentFixture != null) {
       return DocumentPickerResult(document: testDocumentFixture);
@@ -168,6 +173,11 @@ class DocumentPickerHelper {
           ? rawName
           : 'document_${DateTime.now().millisecondsSinceEpoch}.$ext';
 
+      final declaredSize = await file.length();
+      if (declaredSize != null && declaredSize > maxSizeBytes) {
+        final mbLimit = (maxSizeBytes / (1024 * 1024)).toStringAsFixed(0);
+        return DocumentPickerResult(errorMessage: 'File size exceeds maximum allowable limit of ${mbLimit}MB.');
+      }
       final Uint8List bytes = await file.readAsBytes();
 
       if (bytes.isEmpty) {
@@ -309,6 +319,8 @@ class DocumentPickerHelper {
         return 'image/webp';
       case 'pdf':
         return 'application/pdf';
+      case 'dcm':
+        return 'application/dicom';
       default:
         return 'application/octet-stream';
     }

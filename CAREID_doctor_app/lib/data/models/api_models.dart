@@ -696,9 +696,17 @@ class StartVisitResult {
 
   factory StartVisitResult.fromJson(Map<String, dynamic> json) {
     final fmId = json['familyMemberId']?.toString();
-    final subjectType = json['clinicalSubjectType']?.toString() ??
-        ((fmId != null && fmId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF');
+    final subjectType = json['clinicalSubjectType']?.toString() ?? '';
     final bookingId = json['bookingAccountId']?.toString() ?? '';
+    final subjectId = json['clinicalSubjectId']?.toString() ?? '';
+    if (bookingId.isEmpty || subjectId.isEmpty ||
+        (json['appointmentId']?.toString() ?? '').isEmpty ||
+        (json['encounterId']?.toString() ?? '').isEmpty ||
+        (json['doctorId']?.toString() ?? '').isEmpty ||
+        !(subjectType == 'SELF' && fmId == null && subjectId == bookingId ||
+          subjectType == 'FAMILY_MEMBER' && fmId != null && fmId.isNotEmpty && fmId != bookingId && subjectId == fmId)) {
+      throw const FormatException('Invalid visit clinical subject context');
+    }
     return StartVisitResult(
       appointmentId: json['appointmentId']?.toString() ?? '',
       encounterId: json['encounterId']?.toString() ?? '',
@@ -706,8 +714,7 @@ class StartVisitResult {
       doctorId: json['doctorId']?.toString() ?? '',
       bookingAccountId: bookingId,
       clinicalSubjectType: subjectType,
-      clinicalSubjectId: json['clinicalSubjectId']?.toString() ??
-          (subjectType == 'FAMILY_MEMBER' ? (fmId ?? '') : bookingId),
+      clinicalSubjectId: subjectId,
       familyMemberId: (fmId != null && fmId.isNotEmpty) ? fmId : null,
       status: json['status']?.toString() ?? 'IN_PROGRESS',
       resumed: json['resumed'] == true,
@@ -1542,6 +1549,12 @@ class DuplicateTherapyAlertModel {
 class DrugInteractionCheckResponse {
   final bool hasConflict;
   final String severity;
+  final String screeningStatus;
+  final List<String> missingData;
+  final String? patientProfileId;
+  final String? recipientType;
+  final String? familyMemberId;
+  final String? clinicalSubjectId;
   final List<DrugInteractionResultModel> interactions;
   final List<AllergyAlertModel> allergyAlerts;
   final List<DuplicateTherapyAlertModel> duplicateTherapyAlerts;
@@ -1549,6 +1562,12 @@ class DrugInteractionCheckResponse {
   DrugInteractionCheckResponse({
     required this.hasConflict,
     required this.severity,
+    this.screeningStatus = 'INCOMPLETE',
+    this.missingData = const [],
+    this.patientProfileId,
+    this.recipientType,
+    this.familyMemberId,
+    this.clinicalSubjectId,
     this.interactions = const [],
     this.allergyAlerts = const [],
     this.duplicateTherapyAlerts = const [],
@@ -1556,6 +1575,12 @@ class DrugInteractionCheckResponse {
 
   int get totalAlertsCount =>
       interactions.length + allergyAlerts.length + duplicateTherapyAlerts.length;
+
+  bool get isComplete => screeningStatus == 'COMPLETE' && missingData.isEmpty;
+
+  bool matchesSubject(String bookingId, String type, String? memberId) =>
+      bookingId.isNotEmpty && patientProfileId == bookingId && recipientType == type &&
+      familyMemberId == memberId && clinicalSubjectId == (memberId ?? bookingId);
 
   factory DrugInteractionCheckResponse.fromJson(Map<String, dynamic> json) {
     final interactions = json['interactions'] is List
@@ -1577,9 +1602,21 @@ class DrugInteractionCheckResponse {
             .toList()
         : const <DuplicateTherapyAlertModel>[];
     final hasAny = interactions.isNotEmpty || allergies.isNotEmpty || duplicates.isNotEmpty;
+    final missing = json['missingData'] is List && (json['missingData'] as List).every((v) => v is String)
+        ? (json['missingData'] as List).cast<String>().toList()
+        : <String>['SCREENING_STATUS_UNAVAILABLE'];
+    final complete = json['screeningStatus'] == 'COMPLETE' && missing.isEmpty &&
+        json['hasConflict'] is bool && json['interactions'] is List &&
+        json['allergyAlerts'] is List && json['duplicateTherapyAlerts'] is List;
     return DrugInteractionCheckResponse(
       hasConflict: json['hasConflict'] == true || hasAny,
-      severity: json['severity']?.toString() ?? (hasAny ? 'MODERATE' : 'NONE'),
+      severity: !complete && !hasAny ? 'UNKNOWN' : (json['severity']?.toString() ?? (hasAny ? 'MODERATE' : 'UNKNOWN')),
+      screeningStatus: complete ? 'COMPLETE' : 'INCOMPLETE',
+      missingData: missing,
+      patientProfileId: json['patientProfileId']?.toString(),
+      recipientType: json['recipientType']?.toString(),
+      familyMemberId: json['familyMemberId']?.toString(),
+      clinicalSubjectId: json['clinicalSubjectId']?.toString(),
       interactions: interactions,
       allergyAlerts: allergies,
       duplicateTherapyAlerts: duplicates,

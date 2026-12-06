@@ -89,6 +89,7 @@ export interface ReportItemDTO {
   storageUrl?: string;
   storageKey?: string;
   category: string;
+  reportType?: 'IMAGING' | 'CLINICAL_REPORT' | 'LAB_REPORT' | string;
   reportDate?: string;
   providerName?: string;
   doctorName?: string;
@@ -99,6 +100,9 @@ export interface ReportItemDTO {
   verifiedAt?: string;
   verifiedBy?: string;
   patientProfileId?: string;
+  familyMemberId?: string | null;
+  clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER' | string;
+  clinicalSubjectId?: string;
   patientName?: string;
   patientMrn?: string;
   patientGender?: string;
@@ -148,38 +152,52 @@ export function mapMedicalRecordToReport(
     defaultPatientName ||
     '';
 
-  const titleLower = (rec.title || '').toLowerCase();
-  let category: DiagnosticCategory = 'CLINICAL';
-  if (
-    titleLower.includes('blood') ||
-    titleLower.includes('cbc') ||
-    titleLower.includes('cmp') ||
-    titleLower.includes('metabolic') ||
-    titleLower.includes('troponin') ||
-    titleLower.includes('cardiac') ||
-    titleLower.includes('panel') ||
-    titleLower.includes('lab') ||
-    rec.attachments?.some((a) => a.category?.toUpperCase() === 'LAB')
-  ) {
-    category = 'LAB';
-  } else if (
-    titleLower.includes('x-ray') ||
-    titleLower.includes('mri') ||
-    titleLower.includes('ct') ||
-    titleLower.includes('ultrasound') ||
-    titleLower.includes('radio') ||
-    titleLower.includes('fluoroscopy') ||
-    rec.attachments?.some((a) => a.category?.toUpperCase().includes('RADIO'))
-  ) {
-    category = 'RADIOLOGY';
-  } else if (titleLower.includes('biopsy') || titleLower.includes('patholog')) {
-    category = 'PATHOLOGY';
-  }
-
+  const persistedReportType = rec.reportType?.toUpperCase();
   const primaryAttachment = rec.attachments?.[0];
+  const attachmentCategory = primaryAttachment?.category?.toUpperCase();
+  let category: DiagnosticCategory = 'CLINICAL';
+
+  if (persistedReportType === 'IMAGING') {
+    category = 'RADIOLOGY';
+  } else if (persistedReportType === 'LAB_REPORT') {
+    category = 'LAB';
+  } else if (persistedReportType === 'CLINICAL_REPORT') {
+    category = 'CLINICAL';
+  } else {
+    const titleLower = (rec.title || '').toLowerCase();
+    if (
+      titleLower.includes('blood') ||
+      titleLower.includes('cbc') ||
+      titleLower.includes('cmp') ||
+      titleLower.includes('metabolic') ||
+      titleLower.includes('troponin') ||
+      titleLower.includes('cardiac') ||
+      titleLower.includes('panel') ||
+      titleLower.includes('lab') ||
+      rec.attachments?.some((a) => a.category?.toUpperCase() === 'LAB')
+    ) {
+      category = 'LAB';
+    } else if (
+      titleLower.includes('x-ray') ||
+      titleLower.includes('mri') ||
+      titleLower.includes('ct') ||
+      titleLower.includes('ultrasound') ||
+      titleLower.includes('radio') ||
+      titleLower.includes('fluoroscopy') ||
+      rec.attachments?.some((a) => a.category?.toUpperCase().includes('RADIO'))
+    ) {
+      category = 'RADIOLOGY';
+    } else if (titleLower.includes('biopsy') || titleLower.includes('patholog')) {
+      category = 'PATHOLOGY';
+    }
+
+    if (attachmentCategory === 'RADIOLOGY' || attachmentCategory === 'DENTAL_IMAGING' || attachmentCategory === 'DENTAL_XRAY' || attachmentCategory === 'RETINAL_IMAGING') category = 'RADIOLOGY';
+    else if (attachmentCategory === 'LAB_RESULT') category = 'LAB';
+    else if (attachmentCategory === 'CLINICAL_NOTE' || attachmentCategory === 'GENERAL_MEDICAL_REPORT') category = 'CLINICAL';
+  }
   const rawStatus = String(rec.status || '').toUpperCase();
   const mappedStatus: ReportStatus =
-    rawStatus === 'FINAL' || rawStatus === 'VERIFIED'
+    rec.isVerified === true && rec.verificationStatus === 'VERIFIED'
       ? 'verified'
       : rawStatus === 'CRITICAL'
       ? 'critical'
@@ -188,28 +206,32 @@ export function mapMedicalRecordToReport(
   return {
     id: rec.id,
     title: rec.title,
-    fileName: primaryAttachment?.fileName || `${(rec.title || 'report').replace(/\s+/g, '_').toLowerCase()}.pdf`,
-    fileSize: primaryAttachment?.fileSize || 524288,
-    mimeType: primaryAttachment?.mimeType || 'application/pdf',
+    fileName: primaryAttachment?.fileName,
+    fileSize: primaryAttachment?.fileSize,
+    mimeType: primaryAttachment?.mimeType,
     storageUrl: primaryAttachment?.storageUrl,
     category,
-    reportDate: rec.createdAt || new Date().toISOString(),
+    reportType: rec.reportType,
+    reportDate: rec.createdAt,
     providerName:
       rec.encounters?.[0]?.facilityName ||
       rec.facilityName ||
       rec.providerName ||
       (rec as unknown as { facility?: { name?: string } }).facility?.name ||
-      'City General Hospital - Central Labs',
+      undefined,
     doctorName:
       rec.encounters?.[0]?.providerName ||
       rec.doctorName ||
       (rec as unknown as { doctor?: { fullName?: string } }).doctor?.fullName ||
-      'Attending Physician',
+      undefined,
     description: rec.chiefComplaint || rec.clinicalNotes || rec.title,
     tags: [category.toLowerCase(), 'diagnostic'],
     status: mappedStatus,
     isVerified: mappedStatus === 'verified',
     patientProfileId: rec.patientProfileId,
+    familyMemberId: rec.familyMemberId ?? null,
+    clinicalSubjectType: rec.clinicalSubjectType || (rec.familyMemberId ? 'FAMILY_MEMBER' : 'SELF'),
+    clinicalSubjectId: rec.clinicalSubjectId || rec.familyMemberId || rec.patientProfileId,
     patientName: pName,
     patientMrn: defaultMrn || recPatient?.mrn || recPatient?.patientNumber || 'PT-CAREID-2026',
     patientGender: defaultGender || recPatient?.gender,
@@ -228,7 +250,9 @@ class ReportService {
     const patientsMap = new Map<string, DoctorPatientSummary>();
 
     const registerPatient = (raw: Record<string, unknown>, fallbackId?: string) => {
-      const id = String(raw.id || raw.patientProfileId || fallbackId || '').trim();
+      const fmId = typeof raw.familyMemberId === 'string' ? raw.familyMemberId.trim() : '';
+      const rawId = String(raw.id || raw.patientProfileId || fallbackId || '').trim();
+      const id = fmId ? `family:${fmId}` : rawId;
       if (!id || patientsMap.has(id)) return;
       const fullName =
         String(raw.fullName || '').trim() ||
@@ -495,11 +519,8 @@ class ReportService {
     if (!isPatientPortalSession()) {
       const record = await patientService.getMedicalRecordById(reportId, patientId);
       const attachment = record.attachments?.[0];
-      if (attachment?.storageUrl) {
-        return { downloadUrl: attachment.storageUrl };
-      }
-      if (attachment?.id) {
-        return { downloadUrl: `/api/v1/attachments/${encodeURIComponent(attachment.id)}/file` };
+      if (attachment?.fileName) {
+        return { downloadUrl: `/api/v1/attachments/file/${encodeURIComponent(attachment.fileName)}` };
       }
       return { downloadUrl: '' };
     }

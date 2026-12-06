@@ -430,29 +430,41 @@ export async function seedLocalDatabase(
   });
 
   // Insurance Policy
-  await prisma.insurancePolicy.upsert({
-    where: { patientProfileId: patientProfile.id },
-    update: {
-      providerName: 'BlueCross Premier Health',
-      policyNumber: 'POL-CAREID-2026-001',
-      status: InsurancePolicyStatus.ACTIVE,
-      expiryDate: new Date('2028-12-31'),
-    },
-    create: {
+  const existingPolicy = await prisma.insurancePolicy.findFirst({
+    where: {
       patientProfileId: patientProfile.id,
-      providerName: 'BlueCross Premier Health',
       policyNumber: 'POL-CAREID-2026-001',
-      groupNumber: 'GRP-998877',
-      status: InsurancePolicyStatus.ACTIVE,
-      coverageDetails: 'Comprehensive Inpatient, Outpatient, and Emergency Coverage',
-      startDate: new Date('2024-01-01'),
-      expiryDate: new Date('2028-12-31'),
-      verificationStatus: 'VERIFIED',
-      copayAmount: 25.0,
-      deductibleAmount: 500.0,
-      maxLimit: 1000000.0,
+      isDeleted: false,
     },
   });
+  if (existingPolicy) {
+    await prisma.insurancePolicy.update({
+      where: { id: existingPolicy.id },
+      data: {
+        providerName: 'BlueCross Premier Health',
+        policyNumber: 'POL-CAREID-2026-001',
+        status: InsurancePolicyStatus.ACTIVE,
+        expiryDate: new Date('2028-12-31'),
+      },
+    });
+  } else {
+    await prisma.insurancePolicy.create({
+      data: {
+        patientProfileId: patientProfile.id,
+        providerName: 'BlueCross Premier Health',
+        policyNumber: 'POL-CAREID-2026-001',
+        groupNumber: 'GRP-998877',
+        status: InsurancePolicyStatus.ACTIVE,
+        coverageDetails: 'Comprehensive Inpatient, Outpatient, and Emergency Coverage',
+        startDate: new Date('2024-01-01'),
+        expiryDate: new Date('2028-12-31'),
+        verificationStatus: 'VERIFIED',
+        copayAmount: 25.0,
+        deductibleAmount: 500.0,
+        maxLimit: 1000000.0,
+      },
+    });
+  }
 
   // Health Card
   const healthCard = await prisma.healthCard.upsert({

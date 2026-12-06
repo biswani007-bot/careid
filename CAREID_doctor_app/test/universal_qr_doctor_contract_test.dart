@@ -124,7 +124,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(calledPaths.any((p) => p.endsWith('/appointments/qr/verify')), isTrue);
-      expect(calledPaths.any((p) => p.endsWith('/qr/verify')), isFalse);
+      expect(calledPaths.any((p) => p.endsWith('/qr/verify') && !p.endsWith('/appointments/qr/verify')), isFalse);
       expect(find.text('Appointment Details: appt-999'), findsOneWidget);
     });
 

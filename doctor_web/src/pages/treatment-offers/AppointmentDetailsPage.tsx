@@ -25,7 +25,7 @@ import {
   Loader2,
   Stethoscope,
 } from 'lucide-react';
-import { TreatmentOfferState, dtoToOfferState, enrichOfferStateWithPatient } from './types';
+import { TreatmentOfferState, dtoToOfferState } from './types';
 import { treatmentOfferService } from '@/services/treatmentOfferService';
 import {
   patientService,
@@ -154,6 +154,9 @@ export const AppointmentDetailsPage: React.FC = () => {
     let cancelled = false;
     setLoadError(null);
     setIsLoading(true);
+    setRealAppointment(null);
+    setPatientProfile(null);
+    setPatientRecords([]);
 
     const searchParams = new URLSearchParams(location.search);
     const queryApptId = searchParams.get('appointmentId');
@@ -181,17 +184,6 @@ export const AppointmentDetailsPage: React.FC = () => {
           if (cancelled) return;
           setHasOfferRecord(true);
           const mapped = dtoToOfferState(dto);
-          if (dto.patientProfileId) {
-            try {
-              const p = await patientService.getPatientById(dto.patientProfileId);
-              if (!cancelled) {
-                setPatientProfile(p);
-                enrichOfferStateWithPatient(mapped, p);
-              }
-            } catch {
-              // Optional enrichment
-            }
-          }
           if (!cancelled) {
             setOffer(mapped);
             const targetApptId = queryApptId || mapped.appointmentId;
@@ -201,18 +193,6 @@ export const AppointmentDetailsPage: React.FC = () => {
                 if (!cancelled) setRealAppointment(appt);
               } catch (apptErr) {
                 if (!cancelled) setLoadError(formatAppointmentError(apptErr));
-              }
-            } else if (mapped.patientId) {
-              try {
-                const list = await appointmentService.listAppointments({
-                  patientProfileId: mapped.patientId,
-                  limit: 1,
-                });
-                if (!cancelled && list.data && list.data.length > 0) {
-                  setRealAppointment(list.data[0]);
-                }
-              } catch {
-                // Non-fatal if no appointment linked yet
               }
             }
           }
@@ -251,24 +231,27 @@ export const AppointmentDetailsPage: React.FC = () => {
   const resolvedFamilyMemberId = isFamilySubject
     ? realAppointment?.familyMemberId || realAppointment?.familyMember?.id || null
     : null;
-  const resolvedGuardianId =
-    realAppointment?.bookingAccountId ||
-    realAppointment?.patientProfileId ||
-    realAppointment?.patient?.id ||
-    offer.patientId ||
-    '';
+  const verifiedAppointmentSubject = Boolean(realAppointment?.patientProfileId &&
+    (isFamilySubject ? realAppointment.recipientType === 'FAMILY_MEMBER' && realAppointment.familyMemberId &&
+      realAppointment.familyMemberId !== realAppointment.patientProfileId &&
+      (!realAppointment.familyMember?.id || realAppointment.familyMember.id === realAppointment.familyMemberId)
+      : realAppointment.recipientType === 'SELF') &&
+    (!realAppointment.bookingAccountId || realAppointment.bookingAccountId === realAppointment.patientProfileId));
+  const resolvedGuardianId = verifiedAppointmentSubject ? realAppointment!.patientProfileId : '';
   const resolvedClinicalSubjectType: 'SELF' | 'FAMILY_MEMBER' = isFamilySubject
     ? 'FAMILY_MEMBER'
     : 'SELF';
   const resolvedClinicalSubjectId = isFamilySubject
-    ? resolvedFamilyMemberId || resolvedGuardianId
+    ? verifiedAppointmentSubject ? resolvedFamilyMemberId || '' : ''
     : resolvedGuardianId;
-  const profileLookupTarget = resolvedFamilyMemberId
+  const profileLookupTarget = !verifiedAppointmentSubject ? '' : resolvedFamilyMemberId
     ? `family:${resolvedFamilyMemberId}`
     : resolvedGuardianId;
 
   // Hydrate patient/dependent profile & scoped medical records + sync ClinicalSubjectContext
   useEffect(() => {
+    setPatientProfile(null);
+    setPatientRecords([]);
     if (!profileLookupTarget) return;
     let cancelled = false;
 
@@ -328,7 +311,7 @@ export const AppointmentDetailsPage: React.FC = () => {
     : null;
 
   useEffect(() => {
-    if (!resolvedGuardianId && !resolvedFamilyMemberId) return;
+    if (!verifiedAppointmentSubject) return;
     setSelectedSubject({
       subjectType: isFamilySubject ? 'FAMILY_MEMBER' : 'PATIENT',
       clinicalSubjectType: resolvedClinicalSubjectType,
@@ -514,7 +497,7 @@ export const AppointmentDetailsPage: React.FC = () => {
   };
 
   const handleStartVisit = async () => {
-    if (!realAppointment?.id || !isEligibleToStartVisit) return;
+    if (!realAppointment?.id || !isEligibleToStartVisit || !verifiedAppointmentSubject) return;
     if (startVisitLockRef.current || isStartingVisit) return;
 
     startVisitLockRef.current = true;
@@ -523,6 +506,12 @@ export const AppointmentDetailsPage: React.FC = () => {
 
     try {
       const visit = await appointmentService.startVisit(realAppointment.id);
+      if (visit.appointmentId !== realAppointment.id || !visit.encounterId ||
+          visit.clinicalSubjectType !== resolvedClinicalSubjectType || visit.clinicalSubjectId !== resolvedClinicalSubjectId ||
+          (visit.familyMemberId ?? null) !== resolvedFamilyMemberId ||
+          (visit.bookingAccountId && visit.bookingAccountId !== resolvedGuardianId)) {
+        throw new Error('Start Visit returned a conflicting clinical subject.');
+      }
       const nextStatus = (visit.status || 'IN_PROGRESS') as AppointmentDTO['status'];
       setRealAppointment((prev) =>
         prev
@@ -535,12 +524,9 @@ export const AppointmentDetailsPage: React.FC = () => {
       );
 
       const bookingId = visit.bookingAccountId || resolvedGuardianId;
-      const fmId =
-        visit.clinicalSubjectType === 'FAMILY_MEMBER'
-          ? visit.familyMemberId || resolvedFamilyMemberId
-          : null;
-      const subjectType = visit.clinicalSubjectType || resolvedClinicalSubjectType;
-      const subjectId = visit.clinicalSubjectId || fmId || bookingId;
+      const fmId = resolvedFamilyMemberId;
+      const subjectType = resolvedClinicalSubjectType;
+      const subjectId = resolvedClinicalSubjectId;
 
       setSelectedSubject({
         subjectType: subjectType === 'FAMILY_MEMBER' ? 'FAMILY_MEMBER' : 'PATIENT',
@@ -649,7 +635,7 @@ export const AppointmentDetailsPage: React.FC = () => {
     }
   };
 
-  const profileRoute = resolveProfileRoute(resolvedGuardianId, resolvedFamilyMemberId);
+  const profileRoute = resolveProfileRoute(resolvedGuardianId, resolvedFamilyMemberId, undefined, { appointmentId: realAppointment?.id, encounterId: realAppointment?.encounterId });
   const recordsRoute = appendSubjectQueryParams('/records', {
     patientId: resolvedGuardianId,
     bookingAccountId: resolvedGuardianId,
@@ -671,6 +657,9 @@ export const AppointmentDetailsPage: React.FC = () => {
     encounterId: realAppointment?.encounterId,
   });
 
+  if (realAppointment && !verifiedAppointmentSubject) {
+    return <div role="alert">Clinical subject could not be verified. Clinical actions are unavailable.</div>;
+  }
   return (
     <div className="w-full bg-[#f8f9fa] min-h-screen text-[#0f172a] font-['Plus_Jakarta_Sans',sans-serif] flex flex-col">
       {toastMessage && (
@@ -717,6 +706,7 @@ export const AppointmentDetailsPage: React.FC = () => {
         <div className="flex items-center gap-3">
           <button
             type="button"
+            disabled={!verifiedAppointmentSubject || isLoading}
             onClick={() => navigate(clinicalNoteRoute)}
             className="h-8 px-3 rounded-full text-white font-medium text-xs bg-gradient-to-b from-[#a44cff] to-[#5b14b8] flex items-center gap-1.5 shadow-2xs hover:opacity-95 cursor-pointer"
           >

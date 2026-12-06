@@ -123,8 +123,8 @@ void main() {
       expect(find.text('INTERNAL RATING'), findsNWidgets(4));
       expect(find.text('AGE/GENDER'), findsNWidgets(4));
       expect(find.text('BLOOD GROUP'), findsNWidgets(4));
-      expect(find.text('32 / Female'), findsOneWidget);
-      expect(find.text('68 / Male'), findsOneWidget);
+      expect(find.text('32y / Female'), findsOneWidget);
+      expect(find.text('68y / Male'), findsOneWidget);
 
       // Badges & Buttons
       expect(find.text('Active Insurance'), findsNWidgets(2));

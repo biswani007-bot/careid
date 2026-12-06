@@ -114,8 +114,10 @@ void main() {
       routes: {
         AppRoutes.patientSummary: (context) =>
             PatientSummaryScreen(patientArg: patient),
-        AppRoutes.patientProfile: (context) =>
-            const Scaffold(body: Text('Patient Profile Screen')),
+        AppRoutes.patientProfile: (context) => Scaffold(
+              appBar: AppBar(title: const Text('Patient Profile')),
+              body: const Text('Patient Profile Screen'),
+            ),
         AppRoutes.patientDirectory: (context) =>
             const Scaffold(body: Text('Patient Directory Screen')),
         AppRoutes.notificationCenter: (context) =>

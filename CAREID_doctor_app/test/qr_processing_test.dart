@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:careid_doctor/core/routes/app_routes.dart';
 import 'package:careid_doctor/features/qr_scan/camera_permission_screen.dart';
@@ -88,6 +89,19 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
+      const permissionChannel = MethodChannel('com.careid.doctor/permissions');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(permissionChannel, (call) async {
+        if (call.method == 'requestCameraPermission') {
+          return 'granted';
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(permissionChannel, null);
+      });
+
       await tester.pumpWidget(createTestWidget(autoNavigate: true));
       expect(find.text('Verifying Secure QR'), findsOneWidget);
 
@@ -111,6 +125,19 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
+      const permissionChannel = MethodChannel('com.careid.doctor/permissions');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(permissionChannel, (call) async {
+        if (call.method == 'requestCameraPermission') {
+          return 'granted';
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(permissionChannel, null);
+      });
+
       await tester.pumpWidget(
         createTestWidget(autoNavigate: true, shouldFail: false),
       );
@@ -131,6 +158,19 @@ void main() {
       addTearDown(() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
+      });
+
+      const permissionChannel = MethodChannel('com.careid.doctor/permissions');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(permissionChannel, (call) async {
+        if (call.method == 'requestCameraPermission') {
+          return 'granted';
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(permissionChannel, null);
       });
 
       await tester.pumpWidget(
@@ -162,6 +202,19 @@ void main() {
       addTearDown(() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
+      });
+
+      const permissionChannel = MethodChannel('com.careid.doctor/permissions');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(permissionChannel, (call) async {
+        if (call.method == 'requestCameraPermission') {
+          return 'granted';
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(permissionChannel, null);
       });
 
       await tester.pumpWidget(
@@ -197,6 +250,19 @@ void main() {
       addTearDown(() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
+      });
+
+      const permissionChannel = MethodChannel('com.careid.doctor/permissions');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(permissionChannel, (call) async {
+        if (call.method == 'requestCameraPermission') {
+          return 'granted';
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(permissionChannel, null);
       });
 
       await tester.pumpWidget(createTestWidget(autoNavigate: false));

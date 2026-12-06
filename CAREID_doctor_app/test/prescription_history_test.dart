@@ -43,8 +43,10 @@ void main() {
       Object? builderArgs;
 
       ApiClient.testHttpClient = MockClient((req) async {
-        calledPaths.add(req.url.path);
-        if (req.url.path.endsWith('/doctors/clinical-subjects/family/fm-hist-001/prescriptions')) {
+        calledPaths.add(req.url.toString());
+        if (req.url.path.endsWith('/doctors/patients/guard-hist-001/prescriptions') &&
+            req.url.queryParameters['familyMemberId'] == 'fm-hist-001' &&
+            req.url.queryParameters['recipientType'] == 'FAMILY_MEMBER') {
           return http.Response(
             jsonEncode({
               'success': true,
@@ -109,7 +111,10 @@ void main() {
             if (settings.name == AppRoutes.prescriptionPreview) {
               previewArgs = settings.arguments;
               return MaterialPageRoute(
-                builder: (_) => const Scaffold(body: Text('Prescription Preview View')),
+                builder: (_) => Scaffold(
+                  appBar: AppBar(),
+                  body: const Text('Prescription Preview View'),
+                ),
               );
             }
             if (settings.name == AppRoutes.prescriptionBuilder) {
@@ -128,7 +133,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        calledPaths.any((p) => p.endsWith('/doctors/clinical-subjects/family/fm-hist-001/prescriptions')),
+        calledPaths.any((p) {
+          final uri = Uri.parse(p);
+          return uri.path.endsWith('/doctors/patients/guard-hist-001/prescriptions') &&
+              uri.queryParameters['familyMemberId'] == 'fm-hist-001' &&
+              uri.queryParameters['recipientType'] == 'FAMILY_MEMBER';
+        }),
         isTrue,
       );
       expect(find.text('Prescription History'), findsOneWidget);

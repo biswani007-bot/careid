@@ -121,7 +121,7 @@ export class PrismaOcrRepository implements IOcrRepository {
         storageUrl: data.storageUrl,
         checksum: data.checksum,
         version: 1,
-        virusScanStatus: 'CLEAN',
+        virusScanStatus: 'PENDING',
       },
     });
   }

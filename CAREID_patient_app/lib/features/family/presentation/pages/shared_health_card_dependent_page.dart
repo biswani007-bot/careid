@@ -15,6 +15,7 @@ import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import '../widgets/family_member_avatar.dart';
 import '../../../home/data/google_wallet_service.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 import '../../../qr/data/qr_service.dart';
@@ -792,6 +793,20 @@ class _SharedHealthCardDependentPageState
                 const Spacer(),
                 const CareIDNotificationButton(),
                 const SizedBox(width: 8),
+                IconButton(
+                  tooltip: 'Edit Family Member',
+                  icon: const Icon(Icons.edit_outlined, color: Color(0xFF28006D)),
+                  onPressed: () async {
+                    await Navigator.of(context).pushNamed(
+                      AppRoutes.editFamilyMember,
+                      arguments: _member,
+                    );
+                    if (mounted && _familyMemberId != null) {
+                      _loadDependentData();
+                    }
+                  },
+                ),
+                const SizedBox(width: 4),
                 Container(
                   width: 40,
                   height: 40,
@@ -981,21 +996,13 @@ class _SharedHealthCardDependentPageState
                           width: 2,
                         ),
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(18),
-                        child: Image.asset(
-                          _resolvedAvatar,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Container(
-                            color: const Color(0xFF3F1D8B),
-                            alignment: Alignment.center,
-                            child: const Icon(
-                              Icons.person_rounded,
-                              size: 42,
-                              color: Colors.white70,
-                            ),
-                          ),
-                        ),
+                      child: FamilyMemberAvatar(
+                        memberId: _familyMemberId,
+                        photoUrl: _member['photoUrl']?.toString(),
+                        size: 92,
+                        borderRadius: 18,
+                        backgroundColor: const Color(0xFF3F1D8B),
+                        iconColor: Colors.white70,
                       ),
                     ),
                     const SizedBox(width: 16),

@@ -6,6 +6,7 @@ import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import 'package:care_id_patient_app/features/family/data/family_service.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
+import '../widgets/family_member_avatar.dart';
 
 /// Page 39: Family Member List (Figma node 20:21825)
 /// Exact implementation matching Figma node 20:21825
@@ -87,6 +88,8 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
             'status': member['status']?.toString(),
             'verificationStatus': verificationStatus,
             'notes': member['notes']?.toString(),
+            'phone': member['phone']?.toString(),
+            'photoUrl': member['photoUrl']?.toString(),
             'category': category,
             'verified': member['status'] == 'ACTIVE',
             'healthCardStatus': member['status'] == 'ACTIVE' ? 'Active' : 'Pending',
@@ -437,17 +440,11 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(16),
-                child: Image.asset(
-                  member['avatar'] as String,
-                  width: 64,
-                  height: 64,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Container(
-                    width: 64,
-                    height: 64,
-                    color: const Color(0xFFDCE9FF),
-                    child: const Icon(Icons.person, color: Color(0xFF28006D), size: 32),
-                  ),
+                child: FamilyMemberAvatar(
+                  memberId: member['id']?.toString(),
+                  photoUrl: member['photoUrl']?.toString(),
+                  size: 64,
+                  borderRadius: 16,
                 ),
               ),
               const SizedBox(width: 16),
@@ -672,6 +669,8 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                             'status': member['status'],
                             'verificationStatus': member['verificationStatus'],
                             'notes': member['notes'],
+                            'phone': member['phone'],
+                            'photoUrl': member['photoUrl'],
                             'avatar': member['avatar'],
                           },
                         );
@@ -688,6 +687,28 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                   ),
                 ),
               ),
+              if (!isPending) ...[
+                const SizedBox(width: 8),
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFCBC4D4)),
+                  ),
+                  child: IconButton(
+                    tooltip: 'Edit Family Member',
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF28006D)),
+                    onPressed: () {
+                      Navigator.of(context).pushNamed(
+                        AppRoutes.editFamilyMember,
+                        arguments: member,
+                      );
+                    },
+                  ),
+                ),
+              ],
               const SizedBox(width: 8),
               Container(
                 width: 40,

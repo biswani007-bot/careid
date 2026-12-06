@@ -294,7 +294,7 @@ export class QrController {
   @SwaggerResponse({ status: 200, type: [QrScanLogItemDto] })
   async getDoctorScanHistory(@Req() req: any): Promise<QrScanLogItemDto[]> {
     const userId = req.user?.userId || req.user?.id;
-    return this.qrService.getDoctorScanHistory(userId);
+    return this.qrService.getDoctorScanHistory(userId, req.user?.roles || []);
   }
 
   @Get(':id')

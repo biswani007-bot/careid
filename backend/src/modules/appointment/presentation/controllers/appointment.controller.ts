@@ -326,6 +326,13 @@ export class AppointmentController {
     return this.appointmentService.updateCathLabChecklist(req.user.userId, id, dto, roles);
   }
 
+  @Post(':id/complete-consultation')
+  @Roles('DOCTOR')
+  @HttpCode(HttpStatus.OK)
+  async completeConsultation(@Req() req: any, @Param('id') id: string) {
+    return this.appointmentService.completeDocumentedConsultation(req.user.userId, id, req.user.roles || []);
+  }
+
   @Post(':id/start-visit')
   @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)

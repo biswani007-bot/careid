@@ -12,6 +12,14 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  test('screening reasons distinguish missing history, ambiguous ownership and outages', () {
+    expect(screeningMissingDataMessage('ALLERGY_HISTORY_NOT_DOCUMENTED'), contains('Allergy history'));
+    expect(screeningMissingDataMessage('MEDICATION_HISTORY_NOT_DOCUMENTED'), contains('not documented'));
+    expect(screeningMissingDataMessage('MEDICATION_OWNERSHIP_OR_CONTENT_UNVERIFIED'), contains('unverified clinical ownership'));
+    expect(screeningMissingDataMessage('ALLERGY_DATA_UNAVAILABLE'), contains('unavailable'));
+    expect(screeningMissingDataMessage('MEDICATION_DATA_UNAVAILABLE'), contains('unavailable'));
+    expect(screeningMissingDataMessage('UNKNOWN_REASON'), contains('could not be verified'));
+  });
   const dependentPatient = Patient(
     id: 'fm-dir-001',
     name: 'Riya Mehta',
@@ -77,6 +85,9 @@ void main() {
       final conflictResponse = DrugInteractionCheckResponse.fromJson({
         'hasConflict': true,
         'severity': 'HIGH',
+        'screeningStatus': 'COMPLETE', 'missingData': [],
+        'patientProfileId': 'guard-dir-001', 'recipientType': 'FAMILY_MEMBER',
+        'familyMemberId': 'fm-dir-001', 'clinicalSubjectId': 'fm-dir-001',
         'interactions': [
           {
             'drugA': 'Ibuprofen',
@@ -154,7 +165,7 @@ void main() {
         return http.Response('{"success":false,"statusCode":404}', 404);
       });
 
-      final noConflict = DrugInteractionCheckResponse(hasConflict: false, severity: 'NONE');
+      final noConflict = DrugInteractionCheckResponse(hasConflict: false, severity: 'NONE', screeningStatus:'COMPLETE', patientProfileId:'guard-dir-001', recipientType:'FAMILY_MEMBER', familyMemberId:'fm-dir-001', clinicalSubjectId:'fm-dir-001');
 
       await tester.pumpWidget(
         createTestWidget(
@@ -199,7 +210,7 @@ void main() {
 
     testWidgets('tapping Edit Prescription pops back', (WidgetTester tester) async {
       await tester.binding.setSurfaceSize(const Size(390, 844));
-      final noConflict = DrugInteractionCheckResponse(hasConflict: false, severity: 'NONE');
+      final noConflict = DrugInteractionCheckResponse(hasConflict: false, severity: 'NONE', screeningStatus:'COMPLETE', patientProfileId:'b-1', recipientType:'SELF', clinicalSubjectId:'b-1');
 
       await tester.pumpWidget(
         MaterialApp(

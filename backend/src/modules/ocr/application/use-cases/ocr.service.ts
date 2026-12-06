@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import * as path from 'path';
 import * as fs from 'fs';
+import { createHash, randomUUID } from 'node:crypto';
+import { AntivirusScannerService } from '@modules/storage/infrastructure/antivirus-scanner.service';
 import { IOcrRepository } from '../../domain/repositories/ocr.repository.interface';
 import {
   OCRJobResponseDto, ExtractedFieldResponseDto, OCRTemplateResponseDto,
@@ -32,6 +34,8 @@ export class OCRJobService {
     private readonly logger: Logger,
     @Optional()
     private readonly ocrWorkerClient?: OcrWorkerClient,
+    @Optional()
+    private readonly antivirusScanner?: AntivirusScannerService,
   ) {}
 
   // ─── Dashboard Stats ─────────────────────────────────────────────────────
@@ -722,17 +726,47 @@ export class OCRJobService {
   }): Promise<OCRJobResponseDto> {
     const validDocTypes: Record<string, string> = {
       INSURANCE: 'INSURANCE_DOCUMENT',
-      HEALTH_RECORD: 'LAB_REPORT',
+      HEALTH_RECORD: 'UNKNOWN',
       DENTAL: 'MEDICAL_REPORT',
-      VISION: 'PRESCRIPTION',
+      VISION: 'MEDICAL_REPORT',
       IDENTITY: 'HEALTH_CARD',
       TRANSPORT: 'UNKNOWN',
       OTHER: 'UNKNOWN',
     };
 
-    const docTypeEnum = validDocTypes[params.documentType.toUpperCase()] || 'UNKNOWN';
+    const extractedType = params.fields.find((field) => field.label === 'documentType')?.value.trim().toUpperCase().replace(/[ -]+/g, '_');
+    const supportedTypes = new Set(['PRESCRIPTION', 'LAB_REPORT', 'DIAGNOSTIC_REPORT', 'MEDICAL_REPORT', 'REFERRAL', 'DISCHARGE_SUMMARY', 'VACCINATION_RECORD', 'MEDICAL_CERTIFICATE']);
+    const docTypeEnum = extractedType && supportedTypes.has(extractedType)
+      ? extractedType : validDocTypes[params.documentType.toUpperCase()] || 'UNKNOWN';
+    const validFields = Array.isArray(params.fields)
+      ? params.fields.filter((f) => f && f.label && typeof f.value === 'string' && f.value.trim().length > 0)
+      : [];
+    const totalFields = Array.isArray(params.fields) ? params.fields.length : 0;
+
+    let finalConfidence = typeof params.overallConfidence === 'number' && params.overallConfidence > 0
+      ? params.overallConfidence
+      : 0;
+    let confidenceSource: 'GEMINI' | 'MEASURED_EXTRACTION_QUALITY' = 'GEMINI';
+    let scoringMethod = 'gemini_model_confidence';
+
+    if (finalConfidence <= 0) {
+      confidenceSource = 'MEASURED_EXTRACTION_QUALITY';
+      if (validFields.length === 0) {
+        finalConfidence = 0;
+        scoringMethod = 'insufficient_evidence_no_fields';
+      } else {
+        const nonEmptyRatio = totalFields > 0 ? validFields.length / totalFields : 0;
+        const fieldCountFactor = Math.min(1, validFields.length / 5);
+        const hasRawText = Boolean(params.rawText && params.rawText.trim().length > 20);
+        finalConfidence = Number(
+          (0.45 + 0.30 * nonEmptyRatio + 0.15 * fieldCountFactor + (hasRawText ? 0.05 : 0)).toFixed(2),
+        );
+        scoringMethod = 'non_empty_fields_ratio_v1';
+      }
+    }
+
     const confidenceLevel =
-      params.overallConfidence >= 0.85 ? 'HIGH' : params.overallConfidence >= 0.65 ? 'MEDIUM' : 'LOW';
+      finalConfidence >= 0.80 ? 'HIGH' : finalConfidence >= 0.50 ? 'MEDIUM' : 'LOW';
 
     // Extract document subject name from fields if available
     let documentSubjectName: string | undefined;
@@ -759,16 +793,15 @@ export class OCRJobService {
     let documentUrl: string | undefined;
 
     if (params.fileBuffer && params.fileBuffer.length > 0) {
+      // A caller-supplied profile is not authorization to attach clinical bytes.
+      // This legacy registration path supports only the authenticated patient's own profile.
+      const profile = params.userId
+        ? await this.ocrRepository.findPatientProfileByUserId(params.userId)
+        : null;
+      if (!profile || (targetProfileId && targetProfileId !== profile.id)) {
+        throw new ForbiddenException('OCR attachment subject is not authorized');
+      }
       try {
-        let profile = targetProfileId
-          ? await this.ocrRepository.findPatientProfileById(targetProfileId)
-          : null;
-        if (!profile && params.userId) {
-          profile = await this.ocrRepository.findPatientProfileByUserId(params.userId);
-        }
-        if (!profile) {
-          profile = await this.ocrRepository.findFirstPatientProfile();
-        }
 
         if (profile) {
           if (!targetProfileId) targetProfileId = profile.id;
@@ -776,8 +809,9 @@ export class OCRJobService {
             targetPatientName = [profile.firstName, profile.lastName].filter(Boolean).join(' ').trim() || profile.fullName;
           }
 
-          const ext = (params.mimeType?.includes('png') ? '.png' : (params.mimeType?.includes('pdf') ? '.pdf' : '.jpg'));
-          const fileName = `att-${profile.id}-${Date.now()}-${params.filename || 'scanned_document'}${ext}`;
+          const ext = params.mimeType === 'image/webp' ? '.webp' : (params.mimeType?.includes('png') ? '.png' : (params.mimeType?.includes('pdf') ? '.pdf' : '.jpg'));
+          const safeName = path.basename((params.filename || 'scanned_document').replace(/\\/g, '/')).replace(/[^a-zA-Z0-9._-]/g, '_');
+          const fileName = `att-${profile.id}-${randomUUID()}-${safeName}${ext}`;
           const uploadDir = path.join(process.cwd(), 'data', 'uploads', 'attachments');
           if (!fs.existsSync(uploadDir)) {
             fs.mkdirSync(uploadDir, { recursive: true });
@@ -797,14 +831,18 @@ export class OCRJobService {
             category: 'SCANNED_DOC',
             storageKey,
             storageUrl: documentUrl,
+            checksum: createHash('sha256').update(params.fileBuffer).digest('hex'),
           });
 
           if (attachment?.id) {
             attachmentId = attachment.id;
+            // Scan the originally persisted bytes using the same scanner as medical records.
+            // If absent or unavailable, the attachment remains inaccessible.
+            this.antivirusScanner?.scanAttachment(attachmentId).catch(() => {});
           }
         }
-      } catch (err) {
-        // Fall back gracefully if attachment creation fails
+      } catch {
+        throw new ServiceUnavailableException('OCR original attachment could not be stored');
       }
     }
 
@@ -830,7 +868,7 @@ export class OCRJobService {
     await this.ocrRepository.updateJobStatus(
       job.id,
       'REVIEW_REQUIRED',
-      params.overallConfidence,
+      finalConfidence,
       confidenceLevel,
       undefined,
       undefined,
@@ -842,10 +880,12 @@ export class OCRJobService {
       pageNumber: 1,
       imagePath: documentUrl || null,
       rawText: params.rawText || null,
-      confidence: params.overallConfidence,
+      confidence: finalConfidence,
       rotationAngle: 0.0,
       processingMetadata: {
         engine: params.engineModel || 'Gemini AI',
+        confidenceSource,
+        scoringMethod,
         uploadedAt: new Date().toISOString(),
         originalFilename: params.filename,
         targetProfileId: targetProfileId || null,
@@ -862,7 +902,7 @@ export class OCRJobService {
           ocrJobId: job.id,
           fieldName: f.label,
           fieldValue: f.isSensitive ? f.value.replace(/\d(?=\d{4})/g, 'X') : f.value,
-          confidence: f.confidence || params.overallConfidence,
+          confidence: f.confidence || finalConfidence,
           validationStatus: 'VALID',
           requiresReview: false,
         });

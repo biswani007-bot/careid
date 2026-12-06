@@ -34,6 +34,12 @@ import { ImagingRecordPrintView } from './ImagingRecordPrintView';
 export function isImagingRecord(rec: MedicalRecord): boolean {
   if (!rec) return false;
 
+  const persistedReportType = rec.reportType?.toUpperCase();
+  if (persistedReportType === 'IMAGING') return true;
+  if (persistedReportType === 'CLINICAL_REPORT' || persistedReportType === 'LAB_REPORT') {
+    return false;
+  }
+
   const complaintLower = (rec.chiefComplaint || '').toLowerCase();
   const titleLower = (rec.title || '').toLowerCase();
 
@@ -169,6 +175,7 @@ export const RadiologyViewerPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const patientIdParam = searchParams.get('patientId') || searchParams.get('id');
+  const familyMemberIdParam = searchParams.get('familyMemberId')?.trim() || undefined;
   const activePatientId = patientIdParam ? patientIdParam.trim() : undefined;
 
   // Search state for patient directory selector
@@ -266,6 +273,7 @@ export const RadiologyViewerPage: React.FC = () => {
       const rawRecords = await patientService.getPatientMedicalRecords(activePatientId, {
         limit: 100,
         includeArchived: true,
+        familyMemberId: familyMemberIdParam,
       });
       if (currentRequestId !== activeRequestIdRef.current) return;
 
@@ -297,7 +305,7 @@ export const RadiologyViewerPage: React.FC = () => {
         setIsLoading(false);
       }
     }
-  }, [activePatientId, id, cleanUpBlobUrl]);
+  }, [activePatientId, familyMemberIdParam, id, cleanUpBlobUrl]);
 
   // Trigger fetch when active patient changes
   useEffect(() => {
@@ -349,12 +357,12 @@ export const RadiologyViewerPage: React.FC = () => {
     cleanUpBlobUrl();
     setAttachmentError(null);
 
-    if (!activeAttachment?.storageUrl) {
+    if (!activeAttachment?.fileName) {
       setIsAttachmentLoading(false);
       return;
     }
 
-    const storageUrl = activeAttachment.storageUrl;
+    const storageUrl = `/api/v1/attachments/file/${encodeURIComponent(activeAttachment.fileName)}`;
     if (storageUrl.startsWith('data:') || storageUrl.startsWith('blob:')) {
       setLoadedBlobUrl(storageUrl);
       setIsAttachmentLoading(false);
@@ -375,12 +383,7 @@ export const RadiologyViewerPage: React.FC = () => {
       headers['Authorization'] = `Bearer ${token}`;
     }
 
-    // Append token to URL as fallback for binary queries
-    const urlWithToken = token
-      ? `${fullUrl}${fullUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
-      : fullUrl;
-
-    fetch(urlWithToken, { headers })
+    fetch(fullUrl, { headers })
       .then(async (res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to stream attachment`);
         const blob = await res.blob();
@@ -449,16 +452,13 @@ export const RadiologyViewerPage: React.FC = () => {
 
   // Download actual attachment
   const handleDownloadAttachment = async () => {
-    if (!activeAttachment?.storageUrl) return;
+    if (!activeAttachment?.fileName) return;
     try {
       const envUrl =
         (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
         'http://localhost:3001';
       const baseUrl = envUrl.replace(/\/+$/, '');
-      const cleanPath = activeAttachment.storageUrl.replace(/^\/+/, '');
-      const fullUrl = activeAttachment.storageUrl.startsWith('http')
-        ? activeAttachment.storageUrl
-        : `${baseUrl}/${cleanPath}`;
+      const fullUrl = `${baseUrl}/api/v1/attachments/file/${encodeURIComponent(activeAttachment.fileName)}`;
 
       const token = authService.getAccessToken();
       const headers: Record<string, string> = {};
@@ -570,7 +570,18 @@ export const RadiologyViewerPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        setSearchParams({ patientId: p.id });
+                        const isFamily =
+                          p.clinicalSubjectType === 'FAMILY_MEMBER' ||
+                          p.subjectType === 'FAMILY_MEMBER' ||
+                          Boolean(p.familyMemberId);
+                        const nextParams: Record<string, string> = {
+                          patientId: p.id,
+                          clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                        };
+                        if (isFamily && p.familyMemberId) {
+                          nextParams.familyMemberId = p.familyMemberId;
+                        }
+                        setSearchParams(nextParams);
                       }}
                       className="px-3.5 py-1.5 rounded-lg bg-[#28006d] hover:bg-[#3f1d8b] text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
                     >
@@ -980,7 +991,11 @@ export const RadiologyViewerPage: React.FC = () => {
                   </h3>
                   <p className="text-xs text-slate-400 leading-relaxed">
                     {activeAttachment
-                      ? `This study includes attachment '${activeAttachment.originalName || activeAttachment.fileName}' (${activeAttachment.mimeType}). Download original file to view.`
+                      ? (activeAttachment.mimeType?.toLowerCase().includes('dicom') ||
+                        activeAttachment.category?.toUpperCase() === 'DICOM' ||
+                        /\.(dcm|dicom)$/i.test(activeAttachment.originalName || activeAttachment.fileName || ''))
+                        ? 'DICOM preview is not currently supported. Download the original DICOM file.'
+                        : `This study includes attachment '${activeAttachment.originalName || activeAttachment.fileName}' (${activeAttachment.mimeType}). Download original file to view.`
                       : 'No radiographic or digital imaging file is attached to this diagnostic study in the database.'}
                   </p>
                 </div>

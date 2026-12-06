@@ -14,5 +14,7 @@ ocr-env
 ocr-poc
 data
 scratch
+secrets
+secrets/
 npm-debug.log
 

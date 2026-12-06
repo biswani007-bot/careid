@@ -39,7 +39,7 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
   int _selectedCategoryIndex = 0;
   final List<String> _categories = [
     'All Records',
-    'Lab Reports',
+    'Reports',
     'Prescriptions',
     'Consultations',
     'Referrals',
@@ -136,8 +136,9 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
       final titleLower = rec.title.toLowerCase();
       bool matchesCategory = true;
       switch (selectedCat) {
-        case 'Lab Reports':
-          matchesCategory = catLower.contains('lab') || typeLower.contains('lab') || titleLower.contains('lab') || titleLower.contains('blood');
+        case 'Reports':
+          const reportCategories = {'LAB_RESULT', 'RADIOLOGY', 'GENERAL_MEDICAL_REPORT', 'DENTAL_IMAGING', 'DENTAL_XRAY', 'RETINAL_IMAGING', 'DENTAL_REPORT', 'EYE_TEST_REPORT'};
+          matchesCategory = catLower == 'lab report' || rec.attachments.any((a) => reportCategories.contains(a.category?.toUpperCase()));
           break;
         case 'Prescriptions':
           matchesCategory = catLower.contains('prescrip') || typeLower.contains('prescrip') || titleLower.contains('prescrip') || titleLower.contains('allergy');
@@ -314,7 +315,7 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                     ..._filteredRecords.map((rec) => Padding(
                       padding: const EdgeInsets.only(bottom: 14),
                       child: _buildRecordArticle(
-                        tag: rec.category.toUpperCase(),
+                        tag: rec.isAmbiguousOwnership ? 'OWNERSHIP UNVERIFIED' : rec.category.toUpperCase(),
                         tagBgColor: rec.category.toLowerCase().contains('prescrip')
                             ? const Color(0xFFE8DDFF)
                             : const Color(0xFFDCE9FF),

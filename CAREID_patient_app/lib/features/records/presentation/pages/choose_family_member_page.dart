@@ -6,6 +6,7 @@ import 'package:care_id_patient_app/core/theme/app_colors.dart';
 import 'package:care_id_patient_app/core/state/app_data_sync_manager.dart';
 import 'package:care_id_patient_app/features/family/data/family_service.dart';
 import '../../data/health_records_service.dart';
+import '../../data/confirmed_ocr_notes.dart';
 
 /// Screen allowing patient to select which family member this scanned record belongs to.
 class ChooseFamilyMemberPage extends StatefulWidget {
@@ -78,10 +79,14 @@ class _ChooseFamilyMemberPageState extends State<ChooseFamilyMemberPage> {
 
     final memberName = _selectedMember!['fullName']?.toString() ?? 'Family Member';
     final memberId = _selectedMember!['id']?.toString();
+    if (memberId == null || memberId.trim().isEmpty) {
+      setState(() => _isSaving = false);
+      return;
+    }
     final title = _data['title']?.toString() ?? 'Family Health Document ($memberName)';
-    final doctor = _data['attendingDoctor']?.toString() ?? 'Attending Clinician';
-    final facility = _data['facilityName']?.toString() ?? 'Medical Center';
-    final notes = '${_data["clinicalNotes"]?.toString() ?? _data["summaryText"]?.toString() ?? "Extracted via CareID Gemini AI OCR."}\n[Patient Guardian Saved for Family Member: $memberName (ID: $memberId)]';
+    final doctor = _data['attendingDoctor']?.toString() ?? '';
+    final facility = _data['facilityName']?.toString() ?? '';
+    final notes = confirmedOcrNotes(_data);
     final fileBytes = _data['fileBytes'] as Uint8List?;
     final filename = _data['filename']?.toString() ?? 'family_record.jpg';
     final mimeType = _data['mimeType']?.toString() ?? 'image/jpeg';
@@ -99,6 +104,8 @@ class _ChooseFamilyMemberPageState extends State<ChooseFamilyMemberPage> {
           doctorName: doctor,
           facilityName: facility,
           notes: notes,
+          chiefComplaint: _data['documentedDiagnosis']?.toString(),
+          serviceDate: _data['documentDate']?.toString(),
           mimeType: mimeType,
           familyMemberId: memberId,
         );
@@ -107,9 +114,9 @@ class _ChooseFamilyMemberPageState extends State<ChooseFamilyMemberPage> {
           title: title,
           category: 'GENERAL_MEDICAL',
           recordType: recordType,
-          chiefComplaint: _data['documentedDiagnosis']?.toString() ?? 'Family Record Extraction',
+          chiefComplaint: _data['documentedDiagnosis']?.toString() ?? '',
           clinicalNotes: notes,
-          treatmentPlan: 'Linked to family member: $memberName',
+          treatmentPlan: '',
           attendingDoctor: doctor,
           facilityName: facility,
           date: _data['documentDate']?.toString() ?? DateTime.now().toIso8601String(),

@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient';
+import { authService } from './authService';
 
 export interface MasterDataItemDTO {
   id: string;
@@ -64,6 +65,14 @@ export const dynamicConsultationService = {
    * Fetches active master data items for a category (e.g. CLINICAL_REMARK_TEMPLATES, CANCELLATION_REASONS)
    */
   async getMasterDataItems(categoryCode: string): Promise<MasterDataItemDTO[]> {
+    // Governance master-data endpoints require ADMIN / SUPER_ADMIN on the backend.
+    // Skip the request for non-admin sessions to avoid spurious 403 network errors.
+    const cachedUser = authService.getUserCache<{ role?: string }>();
+    const role = String(cachedUser?.role || '').toUpperCase();
+    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
+      return [];
+    }
+
     try {
       const res = await apiClient.get<any>(
         `/api/v1/governance/master-data/items?categoryCode=${encodeURIComponent(categoryCode)}`

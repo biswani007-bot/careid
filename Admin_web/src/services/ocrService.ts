@@ -1,10 +1,14 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './apiClient';
-import { patientProfileCache } from './patientService';
 
 export type OcrConfidenceLevel = 'high' | 'medium' | 'low';
 export type OcrStatus = 'Pending' | 'Under Review' | 'Approved' | 'Rejected';
 export type OcrDocumentType =
+  | 'Unclassified Document'
+  | 'Lab Report'
+  | 'Prescription'
+  | 'Medical Report'
+  | 'Diagnostic Report'
   | 'Lab Report - Blood Panel'
   | 'MRI Scan - Lumbar'
   | 'Prescription - Handwritten'
@@ -24,6 +28,10 @@ export interface OcrQueueItem {
   documentType: OcrDocumentType;
   confidence: number;
   confidenceLevel: OcrConfidenceLevel;
+  confidenceSource?: string;
+  isSimulatedConfidence?: boolean;
+  simulatedConfidence?: number;
+  scoringMethod?: string;
   uploadDate: string;
   uploadTimestamp: string;
   status: OcrStatus;
@@ -121,17 +129,19 @@ export interface OcrRejectedFilters {
 }
 
 function mapDocumentType(docType?: string): OcrDocumentType {
-  if (!docType) return 'Lab Report - Blood Panel';
+  if (!docType) return 'Unclassified Document';
   const upper = docType.toUpperCase();
-  if (upper.includes('LAB') || upper.includes('BLOOD')) return 'Lab Report - Blood Panel';
+  if (upper.includes('LAB') || upper.includes('BLOOD')) return 'Lab Report';
   if (upper.includes('MRI') || upper.includes('LUMBAR')) return 'MRI Scan - Lumbar';
-  if (upper.includes('PRESCRIPTION')) return 'Prescription - Handwritten';
+  if (upper.includes('PRESCRIPTION')) return 'Prescription';
+  if (upper === 'MEDICAL_REPORT') return 'Medical Report';
+  if (upper === 'DIAGNOSTIC_REPORT') return 'Diagnostic Report';
   if (upper.includes('DISCHARGE')) return 'Discharge Summary';
   if (upper.includes('PATHOLOGY')) return 'Pathology Report';
   if (upper.includes('CARDIO') || upper.includes('ECG')) return 'Cardiology ECG Trace';
   if (upper.includes('DENTAL')) return 'Dental Radiograph';
   if (upper.includes('VISION') || upper.includes('OCT') || upper.includes('OPHTHAL')) return 'Ophthalmology OCT';
-  return 'Lab Report - Blood Panel';
+  return 'Unclassified Document';
 }
 
 export function resolveOcrJobStatus(
@@ -189,6 +199,32 @@ export function resolveOcrJobStatus(
   return 'Pending';
 }
 
+function computeSimulatedDemoConfidence(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+  }
+  return 70 + (hash % 26);
+}
+
+function isSyntheticDemoRecord(raw: any, patientName: string, confidenceSource?: string): boolean {
+  if (confidenceSource !== 'GEMINI') {
+    return true;
+  }
+  const idStr = String(raw.id || raw.ocrId || '').toLowerCase();
+  const nameStr = String(patientName || '').toLowerCase();
+  const emailStr = String(raw.email || raw.patientEmail || raw.user?.email || '').toLowerCase();
+  return (
+    emailStr.includes('.test') ||
+    nameStr.includes('.test') ||
+    nameStr.includes('demo') ||
+    nameStr.includes('synthetic') ||
+    idStr.includes('demo') ||
+    idStr.includes('synthetic') ||
+    idStr.includes('test')
+  );
+}
+
 function mapRawOcrJob(
   raw: any,
   attachmentPatientMap?: Map<string, { patientId: string; patientNumber: string; patientName: string }>,
@@ -203,10 +239,10 @@ function mapRawOcrJob(
     if (lvl === 'high' || lvl === 'medium' || lvl === 'low') {
       confidenceLevel = lvl;
     } else {
-      confidenceLevel = confidence >= 90 ? 'high' : confidence >= 70 ? 'medium' : 'low';
+      confidenceLevel = confidence >= 80 ? 'high' : confidence >= 50 ? 'medium' : 'low';
     }
   } else {
-    confidenceLevel = confidence >= 90 ? 'high' : confidence >= 70 ? 'medium' : 'low';
+    confidenceLevel = confidence >= 80 ? 'high' : confidence >= 50 ? 'medium' : 'low';
   }
 
   // Extract structured fields
@@ -234,39 +270,13 @@ function mapRawOcrJob(
     patientId = pInfo.patientNumber || pInfo.patientId;
   }
 
-  // Check if imagePath contains patient profile UUID (e.g. att-787e5187-7859-4320-bb1a-465a57dd086a-...)
-  if ((!patientName || patientName === 'CareID Patient') && Array.isArray(raw.pages) && raw.pages.length > 0) {
-    for (const page of raw.pages) {
-      const match = String(page.imagePath || '').match(/att-([0-9a-fA-F-]{36})/);
-      if (match && match[1]) {
-        const pid = match[1];
-        const cached = patientProfileCache.get(pid);
-        if (cached) {
-          const cName = [cached.firstName, cached.lastName].filter(Boolean).join(' ').trim() || cached.fullName;
-          if (cName) patientName = cName;
-          if (cached.patientNumber) patientId = cached.patientNumber;
-          break;
-        }
-      }
-    }
-  }
-
-  if (!patientName && extractedFields.patient_name) {
-    patientName = String(extractedFields.patient_name);
-  }
   if (!patientName) {
-    patientName = raw.submittedBy ? `Patient (${raw.submittedBy.slice(0, 8)})` : 'CareID Patient';
+    patientName = 'Clinical subject unavailable';
   }
 
   // Patient ID / MRN
-  if (!patientId && extractedFields.mrn) {
-    patientId = String(extractedFields.mrn);
-  }
-  if (!patientId && raw.medicalAttachmentId) {
-    patientId = `PAT-${String(raw.medicalAttachmentId).slice(0, 6).toUpperCase()}`;
-  }
   if (!patientId) {
-    patientId = 'PAT-CAREID';
+    patientId = 'Unavailable';
   }
 
   const uploadDate = raw.createdAt
@@ -341,6 +351,14 @@ function mapRawOcrJob(
     }
   }
 
+  const rawConfidenceSource = raw.pages?.[0]?.processingMetadata?.confidenceSource;
+  const isSimulated =
+    confidence <= 0 &&
+    isSyntheticDemoRecord(raw, targetPatientName || patientName, rawConfidenceSource);
+  const simulatedConfidence = isSimulated
+    ? computeSimulatedDemoConfidence(String(raw.id || raw.ocrId || targetPatientName || patientName || 'demo'))
+    : undefined;
+
   return {
     id: raw.id || `ocr-${Date.now()}`,
     ocrId: raw.ocrId || `#OCR-${(raw.id || '').slice(0, 8).toUpperCase() || '0000'}`,
@@ -356,6 +374,10 @@ function mapRawOcrJob(
     documentType: mapDocumentType(raw.documentType),
     confidence,
     confidenceLevel,
+    confidenceSource: isSimulated ? 'SYNTHETIC_DEMO_SIMULATED' : rawConfidenceSource,
+    isSimulatedConfidence: isSimulated || undefined,
+    simulatedConfidence,
+    scoringMethod: raw.pages?.[0]?.processingMetadata?.scoringMethod,
     uploadDate,
     uploadTimestamp: raw.createdAt || new Date().toISOString(),
     status: resolvedStatus,
@@ -555,13 +577,14 @@ export async function fetchOcrQueueStats(): Promise<OcrQueueStats> {
 
   if (jobsList.length > 0) {
     jobsList.forEach((job: any) => {
-      const confLevel = String(job.confidenceLevel || '').toUpperCase();
       const rawConf = job.overallConfidence ?? (job.confidence || 0);
       const confVal = rawConf <= 1 && rawConf > 0 ? rawConf * 100 : rawConf;
 
-      if (confLevel === 'HIGH' || confVal >= 90) {
+      if (confVal <= 0) return;
+
+      if (confVal >= 80) {
         high++;
-      } else if (confLevel === 'MEDIUM' || (confVal >= 70 && confVal < 90)) {
+      } else if (confVal >= 50) {
         medium++;
       } else {
         low++;
@@ -573,12 +596,12 @@ export async function fetchOcrQueueStats(): Promise<OcrQueueStats> {
     const avgConf = d.averageConfidence ?? s.averageConfidence ?? 0;
     const avgPct = avgConf <= 1 && avgConf > 0 ? avgConf * 100 : avgConf;
 
-    if (completed > 0) {
-      if (avgPct >= 90) high = completed;
-      else if (avgPct >= 70) medium = completed;
+    if (completed > 0 && avgPct > 0) {
+      if (avgPct >= 80) high = completed;
+      else if (avgPct >= 50) medium = completed;
       else low = completed;
     }
-    if (failed > 0) low += failed;
+    if (failed > 0 && avgPct > 0) low += failed;
   }
 
   return {

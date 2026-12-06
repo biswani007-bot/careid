@@ -39,6 +39,10 @@ class _ReviewAppointmentPageState extends State<ReviewAppointmentPage> {
   late DateTime _appointmentDate;
   late String _timeSlot;
   Map<String, dynamic>? _pet;
+  String? _recipientType;
+  String? _familyMemberId;
+  String? _patientName;
+  String? _relationship;
   AvailableSlot? _selectedSlot;
   String _timezone = 'UTC';
   bool _isBooking = false;
@@ -119,6 +123,31 @@ class _ReviewAppointmentPageState extends State<ReviewAppointmentPage> {
       }
       if (args['petContext'] is Map) {
         _pet = Map<String, dynamic>.from(args['petContext'] as Map);
+      }
+      if (args.containsKey('recipientType')) {
+        _recipientType = args['recipientType']?.toString();
+        if (_recipientType == 'SELF') {
+          _familyMemberId = null;
+          _patientName = null;
+          _relationship = null;
+        }
+      } else {
+        _recipientType ??= AppointmentsRepository.instance.pendingRecipientType;
+      }
+      if (args.containsKey('familyMemberId')) {
+        _familyMemberId = args['familyMemberId']?.toString();
+      } else if (_recipientType == 'FAMILY_MEMBER') {
+        _familyMemberId ??= AppointmentsRepository.instance.pendingFamilyMemberId;
+      }
+      if (args.containsKey('patientName')) {
+        _patientName = args['patientName']?.toString();
+      } else if (_recipientType == 'FAMILY_MEMBER') {
+        _patientName ??= AppointmentsRepository.instance.pendingPatientName;
+      }
+      if (args.containsKey('relationship')) {
+        _relationship = args['relationship']?.toString();
+      } else if (_recipientType == 'FAMILY_MEMBER') {
+        _relationship ??= AppointmentsRepository.instance.pendingRelationship;
       }
     }
   }
@@ -878,20 +907,31 @@ class _ReviewAppointmentPageState extends State<ReviewAppointmentPage> {
                         listenable: DemoPatientProfileStore.instance,
                         builder: (context, _) {
                           final prof = DemoPatientProfileStore.instance.currentProfile;
-                          final pName = prof.fullName.trim().isNotEmpty ? prof.fullName : 'CareID Patient';
+                          final guardianName = prof.fullName.trim().isNotEmpty
+                              ? prof.fullName.trim()
+                              : 'CareID Patient';
+                          final isFamilyBooking =
+                              _pet == null && _recipientType == 'FAMILY_MEMBER';
+                          final familySubjectName = (_patientName ?? '').trim();
+                          final displayName = isFamilyBooking && familySubjectName.isNotEmpty
+                              ? familySubjectName
+                              : guardianName;
+                          final rel = (_relationship ?? '').trim();
                           final pid = SessionManager.instance.patientId.trim();
-                          final cid = prof.patientId.trim().isNotEmpty
-                              ? prof.patientId.trim()
-                              : (prof.ciNumber.trim().isNotEmpty
-                                  ? prof.ciNumber.trim()
-                                  : (pid.length >= 8 ? 'CID #${pid.substring(0, 8).toUpperCase()}' : ''));
+                          final cid = isFamilyBooking
+                              ? (rel.isNotEmpty ? 'FAMILY MEMBER • $rel' : 'FAMILY MEMBER')
+                              : (prof.patientId.trim().isNotEmpty
+                                  ? prof.patientId.trim()
+                                  : (prof.ciNumber.trim().isNotEmpty
+                                      ? prof.ciNumber.trim()
+                                      : (pid.length >= 8 ? 'CID #${pid.substring(0, 8).toUpperCase()}' : '')));
                           return Wrap(
                             spacing: 8,
                             runSpacing: 4,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(
-                                pName,
+                                displayName,
                                 style: GoogleFonts.plusJakartaSans(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w700,
@@ -923,15 +963,22 @@ class _ReviewAppointmentPageState extends State<ReviewAppointmentPage> {
                         listenable: DemoPatientProfileStore.instance,
                         builder: (context, _) {
                           final prof = DemoPatientProfileStore.instance.currentProfile;
+                          final guardianName = prof.fullName.trim().isNotEmpty
+                              ? prof.fullName.trim()
+                              : 'CareID Patient';
+                          final isFamilyBooking =
+                              _pet == null && _recipientType == 'FAMILY_MEMBER';
                           final dob = prof.dateOfBirth.trim();
                           final phone = prof.mobile.trim();
                           final parts = [
                             if (dob.isNotEmpty) dob,
                             if (phone.isNotEmpty) phone,
                           ];
-                          final subtitle = parts.isNotEmpty
-                              ? parts.join(' • ')
-                              : 'CareID Verified Patient Profile';
+                          final subtitle = isFamilyBooking
+                              ? 'Booked / Managed by: $guardianName'
+                              : (parts.isNotEmpty
+                                  ? parts.join(' • ')
+                                  : 'CareID Verified Patient Profile');
                           return Text(
                             subtitle,
                             style: GoogleFonts.plusJakartaSans(
@@ -1259,10 +1306,14 @@ class _ReviewAppointmentPageState extends State<ReviewAppointmentPage> {
 
                       final routeArgs = ModalRoute.of(context)?.settings.arguments;
                       final argsMap = routeArgs is Map<String, dynamic> ? routeArgs : const <String, dynamic>{};
-                      final recipientType = argsMap['recipientType']?.toString() ??
+                      final recipientType = _recipientType ??
+                          argsMap['recipientType']?.toString() ??
                           AppointmentsRepository.instance.pendingRecipientType;
-                      final familyMemberId = argsMap['familyMemberId']?.toString() ??
-                          AppointmentsRepository.instance.pendingFamilyMemberId;
+                      final familyMemberId = recipientType == 'FAMILY_MEMBER'
+                          ? (_familyMemberId ??
+                              argsMap['familyMemberId']?.toString() ??
+                              AppointmentsRepository.instance.pendingFamilyMemberId)
+                          : null;
 
                       if (!AppointmentsRepository.isTestMode) {
                         final res = await AppointmentsRepository.instance

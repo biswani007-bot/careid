@@ -47,6 +47,12 @@ model User {
   reviewedClearanceDecisions ClearanceDecisionItem[]
   declaredSafetyHolds        SafetyHoldRecord[]              @relation("SafetyHoldDeclaredBy")
   resolvedSafetyHolds        SafetyHoldRecord[]              @relation("SafetyHoldResolvedBy")
+  linkedAppointmentProcedures AppointmentProcedureLink[]    @relation("AppointmentProcedureLinkedBy")
+  signedProceduralConsents     ProceduralConsentEvidence[]   @relation("ProceduralConsentSigner")
+  capturedProceduralConsents   ProceduralConsentEvidence[]   @relation("ProceduralConsentCapturedBy")
+  reviewedProceduralConsents   ProceduralConsentEvidence[]   @relation("ProceduralConsentReviewedBy")
+  invalidatedProceduralConsents ProceduralConsentEvidence[]  @relation("ProceduralConsentInvalidatedBy")
+  proceduralConsentAuditEvents ProceduralConsentAuditEvent[] @relation("ProceduralConsentAuditActor")
 
   @@map("users")
 }
@@ -188,7 +194,11 @@ model PatientProfile {
   reminderSchedules       PrescriptionReminderSchedule[]
   clearanceRecords        TreatmentOfferClearanceRecord[]
   safetyHolds             SafetyHoldRecord[]
+  appointmentProcedureLinks AppointmentProcedureLink[]
+  proceduralConsentEvidence ProceduralConsentEvidence[]
+  directReportUploads     DirectReportUpload[] @relation("DirectReportAccount")
 
+  @@unique([id, userId], map: "dr_patient_account_key")
   @@map("patient_profiles")
 }
 
@@ -225,6 +235,7 @@ enum FamilyMemberStatus {
 
 model FamilyMember {
   id                 String                 @id @default(uuid())
+  photoKey           String?                @map("photo_key")
   patientProfileId   String                 @map("patient_profile_id")
   fullName           String                 @map("full_name")
   relationship       String
@@ -256,7 +267,11 @@ model FamilyMember {
   visionRecords      VisionRecord[]
   laboratoryReports  LaboratoryReport[]
   qrCodes            QrCode[]
+  appointmentProcedureLinks AppointmentProcedureLink[]
+  proceduralConsentEvidence ProceduralConsentEvidence[]
+  directReportUploads       DirectReportUpload[] @relation("DirectReportFamily")
 
+  @@unique([id, patientProfileId], map: "dr_family_account_key")
   @@map("family_members")
 }
 
@@ -1195,6 +1210,7 @@ model MedicalRecord {
   auditLogs      MedicalRecordAuditLog[]
   addenda        MedicalRecordAddendum[]
   shareGrants    RecordShareGrant[]
+  directReportUpload DirectReportUpload? @relation("DirectReportRecord")
 
   @@index([patientProfileId, familyMemberId])
   @@index([familyMemberId])
@@ -1303,6 +1319,7 @@ model MedicalAttachment {
   facilityDocuments FacilityDocument[]
   staffDocuments    StaffDocument[]
   laboratoryReports LaboratoryReport[]
+  originalDirectReport DirectReportUpload? @relation("DirectReportAttachment")
 
   @@index([patientProfileId, familyMemberId])
   @@index([familyMemberId])
@@ -1320,6 +1337,9 @@ model AttachmentVersion {
   createdAt    DateTime @default(now()) @map("created_at")
 
   attachment MedicalAttachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+  proceduralConsentDocuments ProceduralConsentEvidence[] @relation("ProceduralConsentDocumentVersion")
+  proceduralConsentAuthorityDocuments ProceduralConsentEvidence[] @relation("ProceduralConsentAuthorityVersion")
+  originalDirectReport DirectReportUpload? @relation("DirectReportVersion")
 
   @@map("attachment_versions")
 }
@@ -2124,6 +2144,7 @@ model Appointment {
   rescheduledTo       Appointment[]              @relation("RescheduledAppointments")
   safetyHolds         SafetyHoldRecord[]
   medicalEncounter    MedicalEncounter?
+  procedureLinks      AppointmentProcedureLink[]
 
   @@index([patientProfileId, appointmentDate])
   @@index([patientProfileId, familyMemberId])
@@ -3416,6 +3437,8 @@ model TreatmentOffer {
   financingApplications FinancingApplication[]
   clearanceRecord       TreatmentOfferClearanceRecord?
   safetyHolds           SafetyHoldRecord[]
+  appointmentProcedureLinks AppointmentProcedureLink[]
+  proceduralConsentEvidence ProceduralConsentEvidence[]
 
   @@index([doctorProfileId, status])
   @@index([patientProfileId, status])
@@ -3442,6 +3465,8 @@ model TreatmentOfferProcedure {
   updatedAt             DateTime          @updatedAt @map("updated_at")
 
   offer TreatmentOffer @relation(fields: [treatmentOfferId], references: [id], onDelete: Cascade)
+  appointmentProcedureLinks AppointmentProcedureLink[]
+  proceduralConsentEvidence ProceduralConsentEvidence[]
 
   @@index([treatmentOfferId, sequenceOrder])
   @@map("treatment_offer_procedures")
@@ -4182,6 +4207,122 @@ model ClearanceDecisionItem {
   @@map("clearance_decision_items")
 }
 
+// RX-10: immutable, explicitly selected procedure linkage. Legacy appointments
+// have no row and must not be inferred from appointment notes.
+model AppointmentProcedureLink {
+  id                      String   @id @default(uuid())
+  appointmentId           String   @map("appointment_id")
+  treatmentOfferId        String   @map("treatment_offer_id")
+  treatmentOfferProcedureId String @map("treatment_offer_procedure_id")
+  treatmentOfferVersion   Int      @map("treatment_offer_version")
+  patientProfileId        String   @map("patient_profile_id")
+  familyMemberId           String?  @map("family_member_id")
+  linkedByUserId           String   @map("linked_by_user_id")
+  linkedAt                 DateTime @default(now()) @map("linked_at")
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  treatmentOffer TreatmentOffer @relation(fields: [treatmentOfferId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  treatmentOfferProcedure TreatmentOfferProcedure @relation(fields: [treatmentOfferProcedureId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  familyMember FamilyMember? @relation(fields: [familyMemberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  linkedBy User @relation("AppointmentProcedureLinkedBy", fields: [linkedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  proceduralConsents ProceduralConsentEvidence[]
+
+  @@unique([appointmentId, treatmentOfferProcedureId, treatmentOfferVersion], map: "rx10_appointment_procedure_version_key")
+  @@index([treatmentOfferId, treatmentOfferVersion], map: "rx10_link_offer_version_idx")
+  @@index([treatmentOfferProcedureId], map: "rx10_link_procedure_idx")
+  @@index([patientProfileId, familyMemberId], map: "rx10_link_subject_idx")
+  @@index([familyMemberId], map: "rx10_link_family_idx")
+  @@map("appointment_procedure_links")
+}
+
+enum ProceduralConsentAuthority {
+  SELF
+  GUARDIAN
+  AUTHORIZED_REPRESENTATIVE
+}
+
+enum ProceduralConsentStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  WITHDRAWN
+  EXPIRED
+  SUPERSEDED
+}
+
+// Only independently captured, versioned documents may be verified. The exact
+// subject, offer version and procedure are pinned even before booking. A link,
+// when present, additionally constrains the consent to one exact appointment.
+model ProceduralConsentEvidence {
+  id                       String                   @id @default(uuid())
+  appointmentProcedureLinkId String?               @map("appointment_procedure_link_id")
+  treatmentOfferId         String                   @map("treatment_offer_id")
+  treatmentOfferProcedureId String                  @map("treatment_offer_procedure_id")
+  treatmentOfferVersion    Int                      @map("treatment_offer_version")
+  patientProfileId         String                   @map("patient_profile_id")
+  familyMemberId            String?                  @map("family_member_id")
+  consentScope             String                   @map("consent_scope") @db.VarChar(100)
+  documentVersionId        String                   @map("document_version_id")
+  documentSha256           String                   @map("document_sha256") @db.Char(64)
+  signerUserId             String                   @map("signer_user_id")
+  signerAuthority          ProceduralConsentAuthority @map("signer_authority")
+  authorityDocumentVersionId String?                @map("authority_document_version_id")
+  authorityDocumentSha256  String?                  @map("authority_document_sha256") @db.Char(64)
+  signedAt                 DateTime                 @map("signed_at")
+  capturedByUserId         String                   @map("captured_by_user_id")
+  capturedAt               DateTime                 @default(now()) @map("captured_at")
+  expiresAt                DateTime                 @map("expires_at")
+  verificationStatus       ProceduralConsentStatus  @default(PENDING) @map("verification_status")
+  reviewedByUserId         String?                  @map("reviewed_by_user_id")
+  reviewerRole             String?                  @map("reviewer_role") @db.VarChar(50)
+  reviewedAt               DateTime?                @map("reviewed_at")
+  reviewReason             String?                  @map("review_reason") @db.Text
+  invalidatedByUserId      String?                  @map("invalidated_by_user_id")
+  invalidatedAt            DateTime?                @map("invalidated_at")
+  invalidationReason       String?                  @map("invalidation_reason") @db.Text
+
+  appointmentProcedureLink AppointmentProcedureLink? @relation(fields: [appointmentProcedureLinkId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  treatmentOffer TreatmentOffer @relation(fields: [treatmentOfferId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  treatmentOfferProcedure TreatmentOfferProcedure @relation(fields: [treatmentOfferProcedureId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  familyMember FamilyMember? @relation(fields: [familyMemberId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  documentVersion AttachmentVersion @relation("ProceduralConsentDocumentVersion", fields: [documentVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  authorityDocumentVersion AttachmentVersion? @relation("ProceduralConsentAuthorityVersion", fields: [authorityDocumentVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  signer User @relation("ProceduralConsentSigner", fields: [signerUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  capturedBy User @relation("ProceduralConsentCapturedBy", fields: [capturedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reviewedBy User? @relation("ProceduralConsentReviewedBy", fields: [reviewedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  invalidatedBy User? @relation("ProceduralConsentInvalidatedBy", fields: [invalidatedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  auditEvents ProceduralConsentAuditEvent[]
+
+  @@index([appointmentProcedureLinkId, consentScope, verificationStatus], map: "rx10_consent_link_scope_status_idx")
+  @@index([treatmentOfferId, treatmentOfferVersion, consentScope, verificationStatus], map: "rx10_consent_offer_scope_status_idx")
+  @@index([treatmentOfferProcedureId], map: "rx10_consent_procedure_idx")
+  @@index([patientProfileId, familyMemberId], map: "rx10_consent_subject_idx")
+  @@index([familyMemberId], map: "rx10_consent_family_idx")
+  @@index([documentVersionId], map: "rx10_consent_document_idx")
+  @@index([authorityDocumentVersionId], map: "rx10_consent_authority_doc_idx")
+  @@index([signerUserId], map: "rx10_consent_signer_idx")
+  @@map("procedural_consent_evidence")
+}
+
+// Generated by the migration's consent-status trigger, not supplied by clients.
+model ProceduralConsentAuditEvent {
+  id             BigInt                  @id @default(autoincrement())
+  consentId      String                  @map("consent_id")
+  actorUserId    String                  @map("actor_user_id")
+  previousStatus ProceduralConsentStatus? @map("previous_status")
+  newStatus      ProceduralConsentStatus @map("new_status")
+  eventAt        DateTime                @default(now()) @map("event_at")
+  reason         String?                 @db.Text
+
+  consent ProceduralConsentEvidence @relation(fields: [consentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actor User @relation("ProceduralConsentAuditActor", fields: [actorUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([consentId, eventAt], map: "rx10_consent_audit_history_idx")
+  @@map("procedural_consent_audit_events")
+}
+
 model SafetyHoldRecord {
   id               String    @id @default(uuid())
   holdId           String    @unique @map("hold_id")
@@ -4248,4 +4389,51 @@ model DoctorConsultationService {
   @@index([doctorProfileId, isActive, isDeleted])
   @@index([practiceType])
   @@map("doctor_consultation_services")
+}
+
+model DirectReportUpload {
+  id                   String    @id @default(uuid())
+  patientProfileId     String    @map("patient_profile_id")
+  uploaderUserId       String    @map("uploader_user_id")
+  recipientType        String    @map("recipient_type")
+  familyMemberId       String?   @map("family_member_id")
+  reportType           String    @map("report_type")
+  recordDestination    String    @map("record_destination")
+  idempotencyKey       String    @map("idempotency_key")
+  requestFingerprint   String    @map("request_fingerprint")
+  reportTitle          String    @map("report_title")
+  originalFilename     String    @map("original_filename")
+  canonicalMimeType    String    @map("canonical_mime_type")
+  fileSize             Int       @map("file_size")
+  sha256               String
+  storageKey           String    @unique(map: "dr_storage_key") @map("storage_key")
+  sourceType           String    @default("Uploaded by Patient") @map("source_type")
+  uploadState          String    @default("PENDING") @map("upload_state")
+  scanState            String    @default("PENDING") @map("scan_state")
+  leaseToken           String?   @map("lease_token")
+  leaseExpiresAt       DateTime? @map("lease_expires_at")
+  attemptCount         Int       @default(0) @map("attempt_count")
+  lastErrorCode        String?   @map("last_error_code")
+  storedAt             DateTime? @map("stored_at")
+  scanCompletedAt      DateTime? @map("scan_completed_at")
+  scanEvidenceRef      String?   @map("scan_evidence_ref")
+  publishedAt          DateTime? @map("published_at")
+  medicalRecordId      String?   @unique @map("medical_record_id")
+  originalAttachmentId String?   @unique @map("original_attachment_id")
+  originalVersionId    String?   @unique @map("original_version_id")
+  originalVersion      Int?      @map("original_version")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  account            PatientProfile     @relation("DirectReportAccount", fields: [patientProfileId, uploaderUserId], references: [id, userId], onDelete: Restrict, onUpdate: Restrict, map: "dr_account_fk")
+  familyMember       FamilyMember?      @relation("DirectReportFamily", fields: [familyMemberId, patientProfileId], references: [id, patientProfileId], onDelete: Restrict, onUpdate: Restrict, map: "dr_family_fk")
+  record             MedicalRecord?     @relation("DirectReportRecord", fields: [medicalRecordId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "dr_record_fk")
+  originalAttachment MedicalAttachment? @relation("DirectReportAttachment", fields: [originalAttachmentId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "dr_attachment_fk")
+  version            AttachmentVersion? @relation("DirectReportVersion", fields: [originalVersionId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "dr_version_fk")
+
+  @@unique([patientProfileId, idempotencyKey], map: "dr_account_idempotency_key")
+  @@index([patientProfileId, familyMemberId, reportType, uploadState], map: "dr_subject_type_idx")
+  @@index([uploadState, leaseExpiresAt, updatedAt], map: "dr_recovery_idx")
+  @@index([familyMemberId], map: "dr_family_idx")
+  @@map("direct_report_uploads")
 }

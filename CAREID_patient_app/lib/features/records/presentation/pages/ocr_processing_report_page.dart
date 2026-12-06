@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:care_id_patient_app/core/routing/app_routes.dart';
 import 'package:care_id_patient_app/core/widgets/care_id_bottom_nav_bar.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
+import 'package:care_id_patient_app/features/records/data/ocr_document_fields.dart';
 import '../../../insurance/data/insurance_service.dart';
 
 /// OCR Processing - Report (Figma node 20:32321)
@@ -25,6 +26,8 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
   bool _isProcessing = false;
   String? _pollErrorMessage;
   bool _hasNoDocument = false;
+  bool _extracted = false;
+  Future<void> Function()? _retryExtraction;
 
   @override
   void initState() {
@@ -34,7 +37,7 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
       duration: const Duration(milliseconds: 2500),
     );
 
-    _progressAnimation = Tween<double>(begin: 0.15, end: 1.0).animate(
+    _progressAnimation = Tween<double>(begin: 0.15, end: 0.75).animate(
       CurvedAnimation(
         parent: _progressController,
         curve: Curves.easeInOut,
@@ -88,6 +91,7 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
     String? explicitCategory,
     String? mimeType,
   }) async {
+    _retryExtraction = () => _processMedicalFileBytes(bytes, filename, docType, explicitCategory: explicitCategory, mimeType: mimeType);
     setState(() {
       _pollErrorMessage = null;
       _hasNoDocument = false;
@@ -162,9 +166,26 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
 
     if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
       final raw = res.data!;
-      final data = (raw['data'] is Map ? raw['data'] as Map : raw);
+      Map<dynamic, dynamic> data = raw;
+      while (data['data'] is Map) {
+        data = data['data'] as Map;
+      }
 
-      String formattedNotes = data['summaryText'] ?? 'Extracted via CareID Gemini AI OCR';
+      final hasDocumentValues = data.entries.any((entry) {
+        if (['title', 'documentType', 'confidence', 'ocrJobId', 'verificationStatus', 'engine'].contains(entry.key)) return false;
+        final value = entry.value;
+        if (value is String) return value.trim().isNotEmpty && value.trim() != 'Extracted via CareID Gemini AI OCR';
+        if (value is List) return value.isNotEmpty;
+        if (value is Map) return value.values.any((v) => v != null && v.toString().trim().isNotEmpty);
+        return false;
+      });
+      if (!hasDocumentValues) {
+        setState(() => _pollErrorMessage = 'No readable document fields were extracted. Try a clearer image or enter details manually.');
+        return;
+      }
+
+      final rawNotes = data['clinicalNotes'] ?? data['summaryText'] ?? data['personalNotes'];
+      String formattedNotes = (rawNotes is String && rawNotes.trim().isNotEmpty) ? rawNotes.trim() : '';
       if (isVision) {
         final List<String> visionDetails = [];
         if (data['rightEyeSphere'] != null || data['rightEyeCylinder'] != null || data['rightEyeAxis'] != null) {
@@ -177,14 +198,16 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
         if (data['pupillaryDistance'] != null) visionDetails.add('PD: ${data['pupillaryDistance']}');
         if (data['prism'] != null) visionDetails.add('PRISM: ${data['prism']}');
         if (visionDetails.isNotEmpty) {
-          formattedNotes = '${visionDetails.join('\n')}\n\n$formattedNotes';
+          formattedNotes = formattedNotes.isNotEmpty
+              ? '${visionDetails.join('\n')}\n\n$formattedNotes'
+              : visionDetails.join('\n');
         }
       }
 
       final Map<String, dynamic> extractedData = {
         'documentType': data['documentType'] ?? docType,
         'category': resolvedCategory,
-        'confidence': data['confidence'] ?? 0.95,
+        'confidence': data['confidence'],
         'engine': raw['engine'] ?? 'Google-Gemini-AI',
         'isSimulated': false,
         'title': data['title'] ??
@@ -194,21 +217,26 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
                     ? 'Dental Document'
                     : (isPet ? 'Pet Veterinary Record' : '$docType Report'))),
         'documentDate': data['documentDate'],
-        'attendingDoctor': data['prescribingDoctor'] ?? data['attendingDoctor'] ?? data['dentistName'] ?? data['providerOrFacility'],
+        'attendingDoctor': data['prescribingDoctor'] ?? data['attendingDoctor'] ?? data['dentistName'],
+        'patientName': data['patientName'],
         'facilityName': data['providerOrFacility'] ?? data['clinicName'] ?? data['clinicOrOptometrist'],
         'documentedDiagnosis': data['documentedDiagnosis'],
         'vitals': data['vitals'],
         'symptoms': data['symptoms'],
-        'medications': data['medications'],
-        'laboratoryInvestigations': data['laboratoryInvestigations'] ?? data['clinicalMeasurements'],
+        'medications': data['medications'] ?? data['medicines'],
+        'laboratoryInvestigations': data['laboratoryInvestigations'] ?? data['results'] ?? data['clinicalMeasurements'],
         'advisedInvestigations': data['advisedInvestigations'],
-        'clinicalNotes': formattedNotes,
+        'recommendations': data['recommendations'],
+        'additionalFields': ocrAdditionalDocumentFields(data),
+        'extractedFields': data['extractedFields'],
+        'clinicalNotes': formattedNotes.isNotEmpty ? formattedNotes : null,
         'ocrJobId': data['ocrJobId'],
         'fileBytes': bytes,
         'filename': filename,
         'mimeType': mimeType ?? 'image/jpeg',
       };
 
+      setState(() => _extracted = true);
       Future.delayed(const Duration(milliseconds: 400), () {
         if (mounted) {
           Navigator.of(context).pushReplacementNamed(
@@ -315,6 +343,7 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
           }
 
           if (mounted) {
+            setState(() => _extracted = true);
             Navigator.of(context).pushReplacementNamed(
               AppRoutes.reviewHealthRecord,
               arguments: extractedData,
@@ -442,6 +471,18 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
 
                       if (_pollErrorMessage != null) ...[
                         const SizedBox(height: 16),
+                        if (_retryExtraction != null)
+                          ElevatedButton(onPressed: () => _retryExtraction!(), child: const Text('Retry OCR')),
+                        if (ModalRoute.of(context)?.settings.arguments is Map && (ModalRoute.of(context)?.settings.arguments as Map)['fileBytes'] is List<int>)
+                          TextButton(onPressed: () async {
+                            final args = ModalRoute.of(context)!.settings.arguments as Map;
+                            final title = await showDialog<String>(context: context, builder: (dialogContext) {
+                              String value = '';
+                              return AlertDialog(title: const Text('Enter document title'), content: TextField(onChanged: (text) => value = text), actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')), TextButton(onPressed: () { if (value.trim().isNotEmpty) Navigator.pop(dialogContext, value.trim()); }, child: const Text('Continue'))]);
+                            });
+                            if (!mounted || title == null) return;
+                            Navigator.of(context).pushReplacementNamed(AppRoutes.chooseRecordCategory, arguments: <String, dynamic>{...Map<String, dynamic>.from(args), 'title': title, 'ocrJobId': null, 'confidence': null, 'manualEntry': true});
+                          }, child: const Text('Enter details manually')),
                         ElevatedButton.icon(
                           onPressed: () {
                             Navigator.of(context).pushReplacementNamed(AppRoutes.scanReports);
@@ -775,7 +816,6 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
                 child: AnimatedBuilder(
                   animation: _progressAnimation,
                   builder: (context, child) {
-                    final percent = (_progressAnimation.value * 100).toInt();
 
                     return Container(
                       width: 110,
@@ -799,7 +839,7 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Text(
-                            '$percent%',
+                            _extracted ? '100%' : (_pollErrorMessage != null ? '—' : '…'),
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 24,
                               fontWeight: FontWeight.w700,
@@ -807,7 +847,7 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
                             ),
                           ),
                           Text(
-                            'ACTIVE',
+                            _extracted ? 'EXTRACTED' : (_pollErrorMessage != null ? 'FAILED' : 'PROCESSING'),
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
@@ -833,7 +873,7 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
     return AnimatedBuilder(
       animation: _progressAnimation,
       builder: (context, child) {
-        final progress = _progressAnimation.value;
+        final progress = _extracted ? 1.0 : (_pollErrorMessage != null ? 0.0 : 0.25);
 
         return Row(
           children: List.generate(4, (i) {

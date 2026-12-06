@@ -287,6 +287,7 @@ class ApiClient {
   /// Uploads multipart form data with file attachment and single-flight 401 refresh retry.
   Future<ApiResponse<dynamic>> uploadMultipart(
     String path, {
+    String method = 'POST',
     required String fileField,
     required List<int> fileBytes,
     required String filename,
@@ -295,6 +296,7 @@ class ApiClient {
     Map<String, dynamic>? queryParams,
     Map<String, String>? headers,
     bool retryOn401 = true,
+    Duration? receiveTimeout,
   }) async {
     final Uri uri = _buildUri(path, queryParams);
     final boundary =
@@ -317,23 +319,27 @@ class ApiClient {
     bodyBytes.addAll(utf8.encode('--$boundary--\r\n'));
 
     return _sendMultipartBytes(
+      method: method,
       uri: uri,
       boundary: boundary,
       bodyBytes: bodyBytes,
       headers: headers,
       retryOn401: retryOn401,
+      receiveTimeout: receiveTimeout,
     );
   }
 
   Future<ApiResponse<dynamic>> _sendMultipartBytes({
+    required String method,
     required Uri uri,
     required String boundary,
     required List<int> bodyBytes,
     Map<String, String>? headers,
     required bool retryOn401,
+    Duration? receiveTimeout,
   }) async {
     try {
-      final HttpClientRequest request = await _httpClient.postUrl(uri).timeout(
+      final HttpClientRequest request = await _httpClient.openUrl(method.toUpperCase(), uri).timeout(
         ApiConstants.connectTimeout,
         onTimeout: () => throw TimeoutException('Connection timeout while reaching $uri'),
       );
@@ -356,11 +362,11 @@ class ApiClient {
       request.add(bodyBytes);
 
       final HttpClientResponse response = await request.close().timeout(
-        ApiConstants.receiveTimeout,
+        receiveTimeout ?? ApiConstants.receiveTimeout,
         onTimeout: () => throw TimeoutException('Receive timeout while awaiting upload response from $uri'),
       );
       final String responseBody = await response.transform(utf8.decoder).join().timeout(
-        ApiConstants.receiveTimeout,
+        receiveTimeout ?? ApiConstants.receiveTimeout,
         onTimeout: () => throw TimeoutException('Timeout while reading upload response stream from $uri'),
       );
 
@@ -381,11 +387,13 @@ class ApiClient {
         final refreshed = await refreshToken();
         if (refreshed) {
           return await _sendMultipartBytes(
+            method: method,
             uri: uri,
             boundary: boundary,
             bodyBytes: bodyBytes,
             headers: headers,
             retryOn401: false,
+            receiveTimeout: receiveTimeout,
           );
         }
       }

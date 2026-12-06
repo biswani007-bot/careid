@@ -72,43 +72,35 @@ void main() {
         // 3. 2x3 Bento Grid Credential Cards (Node 10:8233)
         // DEA License Card
         expect(find.text('DEA License'), findsOneWidget);
-        expect(find.text('Active: AM774219'), findsOneWidget);
+        expect(find.text('Not provided'), findsNWidgets(5));
 
         // Education Credit Card
         expect(find.text('Education Credit'), findsOneWidget);
-        expect(find.text('12 Credits YTD'), findsOneWidget);
 
         // Certifications Card
         expect(find.text('Certifications'), findsOneWidget);
-        expect(find.text('ABIM Certified'), findsOneWidget);
 
         // NPDB: Letters Card
         expect(find.text('NPDB: Letters'), findsOneWidget);
-        expect(find.text('No Flags Found'), findsOneWidget);
+        expect(find.text('Not verified'), findsOneWidget);
 
         // Personal NPI Card
         expect(find.text('Personal NPI'), findsOneWidget);
-        expect(find.text('1982736450'), findsOneWidget);
 
         // EIN Number Card
         expect(find.text('EIN Number'), findsOneWidget);
-        expect(find.text('XX-XXX8842'), findsOneWidget);
 
         // 4. Identity Verification Card (Node 10:8288)
         expect(find.text('Identity Verification'), findsOneWidget);
-        expect(find.text('Face Recognition'), findsOneWidget);
-        expect(find.text('ID Card Scan'), findsOneWidget);
-        expect(find.text('VERIFIED'), findsNWidgets(2));
+        expect(find.text('License Verification'), findsOneWidget);
+        expect(find.text('Identity & Council Check'), findsOneWidget);
 
         // 5. Footer Verification Status & Sync (Node 10:8309)
         expect(
-          find.text('Verification Status: Full Access Approved'),
+          find.text('Verification Status: Pending Review'),
           findsOneWidget,
         );
-        expect(
-          find.text('Last sync: Oct 24, 2024 at 10:45 AM'),
-          findsOneWidget,
-        );
+        expect(find.text('Status: Unverified'), findsOneWidget);
 
         // 6. Action Button (Node 10:8200)
         expect(find.text('Update Credentials'), findsOneWidget);

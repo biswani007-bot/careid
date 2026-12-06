@@ -1,10 +1,12 @@
 import {
   Controller, Post, Get, Patch, Put, Delete, Body, Param, UseGuards,
-  Req, HttpCode, HttpStatus,
+  Req, HttpCode, HttpStatus, UseInterceptors, UploadedFile, StreamableFile, Header,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { FamilyService } from '../../application/use-cases/family.service';
+import { FamilyPhotoService, FAMILY_PHOTO_LIMIT } from '../../application/use-cases/family-photo.service';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { CreateInvitationDto, InvitationResponseDto } from '../dto/invitation.dto';
 import { CreateFamilyMemberDto, UpdateFamilyMemberDto, FamilyMemberResponseDto } from '../dto/family-member.dto';
 import { CreateGuardianDto, UpdateGuardianDto } from '../dto/guardian.dto';
@@ -16,7 +18,26 @@ import { CreateConsentDto, UpdateConsentDto, ConsentRecordResponseDto, ConsentHi
 @UseGuards(AuthGuard('jwt'))
 @ApiBearerAuth('JWT-Auth')
 export class FamilyController {
-  constructor(private readonly familyService: FamilyService) {}
+  constructor(private readonly familyService: FamilyService, private readonly familyPhotoService: FamilyPhotoService) {}
+
+  @Put('members/:id/photo')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: FAMILY_PHOTO_LIMIT, files: 1 } }))
+  async uploadFamilyPhoto(@Req() req: any, @Param('id') id: string, @UploadedFile() file: any) {
+    return this.familyPhotoService.upload(req.user.userId, id, file);
+  }
+
+  @Get('members/:id/photo')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async getFamilyPhoto(@Req() req: any, @Param('id') id: string) {
+    const photo = await this.familyPhotoService.retrieve(req.user.userId, id);
+    return new StreamableFile(photo.bytes, { type: photo.mime, length: photo.bytes.length });
+  }
+
+  @Delete('members/:id/photo')
+  async removeFamilyPhoto(@Req() req: any, @Param('id') id: string) {
+    return this.familyPhotoService.remove(req.user.userId, id);
+  }
 
   // ─── Invitations ──────────────────────────────────────────────────────────
 

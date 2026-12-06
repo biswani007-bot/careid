@@ -1,3 +1,4 @@
+import 'package:careid_doctor/core/network/api_client.dart';
 import 'package:careid_doctor/core/routes/app_routes.dart';
 import 'package:careid_doctor/data/models/clinical_models.dart';
 import 'package:careid_doctor/features/appointments/appointment_details_screen.dart';
@@ -127,14 +128,14 @@ void main() {
       initialAppointments: [E2eContractFixtures.directAppointmentPayload()],
     );
     mockClient = mockRouter.createClient();
-    // M5 PENDING(M2-hook): ApiClient.testHttpClient = mockClient;
+    ApiClient.testHttpClient = mockClient;
     imageOverrides = E2eImageHttpOverrides(expectedBearerToken: 'e2e-doctor-jwt-token')..install();
     channelSpy = E2eMethodChannelSpy()..install();
   });
 
   tearDown(() async {
     mockClient.close();
-    // M5 PENDING(M2-hook): ApiClient.testHttpClient = null;
+    ApiClient.testHttpClient = null;
     imageOverrides.dispose();
     channelSpy.dispose();
     await E2eSessionHelper.clearSession();

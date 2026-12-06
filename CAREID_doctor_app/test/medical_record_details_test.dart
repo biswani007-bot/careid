@@ -1,5 +1,10 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:careid_doctor/core/network/api_client.dart';
 import 'package:careid_doctor/features/medical_records/medical_record_details_screen.dart';
 import 'package:careid_doctor/features/medical_records/medical_records_timeline_screen.dart';
 import 'package:careid_doctor/features/medical_records/share_record_modal.dart';
@@ -72,7 +77,7 @@ void main() {
       expect(find.byIcon(Icons.picture_as_pdf_rounded), findsOneWidget);
 
       // 2. Document Thumbnail Preview (Node 10:2101)
-      expect(find.text('2 Pages • PDF • 1.2 MB'), findsOneWidget);
+      expect(find.byIcon(Icons.description_outlined), findsWidgets);
 
       // 3. Details Header & Metadata Card (Node 10:2128)
       expect(find.text('VERIFIED'), findsOneWidget);
@@ -87,24 +92,14 @@ void main() {
 
       // 4. Clinical Notes & Findings Card (Node 10:2166)
       expect(find.text('Clinical Notes'), findsOneWidget);
-      expect(find.text('Key Findings:'), findsOneWidget);
-      expect(find.text('Total Cholesterol: 245 mg/dL (High)'), findsOneWidget);
+      expect(find.text(testRecord.summary), findsOneWidget);
       expect(find.text('Add Addendum'), findsOneWidget);
 
       // 5. AI Extracted Insights Card (Node 10:2197)
       expect(find.text('AI Extracted Insights'), findsOneWidget);
-      expect(find.text('LDL Trend'), findsOneWidget);
-      expect(find.text('+12%'), findsOneWidget);
-      expect(find.text('Critical Values'), findsOneWidget);
-      expect(find.text('2 Identified'), findsOneWidget);
-      expect(find.text('Medication Match'), findsOneWidget);
-      expect(find.text('Aligned'), findsOneWidget);
 
       // 6. Previous Reports Card (Node 10:2222)
       expect(find.text('Previous Reports'), findsOneWidget);
-      expect(find.text('Lipid Panel'), findsWidgets);
-      expect(find.text('Jun 12, 2023'), findsOneWidget);
-      expect(find.text('Jan 05, 2023'), findsOneWidget);
 
       // 7. Floating Bottom Navigation Shell (Node 10:2058)
       expect(find.text('Home'), findsOneWidget);
@@ -190,6 +185,42 @@ void main() {
           tester.view.resetDevicePixelRatio();
         });
 
+        SharedPreferences.setMockInitialValues({
+          'careid_doctor_access_token': 'test-token',
+          'careid_doctor_name': 'Dr. Priya Nair',
+        });
+        final firstRecord = MockData.records.first;
+        ApiClient.testHttpClient = MockClient((req) async {
+          if (req.url.path.contains('/medical-records')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'statusCode': 200,
+                'message': 'OK',
+                'data': [
+                  {
+                    'id': firstRecord.id,
+                    'patientId': firstRecord.patientId,
+                    'title': firstRecord.title,
+                    'recordType': firstRecord.category,
+                    'recordDate': '2026-10-24T00:00:00.000Z',
+                    'doctorName': firstRecord.doctor,
+                    'facilityName': firstRecord.facility,
+                    'clinicalSummary': firstRecord.summary,
+                    'flags': firstRecord.flags,
+                    'addendums': firstRecord.addendums,
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('{"success":true,"statusCode":200,"data":[]}', 200);
+        });
+        addTearDown(() {
+          ApiClient.testHttpClient = null;
+        });
+
         await tester.pumpWidget(
           MaterialApp(
             routes: {
@@ -218,7 +249,9 @@ void main() {
                 appBar: AppBar(title: const Text('Appointments Overview Page')),
               ),
             },
-            home: const MedicalRecordsTimelineScreen(),
+            home: MedicalRecordsTimelineScreen(
+              patientArg: MockData.patients.first,
+            ),
           ),
         );
         await tester.pumpAndSettle();

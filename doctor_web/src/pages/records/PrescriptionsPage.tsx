@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams, useLocation, Link } from 'react-router-dom';
 import {
   Clock,
@@ -25,6 +25,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { isIssuedPrescriptionStatus, prescriptionStatusLabel } from '@/utils/prescriptionLifecycle';
 import { usePatientList, usePatientProfile, usePatientRecords } from '@/hooks/usePatients';
 import { useAuth } from '@/context/AuthContext';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
@@ -68,14 +69,14 @@ export const PrescriptionsPage: React.FC = () => {
     undefined,
     selectedSubject
   );
+  const allowNavigationFallback = !searchParams.toString() && !resolvedSubject.profileLookupId;
   const activePatientId =
     resolvedSubject.bookingAccountId ||
     resolvedSubject.patientProfileId ||
-    navState?.bookingAccountId ||
-    navState?.patientId ||
+    (allowNavigationFallback ? navState?.bookingAccountId || navState?.patientId : undefined) ||
     undefined;
   const activeFamilyMemberId =
-    resolvedSubject.familyMemberId || navState?.familyMemberId || null;
+    resolvedSubject.familyMemberId || (allowNavigationFallback ? navState?.familyMemberId : null) || null;
   const activeProfileLookupId = activeFamilyMemberId
     ? `family:${activeFamilyMemberId}`
     : activePatientId;
@@ -84,14 +85,14 @@ export const PrescriptionsPage: React.FC = () => {
     : 'SELF';
   const activeClinicalSubjectId =
     resolvedSubject.clinicalSubjectId ||
-    navState?.clinicalSubjectId ||
+    (allowNavigationFallback ? navState?.clinicalSubjectId : undefined) ||
     activeFamilyMemberId ||
     activePatientId ||
     '';
   const activeAppointmentId =
-    resolvedSubject.appointmentId || navState?.appointmentId || null;
+    resolvedSubject.appointmentId || (allowNavigationFallback ? navState?.appointmentId : null) || null;
   const activeEncounterId =
-    resolvedSubject.encounterId || navState?.encounterId || null;
+    resolvedSubject.encounterId || (allowNavigationFallback ? navState?.encounterId : null) || null;
   const hasActiveSubject = Boolean(activePatientId || activeFamilyMemberId);
 
   // Search state for patient directory selection when no patient is specified
@@ -165,6 +166,11 @@ export const PrescriptionsPage: React.FC = () => {
 
   // Dedicated Backend Prescriptions State
   const [backendPrescriptions, setBackendPrescriptions] = useState<BackendPrescription[]>([]);
+  const prescriptionScope = JSON.stringify([activePatientId, activeFamilyMemberId]);
+  const prescriptionScopeRef = useRef(prescriptionScope);
+  prescriptionScopeRef.current = prescriptionScope;
+  const prescriptionRequest = useRef(0);
+  const [loadedPrescriptionScope, setLoadedPrescriptionScope] = useState<string | null>(null);
   const [isPrescriptionsLoading, setIsPrescriptionsLoading] = useState(false);
   const [prescriptionsError, setPrescriptionsError] = useState<string | null>(null);
 
@@ -234,6 +240,9 @@ export const PrescriptionsPage: React.FC = () => {
 
   // Fetch dedicated prescriptions from backend with strict SELF vs FAMILY_MEMBER scoping
   const fetchPrescriptions = useCallback(async () => {
+    const request = ++prescriptionRequest.current;
+    const current = () => prescriptionScopeRef.current === prescriptionScope && prescriptionRequest.current === request;
+    setLoadedPrescriptionScope(null);
     if (!hasActiveSubject) {
       setBackendPrescriptions([]);
       return;
@@ -246,14 +255,17 @@ export const PrescriptionsPage: React.FC = () => {
         activeFamilyMemberId,
         activeRecipientType
       );
+      if (!current()) return;
       setBackendPrescriptions(data);
+      setLoadedPrescriptionScope(prescriptionScope);
     } catch (err: unknown) {
+      if (!current()) return;
       const msg = err instanceof Error ? err.message : 'Failed to retrieve patient prescriptions';
       setPrescriptionsError(msg);
     } finally {
-      setIsPrescriptionsLoading(false);
+      if (current()) setIsPrescriptionsLoading(false);
     }
-  }, [hasActiveSubject, activePatientId, activeProfileLookupId, activeFamilyMemberId, activeRecipientType]);
+  }, [hasActiveSubject, activePatientId, activeProfileLookupId, activeFamilyMemberId, activeRecipientType, prescriptionScope]);
 
   // Fetch hospital admissions from GET /api/v1/doctors/patients/:id/admissions
   const fetchAdmissions = useCallback(async () => {
@@ -315,20 +327,20 @@ export const PrescriptionsPage: React.FC = () => {
     const matchesSubjectScope = (itemFmId?: string | null): boolean => {
       const cleanItemFm = itemFmId ? itemFmId.trim().toLowerCase() : null;
       if (expectedFmId) {
-        return !cleanItemFm || cleanItemFm === expectedFmId;
+        return cleanItemFm === expectedFmId;
       }
       return !cleanItemFm;
     };
 
     // 1. Map dedicated backend prescriptions
-    if (backendPrescriptions && backendPrescriptions.length > 0) {
+    if (loadedPrescriptionScope === prescriptionScope && backendPrescriptions && backendPrescriptions.length > 0) {
       for (let rxIdx = 0; rxIdx < backendPrescriptions.length; rxIdx++) {
         const rx = backendPrescriptions[rxIdx];
         if (!matchesSubjectScope(rx.familyMemberId)) continue;
 
         const prescriber = rx.prescribedBy || rx.doctorName || rx.providerName || doctorDisplayName;
-        const statusType = (rx.status === 'UPLOADED' || rx.status === 'VERIFIED' || rx.status === 'ACTIVE' || rx.status === 'FINAL') ? 'active' : 'completed';
-        const displayStatus = rx.status === 'UPLOADED' || rx.status === 'VERIFIED' ? 'Active' : rx.status;
+        const statusType = isIssuedPrescriptionStatus(rx.status) ? 'active' : 'completed';
+        const displayStatus = rx.status;
 
         seenIds.add(rx.id);
 
@@ -366,8 +378,8 @@ export const PrescriptionsPage: React.FC = () => {
               clinicalSubjectType: rx.clinicalSubjectType || activeRecipientType,
               clinicalSubjectId: rx.clinicalSubjectId || activeClinicalSubjectId,
               bookingAccountId: rx.bookingAccountId || activePatientId,
-              appointmentId: rx.appointmentId || activeAppointmentId,
-              encounterId: rx.encounterId || activeEncounterId,
+              appointmentId: rx.appointmentId ?? null,
+              encounterId: rx.encounterId ?? null,
               patientName: patient?.fullName,
               isElectronicRx: true,
               medicine: medName,
@@ -399,8 +411,8 @@ export const PrescriptionsPage: React.FC = () => {
             clinicalSubjectType: rx.clinicalSubjectType || activeRecipientType,
             clinicalSubjectId: rx.clinicalSubjectId || activeClinicalSubjectId,
             bookingAccountId: rx.bookingAccountId || activePatientId,
-            appointmentId: rx.appointmentId || activeAppointmentId,
-            encounterId: rx.encounterId || activeEncounterId,
+            appointmentId: rx.appointmentId ?? null,
+            encounterId: rx.encounterId ?? null,
             patientName: patient?.fullName,
             isElectronicRx: true,
             medicine: rx.title,
@@ -462,6 +474,8 @@ export const PrescriptionsPage: React.FC = () => {
     return list;
   }, [
     backendPrescriptions,
+    loadedPrescriptionScope,
+    prescriptionScope,
     records,
     doctorDisplayName,
     patient?.fullName,
@@ -1016,7 +1030,7 @@ export const PrescriptionsPage: React.FC = () => {
                               <div className="text-[10px] text-slate-400 font-mono font-normal">
                                 e-Rx #{item.prescriptionId.substring(0, 8).toUpperCase()}
                               </div>
-                              {item.collected ? (
+                              {!isIssuedPrescriptionStatus(item.status) ? null : item.collected ? (
                                 <div className="text-[10px] text-emerald-700 font-medium flex items-center gap-1 mt-0.5">
                                   <span className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded font-semibold">
                                     ✓ Collected {item.collectedAt ? `(${new Date(item.collectedAt).toLocaleDateString()})` : ''}
@@ -1044,21 +1058,21 @@ export const PrescriptionsPage: React.FC = () => {
                         <td className="py-3 px-3 text-[#494552]">{item.frequency}</td>
                         <td className="py-3 px-3 text-[#494552]">{item.duration}</td>
                         <td className="py-3 px-3">
-                          {item.statusType === 'active' ? (
+                          {isIssuedPrescriptionStatus(item.status) ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#e0f7fa] text-[#00838f]">
                               <span className="size-1.5 rounded-full bg-[#00838f]" />
                               <span>Active</span>
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600">
-                              <span>✓ Completed</span>
+                              <span>{prescriptionStatusLabel(item.status)}</span>
                             </span>
                           )}
                         </td>
                         <td className="py-3 px-3 text-[#494552]">{item.prescriber}</td>
                         <td className="py-3 px-3 text-right">
                           <div className="flex items-center justify-end gap-1.5">
-                            {item.isElectronicRx && item.prescriptionId && !item.collected && (
+                            {item.isElectronicRx && item.prescriptionId && isIssuedPrescriptionStatus(item.status) && !item.collected && (
                               <button
                                 type="button"
                                 onClick={() => handleMarkCollected(item.prescriptionId)}
@@ -1074,7 +1088,7 @@ export const PrescriptionsPage: React.FC = () => {
                                 <span>Mark Collected</span>
                               </button>
                             )}
-                            {item.isElectronicRx && item.prescriptionId && !item.collected && (
+                            {item.isElectronicRx && item.prescriptionId && isIssuedPrescriptionStatus(item.status) && !item.collected && (
                               <button
                                 type="button"
                                 onClick={() => handleToggleReminder(item.prescriptionId, !item.pickupReminderEnabled, item.pickupReminderHours || 2)}
@@ -1097,7 +1111,7 @@ export const PrescriptionsPage: React.FC = () => {
                                 <span>{item.pickupReminderEnabled ? "Pause Reminder" : "Enable Reminder"}</span>
                               </button>
                             )}
-                            {item.isElectronicRx && item.prescriptionId && (
+                            {item.isElectronicRx && item.prescriptionId && isIssuedPrescriptionStatus(item.status) && (
                               <button
                                 type="button"
                                 onClick={() => handleDownloadPrescriptionPdf(item.prescriptionId)}
@@ -1113,7 +1127,7 @@ export const PrescriptionsPage: React.FC = () => {
                                 <span>PDF</span>
                               </button>
                             )}
-                            <button
+                            {item.isElectronicRx && item.prescriptionId && isIssuedPrescriptionStatus(item.status) && <button
                               type="button"
                               onClick={() => {
                                 setRefillModalError(null);
@@ -1122,8 +1136,8 @@ export const PrescriptionsPage: React.FC = () => {
                               className="px-2.5 py-1 rounded-lg border border-slate-200 hover:border-[#5b14b8] hover:bg-purple-50 text-[#5b14b8] text-[11px] font-semibold transition-colors cursor-pointer"
                             >
                               Authorize Refill
-                            </button>
-                            {item.status.toLowerCase() !== 'discontinued' && (
+                            </button>}
+                            {item.isElectronicRx && item.prescriptionId && isIssuedPrescriptionStatus(item.status) && (
                               <button
                                 type="button"
                                 onClick={() => {

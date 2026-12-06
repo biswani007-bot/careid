@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../data/appointments_repository.dart';
@@ -218,7 +219,7 @@ class _DoctorsPageState extends State<DoctorsPage> {
                               _selectedCategory = 'Veterinary';
                             });
                             Navigator.of(context).pushNamed(
-                              AppRoutes.bookAppointmentRecipient,
+                              AppRoutes.bookAppointmentType,
                               arguments: {
                                 'doctor': doc,
                                 'pet': p,
@@ -864,35 +865,19 @@ class _DoctorsPageState extends State<DoctorsPage> {
                       color: Color(0xFFE5EEFF),
                     ),
                     child: ClipOval(
-                      child: doc.avatarAsset.startsWith('http')
-                          ? Image.network(
-                              doc.avatarAsset,
-                              width: 64,
-                              height: 64,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const Icon(
-                                Icons.person,
-                                size: 36,
-                                color: Color(0xFF28006D),
-                              ),
-                            )
-                          : (doc.avatarAsset.isNotEmpty
-                              ? Image.asset(
-                                  doc.avatarAsset,
-                                  width: 64,
-                                  height: 64,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const Icon(
-                                    Icons.person,
-                                    size: 36,
-                                    color: Color(0xFF28006D),
-                                  ),
-                                )
-                              : const Icon(
-                                  Icons.person,
-                                  size: 36,
-                                  color: Color(0xFF28006D),
-                                )),
+                      child: CareIDAvatarImage(
+                        avatarUrl: doc.profilePhotoUrl ?? doc.avatarAsset,
+                        width: 64,
+                        height: 64,
+                        fit: BoxFit.cover,
+                        placeholder: const Center(
+                          child: Icon(
+                            Icons.person,
+                            size: 36,
+                            color: Color(0xFF28006D),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                   Positioned(
@@ -1118,7 +1103,7 @@ class _DoctorsPageState extends State<DoctorsPage> {
                         ? () {
                             if (_petContext != null) {
                               Navigator.of(context).pushNamed(
-                                AppRoutes.bookAppointmentRecipient,
+                                AppRoutes.bookAppointmentType,
                                 arguments: {
                                   'doctor': doc,
                                   'pet': _petContext,

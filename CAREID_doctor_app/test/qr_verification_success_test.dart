@@ -53,17 +53,25 @@ void main() {
             final p = arg is Map ? arg['patient'] as Patient? : arg as Patient?;
             final fm = arg is Map ? arg['familyMemberId'] : p?.familyMemberId;
             return MaterialPageRoute(
-              builder: (_) => Scaffold(
+              builder: (context) => Scaffold(
+                appBar: AppBar(
+                  leading: BackButton(
+                    onPressed: () => Navigator.of(context).pushReplacementNamed(
+                      AppRoutes.qrVerificationSuccess,
+                      arguments: p,
+                    ),
+                  ),
+                ),
                 body: Text('Medical Records: ${p?.id} | fm=$fm'),
               ),
             );
           case AppRoutes.cameraPermission:
             return MaterialPageRoute(
-              builder: (_) => const Scaffold(body: Text('Camera Permission Screen')),
+              builder: (_) => Scaffold(appBar: AppBar(), body: const Text('Camera Permission Screen')),
             );
           case AppRoutes.notificationCenter:
             return MaterialPageRoute(
-              builder: (_) => const Scaffold(body: Text('Notification Center Screen')),
+              builder: (_) => Scaffold(appBar: AppBar(), body: const Text('Notification Center Screen')),
             );
           default:
             return MaterialPageRoute(

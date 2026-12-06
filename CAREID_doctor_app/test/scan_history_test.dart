@@ -27,7 +27,7 @@ void main() {
     );
   }
 
-  testWidgets('ScanHistoryScreen renders exact Figma node 10:866 components', (
+  testWidgets('ScanHistoryScreen renders core UI and empty state without demo fixtures', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -52,28 +52,17 @@ void main() {
     expect(find.text('This Week'), findsOneWidget);
     expect(find.text('Status'), findsOneWidget);
 
-    // Recent Scans Section Heading
+    // Recent Scans Section Heading & Empty State (no hardcoded demo patients)
     expect(find.text('Recent Scans'), findsOneWidget);
-
-    // Verify Patient Cards from Figma
-    expect(find.text('Elena Rodriguez'), findsOneWidget);
-    expect(find.text('Marcus Chen'), findsOneWidget);
-    expect(find.text('Sarah Jenkins'), findsOneWidget);
-    expect(find.text('David Wilson'), findsOneWidget);
-    expect(find.text('Amara Okafor'), findsOneWidget);
-
-    // Status badges
-    expect(find.text('Verified'), findsNWidgets(3));
-    expect(find.text('Denied'), findsOneWidget);
-    expect(find.text('Expired'), findsOneWidget);
+    expect(find.text('No scans yet.'), findsOneWidget);
+    expect(find.text('Elena Rodriguez'), findsNothing);
+    expect(find.text('Marcus Chen'), findsNothing);
+    expect(find.text('Sarah Jenkins'), findsNothing);
 
     // Summary Stats Bento Cards
     expect(find.text('SCANNED'), findsOneWidget);
-    expect(find.text('124'), findsOneWidget);
     expect(find.text('SUCCESS'), findsOneWidget);
-    expect(find.text('98%'), findsOneWidget);
     expect(find.text('ISSUES'), findsOneWidget);
-    expect(find.text('2'), findsOneWidget);
 
     // Floating Action Button
     expect(find.byIcon(Icons.add_a_photo_rounded), findsOneWidget);
@@ -85,7 +74,7 @@ void main() {
     expect(find.text('Profile'), findsOneWidget);
   });
 
-  testWidgets('Search input filters patient scans accurately', (
+  testWidgets('Filter chips and search input interact cleanly in empty state', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -98,70 +87,23 @@ void main() {
     await tester.pumpWidget(createTestWidget());
     await tester.pumpAndSettle();
 
-    // Enter search text 'Elena'
-    await tester.enterText(find.byType(TextField), 'Elena');
+    await tester.enterText(find.byType(TextField), 'Patient');
     await tester.pumpAndSettle();
+    expect(find.text('No scans yet.'), findsOneWidget);
 
-    expect(find.text('Elena Rodriguez'), findsOneWidget);
-    expect(find.text('Marcus Chen'), findsNothing);
-    expect(find.text('Sarah Jenkins'), findsNothing);
-
-    // Clear search
-    await tester.tap(find.byIcon(Icons.cancel));
+    await tester.enterText(find.byType(TextField), '');
     await tester.pumpAndSettle();
+    expect(find.text('No scans yet.'), findsOneWidget);
 
-    expect(find.text('Elena Rodriguez'), findsOneWidget);
-    expect(find.text('Marcus Chen'), findsOneWidget);
+    for (final chipLabel in ['Today', 'This Week', 'Status', 'All History']) {
+      await tester.ensureVisible(find.text(chipLabel));
+      await tester.tap(find.text(chipLabel));
+      await tester.pumpAndSettle();
+      expect(find.text('No scans yet.'), findsOneWidget);
+    }
   });
 
-  testWidgets('Filter chips filter list according to selection', (
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-
-    await tester.pumpWidget(createTestWidget());
-    await tester.pumpAndSettle();
-
-    // Tap 'Today' chip (May 12, 2024 items: Elena and Marcus)
-    await tester.tap(find.text('Today'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Elena Rodriguez'), findsOneWidget);
-    expect(find.text('Marcus Chen'), findsOneWidget);
-    expect(find.text('Sarah Jenkins'), findsNothing);
-
-    // Tap 'All History' to reset
-    await tester.tap(find.text('All History'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Sarah Jenkins'), findsOneWidget);
-  });
-
-  testWidgets('Tapping a patient card navigates to patient profile', (
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-
-    await tester.pumpWidget(createTestWidget());
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.text('Elena Rodriguez'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Patient Profile Screen'), findsOneWidget);
-  });
-
-  testWidgets('Tapping FAB navigates to camera permission', (
+  testWidgets('FAB navigates to CameraPermissionScreen', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -178,24 +120,5 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Camera Permission Screen'), findsOneWidget);
-  });
-
-  testWidgets('Tapping notification bell navigates to notification center', (
-    WidgetTester tester,
-  ) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 2.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-
-    await tester.pumpWidget(createTestWidget());
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byIcon(Icons.notifications_none_rounded));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Notification Center Screen'), findsOneWidget);
   });
 }

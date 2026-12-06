@@ -62,7 +62,10 @@ export const TreatmentOffersDashboardPage: React.FC = () => {
           (c.procedureName && c.procedureName.toLowerCase().includes(q)) ||
           (c.cptCode && c.cptCode.toLowerCase().includes(q)) ||
           (c.title && c.title.toLowerCase().includes(q)) ||
-          (c.facilityName && c.facilityName.toLowerCase().includes(q))
+          (c.facilityName && c.facilityName.toLowerCase().includes(q)) ||
+          (c.appointmentDate && c.appointmentDate.toLowerCase().includes(q)) ||
+          (c.appointmentId && c.appointmentId.toLowerCase().includes(q)) ||
+          (c.id && c.id.toLowerCase().includes(q))
       );
     }
 
@@ -462,6 +465,8 @@ export const TreatmentOffersDashboardPage: React.FC = () => {
                               attendingDoctor: user.fullName || 'Attending Physician',
                             },
                           });
+                        } else if (item.appointmentId) {
+                          navigate(`/appointments/${encodeURIComponent(item.appointmentId)}`);
                         } else {
                           navigate(
                             item.patientProfileId

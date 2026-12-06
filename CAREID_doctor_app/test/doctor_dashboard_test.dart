@@ -56,15 +56,8 @@ void main() {
     expect(find.text('In\nProgress'), findsOneWidget);
     expect(find.text('Done'), findsOneWidget);
 
-    // Verify Arthur Miller is in Waiting Queue
-    expect(find.text('Arthur Miller'), findsOneWidget);
-
-    // Verify Pending Tasks
-    expect(find.text('Pending Tasks'), findsOneWidget);
-    expect(find.text('Review Lab Report'), findsOneWidget);
-    expect(find.text('Sign Prescriptions'), findsOneWidget);
-    expect(find.text('2'), findsWidgets);
-    expect(find.text('4'), findsWidgets);
+    // Verify empty queue state when no live appointments are loaded
+    expect(find.text('No patients in this queue'), findsOneWidget);
 
     // Verify Recently Viewed section exists
     expect(find.text('Recently Viewed'), findsOneWidget);
@@ -86,22 +79,22 @@ void main() {
     await tester.pumpWidget(createTestWidget());
     await tester.pumpAndSettle();
 
-    // Initial state: Waiting tab selected, Arthur Miller visible
-    expect(find.text('Arthur Miller'), findsOneWidget);
+    // Initial state: Waiting tab selected, empty queue shown
+    expect(find.text('No patients in this queue'), findsOneWidget);
 
     // Tap In Progress tab
     await tester.tap(find.text('In\nProgress'));
     await tester.pumpAndSettle();
 
-    // Now Sarah Jenkins should be visible
-    expect(find.text('Sarah Jenkins'), findsOneWidget);
+    // Empty queue shown for In Progress
+    expect(find.text('No patients in this queue'), findsOneWidget);
 
     // Tap Done tab
     await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
 
-    // Now Marcus Chen should be visible
-    expect(find.text('Marcus Chen'), findsOneWidget);
+    // Empty queue shown for Done
+    expect(find.text('No patients in this queue'), findsOneWidget);
   });
 
   testWidgets('Quick action navigates to Patient Search', (

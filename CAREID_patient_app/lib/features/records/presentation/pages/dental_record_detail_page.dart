@@ -18,6 +18,7 @@ import '../../../../core/session/session_manager.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 import '../models/record_detail_data.dart';
+import '../widgets/structured_clinical_notes_view.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
 
 /// Page 28: Dental Record Detail
@@ -1490,9 +1491,9 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
               color: const Color(0xFFEFF4FF),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Text(
-              _data.doctorObservations,
-              style: GoogleFonts.plusJakartaSans(
+            child: StructuredClinicalNotesView(
+              rawText: _data.doctorObservations,
+              plainTextStyle: GoogleFonts.plusJakartaSans(
                 fontSize: 15,
                 fontStyle: FontStyle.italic,
                 color: const Color(0xFF494552),
