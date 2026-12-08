@@ -850,6 +850,7 @@ class NotificationItem {
   final String? channel;
   final String status;
   final String? createdAt;
+  final Map<String, dynamic>? metadata;
 
   NotificationItem({
     required this.id,
@@ -859,9 +860,11 @@ class NotificationItem {
     this.channel,
     required this.status,
     this.createdAt,
+    this.metadata,
   });
 
   factory NotificationItem.fromJson(Map<String, dynamic> json) {
+    final rawMeta = json['metadata'];
     return NotificationItem(
       id: json['id'] ?? '',
       title: json['title'] ?? 'CareID Notification',
@@ -870,6 +873,9 @@ class NotificationItem {
       channel: json['channel'] ?? 'IN_APP',
       status: json['status'] ?? 'SENT',
       createdAt: json['createdAt'],
+      metadata: rawMeta is Map<String, dynamic>
+          ? rawMeta
+          : (rawMeta is Map ? Map<String, dynamic>.from(rawMeta) : null),
     );
   }
 }
@@ -1631,6 +1637,7 @@ class PatientConversationModel {
   final String lastMessage;
   final String lastMessageTime;
   final int unreadCount;
+  final String? subject;
 
   PatientConversationModel({
     required this.id,
@@ -1639,16 +1646,26 @@ class PatientConversationModel {
     required this.lastMessage,
     required this.lastMessageTime,
     required this.unreadCount,
+    this.subject,
   });
 
   factory PatientConversationModel.fromJson(Map<String, dynamic> json) {
+    final rawLast = json['lastMessage'];
+    final String parsedLastMessage = rawLast is Map<String, dynamic>
+        ? (rawLast['content']?.toString() ?? '')
+        : (rawLast?.toString() ?? '');
     return PatientConversationModel(
       id: json['id']?.toString() ?? '',
-      patientId: json['patientId']?.toString() ?? '',
+      patientId: json['patientProfileId']?.toString() ??
+          json['patientId']?.toString() ??
+          '',
       patientName: json['patientName']?.toString() ?? 'Patient',
-      lastMessage: json['lastMessage']?.toString() ?? '',
-      lastMessageTime: json['lastMessageTime']?.toString() ?? '',
+      lastMessage: parsedLastMessage,
+      lastMessageTime: json['lastMessageAt']?.toString() ??
+          json['lastMessageTime']?.toString() ??
+          '',
       unreadCount: (json['unreadCount'] as num?)?.toInt() ?? 0,
+      subject: json['subject']?.toString(),
     );
   }
 }
@@ -1661,6 +1678,7 @@ class DirectMessageModel {
   final String text;
   final String timestamp;
   final bool isFromMe;
+  final bool isRead;
 
   DirectMessageModel({
     required this.id,
@@ -1670,17 +1688,24 @@ class DirectMessageModel {
     required this.text,
     required this.timestamp,
     required this.isFromMe,
+    this.isRead = false,
   });
 
   factory DirectMessageModel.fromJson(Map<String, dynamic> json) {
+    final role = json['senderRole']?.toString().toUpperCase() ?? 'PATIENT';
     return DirectMessageModel(
       id: json['id']?.toString() ?? '',
       conversationId: json['conversationId']?.toString() ?? '',
-      senderId: json['senderId']?.toString() ?? '',
-      senderRole: json['senderRole']?.toString() ?? 'DOCTOR',
-      text: json['text']?.toString() ?? '',
-      timestamp: json['timestamp']?.toString() ?? '',
-      isFromMe: json['isFromMe'] == true,
+      senderId: json['senderUserId']?.toString() ??
+          json['senderId']?.toString() ??
+          '',
+      senderRole: role,
+      text: json['content']?.toString() ?? json['text']?.toString() ?? '',
+      timestamp: json['createdAt']?.toString() ??
+          json['timestamp']?.toString() ??
+          '',
+      isFromMe: json['isFromMe'] == true || role == 'DOCTOR',
+      isRead: json['isRead'] == true,
     );
   }
 }

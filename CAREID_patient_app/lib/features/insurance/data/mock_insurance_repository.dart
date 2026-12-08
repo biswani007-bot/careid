@@ -15,6 +15,7 @@ class MockInsuranceRepository extends ChangeNotifier {
   bool _hasPolicyFromBackend = false;
   bool _hasOffersFromBackend = false;
   bool _isLoading = false;
+  Future<void>? _syncFuture;
   String? _selectedPolicyId;
   String? _lastError;
 
@@ -121,6 +122,7 @@ class MockInsuranceRepository extends ChangeNotifier {
     _sessionEpoch++;
     isTestMode = false;
     _isLoading = false;
+    _syncFuture = null;
     _hasPolicyFromBackend = false;
     _hasOffersFromBackend = false;
     _apiTreatmentOffers = [];
@@ -143,20 +145,50 @@ class MockInsuranceRepository extends ChangeNotifier {
     return null;
   }
 
-  Future<void> syncWithBackend() async {
-    if (isTestMode || DemoPatientProfileStore.instance.isTestMode) return;
+  Future<void> syncWithBackend() {
+    if (isTestMode || DemoPatientProfileStore.instance.isTestMode) {
+      return Future.value();
+    }
+    if (_syncFuture != null) return _syncFuture!;
+    final future = _performSyncWithBackend();
+    _syncFuture = future;
+    future.whenComplete(() {
+      if (identical(_syncFuture, future)) {
+        _syncFuture = null;
+      }
+    });
+    return future;
+  }
+
+  Future<void> _performSyncWithBackend() async {
     final int epoch = _sessionEpoch;
     _isLoading = true;
     _lastError = null;
 
     try {
-      final polRes = await InsuranceService.instance.getPolicies();
+      final results =
+          await Future.wait<ApiResponse<List<Map<String, dynamic>>>>([
+        InsuranceService.instance.getPolicies(),
+        InsuranceService.instance.getTreatmentOffers(),
+        InsuranceService.instance.getFinancingOptions(),
+        InsuranceService.instance.getSecurityConsents(),
+      ]);
       if (epoch != _sessionEpoch) return;
 
+      final polRes = results[0];
+      final offersRes = results[1];
+      final finRes = results[2];
+      final consentRes = results[3];
+
       ApiResponse<List<Map<String, dynamic>>> effectiveRes = polRes;
-      if (!polRes.isSuccess && polRes.statusCode != 401) {
-        effectiveRes = await InsuranceService.instance.getInsuranceCards();
+      final bool policiesEmpty =
+          polRes.isSuccess && (polRes.data == null || polRes.data!.isEmpty);
+      if ((!polRes.isSuccess && polRes.statusCode != 401) || policiesEmpty) {
+        final cardsRes = await InsuranceService.instance.getInsuranceCards();
         if (epoch != _sessionEpoch) return;
+        if (cardsRes.isSuccess || !polRes.isSuccess) {
+          effectiveRes = cardsRes;
+        }
       }
 
       if (effectiveRes.isSuccess) {
@@ -167,13 +199,9 @@ class MockInsuranceRepository extends ChangeNotifier {
             !_allPolicies.any((p) => p.id == _selectedPolicyId)) {
           _selectedPolicyId = null;
         }
-      } else {
-        _lastError = effectiveRes.errorMessage ?? 'Failed to load insurance policies';
       }
 
       // PA-09 READ-ONLY: Treatment Offers
-      final offersRes = await InsuranceService.instance.getTreatmentOffers();
-      if (epoch != _sessionEpoch) return;
       if (offersRes.isSuccess && offersRes.data != null) {
         _apiTreatmentOffers = offersRes.data!.map((o) {
           final rawStatus =
@@ -225,17 +253,30 @@ class MockInsuranceRepository extends ChangeNotifier {
       }
 
       // PA-10 READ-ONLY: Financing options catalog
-      final finRes = await InsuranceService.instance.getFinancingOptions();
-      if (epoch != _sessionEpoch) return;
       if (finRes.isSuccess && finRes.data != null) {
         _apiFinancingOptions = List.from(finRes.data!);
       }
 
       // PA-11 READ-ONLY: Active Consents
-      final consentRes = await InsuranceService.instance.getSecurityConsents();
-      if (epoch != _sessionEpoch) return;
       if (consentRes.isSuccess && consentRes.data != null) {
         _apiConsents = List.from(consentRes.data!);
+      }
+
+      final secondaryErrors = <String>[
+        if (!offersRes.isSuccess)
+          offersRes.errorMessage ?? 'Failed to load treatment offers',
+        if (!finRes.isSuccess)
+          finRes.errorMessage ?? 'Failed to load financing options',
+        if (!consentRes.isSuccess)
+          consentRes.errorMessage ?? 'Failed to load security consents',
+      ];
+      if (!effectiveRes.isSuccess) {
+        _lastError =
+            effectiveRes.errorMessage ?? 'Failed to load insurance policies';
+      } else if (!offersRes.isSuccess &&
+          !finRes.isSuccess &&
+          !consentRes.isSuccess) {
+        _lastError = secondaryErrors.join(' • ');
       }
     } catch (e) {
       if (epoch != _sessionEpoch) return;

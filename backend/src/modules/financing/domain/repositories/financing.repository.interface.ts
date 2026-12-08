@@ -23,6 +23,8 @@ export interface IFinancingRepository {
     id: string,
     status: FinancingApplication['status'],
     adminNotes?: string,
+    performedBy?: string,
+    performerRole?: string,
   ): Promise<FinancingApplication | null>;
 }
 

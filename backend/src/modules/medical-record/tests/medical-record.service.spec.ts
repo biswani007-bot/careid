@@ -629,6 +629,101 @@ describe('MedicalRecordService', () => {
       }
     });
 
+    it('should preserve IMAGING_RECORD and CLINICAL_REPORT categories and enforce PET destination ownership', async () => {
+      const pdfBuffer = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF');
+      const createdRecords = new Map<string, any>();
+      let seq = 0;
+
+      (mockRepo as any).findPetById = jest.fn().mockImplementation(async (petId: string) => {
+        if (petId === 'pet-owned-1') return { id: 'pet-owned-1', ownerUserId: mockUserId, name: 'Barnaby', species: 'Dog' };
+        if (petId === 'pet-other-1') return { id: 'pet-other-1', ownerUserId: 'other-user-999', name: 'Rex', species: 'Cat' };
+        return null;
+      });
+      mockRepo.createRecord.mockImplementation(async (profileId: string, data: any) => {
+        seq += 1;
+        const id = `rec-ext-${seq}`;
+        const rec = {
+          id,
+          patientProfileId: profileId,
+          familyMemberId: data.familyMemberId ?? null,
+          petId: data.petId ?? null,
+          title: data.title,
+          status: data.status || 'FINAL',
+          isDeleted: false,
+          encounters: data.encounter ? [data.encounter] : [],
+          diagnoses: [],
+          vitalSigns: [],
+          procedures: [],
+          attachments: [],
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        createdRecords.set(id, rec);
+        return rec;
+      });
+      mockRepo.findRecordById.mockImplementation(async (id: string) => createdRecords.get(id) || null);
+      mockRepo.createAttachment.mockImplementation(async (data: any) => {
+        const att = {
+          id: `att-ext-${seq}`,
+          ...data,
+          version: 1,
+          isDeleted: false,
+          virusScanStatus: 'PENDING',
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        };
+        const rec = createdRecords.get(data.medicalRecordId);
+        if (rec) rec.attachments.push(att);
+        return att;
+      });
+
+      const imagingRes = await service.uploadRecordWithFile(
+        mockUserId,
+        { category: 'IMAGING_RECORD', title: 'Chest X-Ray', recipientType: 'PET', petId: 'pet-owned-1' },
+        ['PATIENT'],
+        { originalname: 'xray.pdf', mimetype: 'application/pdf', size: pdfBuffer.length, buffer: pdfBuffer },
+      );
+      expect(imagingRes.category).toBe('IMAGING_RECORD');
+      expect(imagingRes.recipientType).toBe('PET');
+      expect(imagingRes.petId).toBe('pet-owned-1');
+      expect(imagingRes.familyMemberId).toBeNull();
+      expect(imagingRes.attachments?.[0]?.category).toBe('RADIOLOGY');
+
+      const clinicalRes = await service.uploadRecordWithFile(
+        mockUserId,
+        { category: 'CLINICAL_REPORT', title: 'Discharge Summary', recipientType: 'SELF' },
+        ['PATIENT'],
+        { originalname: 'discharge.pdf', mimetype: 'application/pdf', size: pdfBuffer.length, buffer: pdfBuffer },
+      );
+      expect(clinicalRes.category).toBe('CLINICAL_REPORT');
+      expect(clinicalRes.recipientType).toBe('SELF');
+      expect(clinicalRes.attachments?.[0]?.category).toBe('GENERAL_MEDICAL_REPORT');
+
+      await expect(
+        service.createRecord(mockUserId, {
+          title: 'Mixed Subject',
+          recipientType: 'PET',
+          petId: 'pet-owned-1',
+          familyMemberId: 'fam-1',
+        } as any),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.createRecord(mockUserId, {
+          title: 'Foreign Pet',
+          recipientType: 'PET',
+          petId: 'pet-other-1',
+        } as any),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.createRecord(mockUserId, {
+          title: 'Missing Pet',
+          recipientType: 'PET',
+        } as any),
+      ).rejects.toThrow(BadRequestException);
+    });
+
     it('refuses a legacy scanned attachment without a recorded checksum', async () => {
       const filename = `att-${mockProfileId}-synthetic.pdf`;
       const historical = { id: 'synthetic-att', patientProfileId: mockProfileId, fileName: filename, category: 'SCANNED_DOC', virusScanStatus: 'CLEAN' };

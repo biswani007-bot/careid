@@ -161,12 +161,15 @@ class AppointmentsRepository {
 
   List<PatientAppointment> _appointments = [];
   List<Doctor> _supplementalDoctors = [];
-  bool _isSyncing = false;
+  bool _isSyncingDoctors = false;
+  bool _isSyncingAppointments = false;
   String? _lastDoctorsError;
   String? _lastAppointmentsError;
   String? _lastMutationError;
 
-  bool get isSyncing => _isSyncing;
+  bool get isSyncing => _isSyncingDoctors || _isSyncingAppointments;
+  bool get isSyncingDoctors => _isSyncingDoctors;
+  bool get isSyncingAppointments => _isSyncingAppointments;
   String? get lastDoctorsError => _lastDoctorsError;
   String? get lastAppointmentsError => _lastAppointmentsError;
   String? get lastMutationError => _lastMutationError;
@@ -180,7 +183,8 @@ class AppointmentsRepository {
     pendingRelationship = null;
     _appointments = [];
     _supplementalDoctors = [];
-    _isSyncing = false;
+    _isSyncingDoctors = false;
+    _isSyncingAppointments = false;
     _lastDoctorsError = null;
     _lastAppointmentsError = null;
     _lastMutationError = null;
@@ -607,7 +611,8 @@ class AppointmentsRepository {
 
   /// Queries live backend for verified doctors only (does not block on appointments).
   Future<void> syncDoctorsOnly() async {
-    _isSyncing = true;
+    if (_isSyncingDoctors) return;
+    _isSyncingDoctors = true;
     try {
       final docRes = await AppointmentsService.instance.getDoctors();
       if (docRes.isSuccess && docRes.data != null) {
@@ -620,28 +625,39 @@ class AppointmentsRepository {
     } catch (e) {
       _lastDoctorsError = e.toString();
     } finally {
-      _isSyncing = false;
+      _isSyncingDoctors = false;
     }
   }
 
   /// Queries live backend for doctors and appointments via GET /doctors and GET /appointments
   Future<void> syncWithBackend() async {
-    if (isTestMode) return;
-    _isSyncing = true;
+    if (isTestMode || _isSyncingAppointments) return;
+    _isSyncingAppointments = true;
+    final shouldSyncDoctors = !_isSyncingDoctors;
+    if (shouldSyncDoctors) {
+      _isSyncingDoctors = true;
+    }
     try {
-      final results = await Future.wait([
-        AppointmentsService.instance.getDoctors(),
-        AppointmentsService.instance.getMyAppointments(),
-      ]);
-      final docRes = results[0] as ApiResponse<List<Doctor>>;
-      final appRes = results[1] as ApiResponse<List<PatientAppointment>>;
+      final appFuture = AppointmentsService.instance.getMyAppointments();
+      late final ApiResponse<List<PatientAppointment>> appRes;
 
-      if (docRes.isSuccess && docRes.data != null) {
-        _supplementalDoctors = List.from(docRes.data!);
-        _lastDoctorsError = null;
+      if (shouldSyncDoctors) {
+        final results = await Future.wait([
+          AppointmentsService.instance.getDoctors(),
+          appFuture,
+        ]);
+        final docRes = results[0] as ApiResponse<List<Doctor>>;
+        appRes = results[1] as ApiResponse<List<PatientAppointment>>;
+
+        if (docRes.isSuccess && docRes.data != null) {
+          _supplementalDoctors = List.from(docRes.data!);
+          _lastDoctorsError = null;
+        } else {
+          _lastDoctorsError =
+              docRes.errorMessage ?? 'Failed to load verified providers';
+        }
       } else {
-        _lastDoctorsError =
-            docRes.errorMessage ?? 'Failed to load verified providers';
+        appRes = await appFuture;
       }
 
       if (appRes.isSuccess && appRes.data != null) {
@@ -654,11 +670,16 @@ class AppointmentsRepository {
         AppDataSyncManager.instance.notifyAppointmentsUpdated();
       }
     } catch (e) {
-      _lastDoctorsError = e.toString();
+      if (shouldSyncDoctors) {
+        _lastDoctorsError = e.toString();
+      }
       _lastAppointmentsError = e.toString();
       AppDataSyncManager.instance.notifyAppointmentsUpdated();
     } finally {
-      _isSyncing = false;
+      _isSyncingAppointments = false;
+      if (shouldSyncDoctors) {
+        _isSyncingDoctors = false;
+      }
     }
   }
 

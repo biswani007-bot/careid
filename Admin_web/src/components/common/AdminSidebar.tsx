@@ -568,7 +568,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           </span>
         </button>
 
-        {/* Financing & Assistance (CR-02) */}
+        {/* Financing & Assistance */}
         <button
           type="button"
           className={`sidebar-nav-item ${activeLeaf === 'financing' ? 'active' : ''}`}
@@ -579,7 +579,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
             <CreditCard size={18} />
           </span>
           <span className="sidebar-nav-label">
-            Financing (CR-02)
+            Financing
           </span>
         </button>
 

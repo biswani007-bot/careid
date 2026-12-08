@@ -24,7 +24,7 @@ export class AntivirusScannerService {
   /**
    * Evaluates attachment payload against security heuristics and ClamAV daemon.
    */
-  async scanAttachment(attachmentId: string): Promise<ScanResult> {
+  async scanAttachment(attachmentId: string, allowRetryFromFailed = false): Promise<ScanResult> {
     const attachment = await this.db.medicalAttachment.findUnique({
       where: { id: attachmentId },
     });
@@ -33,7 +33,10 @@ export class AntivirusScannerService {
       return { status: 'SCAN_FAILED', details: 'Attachment record not found' };
     }
 
-    if (attachment.virusScanStatus !== 'PENDING') {
+    const canScan =
+      attachment.virusScanStatus === 'PENDING' ||
+      (allowRetryFromFailed && attachment.virusScanStatus === 'SCAN_FAILED');
+    if (!canScan) {
       return {
         status: attachment.virusScanStatus === 'CLEAN' || attachment.virusScanStatus === 'INFECTED' ? attachment.virusScanStatus : 'SCAN_FAILED',
         details: 'Previously evaluated',
@@ -66,8 +69,9 @@ export class AntivirusScannerService {
     }
 
     // Persist final scan status
+    const allowedFromStatuses = allowRetryFromFailed ? ['PENDING', 'SCAN_FAILED'] : ['PENDING'];
     const persisted = await this.db.medicalAttachment.updateMany({
-      where: { id: attachmentId, isDeleted: false, virusScanStatus: 'PENDING', version: attachment.version, checksum: attachment.checksum, storageKey: attachment.storageKey },
+      where: { id: attachmentId, isDeleted: false, virusScanStatus: { in: allowedFromStatuses }, version: attachment.version, checksum: attachment.checksum, storageKey: attachment.storageKey },
       data: { virusScanStatus: scanResult.status },
     });
     if (persisted.count !== 1) return { status: 'SCAN_FAILED', details: 'Attachment changed during scan; no status update applied' };

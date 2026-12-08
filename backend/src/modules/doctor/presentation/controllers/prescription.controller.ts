@@ -151,6 +151,30 @@ export class PrescriptionController {
     return this.doctorService.exportPrescription(req.user.userId, prescriptionId, roles, req.ip);
   }
 
+  @Get(':prescriptionId/pdf')
+  @Roles('DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Download clinical prescription as PDF' })
+  @ApiParam({ name: 'prescriptionId', description: 'Prescription UUID' })
+  @SwaggerResponse({ status: 200, description: 'PDF stream' })
+  @SwaggerResponse({ status: 403, description: 'Forbidden' })
+  @SwaggerResponse({ status: 404, description: 'Prescription not found' })
+  async exportPrescriptionPdfAlias(
+    @Req() req: any,
+    @Res({ passthrough: true }) res: any,
+    @Param('prescriptionId') prescriptionId: string,
+  ): Promise<StreamableFile> {
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    const pdfBuffer = await this.doctorService.exportPrescriptionPdf(req.user.userId, prescriptionId, roles, req.ip);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="prescription-${prescriptionId.substring(0, 8).toUpperCase()}.pdf"`,
+    );
+    res.setHeader('Content-Length', pdfBuffer.length.toString());
+    return new StreamableFile(pdfBuffer);
+  }
+
   @Get(':prescriptionId/refills')
   @Roles('DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'PATIENT')
   @HttpCode(HttpStatus.OK)

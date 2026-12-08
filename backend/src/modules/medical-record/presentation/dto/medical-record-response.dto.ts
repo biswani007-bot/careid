@@ -6,7 +6,8 @@ export class MedicalAttachmentResponseDto {
   @ApiProperty({ nullable: true }) medicalRecordId?: string;
   @ApiProperty() patientProfileId!: string;
   @ApiProperty({ nullable: true, required: false }) familyMemberId?: string | null;
-  @ApiProperty({ required: false }) recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  @ApiProperty({ nullable: true, required: false }) petId?: string | null;
+  @ApiProperty({ required: false }) recipientType?: 'SELF' | 'FAMILY_MEMBER' | 'PET';
   @ApiProperty({ required: false }) clinicalSubjectName?: string;
   @ApiProperty() fileName!: string;
   @ApiProperty() originalName!: string;
@@ -38,7 +39,8 @@ export class MedicalRecordResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() patientProfileId!: string;
   @ApiProperty({ nullable: true, required: false }) familyMemberId?: string | null;
-  @ApiProperty({ required: false }) recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  @ApiProperty({ nullable: true, required: false }) petId?: string | null;
+  @ApiProperty({ required: false }) recipientType?: 'SELF' | 'FAMILY_MEMBER' | 'PET';
   @ApiProperty({ required: false }) clinicalSubjectName?: string;
   @ApiProperty({ nullable: true, required: false }) clinicalSubjectRelationship?: string | null;
   @ApiProperty({ required: false }) sourceType?: string;
@@ -53,7 +55,7 @@ export class MedicalRecordResponseDto {
   @ApiProperty({ nullable: true }) followUpInstructions?: string;
   @ApiProperty({
     example: 'GENERAL_MEDICAL',
-    enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'LAB_REPORT'],
+    enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'CLINICAL_REPORT', 'LAB_REPORT', 'IMAGING_RECORD'],
     required: false,
   })
   category?: string;

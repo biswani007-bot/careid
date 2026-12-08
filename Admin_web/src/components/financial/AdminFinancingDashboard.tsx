@@ -39,7 +39,64 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
   const [newStatus, setNewStatus] = useState<string>('APPROVED');
   const [reviewNotes, setReviewNotes] = useState('');
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [availablePartners, setAvailablePartners] = useState<string[]>([]);
   const [notification, setNotification] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [cashDiscounts, setCashDiscounts] = useState<any[]>([]);
+  const [cashDiscountBusyId, setCashDiscountBusyId] = useState<string | null>(null);
+
+  const loadCashDiscounts = async () => {
+    try {
+      const res = await financingService.listCashDiscountRequests();
+      if (res.success && Array.isArray(res.data)) {
+        setCashDiscounts(res.data);
+      }
+    } catch {
+      // Non-blocking
+    }
+  };
+
+  useEffect(() => {
+    void loadCashDiscounts();
+  }, []);
+
+  const handleSupervisorDecision = async (id: string, decision: 'APPROVE' | 'REJECT') => {
+    setCashDiscountBusyId(id);
+    try {
+      const res = await financingService.supervisorDecisionCashDiscount(id, {
+        decision,
+        supervisorNotes: decision === 'APPROVE' ? 'Approved under facility policy' : undefined,
+        rejectionReason: decision === 'REJECT' ? 'Declined by supervisor under facility discount policy' : undefined,
+      });
+      if (res.success) {
+        setNotification({ type: 'success', message: `Cash discount request ${decision === 'APPROVE' ? 'approved' : 'declined'}.` });
+        await loadCashDiscounts();
+      } else {
+        setNotification({ type: 'error', message: res.message || 'Supervisor decision failed.' });
+      }
+    } finally {
+      setCashDiscountBusyId(null);
+    }
+  };
+
+  const isTerminalStatus = (status: string): boolean =>
+    status === 'REJECTED' || status === 'DISBURSED';
+
+  const getStatusLabel = (status: string): string => {
+    switch (status) {
+      case 'PENDING':
+        return 'Submitted';
+      case 'UNDER_REVIEW':
+        return 'Under Review';
+      case 'APPROVED':
+      case 'DISBURSED':
+        return 'Approved';
+      case 'REJECTED':
+        return 'Rejected';
+      default:
+        return status.replace('_', ' ');
+    }
+  };
 
   const handleNav = (path: string) => {
     if (onNavigate) {
@@ -60,6 +117,16 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
 
       if (res.success && res.data) {
         setApplications(res.data);
+        const partnersFromData = res.data
+          .map((a) => a.partnerName)
+          .filter((name): name is string => Boolean(name));
+        if (partnerFilter === 'ALL') {
+          setAvailablePartners(Array.from(new Set(partnersFromData)).sort());
+        } else {
+          setAvailablePartners((prev) =>
+            Array.from(new Set([...prev, ...partnersFromData])).sort()
+          );
+        }
       } else {
         setApplications([]);
       }
@@ -79,47 +146,53 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
     e.preventDefault();
     if (!selectedApp) return;
 
+    if (isTerminalStatus(selectedApp.status)) {
+      setModalError('This application is in a terminal state and cannot be updated.');
+      return;
+    }
+
+    if (newStatus === 'APPROVED' && !reviewNotes.trim()) {
+      setModalError('Verification notes are required when approving an application.');
+      return;
+    }
+
+    setModalError(null);
     setIsUpdatingStatus(true);
     try {
       const res = await financingService.updateApplicationStatus(
         (selectedApp as any).backendId || selectedApp.id,
         newStatus,
-        reviewNotes
+        reviewNotes.trim() || undefined
       );
 
       if (res.success) {
         setNotification({
           type: 'success',
-          message: `Application ${selectedApp.id} status updated to ${newStatus} in backend.`,
+          message: `Application ${selectedApp.id} status updated to ${getStatusLabel(newStatus)}.`,
         });
         setApplications((prev) =>
           prev.map((app) =>
             app.id === selectedApp.id
-              ? { ...app, status: newStatus as any, reviewNotes }
+              ? { ...app, status: newStatus as FinancingApplication['status'], reviewNotes: reviewNotes.trim() }
               : app
           )
         );
         setSelectedApp(null);
       } else {
+        const errorMessage = res.error || 'Failed to update application status.';
+        setModalError(errorMessage);
         setNotification({
           type: 'error',
-          message: res.error || 'Failed to update application status.',
+          message: errorMessage,
         });
       }
     } catch (err: any) {
-      // Optimistic update if backend endpoint restricted
-      setApplications((prev) =>
-        prev.map((app) =>
-          app.id === selectedApp.id
-            ? { ...app, status: newStatus as any, reviewNotes }
-            : app
-        )
-      );
+      const errorMessage = err?.message || 'Failed to update application status. Please try again.';
+      setModalError(errorMessage);
       setNotification({
-        type: 'success',
-        message: `Application ${selectedApp.id} status recorded as ${newStatus}.`,
+        type: 'error',
+        message: errorMessage,
       });
-      setSelectedApp(null);
     } finally {
       setIsUpdatingStatus(false);
     }
@@ -135,7 +208,10 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
       const matchId = app.id.toLowerCase().includes(q);
       const matchEmail = app.patientEmail?.toLowerCase().includes(q);
       const matchPartner = app.partnerName.toLowerCase().includes(q);
-      if (!matchName && !matchId && !matchEmail && !matchPartner) return false;
+      const matchOffer =
+        app.offerNumber?.toLowerCase().includes(q) ||
+        app.treatmentOfferId?.toLowerCase().includes(q);
+      if (!matchName && !matchId && !matchEmail && !matchPartner && !matchOffer) return false;
     }
     return true;
   });
@@ -189,7 +265,7 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
               </button>
               <ChevronRight size={14} className="text-slate-400" />
               <span className="text-slate-800 font-medium" aria-current="page">
-                Financing & Assistance (CR-02)
+                Financing & Assistance
               </span>
             </nav>
           </div>
@@ -241,12 +317,12 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
             <div>
               <h1 className="financing-page-title">Healthcare Financing & Financial Assistance</h1>
               <p className="financing-page-subtitle">
-                Administrator oversight of patient EMI plans, partner underwriting, and medical treatment financing (Change Request CR-02).
+                Administrator oversight of patient EMI plans, partner underwriting, and medical treatment financing.
               </p>
             </div>
             <div className="flex items-center gap-2">
               <span className="px-3 py-1 bg-purple-50 text-purple-700 text-xs font-semibold rounded-full border border-purple-200">
-                CR-02 Authorized Module
+                Authorized Financing Module
               </span>
             </div>
           </section>
@@ -320,7 +396,7 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
                   className="financing-select"
                 >
                   <option value="ALL">All Statuses</option>
-                  <option value="PENDING">Pending</option>
+                  <option value="PENDING">Submitted</option>
                   <option value="UNDER_REVIEW">Under Review</option>
                   <option value="APPROVED">Approved</option>
                   <option value="DISBURSED">Disbursed</option>
@@ -336,9 +412,11 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
                   className="financing-select"
                 >
                   <option value="ALL">All Lending Partners</option>
-                  <option value="CareCredit Healthcare">CareCredit Healthcare</option>
-                  <option value="Bajaj Health Finserv">Bajaj Health Finserv</option>
-                  <option value="Arogya Medical Finance">Arogya Medical Finance</option>
+                  {availablePartners.map((partner) => (
+                    <option key={partner} value={partner}>
+                      {partner}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -372,7 +450,12 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
                     filteredApps.map((app) => (
                       <tr key={app.id}>
                         <td className="font-mono text-xs font-semibold text-[#6C2BD9]">
-                          {app.id}
+                          <div>{app.id}</div>
+                          {(app.offerNumber || app.treatmentOfferId) && (
+                            <div className="text-[11px] font-normal text-slate-500 mt-0.5">
+                              Offer: {app.offerNumber || app.treatmentOfferId}
+                            </div>
+                          )}
                         </td>
                         <td>
                           <div className="font-medium text-slate-800">{app.patientName}</div>
@@ -398,7 +481,7 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
                         <td>
                           <div className="flex items-center gap-1 text-slate-700 text-xs">
                             <Building2 size={13} className="text-slate-400 shrink-0" />
-                            <span>{app.facilityName || 'Mount Sinai Central'}</span>
+                            <span>{app.facilityName || '—'}</span>
                           </div>
                         </td>
                         <td>
@@ -416,7 +499,7 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
                             }`}
                           >
                             <span className="w-1.5 h-1.5 rounded-full bg-current" />
-                            {app.status.replace('_', ' ')}
+                            {getStatusLabel(app.status)}
                           </span>
                         </td>
                         <td className="text-xs text-slate-500">
@@ -430,10 +513,100 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
                               setSelectedApp(app);
                               setNewStatus(app.status);
                               setReviewNotes(app.reviewNotes || '');
+                              setModalError(null);
                             }}
                           >
-                            Review / Edit
+                            {isTerminalStatus(app.status) ? 'View' : 'Review / Edit'}
                           </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Cash Discount Requests & Supervisor Escalations */}
+          <section className="financing-table-section" style={{ marginTop: '24px' }}>
+            <div className="financing-table-header">
+              <div>
+                <h2 className="financing-table-title">Cash Discount Requests &amp; Escalations</h2>
+                <p className="financing-table-subtitle">
+                  Audit patient-initiated cash discount requests and review escalated approvals (&gt;15% threshold).
+                </p>
+              </div>
+              <button
+                type="button"
+                className="financing-action-btn"
+                onClick={() => void loadCashDiscounts()}
+              >
+                Refresh Requests
+              </button>
+            </div>
+            <div className="financing-table-wrapper">
+              <table className="financing-table">
+                <thead>
+                  <tr>
+                    <th>Request #</th>
+                    <th>Patient</th>
+                    <th>Facility &amp; Procedure</th>
+                    <th>Doctor</th>
+                    <th>Discount / Final</th>
+                    <th>Status</th>
+                    <th>Supervisor Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {cashDiscounts.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="financing-empty-cell">
+                        No cash discount requests recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    cashDiscounts.map((cd) => (
+                      <tr key={cd.id}>
+                        <td className="font-mono text-xs">{cd.requestNumber}</td>
+                        <td>{cd.patient?.fullName || 'Patient'}</td>
+                        <td>
+                          <div>{cd.procedure?.name}</div>
+                          <div className="text-xs text-slate-500">{cd.facility?.name}</div>
+                        </td>
+                        <td>{cd.doctor?.fullName || 'Doctor'}</td>
+                        <td>
+                          {cd.approvedDiscountPercent != null
+                            ? `${cd.approvedDiscountPercent}% → ${cd.currency} ${Number(cd.finalPayableAmount ?? cd.referencePrice).toFixed(2)}`
+                            : `${cd.currency} ${Number(cd.referencePrice).toFixed(2)} (Pending)`}
+                        </td>
+                        <td>
+                          <span className="financing-status-badge">
+                            {String(cd.status || '').replace(/_/g, ' ')}
+                          </span>
+                        </td>
+                        <td>
+                          {cd.status === 'PENDING_SUPERVISOR_APPROVAL' ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={cashDiscountBusyId === cd.id}
+                                className="financing-action-btn"
+                                onClick={() => void handleSupervisorDecision(cd.id, 'APPROVE')}
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={cashDiscountBusyId === cd.id}
+                                className="financing-action-btn"
+                                onClick={() => void handleSupervisorDecision(cd.id, 'REJECT')}
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400">Audited</span>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -447,83 +620,134 @@ export const AdminFinancingDashboard: React.FC<AdminFinancingDashboardProps> = (
 
       {/* Review / Status Update Dialog */}
       {selectedApp && (
-        <div className="financing-modal-backdrop" onClick={() => setSelectedApp(null)}>
+        <div
+          className="financing-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="review-financing-modal-title"
+          onClick={() => setSelectedApp(null)}
+        >
           <div className="financing-modal" onClick={(e) => e.stopPropagation()}>
             <div className="financing-modal-header">
-              <h3 className="financing-modal-title">Review Financing Application</h3>
+              <div>
+                <h3 id="review-financing-modal-title" className="financing-modal-title">
+                  Review Financing Application
+                </h3>
+                <p className="financing-modal-subtitle">
+                  Verify underwriting status and record partner review notes.
+                </p>
+              </div>
               <button
                 type="button"
-                className="text-slate-400 hover:text-slate-600"
+                aria-label="Close modal"
+                className="financing-modal-close"
                 onClick={() => setSelectedApp(null)}
               >
-                <X size={20} />
+                <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleUpdateStatusSubmit} className="space-y-4">
-              <div className="bg-slate-50 p-3 rounded-lg space-y-1 text-xs text-slate-600">
-                <div className="flex justify-between">
-                  <span className="font-semibold">Application:</span>
-                  <span className="font-mono text-purple-700">{selectedApp.id}</span>
+            <form onSubmit={handleUpdateStatusSubmit} className="financing-modal-form">
+              <div className="financing-modal-body">
+                {modalError && (
+                  <div className="financing-modal-alert financing-modal-alert-error">
+                    <AlertCircle size={16} className="shrink-0" />
+                    <span>{modalError}</span>
+                  </div>
+                )}
+
+                <div className="financing-modal-summary">
+                  <div className="financing-modal-row">
+                    <span className="financing-modal-label">Application</span>
+                    <span className="financing-modal-value financing-modal-mono text-purple-700">
+                      {selectedApp.id}
+                    </span>
+                  </div>
+                  <div className="financing-modal-row">
+                    <span className="financing-modal-label">Treatment Offer</span>
+                    <span className="financing-modal-value financing-modal-mono">
+                      {selectedApp.offerNumber || selectedApp.treatmentOfferId || '—'}
+                    </span>
+                  </div>
+                  <div className="financing-modal-row">
+                    <span className="financing-modal-label">Patient</span>
+                    <span className="financing-modal-value">{selectedApp.patientName}</span>
+                  </div>
+                  <div className="financing-modal-row">
+                    <span className="financing-modal-label">Lending Partner</span>
+                    <span className="financing-modal-value">{selectedApp.partnerName}</span>
+                  </div>
+                  <div className="financing-modal-row">
+                    <span className="financing-modal-label">Requested Amount</span>
+                    <span className="financing-modal-value financing-modal-amount">
+                      ${selectedApp.requestedAmount.toLocaleString()}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between">
-                  <span className="font-semibold">Patient:</span>
-                  <span>{selectedApp.patientName}</span>
+
+                {isTerminalStatus(selectedApp.status) && (
+                  <div className="financing-modal-alert financing-modal-alert-info">
+                    This application is in a terminal state ({getStatusLabel(selectedApp.status)}) and can no longer be updated.
+                  </div>
+                )}
+
+                <div className="financing-modal-field">
+                  <label htmlFor="modal-status-select" className="financing-modal-field-label">
+                    Underwriting & Review Status
+                  </label>
+                  <select
+                    id="modal-status-select"
+                    value={newStatus}
+                    disabled={isTerminalStatus(selectedApp.status)}
+                    onChange={(e) => {
+                      setNewStatus(e.target.value);
+                      setModalError(null);
+                    }}
+                    className="financing-modal-control"
+                  >
+                    <option value="PENDING">Submitted</option>
+                    <option value="UNDER_REVIEW">Under Review</option>
+                    <option value="APPROVED">Approved</option>
+                    <option value="DISBURSED">Disbursed</option>
+                    <option value="REJECTED">Rejected</option>
+                  </select>
                 </div>
-                <div className="flex justify-between">
-                  <span className="font-semibold">Lending Partner:</span>
-                  <span>{selectedApp.partnerName}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="font-semibold">Requested Amount:</span>
-                  <span className="font-bold text-slate-900">${selectedApp.requestedAmount}</span>
+
+                <div className="financing-modal-field">
+                  <label htmlFor="modal-notes-input" className="financing-modal-field-label">
+                    Review / Underwriting Notes
+                    {newStatus === 'APPROVED' && !isTerminalStatus(selectedApp.status) && (
+                      <span className="text-rose-600"> *</span>
+                    )}
+                  </label>
+                  <textarea
+                    id="modal-notes-input"
+                    rows={3}
+                    value={reviewNotes}
+                    disabled={isTerminalStatus(selectedApp.status)}
+                    required={newStatus === 'APPROVED' && !isTerminalStatus(selectedApp.status)}
+                    onChange={(e) => {
+                      setReviewNotes(e.target.value);
+                      if (modalError) setModalError(null);
+                    }}
+                    placeholder="Enter partner underwriting approval reference or decline notes..."
+                    className="financing-modal-control financing-modal-textarea"
+                  />
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="modal-status-select" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Underwriting & Review Status
-                </label>
-                <select
-                  id="modal-status-select"
-                  value={newStatus}
-                  onChange={(e) => setNewStatus(e.target.value)}
-                  className="w-full p-2.5 border border-slate-300 rounded-lg text-sm bg-white"
-                >
-                  <option value="PENDING">PENDING</option>
-                  <option value="UNDER_REVIEW">UNDER REVIEW</option>
-                  <option value="APPROVED">APPROVED</option>
-                  <option value="DISBURSED">DISBURSED</option>
-                  <option value="REJECTED">REJECTED</option>
-                </select>
-              </div>
-
-              <div>
-                <label htmlFor="modal-notes-input" className="block text-xs font-semibold text-slate-700 mb-1">
-                  Review / Underwriting Notes
-                </label>
-                <textarea
-                  id="modal-notes-input"
-                  rows={3}
-                  value={reviewNotes}
-                  onChange={(e) => setReviewNotes(e.target.value)}
-                  placeholder="Enter partner underwriting approval reference or decline notes..."
-                  className="w-full p-2.5 border border-slate-300 rounded-lg text-sm"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="financing-modal-footer">
                 <button
                   type="button"
-                  className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  className="financing-modal-btn-secondary"
                   onClick={() => setSelectedApp(null)}
                 >
-                  Cancel
+                  {isTerminalStatus(selectedApp.status) ? 'Close' : 'Cancel'}
                 </button>
                 <button
                   type="submit"
-                  disabled={isUpdatingStatus}
-                  className="px-4 py-2 bg-[#6C2BD9] text-white rounded-lg text-xs font-semibold hover:bg-purple-800 disabled:opacity-50"
+                  disabled={isUpdatingStatus || isTerminalStatus(selectedApp.status)}
+                  className="financing-modal-btn-primary"
                 >
                   {isUpdatingStatus ? 'Saving...' : 'Update Application'}
                 </button>

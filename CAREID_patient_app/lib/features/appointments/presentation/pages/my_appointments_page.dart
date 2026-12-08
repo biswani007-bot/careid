@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
@@ -40,7 +41,7 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
     super.dispose();
   }
 
-  void _syncAppointments() async {
+  Future<void> _syncAppointments() async {
     if (AppointmentsRepository.isTestMode) return;
     if (mounted) setState(() => _isLoading = true);
     await repo.syncWithBackend();
@@ -70,9 +71,14 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
 
             // Scrollable Content
             Expanded(
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              child: RefreshIndicator(
+                color: const Color(0xFF28006D),
+                onRefresh: _syncAppointments,
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -134,11 +140,30 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                     if (!_isLoading && repo.lastAppointmentsError != null && appointments.isEmpty)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: Text(
-                          'Unable to sync appointments: ${repo.lastAppointmentsError}',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            color: const Color(0xFFBA1A1A),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFDAD6).withValues(alpha: 0.4),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Unable to sync appointments: ${repo.lastAppointmentsError}',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  color: const Color(0xFFBA1A1A),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              OutlinedButton.icon(
+                                onPressed: _syncAppointments,
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: const Text('Retry'),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -154,6 +179,7 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                       ),
                   ],
                 ),
+              ),
               ),
             ),
           ],
@@ -505,8 +531,80 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
     );
   }
 
+  String _formatStatusLabel(PatientAppointment apt) {
+    final raw = (apt.rawStatus ?? '').trim().toUpperCase();
+    switch (raw) {
+      case 'SCHEDULED':
+        return 'Scheduled';
+      case 'RESCHEDULED':
+        return 'Rescheduled';
+      case 'CONFIRMED':
+        return 'Confirmed';
+      case 'IN_PROGRESS':
+        return 'In Progress';
+      case 'COMPLETED':
+        return 'Completed';
+      case 'CANCELLED':
+        return 'Cancelled';
+      default:
+        return apt.status == AppointmentStatus.upcoming
+            ? 'Scheduled'
+            : apt.status == AppointmentStatus.completed
+                ? 'Completed'
+                : 'Cancelled';
+    }
+  }
+
+  String _formatAppointmentDate(PatientAppointment apt) {
+    if (apt.appointmentDate.year <= 1970) return 'Date Pending';
+    return DateFormat('d MMMM yyyy').format(apt.appointmentDate);
+  }
+
+  String _formatSingle12h(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return '';
+    final parts = raw.trim().split(':');
+    if (parts.length < 2) return raw.trim();
+    final h = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    if (h == null || m == null) return raw.trim();
+    final period = h >= 12 ? 'PM' : 'AM';
+    final h12 = h % 12 == 0 ? 12 : h % 12;
+    return '$h12:${m.toString().padLeft(2, '0')} $period';
+  }
+
+  String _formatTimeRange(PatientAppointment apt) {
+    final start = _formatSingle12h(apt.startTimeStr);
+    final end = _formatSingle12h(apt.endTimeStr);
+    if (start.isNotEmpty && end.isNotEmpty) return '$start – $end';
+    if (start.isNotEmpty) return start;
+    return apt.timeSlot;
+  }
+
+  bool _isProcedureAppointment(PatientAppointment apt) {
+    return (apt.notes?.contains('[Treatment Offer:') ?? false) ||
+        (apt.bookedServiceName?.trim().isNotEmpty ?? false);
+  }
+
   /// Figma Appointment Card Component
   Widget _buildFigmaAppointmentCard(PatientAppointment apt) {
+    final isProc = _isProcedureAppointment(apt);
+    final statusLabel = _formatStatusLabel(apt);
+    final dateLabel = _formatAppointmentDate(apt);
+    final timeLabel = _formatTimeRange(apt);
+    final facilityLabel = apt.doctor.clinic.isNotEmpty
+        ? apt.doctor.clinic
+        : (apt.facility?.name.isNotEmpty == true
+            ? apt.facility!.name
+            : 'CareID Partner Facility');
+    final procedureLabel = apt.bookedServiceName?.trim().isNotEmpty == true
+        ? apt.bookedServiceName!.trim()
+        : (apt.reasonForVisit.trim().isNotEmpty
+            ? apt.reasonForVisit.trim()
+            : apt.consultationType.title);
+    final apptIdLabel = (apt.appointmentNumber?.trim().isNotEmpty == true)
+        ? apt.appointmentNumber!.trim()
+        : (apt.qrPassRef.isNotEmpty ? apt.qrPassRef : apt.id);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       padding: const EdgeInsets.all(16),
@@ -549,7 +647,9 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          'Confirmed • Upcoming',
+                          isProc
+                              ? 'Procedure Appointment • $statusLabel'
+                              : '$statusLabel • Upcoming',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.plusJakartaSans(
@@ -576,7 +676,7 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                     const Icon(Icons.calendar_today_outlined, size: 12, color: Color(0xFF494552)),
                     const SizedBox(width: 4),
                     Text(
-                      'Thu, Nov ${apt.appointmentDate.day}',
+                      dateLabel,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -588,7 +688,18 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          if (isProc) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Procedure Appointment Confirmed',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: const Color(0xFF28006D),
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
 
           // Doctor Info
           Row(
@@ -648,7 +759,7 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
-                            '${apt.doctor.clinic} • Suite 400',
+                            facilityLabel,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.plusJakartaSans(
@@ -688,7 +799,7 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
-                              apt.timeSlot,
+                              timeLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: GoogleFonts.plusJakartaSans(
@@ -710,7 +821,7 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                           borderRadius: BorderRadius.circular(9999),
                         ),
                         child: Text(
-                          'In-Person Consultation',
+                          isProc ? procedureLabel : apt.consultationType.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.plusJakartaSans(
@@ -724,13 +835,26 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                   ],
                 ),
                 const SizedBox(height: 8),
+                if (isProc && apt.patientName.isNotEmpty) ...[
+                  Text(
+                    'Patient: ${apt.patientName}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF0B1C30),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                ],
                 Row(
                   children: [
-                    const Icon(Icons.verified_outlined, size: 13, color: Color(0xFF00696B)),
+                    const Icon(Icons.confirmation_number_outlined, size: 13, color: Color(0xFF00696B)),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Care ID Coverage verified & checked-in',
+                        'Appointment ID: $apptIdLabel • Status: $statusLabel',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.plusJakartaSans(
@@ -815,7 +939,7 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                       children: [
                         Flexible(
                           child: Text(
-                            'View Details',
+                            'View Appointment Details',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.plusJakartaSans(

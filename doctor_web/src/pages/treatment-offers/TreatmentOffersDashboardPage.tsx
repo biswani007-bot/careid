@@ -59,6 +59,9 @@ export const TreatmentOffersDashboardPage: React.FC = () => {
         (c) =>
           (c.patientName && c.patientName.toLowerCase().includes(q)) ||
           (c.patientMrn && c.patientMrn.toLowerCase().includes(q)) ||
+          (c.offerNumber && c.offerNumber.toLowerCase().includes(q)) ||
+          (c.offerId && c.offerId.toLowerCase().includes(q)) ||
+          (c.offerStatus && c.offerStatus.toLowerCase().includes(q)) ||
           (c.procedureName && c.procedureName.toLowerCase().includes(q)) ||
           (c.cptCode && c.cptCode.toLowerCase().includes(q)) ||
           (c.title && c.title.toLowerCase().includes(q)) ||
@@ -379,9 +382,16 @@ export const TreatmentOffersDashboardPage: React.FC = () => {
                         <span className="text-sm font-bold text-[#0f172a]">
                           {item.patientName}
                         </span>
-                        <span className="text-[11px] font-mono font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
-                          {item.patientMrn}
-                        </span>
+                        {item.patientMrn && (
+                          <span className="text-[11px] font-mono font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                            {item.patientMrn}
+                          </span>
+                        )}
+                        {item.offerNumber && (
+                          <span className="text-[11px] font-mono font-semibold text-[#3f1d8b] bg-purple-50 border border-purple-200 px-2 py-0.5 rounded">
+                            {item.offerNumber}
+                          </span>
+                        )}
                         <span
                           className={cn(
                             'text-[10px] font-bold px-2 py-0.5 rounded-full uppercase',
@@ -394,6 +404,20 @@ export const TreatmentOffersDashboardPage: React.FC = () => {
                         >
                           {item.status}
                         </span>
+                        {item.offerStatus && (
+                          <span
+                            className={cn(
+                              'text-[10px] font-bold px-2 py-0.5 rounded-full uppercase',
+                              item.offerStatus === 'ACCEPTED' || item.offerStatus === 'RATIFIED_ACCEPTED' || item.offerStatus === 'PROCEDURE_READY'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : item.offerStatus === 'DRAFT'
+                                ? 'bg-slate-100 text-slate-700 border border-slate-200'
+                                : 'bg-purple-50 text-[#3f1d8b] border border-purple-200'
+                            )}
+                          >
+                            {item.offerStatus}
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs font-semibold text-slate-700">
                         {item.procedureName || item.title}
@@ -409,6 +433,14 @@ export const TreatmentOffersDashboardPage: React.FC = () => {
                           <>
                             <span>•</span>
                             <span className="font-semibold text-slate-700">{item.cptCode}</span>
+                          </>
+                        )}
+                        {(item.netPayable !== undefined || item.totalCost !== undefined) && (
+                          <>
+                            <span>•</span>
+                            <span className="font-semibold text-emerald-700">
+                              {item.currency || 'USD'} {Number(item.netPayable ?? item.totalCost).toLocaleString()}
+                            </span>
                           </>
                         )}
                       </div>
@@ -453,6 +485,8 @@ export const TreatmentOffersDashboardPage: React.FC = () => {
                               ? `/treatment-offers/${item.offerId}/accepted`
                               : item.offerStatus === 'PROCEDURE_READY'
                               ? `/treatment-offers/${item.offerId}/pre-op`
+                              : item.offerStatus === 'SCHEDULED'
+                              ? `/treatment-offers/${item.offerId}/scheduled`
                               : `/treatment-offers/${item.offerId}/status`;
                           navigate(route, {
                             state: {

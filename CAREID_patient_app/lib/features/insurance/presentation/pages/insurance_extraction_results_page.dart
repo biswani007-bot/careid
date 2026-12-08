@@ -75,7 +75,7 @@ class _InsuranceExtractionResultsPageState extends State<InsuranceExtractionResu
                     const SizedBox(height: 20),
                     _buildHelperActions(context),
                     const SizedBox(height: 28),
-                    _buildConfirmButton(data, provider, policyNo, groupNo, coverage),
+                    _buildConfirmButton(data, provider, policyNo, groupNo, coverage, memberName),
                   ],
                 ),
               ),
@@ -739,6 +739,7 @@ class _InsuranceExtractionResultsPageState extends State<InsuranceExtractionResu
     String policyNo,
     String groupNo,
     String coverage,
+    String memberName,
   ) {
     final String ocrId = data['ocrId']?.toString() ?? 'ocr-${DateTime.now().millisecondsSinceEpoch}';
 
@@ -749,10 +750,14 @@ class _InsuranceExtractionResultsPageState extends State<InsuranceExtractionResu
               setState(() => _isConfirming = true);
 
               try {
+                final cleanMemberName = memberName.trim();
                 final res = await InsuranceService.instance.confirmOcrScan(
                   ocrId: ocrId,
                   providerName: provider,
                   policyNumber: policyNo,
+                  memberName: (cleanMemberName.isNotEmpty && cleanMemberName != 'Not detected')
+                      ? cleanMemberName
+                      : null,
                   coverageDetails: coverage,
                 );
 

@@ -21,6 +21,7 @@ import {
   ChevronUp,
   ShieldAlert,
   XCircle,
+  Lock,
 } from 'lucide-react';
 import { TreatmentOfferState, dtoToOfferState, enrichOfferStateWithPatient } from './types';
 import {
@@ -31,12 +32,19 @@ import {
 } from '@/utils/clinicalDataSanitizer';
 import {
   treatmentOfferService,
+  TreatmentOfferDTO,
+  ClinicalHandoffDTO,
+  BoundFinancingOfferDTO,
   PreOpClearanceDTO,
   DynamicClearanceRequirementDTO,
   UpdatePreOpClearancePayload,
   formatTreatmentOfferError,
 } from '@/services/treatmentOfferService';
 import { patientService, MedicalRecord } from '@/services/patientService';
+import {
+  appendSubjectQueryParams,
+  buildRecordViewerRoute,
+} from '@/utils/clinicalSubject';
 
 export const ClinicalHandoffPage: React.FC = () => {
   const navigate = useNavigate();
@@ -87,6 +95,11 @@ export const ClinicalHandoffPage: React.FC = () => {
     }
   );
 
+  const [rawDto, setRawDto] = useState<TreatmentOfferDTO | null>(null);
+  const [handoff, setHandoff] = useState<ClinicalHandoffDTO | null>(null);
+  const [boundFinancing, setBoundFinancing] = useState<BoundFinancingOfferDTO | null>(null);
+  const [handoffNotesInput, setHandoffNotesInput] = useState<string>('');
+  const [isRecordingHandoff, setIsRecordingHandoff] = useState<boolean>(false);
   const [patientRecords, setPatientRecords] = useState<MedicalRecord[]>([]);
   const [clearance, setClearance] = useState<PreOpClearanceDTO | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -137,6 +150,7 @@ export const ClinicalHandoffPage: React.FC = () => {
     treatmentOfferService.getTreatmentOffer(id)
       .then(async (dto) => {
         if (cancelled) return;
+        setRawDto(dto);
         const mapped = dtoToOfferState(dto);
         if (dto.patientProfileId) {
           try {
@@ -150,6 +164,25 @@ export const ClinicalHandoffPage: React.FC = () => {
       })
       .catch((err: unknown) => {
         if (!cancelled) setLoadError(formatTreatmentOfferError(err));
+      });
+
+    treatmentOfferService.getClinicalHandoff(id)
+      .then((h) => {
+        if (!cancelled) {
+          setHandoff(h);
+          if (h.handoffNotes) setHandoffNotesInput(h.handoffNotes);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHandoff(null);
+      });
+
+    treatmentOfferService.getBoundFinancing(id)
+      .then((fin) => {
+        if (!cancelled) setBoundFinancing(fin);
+      })
+      .catch(() => {
+        if (!cancelled) setBoundFinancing(null);
       });
 
     treatmentOfferService.getPreOpClearance(id)
@@ -167,8 +200,20 @@ export const ClinicalHandoffPage: React.FC = () => {
 
   useEffect(() => {
     if (offer.patientId) {
-      patientService.getPatientMedicalRecords(offer.patientId)
-        .then(setPatientRecords)
+      patientService
+        .getPatientMedicalRecords(offer.patientId, { recipientType: 'SELF' })
+        .then((records) => {
+          const humanSelfRecords = (records || []).filter((r) => {
+            const recWithPet = r as MedicalRecord & { petId?: string | null };
+            return (
+              !recWithPet.petId &&
+              r.category !== 'PET' &&
+              r.recipientType !== 'FAMILY_MEMBER' &&
+              !r.familyMemberId
+            );
+          });
+          setPatientRecords(humanSelfRecords);
+        })
         .catch(() => {
           // Medical records may be restricted if doctor registration is suspended
         });
@@ -346,7 +391,63 @@ export const ClinicalHandoffPage: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  const effectiveStatus = String(rawDto?.status || handoff?.offerStatus || offer.status || 'PENDING').toUpperCase();
+  const isExpired = Boolean(
+    effectiveStatus === 'EXPIRED' ||
+    (rawDto?.validUntil && new Date(rawDto.validUntil) < new Date())
+  );
+  const isAccepted = Boolean(
+    (effectiveStatus === 'RATIFIED_ACCEPTED' || effectiveStatus === 'ACCEPTED' || handoff?.isAccepted) &&
+    !isExpired
+  );
+  const discountPercent = offer.baselineFee > 0 ? Math.round((offer.calculatedDiscount / offer.baselineFee) * 100) : 0;
+  const financingStatus = String(boundFinancing?.status || '').toUpperCase();
+  const isFinancingConfirmed = boundFinancing
+    ? Boolean(
+        boundFinancing.isPartnerApproved ||
+        financingStatus === 'APPROVED' ||
+        financingStatus === 'ACTIVE' ||
+        financingStatus === 'DISBURSED'
+      )
+    : Boolean(isAccepted && !rawDto?.financingEligible && !offer.financingEligible && offer.financingPackageId === 'prompt-cash');
+
+  const hasPendingMandatory = Boolean(
+    clearance?.requirements?.some(
+      (r) => r.isMandatory && !['CLEARED', 'APPROVED', 'WAIVED'].includes(String(r.status).toUpperCase())
+    )
+  );
+  const isClinicallyCleared = Boolean(
+    clearance &&
+    String(clearance.overallStatus || '').toUpperCase() === 'CLEARED' &&
+    !hasPendingMandatory &&
+    activeHoldCount === 0
+  );
+
+  const handleRecordHandoff = async () => {
+    const targetId = offer.offerId || id;
+    if (!targetId || !isAccepted || isRecordingHandoff) return;
+    setIsRecordingHandoff(true);
+    try {
+      const updated = await treatmentOfferService.recordClinicalHandoff(targetId, {
+        clinicalSummary: cleanClinicalIndication,
+        handoffNotes: handoffNotesInput.trim() || 'Clinical handoff recorded and verified for procedural scheduling.',
+        procedurePriority: 'ELECTIVE',
+        allergyAlerts: offer.patientAllergy || undefined,
+      });
+      setHandoff(updated);
+      triggerToast('Clinical handoff recorded and persisted.');
+    } catch (err: unknown) {
+      triggerToast(formatTreatmentOfferError(err));
+    } finally {
+      setIsRecordingHandoff(false);
+    }
+  };
+
   const handleAdvanceToScheduling = () => {
+    if (!isAccepted) {
+      triggerToast('Cannot proceed to scheduling: Patient acceptance is required first.');
+      return;
+    }
     navigate(`/treatment-offers/${offer.offerId}/schedule`, { state: offer });
   };
 
@@ -360,16 +461,16 @@ export const ClinicalHandoffPage: React.FC = () => {
         </div>
       )}
 
-      {/* TOP WORKSPACE HEADER (Figma 1:9573) */}
-      <header className="h-14 border-b border-[#e1e3e4] bg-[#f8f9fa] px-8 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
+      {/* TOP WORKSPACE HEADER (Responsive) */}
+      <header className="min-h-14 border-b border-[#e1e3e4] bg-[#f8f9fa] px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-3 flex-wrap shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-slate-500 font-medium flex-wrap min-w-0">
           <span className="font-semibold text-slate-700">Clinical Workspace</span>
           <span>&gt;</span>
           <span className="text-[#3f1d8b] font-bold">Enterprise View</span>
           <span>•</span>
           <Link to="/patients" className="hover:text-slate-800 transition-colors">Patients</Link>
           <span>/</span>
-          <Link to={`/patients/${offer.patientId}`} className="hover:text-slate-800 transition-colors">
+          <Link to={`/patients/${offer.patientId}`} className="hover:text-slate-800 transition-colors truncate max-w-[180px] sm:max-w-none">
             {offer.patientName} ({offer.patientCid})
           </Link>
           <span>/</span>
@@ -378,7 +479,7 @@ export const ClinicalHandoffPage: React.FC = () => {
           </Link>
           <span>/</span>
           <Link to={`/treatment-offers/${offer.offerId}/status`} className="hover:text-slate-800 transition-colors">
-            Offer #{offer.offerId}
+            Offer #{offer.offerId.slice(0, 8)}...
           </Link>
           <span>/</span>
           <span className="bg-purple-100 text-[#3f1d8b] font-bold px-2 py-0.5 rounded text-[11px]">
@@ -386,8 +487,8 @@ export const ClinicalHandoffPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="hidden sm:flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
             <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
             <span>Live EHR Sync</span>
           </div>
@@ -422,10 +523,10 @@ export const ClinicalHandoffPage: React.FC = () => {
       </header>
 
       {/* MAIN WORKSPACE CONTENT */}
-      <main className="flex-1 overflow-y-auto px-8 py-6 max-w-[1280px] w-full mx-auto flex flex-col gap-6">
+      <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6 max-w-[1280px] w-full mx-auto flex flex-col gap-6">
         {/* Navigation Action Strip */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={() => navigate(`/treatment-offers/${offer.offerId}/accepted`, { state: offer })}
@@ -445,20 +546,20 @@ export const ClinicalHandoffPage: React.FC = () => {
           </div>
         </div>
 
-        {/* PATIENT CONTEXT CAPSULE (Physical ID Metaphor - Figma 1:9573) */}
-        <div className="bg-white border border-[#e2e8f0] content-stretch flex items-center justify-between p-5 relative rounded-[16px] shadow-[0px_1px_1px_rgba(0,0,0,0.05)] w-full">
-          <div className="flex items-center gap-4">
+        {/* PATIENT CONTEXT CAPSULE */}
+        <div className="bg-white border border-[#e2e8f0] flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 p-5 relative rounded-[16px] shadow-[0px_1px_1px_rgba(0,0,0,0.05)] w-full">
+          <div className="flex items-center gap-4 min-w-0">
             <div className="w-[52px] h-[52px] rounded-[12px] bg-[#3f1d8b] text-white flex items-center justify-center font-bold text-[18px] tracking-wide shrink-0 shadow-sm">
               {patientInitials}
             </div>
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1 min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-[18px] font-bold text-[#0f172a] leading-tight tracking-tight">
                   {offer.patientName}
                 </h1>
                 <span className="text-xs text-slate-400 font-mono">CID {offer.patientCid}</span>
                 <span className="bg-cyan-50 text-cyan-800 border border-cyan-200 text-[11px] font-bold px-2 py-0.5 rounded-full">
-                  Self-Pay + Prompt Settlement Confirmed
+                  {offer.insuranceStatus}
                 </span>
               </div>
               <div className="flex items-center gap-2 text-[12px] text-[#64748b] font-medium flex-wrap">
@@ -474,7 +575,7 @@ export const ClinicalHandoffPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-[#fafafc] border border-slate-200 p-3 rounded-xl flex flex-col gap-1 text-right min-w-[240px]">
+          <div className="bg-[#fafafc] border border-slate-200 p-3 rounded-xl flex flex-col gap-1 text-left lg:text-right w-full lg:w-auto lg:min-w-[240px] shrink-0">
             <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
               DESIGNATED CLINICAL TARGET
             </span>
@@ -482,7 +583,7 @@ export const ClinicalHandoffPage: React.FC = () => {
               {offer.procedureName}
             </span>
             <span className="text-[11px] text-slate-500 font-mono">
-              {offer.cptCode ? `CPT Code #${offer.cptCode}` : 'CPT Code Pending'} • Tier 1 Outpatient
+              {offer.cptCode ? `CPT Code #${offer.cptCode}` : 'CPT Code Pending'} • {offer.department || 'Outpatient Procedure'}
             </span>
           </div>
         </div>
@@ -494,28 +595,68 @@ export const ClinicalHandoffPage: React.FC = () => {
           </div>
         )}
 
-        {/* HERO STATUS / CLINICAL HANDOFF BANNER (Figma 1:9573 - Deep Indigo) */}
-        <div className="relative rounded-[16px] overflow-hidden bg-gradient-to-r from-[#1e1b4b] via-[#312e81] to-[#1e1b4b] text-white p-6 shadow-md border border-indigo-900/50 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+        {/* HERO STATUS / CLINICAL HANDOFF BANNER (Figma 1:9573 - Deep Indigo / Gate State) */}
+        <div className={`relative rounded-[16px] overflow-hidden text-white p-6 shadow-md border flex flex-col md:flex-row items-start md:items-center justify-between gap-6 ${
+          !isAccepted
+            ? 'bg-gradient-to-r from-amber-900/95 via-slate-900 to-amber-900/95 border-amber-700/60'
+            : 'bg-gradient-to-r from-[#1e1b4b] via-[#312e81] to-[#1e1b4b] border-indigo-900/50'
+        }`}>
           <div className="flex items-start gap-4 max-w-2xl">
-            <div className="size-12 rounded-xl bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center shrink-0 text-cyan-300">
-              <CheckCircle2 className="size-7 stroke-[2.5]" />
+            <div className={`size-12 rounded-xl border flex items-center justify-center shrink-0 ${
+              !isAccepted
+                ? 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                : isClinicallyCleared
+                ? 'bg-cyan-500/20 border-cyan-400/40 text-cyan-300'
+                : 'bg-indigo-500/20 border-indigo-400/40 text-indigo-200'
+            }`}>
+              {!isAccepted ? (
+                <Lock className="size-7 stroke-[2.5]" />
+              ) : isClinicallyCleared ? (
+                <CheckCircle2 className="size-7 stroke-[2.5]" />
+              ) : (
+                <Clock className="size-7 stroke-[2.5]" />
+              )}
             </div>
             <div className="flex flex-col gap-2">
               <h2 className="text-2xl font-bold tracking-tight text-white">
-                Treatment Cleared to Proceed — Clinical Handoff Complete
+                {!isAccepted
+                  ? 'Clinical Handoff Locked — Awaiting Patient Acceptance'
+                  : isClinicallyCleared && handoff?.handoffRecorded
+                  ? 'Treatment Cleared to Proceed — Clinical Handoff Complete'
+                  : isClinicallyCleared
+                  ? 'Pre-Op Clearance Complete — Ready for Clinical Handoff'
+                  : 'Patient Accepted — Pre-Op Clearance In Progress'}
               </h2>
               <p className="text-xs text-indigo-100/90 leading-relaxed">
-                Financial clearance completed and biometric patient sign-off ratified. {offer.patientName} is fully authorized and released for Cath Lab procedural slot scheduling and pre-op clinical clearance.
+                {!isAccepted
+                  ? `This treatment offer is currently ${isExpired ? 'EXPIRED' : effectiveStatus}. Handoff submission and procedural scheduling are locked until ${offer.patientName} ratifies the offer.`
+                  : isClinicallyCleared
+                  ? `All mandatory pre-operative requirements are cleared for ${offer.patientName}. Record the clinical handoff below and proceed to doctor procedure scheduling.`
+                  : `${offer.patientName} has accepted the offer. Complete all mandatory pre-operative clearance requirements below before final procedural clearance.`}
               </p>
               <div className="flex items-center gap-2 flex-wrap pt-1">
-                <span className="bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full">
-                  FINANCIALLY CLEARED (100%)
+                <span className={`border text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full ${
+                  isAccepted
+                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/30'
+                    : 'bg-amber-500/20 text-amber-200 border-amber-400/30'
+                }`}>
+                  {isAccepted ? 'PATIENT RATIFIED' : `STATUS: ${isExpired ? 'EXPIRED' : effectiveStatus}`}
                 </span>
-                <span className="bg-cyan-500/20 text-cyan-300 border border-cyan-400/30 text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full">
-                  FINANCING RATIFIED: 0% APR (12-MO)
+                <span className={`border text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full ${
+                  isFinancingConfirmed
+                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/30'
+                    : 'bg-amber-500/20 text-amber-200 border-amber-400/30'
+                }`}>
+                  {isFinancingConfirmed
+                    ? `FINANCING CONFIRMED${offer.termMonths > 1 ? ` (${offer.apr} • ${offer.termMonths}-MO)` : ''}`
+                    : 'FINANCING PENDING REVIEW'}
                 </span>
-                <span className="bg-purple-500/20 text-purple-300 border border-purple-400/30 text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full">
-                  PROCEDURAL CLEARANCE: ACTIVE
+                <span className={`border text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full ${
+                  isClinicallyCleared
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
+                    : 'bg-amber-500/20 text-amber-200 border-amber-400/30'
+                }`}>
+                  PRE-OP CLEARANCE: {clearance?.overallStatus || 'PENDING'}
                 </span>
               </div>
             </div>
@@ -526,13 +667,15 @@ export const ClinicalHandoffPage: React.FC = () => {
               DIGITAL AUTHORIZATION SEAL
             </span>
             <span className="text-xs font-bold text-white">
-              {offer.dispatchedAt || 'Active Protocol'}
+              {handoff?.recordedAt
+                ? `Handoff: ${new Date(handoff.recordedAt).toLocaleDateString()}`
+                : offer.dispatchedAt || 'Active Protocol'}
             </span>
             <span className="text-[11px] text-indigo-200 font-mono">
               FST #{offer.offerId} | v{offer.version || '1.0'}
             </span>
             <span className="text-[11px] text-indigo-200 font-mono">
-              {offer.financingPackageName}
+              {boundFinancing?.partnerName || offer.financingPackageName}
             </span>
           </div>
         </div>
@@ -546,8 +689,16 @@ export const ClinicalHandoffPage: React.FC = () => {
                 Clinical Handoff & Booking Pipeline
               </h3>
             </div>
-            <span className="bg-cyan-50 text-cyan-800 border border-cyan-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-              Gate 4 of 5 Passed
+            <span className={`border text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+              isClinicallyCleared
+                ? 'bg-cyan-50 text-cyan-800 border-cyan-200'
+                : 'bg-amber-50 text-amber-800 border-amber-200'
+            }`}>
+              {!isAccepted
+                ? 'Gate 2 Pending • Patient Acceptance Required'
+                : isClinicallyCleared
+                ? 'Gate 4 of 5 Passed'
+                : 'Gate 4 In Progress • Pre-Op Clearance'}
             </span>
           </div>
 
@@ -559,27 +710,29 @@ export const ClinicalHandoffPage: React.FC = () => {
                 <CheckCircle2 className="size-3.5 text-emerald-600" />
               </div>
               <span className="text-xs font-bold text-slate-800">Financial Review</span>
-              <span className="text-[10px] text-slate-500">15% Discount Applied (-$780)</span>
+              <span className="text-[10px] text-slate-500">{discountPercent}% Discount (-${offer.calculatedDiscount.toLocaleString()})</span>
             </div>
 
             {/* Stage 2 */}
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col gap-1">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] uppercase font-bold text-slate-400">STAGE 2</span>
-                <CheckCircle2 className="size-3.5 text-emerald-600" />
+                {isAccepted ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <Clock className="size-3.5 text-amber-600" />}
               </div>
               <span className="text-xs font-bold text-slate-800">Patient Authorization</span>
-              <span className="text-[10px] text-slate-500">Biometric Digital Consent</span>
+              <span className="text-[10px] text-slate-500">{isAccepted ? 'Biometric Digital Consent' : 'Pending Acceptance'}</span>
             </div>
 
             {/* Stage 3 */}
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col gap-1">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] uppercase font-bold text-slate-400">STAGE 3</span>
-                <CheckCircle2 className="size-3.5 text-emerald-600" />
+                {isFinancingConfirmed ? <CheckCircle2 className="size-3.5 text-emerald-600" /> : <Clock className="size-3.5 text-amber-600" />}
               </div>
-              <span className="text-xs font-bold text-slate-800">Plan Confirmed</span>
-              <span className="text-[10px] text-slate-500">0% APR • {offer.monthlyInstallment}/mo</span>
+              <span className="text-xs font-bold text-slate-800">Plan Confirmation</span>
+              <span className="text-[10px] text-slate-500">
+                {isFinancingConfirmed ? `${offer.apr} APR • ${offer.monthlyInstallment}/mo` : 'Pending Financing Review'}
+              </span>
             </div>
 
             {/* Stage 4 (CURRENT) */}
@@ -589,17 +742,23 @@ export const ClinicalHandoffPage: React.FC = () => {
                 <span className="size-2 rounded-full bg-[#5b14b8] animate-pulse" />
               </div>
               <span className="text-xs font-extrabold text-[#3f1d8b]">Clinical Handoff</span>
-              <span className="text-[10px] text-purple-700 font-semibold">Treatment Cleared</span>
+              <span className={`text-[10px] font-semibold ${isClinicallyCleared ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {isClinicallyCleared ? 'Clearance Complete' : `Clearance: ${clearance?.overallStatus || 'PENDING'}`}
+              </span>
             </div>
 
             {/* Stage 5 (NEXT) */}
-            <div className="bg-slate-50 border border-dashed border-cyan-300 rounded-xl p-3 flex flex-col gap-1">
+            <div className={`rounded-xl p-3 flex flex-col gap-1 border ${
+              isAccepted ? 'bg-slate-50 border-dashed border-cyan-300' : 'bg-slate-50/60 border-slate-200 opacity-60'
+            }`}>
               <div className="flex items-center justify-between">
                 <span className="text-[10px] uppercase font-bold text-slate-400">STAGE 5 • NEXT ACTION</span>
-                <Calendar className="size-3.5 text-cyan-600" />
+                {isAccepted ? <Calendar className="size-3.5 text-cyan-600" /> : <Lock className="size-3.5 text-slate-400" />}
               </div>
-              <span className="text-xs font-bold text-slate-800">Cath Lab Slot Hold</span>
-              <span className="text-[10px] text-cyan-700 font-bold">Ready to Confirm</span>
+              <span className="text-xs font-bold text-slate-800">Procedure Slot Hold</span>
+              <span className={`text-[10px] font-bold ${isAccepted ? 'text-cyan-700' : 'text-slate-400'}`}>
+                {isAccepted ? 'Ready to Schedule' : 'Locked'}
+              </span>
             </div>
           </div>
         </div>
@@ -1017,22 +1176,32 @@ export const ClinicalHandoffPage: React.FC = () => {
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {patientRecords.length > 0 ? (
-                  patientRecords.slice(0, 3).map((rec) => (
-                    <div key={rec.id} className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-2">
-                      <div>
-                        <span className="text-[9px] font-bold uppercase tracking-wider text-purple-700 block">{rec.encounters?.[0]?.encounterType || rec.status || 'CLINICAL RECORD'}</span>
-                        <h5 className="font-bold text-xs text-slate-800 mt-0.5 truncate">{rec.title || 'Diagnostic Report'}</h5>
-                        <p className="text-[10px] text-slate-400">{rec.createdAt ? new Date(rec.createdAt).toLocaleDateString() : 'On File'}</p>
+                  patientRecords.slice(0, 3).map((rec) => {
+                    const clearanceReturnTo = id
+                      ? `/treatment-offers/${encodeURIComponent(id)}/clearance`
+                      : null;
+                    const recordRoute = buildRecordViewerRoute(
+                      rec,
+                      { patientId: offer.patientId },
+                      clearanceReturnTo
+                    );
+                    return (
+                      <div key={rec.id} className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-2 min-w-0">
+                        <div className="min-w-0">
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-purple-700 block truncate">{rec.encounters?.[0]?.encounterType || rec.status || 'CLINICAL RECORD'}</span>
+                          <h5 className="font-bold text-xs text-slate-800 mt-0.5 truncate">{rec.title || 'Diagnostic Report'}</h5>
+                          <p className="text-[10px] text-slate-400">{rec.createdAt ? new Date(rec.createdAt).toLocaleDateString() : 'On File'}</p>
+                        </div>
+                        <Link
+                          to={recordRoute}
+                          className="text-[#3f1d8b] hover:underline text-[11px] font-bold text-left flex items-center gap-1 cursor-pointer pt-1"
+                        >
+                          <span>Inspect Findings</span>
+                          <ArrowRight className="size-3" />
+                        </Link>
                       </div>
-                      <Link
-                        to={`/patients/${encodeURIComponent(offer.patientId)}/medical-records`}
-                        className="text-[#3f1d8b] hover:underline text-[11px] font-bold text-left flex items-center gap-1 cursor-pointer pt-1"
-                      >
-                        <span>Inspect Findings</span>
-                        <ArrowRight className="size-3" />
-                      </Link>
-                    </div>
-                  ))
+                    );
+                  })
                 ) : (
                   <>
                     <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-2">
@@ -1042,7 +1211,10 @@ export const ClinicalHandoffPage: React.FC = () => {
                         <p className="text-[10px] text-slate-400">EHR Identity: {offer.patientCid || 'CID-VERIFIED'}</p>
                       </div>
                       <Link
-                        to={`/patients/${encodeURIComponent(offer.patientId)}/medical-records`}
+                        to={appendSubjectQueryParams('/records', {
+                          patientId: offer.patientId,
+                          recipientType: 'SELF',
+                        })}
                         className="text-[#3f1d8b] hover:underline text-[11px] font-bold text-left flex items-center gap-1 cursor-pointer pt-1"
                       >
                         <span>Open Records</span>
@@ -1054,11 +1226,22 @@ export const ClinicalHandoffPage: React.FC = () => {
                       <div>
                         <span className="text-[9px] font-bold uppercase tracking-wider text-cyan-700 block">IMAGING</span>
                         <h5 className="font-bold text-xs text-slate-800 mt-0.5">Diagnostic Studies</h5>
-                        <p className="text-[10px] text-slate-400">Radiology & Cath Suite Vault</p>
+                        <p className="text-[10px] text-slate-400">Radiology &amp; Diagnostic Vault</p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => navigate('/records/imaging')}
+                        onClick={() => {
+                          const baseImaging = offer.patientId
+                            ? appendSubjectQueryParams('/records/imaging', {
+                                patientId: offer.patientId,
+                                recipientType: 'SELF',
+                              })
+                            : '/records/imaging';
+                          const returnSuffix = id
+                            ? `${baseImaging.includes('?') ? '&' : '?'}returnTo=${encodeURIComponent(`/treatment-offers/${encodeURIComponent(id)}/clearance`)}`
+                            : '';
+                          navigate(`${baseImaging}${returnSuffix}`);
+                        }}
                         className="text-[#3f1d8b] hover:underline text-[11px] font-bold text-left flex items-center gap-1 cursor-pointer pt-1"
                       >
                         <span>View Imaging</span>
@@ -1095,8 +1278,18 @@ export const ClinicalHandoffPage: React.FC = () => {
                 <span className="bg-purple-100 text-[#3f1d8b] text-[10px] font-extrabold px-2.5 py-0.5 rounded-full uppercase">
                   Next Procedural Step
                 </span>
-                <span className="bg-emerald-50 text-emerald-700 text-[10px] font-bold px-2 py-0.5 rounded-full border border-emerald-200">
-                  Slot Hold Locked
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  !isAccepted
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : handoff?.handoffRecorded
+                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                }`}>
+                  {!isAccepted
+                    ? 'Locked (Acceptance Required)'
+                    : handoff?.handoffRecorded
+                    ? 'Handoff Recorded'
+                    : 'Handoff Pending'}
                 </span>
               </div>
 
@@ -1105,46 +1298,102 @@ export const ClinicalHandoffPage: React.FC = () => {
                   Procedural Appointment Scheduling
                 </h3>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Financial underwriting is locked. {offer.patientName} is cleared for procedural suite scheduling. Confirm the clinical slot now or select an available time.
+                  {isAccepted
+                    ? `Patient acceptance is confirmed. Record clinical handoff notes and schedule ${offer.patientName}'s procedure with ${doctorName}.`
+                    : `Clinical handoff and procedural scheduling are locked until ${offer.patientName} accepts the treatment offer.`}
                 </p>
               </div>
 
               {/* Detail Box */}
               <div className="bg-purple-50/50 border border-purple-200 rounded-xl p-3.5 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <span className="font-bold text-xs text-[#0f172a]">{offer.facility || 'Interventional Suite'}</span>
-                  <span className="bg-cyan-100 text-cyan-800 text-[9px] font-bold px-2 py-0.5 rounded-full">
-                    HOLDING
+                  <span className="font-bold text-xs text-[#0f172a]">{offer.facility || user.organization || 'Clinical Facility'}</span>
+                  <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${
+                    handoff?.handoffRecorded ? 'bg-emerald-100 text-emerald-800' : 'bg-cyan-100 text-cyan-800'
+                  }`}>
+                    {handoff?.handoffRecorded ? 'HANDOFF COMPLETE' : 'READY FOR HANDOFF'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-slate-700 font-semibold">
                   <Calendar className="size-3.5 text-[#3f1d8b]" />
-                  <span>{offer.expirationDate || 'Flexible Procedural Slot'}</span>
+                  <span>{offer.expirationDate || 'Doctor Schedule Availability'}</span>
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
                   <Clock className="size-3 text-slate-400" />
-                  <span>Pre-op arrival window: 2 hours prior to scheduled start</span>
+                  <span>
+                    {handoff?.recordedAt
+                      ? `Recorded ${new Date(handoff.recordedAt).toLocaleString()} by ${handoff.recordedBy || doctorName}`
+                      : 'Pre-op arrival window: 2 hours prior to scheduled start'}
+                  </span>
                 </div>
+              </div>
+
+              {/* Handoff Notes Input */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[11px] font-bold text-slate-700">
+                  Clinical Handoff Notes
+                </label>
+                <textarea
+                  rows={2}
+                  disabled={!isAccepted || isRecordingHandoff}
+                  value={handoffNotesInput}
+                  onChange={(e) => setHandoffNotesInput(e.target.value)}
+                  placeholder="Enter pre-op handoff instructions, priority, or care team notes..."
+                  className="w-full text-xs p-2.5 border border-slate-200 rounded-xl bg-white focus:ring-2 focus:ring-[#3f1d8b]/20 focus:border-[#3f1d8b] outline-none disabled:bg-slate-50 disabled:text-slate-400"
+                />
+                <button
+                  type="button"
+                  disabled={!isAccepted || isRecordingHandoff}
+                  onClick={handleRecordHandoff}
+                  className={`w-full py-2 border text-xs font-bold rounded-xl transition-colors ${
+                    isAccepted
+                      ? 'border-purple-300 bg-purple-50 hover:bg-purple-100 text-[#3f1d8b] cursor-pointer'
+                      : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed'
+                  }`}
+                >
+                  {isRecordingHandoff
+                    ? 'Recording Handoff...'
+                    : handoff?.handoffRecorded
+                    ? 'Update Clinical Handoff'
+                    : 'Record Clinical Handoff'}
+                </button>
               </div>
 
               {/* Actions */}
               <div className="flex flex-col gap-2 pt-1">
                 <button
                   type="button"
+                  disabled={!isAccepted || !isClinicallyCleared}
                   onClick={handleAdvanceToScheduling}
-                  className="w-full py-3 bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-bold rounded-xl shadow-md hover:opacity-95 transition-opacity flex items-center justify-center gap-2 cursor-pointer"
+                  className={`w-full py-3 text-xs font-bold rounded-xl flex items-center justify-center gap-2 ${
+                    isAccepted && isClinicallyCleared
+                      ? 'bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white shadow-md hover:opacity-95 transition-opacity cursor-pointer'
+                      : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
+                  }`}
                 >
-                  <span>Schedule / Confirm Cath Lab Slot</span>
-                  <ArrowRight className="w-4 h-4" />
+                  {(!isAccepted || !isClinicallyCleared) && <Lock className="w-4 h-4" />}
+                  <span>
+                    {!isAccepted
+                      ? 'Locked Until Patient Acceptance'
+                      : isClinicallyCleared
+                        ? 'Schedule / Confirm Procedure Slot'
+                        : 'Complete Required Clearances to Schedule'}
+                  </span>
+                  {isAccepted && isClinicallyCleared && <ArrowRight className="w-4 h-4" />}
                 </button>
 
                 <button
                   type="button"
+                  disabled={!isAccepted || !isClinicallyCleared}
                   onClick={handleAdvanceToScheduling}
-                  className="w-full py-2.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-colors shadow-2xs flex items-center justify-center gap-2 cursor-pointer"
+                  className={`w-full py-2.5 border text-xs font-bold rounded-xl transition-colors shadow-2xs flex items-center justify-center gap-2 ${
+                    isAccepted && isClinicallyCleared
+                      ? 'border-slate-200 bg-white hover:bg-slate-50 text-slate-700 cursor-pointer'
+                      : 'border-slate-200 bg-slate-50 text-slate-400 cursor-not-allowed'
+                  }`}
                 >
                   <Calendar className="w-4 h-4 text-slate-500" />
-                  <span>Select Alternative Available Slot</span>
+                  <span>Select Doctor Available Slot</span>
                 </button>
               </div>
             </div>
@@ -1211,8 +1460,8 @@ export const ClinicalHandoffPage: React.FC = () => {
                   <span className="font-bold text-slate-800">{doctorName}, MD</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Clearance Rule:</span>
-                  <span className="font-mono text-slate-700">#CR-FIN-15 Approved</span>
+                  <span className="text-slate-500">Clearance Policy:</span>
+                  <span className="font-mono text-slate-700">{clearance?.policy?.policyNumber || 'Standard Policy'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Plan Reference:</span>
@@ -1237,7 +1486,7 @@ export const ClinicalHandoffPage: React.FC = () => {
       {/* FOOTER */}
       <footer className="h-12 border-t border-[#e1e3e4] bg-[#f8f9fa] px-8 flex items-center justify-between text-[11px] text-slate-500 mt-auto shrink-0">
         <div className="flex items-center gap-2">
-          <span>Care ID Enterprise Health Platform • Cardiology Procedural Protocol 2026</span>
+          <span>Care ID Enterprise Health Platform • Clinical Procedural Protocol</span>
         </div>
         <div className="flex items-center gap-4">
           <span className="text-emerald-700 font-semibold">Medical EHR Sync: Active</span>

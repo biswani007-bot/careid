@@ -233,6 +233,8 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
           days = 180;
         } else if (durStr.contains('12 month') || durStr.contains('1 year')) {
           days = 365;
+        } else if (durStr.contains('24 month') || durStr.contains('2 year')) {
+          days = 730;
         }
         expiresAt = DateTime.now().add(Duration(days: days)).toIso8601String().split('T').first;
       }
@@ -240,16 +242,32 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
       final bool shareMedical = data['shareMedical'] ?? true;
       final bool shareDental = data['shareDental'] ?? true;
       final bool shareVision = data['shareVision'] ?? false;
-      final bool sharePrescriptions = data['sharePrescriptions'] ?? true;
-      final bool shareImmunizations = data['shareImmunizations'] ?? true;
       final bool shareEmergency = data['shareEmergency'] ?? true;
 
-      if (shareMedical || shareDental || shareVision || sharePrescriptions || shareImmunizations) {
+      if (shareMedical) {
         await FamilyService.instance.grantConsent(
           familyMemberId: memberId,
           category: 'MEDICAL_RECORDS',
           expiresAt: expiresAt,
-          notes: 'Standard clinical record sharing',
+          notes: 'Medical records sharing',
+        );
+      }
+
+      if (shareDental) {
+        await FamilyService.instance.grantConsent(
+          familyMemberId: memberId,
+          category: 'DENTAL_RECORDS',
+          expiresAt: expiresAt,
+          notes: 'Dental records sharing',
+        );
+      }
+
+      if (shareVision) {
+        await FamilyService.instance.grantConsent(
+          familyMemberId: memberId,
+          category: 'VISION_RECORDS',
+          expiresAt: expiresAt,
+          notes: 'Vision records sharing',
         );
       }
 
@@ -336,8 +354,6 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
     final bool shareMedical = data['shareMedical'] ?? true;
     final bool shareDental = data['shareDental'] ?? true;
     final bool shareVision = data['shareVision'] ?? false;
-    final bool sharePrescriptions = data['sharePrescriptions'] ?? true;
-    final bool shareImmunizations = data['shareImmunizations'] ?? true;
     final bool shareEmergency = data['shareEmergency'] ?? true;
     final bool temporaryAccess = data['temporaryAccess'] ?? false;
     final String duration = data['duration'] ?? '12 months';
@@ -581,10 +597,6 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
                   _buildAccessSummaryItem(Icons.description_outlined, 'Dental Records', shareDental),
                   const SizedBox(height: 8),
                   _buildAccessSummaryItem(Icons.remove_red_eye_outlined, 'Vision Records', shareVision),
-                  const SizedBox(height: 8),
-                  _buildAccessSummaryItem(Icons.medication_outlined, 'Prescriptions', sharePrescriptions),
-                  const SizedBox(height: 8),
-                  _buildAccessSummaryItem(Icons.vaccines_outlined, 'Immunizations', shareImmunizations),
                   const SizedBox(height: 8),
                   _buildAccessSummaryItem(Icons.emergency_outlined, 'Emergency Contact', shareEmergency),
                   const Divider(height: 20, color: Color(0x4DCBC4D4)),

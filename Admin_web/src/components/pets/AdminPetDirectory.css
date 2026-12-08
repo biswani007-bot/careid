@@ -1,0 +1,917 @@
+/* ==========================================================================
+   CareID Admin Portal — Pet Health Vault & Veterinary Services
+   Dedicated layout, spacing, table, and responsive modal styles.
+   ========================================================================== */
+
+.pet-vault-top-navbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.pet-vault-menu-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.pet-vault-menu-btn:hover {
+  background-color: #f1f5f9;
+  color: #1e293b;
+}
+
+@media (max-width: 1023px) {
+  .pet-vault-menu-btn {
+    display: inline-flex;
+  }
+}
+
+.pet-vault-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #64748b;
+  font-weight: 500;
+  min-width: 0;
+}
+
+.pet-vault-breadcrumb-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #1e293b;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pet-vault-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #64748b;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.pet-vault-refresh-btn:hover {
+  background-color: #f1f5f9;
+  color: #28006d;
+}
+
+/* Main Content Container */
+.pet-vault-main {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  width: 100%;
+}
+
+.pet-vault-container {
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 24px 32px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  box-sizing: border-box;
+}
+
+/* Page Title & Action Buttons */
+.pet-vault-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.pet-vault-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 420px;
+}
+
+.pet-vault-title {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pet-vault-title-icon {
+  color: #28006d;
+  flex-shrink: 0;
+}
+
+.pet-vault-subtitle {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: #64748b;
+}
+
+.pet-vault-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.pet-vault-btn-secondary,
+.pet-vault-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pet-vault-btn-secondary {
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.pet-vault-btn-secondary:hover {
+  background-color: #f8fafc;
+  border-color: #94a3b8;
+}
+
+.pet-vault-btn-primary {
+  border: 1px solid #28006d;
+  background-color: #28006d;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(40, 0, 109, 0.18);
+}
+
+.pet-vault-btn-primary:hover {
+  background-color: #3f1d8b;
+  border-color: #3f1d8b;
+}
+
+/* Statistics Cards */
+.pet-vault-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 1279px) {
+  .pet-vault-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .pet-vault-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 479px) {
+  .pet-vault-kpi-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pet-vault-kpi-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 112px;
+  box-sizing: border-box;
+}
+
+.pet-vault-kpi-card--highlight {
+  background: linear-gradient(135deg, #f5f3ff 0%, #eef2ff 100%);
+  border-color: #ddd6fe;
+}
+
+.pet-vault-kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #64748b;
+  line-height: 1.3;
+}
+
+.pet-vault-kpi-label--highlight {
+  color: #28006d;
+  font-weight: 700;
+}
+
+.pet-vault-kpi-value {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.pet-vault-kpi-value--indigo {
+  color: #312e81;
+}
+
+.pet-vault-kpi-value--purple {
+  color: #581c87;
+}
+
+.pet-vault-kpi-value--emerald {
+  color: #047857;
+}
+
+.pet-vault-kpi-value--brand {
+  color: #28006d;
+}
+
+.pet-vault-kpi-meta {
+  margin: 0;
+  font-size: 11.5px;
+  color: #94a3b8;
+  line-height: 1.3;
+}
+
+.pet-vault-kpi-meta--emerald {
+  color: #059669;
+}
+
+.pet-vault-kpi-meta--brand {
+  color: #6d28d9;
+  font-weight: 500;
+}
+
+/* Directory Tabs */
+.pet-vault-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-bottom: 1px solid #e2e8f0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.pet-vault-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  color: #64748b;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.pet-vault-tab:hover {
+  color: #1e293b;
+}
+
+.pet-vault-tab--active {
+  color: #28006d;
+  border-bottom-color: #28006d;
+  font-weight: 700;
+}
+
+.pet-vault-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 700;
+  background-color: #f1f5f9;
+  color: #475569;
+}
+
+.pet-vault-tab--active .pet-vault-tab-count {
+  background-color: #ede9fe;
+  color: #28006d;
+}
+
+.pet-vault-tab--active .pet-vault-tab-count--emerald {
+  background-color: #d1fae5;
+  color: #065f46;
+}
+
+/* Section Stack */
+.pet-vault-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Filter & Search Bar */
+.pet-vault-filter-bar {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pet-vault-search-wrap {
+  position: relative;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.pet-vault-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #94a3b8;
+  pointer-events: none;
+}
+
+.pet-vault-search-input {
+  width: 100%;
+  height: 40px;
+  padding: 8px 14px 8px 38px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #0f172a;
+  background-color: #ffffff;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.pet-vault-search-input:focus {
+  border-color: #6c2bd9;
+  box-shadow: 0 0 0 3px rgba(108, 43, 217, 0.14);
+}
+
+.pet-vault-filter-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pet-vault-select {
+  height: 40px;
+  min-width: 160px;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #334155;
+  background-color: #ffffff;
+  outline: none;
+  cursor: pointer;
+}
+
+.pet-vault-select:focus {
+  border-color: #6c2bd9;
+  box-shadow: 0 0 0 3px rgba(108, 43, 217, 0.14);
+}
+
+/* Table Card & Horizontal Scroll */
+.pet-vault-table-card {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+.pet-vault-table-header-bar {
+  padding: 16px 20px;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pet-vault-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pet-vault-table {
+  width: 100%;
+  min-width: 980px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 13px;
+}
+
+.pet-vault-table thead tr {
+  background-color: #f8fafc;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.pet-vault-table th {
+  padding: 12px 16px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.pet-vault-table tbody tr {
+  border-bottom: 1px solid #f1f5f9;
+  transition: background-color 0.12s ease;
+}
+
+.pet-vault-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.pet-vault-table tbody tr:hover {
+  background-color: #f8fafc;
+}
+
+.pet-vault-table td {
+  padding: 14px 16px;
+  vertical-align: middle;
+  color: #334155;
+}
+
+.pet-vault-th-right,
+.pet-vault-td-right {
+  text-align: right;
+}
+
+.pet-vault-entity-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 180px;
+}
+
+.pet-vault-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  background-color: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  color: #28006d;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pet-vault-entity-name {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.pet-vault-entity-sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: #64748b;
+  line-height: 1.3;
+}
+
+.pet-vault-mono-pill {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background-color: #f1f5f9;
+  color: #1e293b;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.pet-vault-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.pet-vault-pill-btn--emerald {
+  background-color: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.pet-vault-pill-btn--emerald:hover {
+  background-color: #d1fae5;
+}
+
+.pet-vault-pill-btn--purple {
+  background-color: #f5f3ff;
+  color: #28006d;
+  border: 1px solid #ddd6fe;
+}
+
+.pet-vault-pill-btn--purple:hover {
+  background-color: #ede9fe;
+}
+
+.pet-vault-pill-btn--muted {
+  background-color: #f8fafc;
+  color: #64748b;
+  border: 1px solid #e2e8f0;
+}
+
+.pet-vault-pill-btn--muted:hover {
+  background-color: #f1f5f9;
+}
+
+/* Action Icon Buttons */
+.pet-vault-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pet-vault-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.pet-vault-icon-btn--view {
+  color: #475569;
+}
+
+.pet-vault-icon-btn--view:hover {
+  background-color: #f5f3ff;
+  color: #28006d;
+  border-color: #ddd6fe;
+}
+
+.pet-vault-icon-btn--edit {
+  color: #059669;
+}
+
+.pet-vault-icon-btn--edit:hover {
+  background-color: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.pet-vault-icon-btn--delete {
+  color: #e11d48;
+}
+
+.pet-vault-icon-btn--delete:hover {
+  background-color: #fff1f2;
+  color: #be123c;
+  border-color: #fecdd3;
+}
+
+.pet-vault-details-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pet-vault-details-btn:hover {
+  background-color: #f8fafc;
+  border-color: #94a3b8;
+}
+
+/* Empty & Loading States */
+.pet-vault-state-box {
+  padding: 56px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+/* Modals */
+.pet-vault-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background-color: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(2px);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.pet-vault-modal {
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.pet-vault-modal--wide {
+  max-width: 680px;
+}
+
+.pet-vault-modal-header {
+  padding: 18px 24px;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.pet-vault-modal-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pet-vault-modal-subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+.pet-vault-modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.pet-vault-modal-close:hover {
+  background-color: #f1f5f9;
+  color: #0f172a;
+}
+
+.pet-vault-modal-body {
+  padding: 20px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pet-vault-modal-footer {
+  padding: 14px 24px;
+  border-top: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.pet-vault-form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pet-vault-form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pet-vault-summary-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+}
+
+.pet-vault-field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.pet-vault-field-input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #0f172a;
+  background-color: #ffffff;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.pet-vault-field-input:focus {
+  border-color: #6c2bd9;
+  box-shadow: 0 0 0 3px rgba(108, 43, 217, 0.14);
+}
+
+.pet-vault-info-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pet-vault-info-card--purple {
+  background-color: #f5f3ff;
+  border-color: #ddd6fe;
+}
+
+.pet-vault-info-card--indigo {
+  background-color: #eef2ff;
+  border-color: #c7d2fe;
+}
+
+.pet-vault-list-row {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pet-vault-toast {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 1100;
+  background-color: #0f172a;
+  color: #ffffff;
+  padding: 12px 16px;
+  border-radius: 12px;
+  box-shadow: 0 12px 24px rgba(15, 23, 42, 0.25);
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Tablet & Mobile Responsiveness */
+@media (max-width: 1024px) {
+  .pet-vault-container {
+    padding: 20px 24px 40px;
+    gap: 20px;
+  }
+}
+
+@media (max-width: 640px) {
+  .pet-vault-container {
+    padding: 16px 14px 32px;
+    gap: 16px;
+  }
+
+  .pet-vault-title {
+    font-size: 19px;
+    align-items: flex-start;
+  }
+
+  .pet-vault-actions {
+    width: 100%;
+  }
+
+  .pet-vault-actions .pet-vault-btn-secondary,
+  .pet-vault-actions .pet-vault-btn-primary {
+    flex: 1 1 0%;
+  }
+
+  .pet-vault-filter-bar {
+    padding: 12px;
+  }
+
+  .pet-vault-filter-select-wrap {
+    width: 100%;
+  }
+
+  .pet-vault-select {
+    flex: 1;
+    width: 100%;
+  }
+
+  .pet-vault-form-grid-2,
+  .pet-vault-form-grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .pet-vault-summary-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pet-vault-modal-header,
+  .pet-vault-modal-body,
+  .pet-vault-modal-footer {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+}

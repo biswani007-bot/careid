@@ -24,6 +24,11 @@ export interface FinancingApplication {
   optionId: string;
   partnerName: string;
   facilityId?: string | null;
+  facilityName?: string | null;
+  treatmentOfferId?: string | null;
+  offerNumber?: string | null;
+  financingOfferId?: string | null;
+  patientName?: string | null;
   treatmentName?: string | null;
   requestedAmount: number;
   tenureMonths: number;

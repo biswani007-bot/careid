@@ -17,8 +17,6 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
   bool _medicalRecords = true;
   bool _dentalRecords = true;
   bool _visionRecords = false;
-  bool _prescriptions = true;
-  bool _immunizations = true;
   bool _emergencyContact = true;
   bool _temporaryAccess = true;
   String _selectedDuration = '12 months';
@@ -34,8 +32,6 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
         if (args['shareMedical'] is bool) _medicalRecords = args['shareMedical'] as bool;
         if (args['shareDental'] is bool) _dentalRecords = args['shareDental'] as bool;
         if (args['shareVision'] is bool) _visionRecords = args['shareVision'] as bool;
-        if (args['sharePrescriptions'] is bool) _prescriptions = args['sharePrescriptions'] as bool;
-        if (args['shareImmunizations'] is bool) _immunizations = args['shareImmunizations'] as bool;
         if (args['shareEmergency'] is bool) _emergencyContact = args['shareEmergency'] as bool;
         if (args['temporaryAccess'] is bool) _temporaryAccess = args['temporaryAccess'] as bool;
         if (args['duration'] is String) _selectedDuration = args['duration'] as String;
@@ -97,8 +93,6 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
       'shareMedical': _medicalRecords,
       'shareDental': _dentalRecords,
       'shareVision': _visionRecords,
-      'sharePrescriptions': _prescriptions,
-      'shareImmunizations': _immunizations,
       'shareEmergency': _emergencyContact,
       'temporaryAccess': _temporaryAccess,
       'duration': _selectedDuration,
@@ -357,26 +351,6 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
             subtitle: 'Eye exams and prescriptions',
             value: _visionRecords,
             onChanged: (v) => setState(() => _visionRecords = v),
-          ),
-          const Divider(height: 1, color: Color(0x4DCBC4D4)),
-          _buildPermissionTile(
-            icon: Icons.medication_outlined,
-            iconBg: const Color(0xFFD9FAFC),
-            iconColor: const Color(0xFF006971),
-            title: 'Prescriptions',
-            subtitle: 'Medication list and refill details',
-            value: _prescriptions,
-            onChanged: (v) => setState(() => _prescriptions = v),
-          ),
-          const Divider(height: 1, color: Color(0x4DCBC4D4)),
-          _buildPermissionTile(
-            icon: Icons.vaccines_outlined,
-            iconBg: const Color(0xFFD9FAFC),
-            iconColor: const Color(0xFF006971),
-            title: 'Immunizations',
-            subtitle: 'Vaccination history and certificates',
-            value: _immunizations,
-            onChanged: (v) => setState(() => _immunizations = v),
           ),
           const Divider(height: 1, color: Color(0x4DCBC4D4)),
           _buildPermissionTile(

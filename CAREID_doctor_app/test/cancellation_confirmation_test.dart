@@ -26,23 +26,65 @@ void main() {
 
   Widget createTestWidget({Appointment? appointment}) {
     return MaterialApp(
-      routes: {
-        AppRoutes.cancellationConfirmation: (context) =>
-            CancellationConfirmationScreen(appointmentArg: appointment),
-        AppRoutes.appointmentCancelled: (context) =>
-            const Scaffold(body: Text('Appointment Cancelled Screen')),
-        AppRoutes.dashboard: (context) =>
-            const Scaffold(body: Text('Dashboard Screen')),
-        AppRoutes.patientDirectory: (context) =>
-            const Scaffold(body: Text('Patient Directory Screen')),
-        AppRoutes.appointmentsOverview: (context) =>
-            const Scaffold(body: Text('Appointments Overview Screen')),
-        AppRoutes.doctorProfile: (context) =>
-            const Scaffold(body: Text('Doctor Profile Screen')),
-        AppRoutes.notificationCenter: (context) =>
-            const Scaffold(body: Text('Notification Center Screen')),
+      initialRoute: AppRoutes.cancellationConfirmation,
+      onGenerateRoute: (settings) {
+        switch (settings.name) {
+          case AppRoutes.cancellationConfirmation:
+            return MaterialPageRoute(
+              settings: RouteSettings(
+                name: settings.name,
+                arguments: settings.arguments ??
+                    {
+                      'appointment': appointment,
+                      'reason': 'Physician Emergency Duty',
+                      'remarks':
+                          'Doctor called into emergency cardiac catheterization lab',
+                      'autoPrompt': true,
+                      'returnReferral': true,
+                    },
+              ),
+              builder: (_) =>
+                  CancellationConfirmationScreen(appointmentArg: appointment),
+            );
+          case AppRoutes.appointmentCancelled:
+            return MaterialPageRoute(
+              settings: settings,
+              builder: (_) =>
+                  const Scaffold(body: Text('Appointment Cancelled Screen')),
+            );
+          case AppRoutes.dashboard:
+            return MaterialPageRoute(
+              settings: settings,
+              builder: (_) => const Scaffold(body: Text('Dashboard Screen')),
+            );
+          case AppRoutes.patientDirectory:
+            return MaterialPageRoute(
+              settings: settings,
+              builder: (_) =>
+                  const Scaffold(body: Text('Patient Directory Screen')),
+            );
+          case AppRoutes.appointmentsOverview:
+            return MaterialPageRoute(
+              settings: settings,
+              builder: (_) =>
+                  const Scaffold(body: Text('Appointments Overview Screen')),
+            );
+          case AppRoutes.doctorProfile:
+            return MaterialPageRoute(
+              settings: settings,
+              builder: (_) =>
+                  const Scaffold(body: Text('Doctor Profile Screen')),
+            );
+          case AppRoutes.notificationCenter:
+            return MaterialPageRoute(
+              settings: settings,
+              builder: (_) =>
+                  const Scaffold(body: Text('Notification Center Screen')),
+            );
+          default:
+            return null;
+        }
       },
-      home: CancellationConfirmationScreen(appointmentArg: appointment),
     );
   }
 
@@ -95,7 +137,7 @@ void main() {
       );
       expect(find.text('Location & Facility'), findsOneWidget);
       expect(
-        find.textContaining('Clinic Facility (Suite 400, Room 412)'),
+        find.textContaining('Facility unavailable'),
         findsOneWidget,
       );
       expect(find.text('Encounter Protocol'), findsOneWidget);

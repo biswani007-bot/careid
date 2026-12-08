@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -14,13 +14,143 @@ import {
   Info,
   CheckCircle2,
   X,
+  RefreshCw,
+  AlertTriangle,
 } from 'lucide-react';
-import { INITIAL_NOTIFICATIONS, NotificationItem } from './types';
+import { NotificationCategory, NotificationItem, NotificationSeverity } from './types';
+import {
+  dashboardService,
+  DashboardNotification,
+  dispatchNotificationsUpdated,
+} from '@/services/dashboardService';
+
+function parseNotificationMetadata(
+  raw: Record<string, unknown> | string | null | undefined
+): Record<string, unknown> | null {
+  if (!raw) return null;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  return typeof raw === 'object' && !Array.isArray(raw) ? raw : null;
+}
+
+function resolveTreatmentOfferRoute(treatmentOfferId: string, status?: string): string {
+  const normalizedStatus = String(status || '').toUpperCase();
+  if (normalizedStatus === 'RATIFIED_ACCEPTED') {
+    return `/treatment-offers/${treatmentOfferId}/accepted`;
+  }
+  if (normalizedStatus === 'DRAFT') {
+    return `/treatment-offers/${treatmentOfferId}/review`;
+  }
+  return `/treatment-offers/${treatmentOfferId}/status`;
+}
+
+function formatNotificationTime(dateStr?: string | null): string {
+  if (!dateStr) return 'Just now';
+  const d = new Date(dateStr);
+  if (isNaN(d.getTime())) return 'Recent';
+  const now = new Date();
+  const diffMs = now.getTime() - d.getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  if (diffMins < 1) return 'Just now';
+  if (diffMins < 60) return `${diffMins}m ago`;
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24 && d.toDateString() === now.toDateString()) {
+    return d.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  }
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+function mapDashboardNotificationToItem(raw: DashboardNotification): NotificationItem {
+  const metadata = parseNotificationMetadata(raw.metadata);
+  const treatmentOfferId =
+    typeof metadata?.treatmentOfferId === 'string' && metadata.treatmentOfferId.trim()
+      ? metadata.treatmentOfferId.trim()
+      : undefined;
+  const treatmentOfferStatus =
+    typeof metadata?.status === 'string'
+      ? metadata.status
+      : typeof metadata?.offerStatus === 'string'
+      ? metadata.offerStatus
+      : undefined;
+
+  const priority = String(raw.priority || '').toUpperCase();
+  const nType = String(raw.notificationType || raw.type || '').toUpperCase();
+
+  let severity: NotificationSeverity = 'info';
+  if (priority === 'CRITICAL') severity = 'critical';
+  else if (priority === 'HIGH') severity = 'high';
+  else if (priority === 'MEDIUM') severity = 'medium';
+  else if (nType.includes('SYSTEM')) severity = 'system';
+
+  let category: NotificationCategory = 'system';
+  if (severity === 'critical') category = 'critical';
+  else if (nType.includes('REFERRAL')) category = 'referral';
+  else if (nType.includes('OCR') || nType.includes('REPORT') || nType.includes('LAB')) category = 'ocr';
+  else if (nType.includes('PRESCRIPTION') || nType.includes('TREATMENT') || nType.includes('OFFER') || treatmentOfferId) {
+    category = 'prescription';
+  } else if (nType.includes('PATIENT') || nType.includes('APPOINTMENT')) category = 'patient';
+
+  const badge =
+    severity === 'critical'
+      ? 'CRITICAL'
+      : severity === 'high'
+      ? 'URGENT'
+      : treatmentOfferId
+      ? 'TREATMENT'
+      : nType
+      ? nType.replace(/_/g, ' ')
+      : undefined;
+
+  const actionUrl = treatmentOfferId
+    ? resolveTreatmentOfferRoute(treatmentOfferId, treatmentOfferStatus)
+    : typeof metadata?.actionUrl === 'string'
+    ? metadata.actionUrl
+    : undefined;
+
+  const actionLabel = treatmentOfferId
+    ? 'View Treatment Offer'
+    : typeof metadata?.actionLabel === 'string'
+    ? metadata.actionLabel
+    : actionUrl
+    ? 'Open Details'
+    : undefined;
+
+  const isRead = Boolean(raw.readAt) || String(raw.status || '').toUpperCase() === 'READ';
+
+  return {
+    id: raw.id,
+    category,
+    severity,
+    title: raw.title || 'Clinical Notification',
+    badge,
+    time: formatNotificationTime(raw.sentAt || raw.createdAt),
+    body: raw.message || '',
+    patientName: typeof metadata?.patientName === 'string' ? metadata.patientName : undefined,
+    patientId: typeof metadata?.patientId === 'string' ? metadata.patientId : undefined,
+    actionLabel,
+    actionUrl,
+    isRead,
+    metadata,
+    treatmentOfferId,
+    treatmentOfferStatus,
+  };
+}
 
 export const NotificationCenterPage: React.FC = () => {
   const navigate = useNavigate();
 
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState<number>(0);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -30,30 +160,98 @@ export const NotificationCenterPage: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3000);
   };
 
+  const fetchNotificationsData = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
+    try {
+      const [list, count] = await Promise.all([
+        dashboardService.getNotifications(),
+        dashboardService.getUnreadNotificationCount().catch(() => null),
+      ]);
+      const mapped = list.map(mapDashboardNotificationToItem);
+      setNotifications(mapped);
+      setUnreadCount(
+        count !== null ? count : mapped.filter((n) => !n.isRead).length
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load notifications';
+      setLoadError(msg);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchNotificationsData();
+  }, [fetchNotificationsData]);
+
   // Mark single notification as read
-  const handleMarkAsRead = (id: string, e?: React.MouseEvent) => {
+  const handleMarkAsRead = async (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
-    );
-    showToast('Notification marked as read');
+    const target = notifications.find((n) => n.id === id);
+    if (!target || target.isRead) return;
+
+    try {
+      await dashboardService.markNotificationRead(id);
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, isRead: true } : n))
+      );
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+      dispatchNotificationsUpdated();
+      showToast('Notification marked as read');
+    } catch {
+      showToast('Failed to mark notification as read');
+    }
   };
 
   // Mark all as read
-  const handleMarkAllAsRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    showToast('All notifications marked as read');
+  const handleMarkAllAsRead = async () => {
+    try {
+      await dashboardService.markAllNotificationsRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      setUnreadCount(0);
+      dispatchNotificationsUpdated();
+      showToast('All notifications marked as read');
+    } catch {
+      showToast('Failed to mark all notifications as read');
+    }
   };
 
-  // Dismiss notification
+  // Handle clicking a notification row or its primary action
+  const handleNotificationClick = async (item: NotificationItem) => {
+    if (!item.isRead) {
+      try {
+        await dashboardService.markNotificationRead(item.id);
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === item.id ? { ...n, isRead: true } : n))
+        );
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+        dispatchNotificationsUpdated();
+      } catch {
+        // Proceed to navigation even if mark-read request fails
+      }
+    }
+
+    if (item.treatmentOfferId) {
+      navigate(
+        resolveTreatmentOfferRoute(item.treatmentOfferId, item.treatmentOfferStatus)
+      );
+      return;
+    }
+
+    if (item.actionUrl) {
+      navigate(item.actionUrl);
+    }
+  };
+
+  // Dismiss notification from view
   const handleDismiss = (id: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
     setNotifications((prev) => prev.filter((n) => n.id !== id));
     showToast('Notification dismissed');
   };
 
-  // Computed counts
-  const unreadCount = useMemo(() => notifications.filter((n) => !n.isRead).length, [notifications]);
+  // Computed category counts
   const criticalCount = useMemo(
     () => notifications.filter((n) => n.category === 'critical' && !n.isRead).length,
     [notifications]
@@ -66,6 +264,15 @@ export const NotificationCenterPage: React.FC = () => {
     () => notifications.filter((n) => n.category === 'ocr' && !n.isRead).length,
     [notifications]
   );
+  const prescriptionCount = useMemo(
+    () => notifications.filter((n) => n.category === 'prescription' && !n.isRead).length,
+    [notifications]
+  );
+  const readRatePercent = useMemo(() => {
+    if (notifications.length === 0) return 100;
+    const readCount = Math.max(0, notifications.length - unreadCount);
+    return Math.min(100, Math.round((readCount / notifications.length) * 100));
+  }, [notifications.length, unreadCount]);
 
   // Filtered notifications
   const filteredNotifications = useMemo(() => {
@@ -105,33 +312,23 @@ export const NotificationCenterPage: React.FC = () => {
         </div>
       )}
 
-      {/* Demonstration Banner */}
-      <div className="bg-purple-50/70 border border-purple-200/80 rounded-2xl p-4 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="size-9 rounded-xl bg-[#28006d] text-white flex items-center justify-center shrink-0">
-            <Bell className="size-4.5" />
+      {/* Live Sync Header Banner */}
+      {loadError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <AlertTriangle className="size-5 text-rose-600 shrink-0" />
+            <p className="text-xs font-medium text-rose-800">{loadError}</p>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-[#28006d]">Demonstration Mode</span>
-              <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-purple-100 text-[#5b14b8]">
-                Local Frontend State
-              </span>
-            </div>
-            <p className="text-xs text-slate-600 mt-0.5">
-              Live WebSocket push delivery is simulated. Actions update frontend state and route to verified milestone workstations.
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={() => void fetchNotificationsData()}
+            className="shrink-0 text-xs font-semibold text-rose-700 hover:text-rose-900 flex items-center gap-1.5"
+          >
+            <RefreshCw className="size-3.5" />
+            <span>Retry</span>
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={() => navigate('/settings/notifications')}
-          className="shrink-0 text-xs font-semibold text-[#28006d] hover:text-[#5b14b8] flex items-center gap-1.5 transition-colors"
-        >
-          <SlidersHorizontal className="size-3.5" />
-          <span>Preferences</span>
-        </button>
-      </div>
+      )}
 
       {/* Main Content Layout: 2 Columns */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -152,14 +349,25 @@ export const NotificationCenterPage: React.FC = () => {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={handleMarkAllAsRead}
-              className="px-4 py-2 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-[#28006d] text-xs font-semibold flex items-center gap-2 transition-colors shadow-xs w-fit"
-            >
-              <CheckCheck className="size-4 text-[#28006d]" />
-              <span>Mark all as read</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => navigate('/settings/notifications')}
+                className="px-3.5 py-2 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs w-fit"
+              >
+                <SlidersHorizontal className="size-3.5" />
+                <span>Preferences</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleMarkAllAsRead()}
+                disabled={unreadCount === 0}
+                className="px-4 py-2 rounded-full border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-50 text-[#28006d] text-xs font-semibold flex items-center gap-2 transition-colors shadow-xs w-fit"
+              >
+                <CheckCheck className="size-4 text-[#28006d]" />
+                <span>Mark all as read</span>
+              </button>
+            </div>
           </div>
 
           {/* Bento Style Summary Cards (1:3964) */}
@@ -318,7 +526,12 @@ export const NotificationCenterPage: React.FC = () => {
             </div>
 
             {/* Notification Rows */}
-            {filteredNotifications.length === 0 ? (
+            {isLoading ? (
+              <div className="py-16 text-center space-y-3">
+                <div className="size-10 rounded-full border-2 border-[#5b14b8] border-t-transparent animate-spin mx-auto" />
+                <div className="text-xs font-medium text-slate-500">Loading notifications...</div>
+              </div>
+            ) : filteredNotifications.length === 0 ? (
               <div className="py-16 text-center space-y-3">
                 <div className="size-12 rounded-full bg-slate-100 text-slate-400 mx-auto flex items-center justify-center">
                   <Bell className="size-6" />
@@ -343,7 +556,10 @@ export const NotificationCenterPage: React.FC = () => {
                 <div
                   key={item.id}
                   data-testid={`notification-item-${item.id}`}
+                  onClick={() => void handleNotificationClick(item)}
                   className={`p-5 flex items-start gap-4 transition-colors relative ${
+                    item.treatmentOfferId || item.actionUrl ? 'cursor-pointer' : ''
+                  } ${
                     item.severity === 'critical'
                       ? 'bg-rose-50/30 hover:bg-rose-50/50'
                       : item.isRead
@@ -419,7 +635,10 @@ export const NotificationCenterPage: React.FC = () => {
                       {item.actionLabel && item.actionUrl && (
                         <button
                           type="button"
-                          onClick={() => navigate(item.actionUrl!)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleNotificationClick(item);
+                          }}
                           className={`px-4 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-xs ${
                             item.severity === 'critical'
                               ? 'bg-[#ba1a1a] text-white hover:bg-[#93000a]'
@@ -434,7 +653,7 @@ export const NotificationCenterPage: React.FC = () => {
                       {!item.isRead ? (
                         <button
                           type="button"
-                          onClick={(e) => handleMarkAsRead(item.id, e)}
+                          onClick={(e) => void handleMarkAsRead(item.id, e)}
                           className="px-3 py-1.5 rounded-full border border-slate-200 hover:bg-slate-100 text-slate-600 text-xs font-medium transition-colors"
                         >
                           Mark as read
@@ -475,10 +694,10 @@ export const NotificationCenterPage: React.FC = () => {
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-600 font-medium">Alert Read Rate</span>
-                <span className="text-slate-900 font-bold">75%</span>
+                <span className="text-slate-900 font-bold">{readRatePercent}%</span>
               </div>
               <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                <div className="h-full bg-[#5b14b8] rounded-full" style={{ width: '75%' }} />
+                <div className="h-full bg-[#5b14b8] rounded-full" style={{ width: `${readRatePercent}%` }} />
               </div>
             </div>
 
@@ -508,7 +727,7 @@ export const NotificationCenterPage: React.FC = () => {
               <div className="pt-1 flex items-start gap-3">
                 <div className="size-2 rounded-full bg-[#ba1a1a] mt-1.5 shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-slate-900">3 Critical Labs</div>
+                  <div className="text-xs font-bold text-slate-900">{criticalCount} Critical Alerts</div>
                   <div className="text-[11px] text-slate-500">Require immediate physician attention</div>
                 </div>
               </div>
@@ -516,7 +735,7 @@ export const NotificationCenterPage: React.FC = () => {
               <div className="pt-3 flex items-start gap-3">
                 <div className="size-2 rounded-full bg-cyan-500 mt-1.5 shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-slate-900">5 New Referrals</div>
+                  <div className="text-xs font-bold text-slate-900">{pendingReferralCount} Pending Referrals</div>
                   <div className="text-[11px] text-slate-500">Pending specialist triage & review</div>
                 </div>
               </div>
@@ -524,8 +743,8 @@ export const NotificationCenterPage: React.FC = () => {
               <div className="pt-3 flex items-start gap-3">
                 <div className="size-2 rounded-full bg-purple-500 mt-1.5 shrink-0" />
                 <div>
-                  <div className="text-xs font-bold text-slate-900">12 Prescriptions</div>
-                  <div className="text-[11px] text-slate-500">Awaiting digital signature & DEA verification</div>
+                  <div className="text-xs font-bold text-slate-900">{prescriptionCount} Treatment & Rx</div>
+                  <div className="text-[11px] text-slate-500">Unread treatment offers & prescriptions</div>
                 </div>
               </div>
             </div>

@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'core/routes/app_routes.dart';
 import 'core/services/fcm_service.dart';
+import 'core/services/session_service.dart';
 import 'core/theme/app_theme.dart';
 import 'data/models/clinical_models.dart';
+import 'data/services/careid_api_services.dart';
 
 // Auth & Onboarding
 import 'features/auth/splash_screen.dart';
@@ -80,6 +83,18 @@ import 'features/appointments/appointment_cancelled_screen.dart';
 import 'features/notifications_messages/doctor_notification_center_screen.dart';
 import 'features/notifications_messages/patient_messages_screen.dart';
 
+// Treatment Offers
+import 'features/treatment_offers/screens/doctor_treatment_offers_screen.dart';
+import 'features/treatment_offers/screens/doctor_cash_discount_requests_screen.dart';
+import 'features/treatment_offers/screens/doctor_accepted_offers_screen.dart';
+import 'features/treatment_offers/screens/doctor_treatment_offer_create_screen.dart';
+import 'features/treatment_offers/screens/doctor_treatment_offer_detail_screen.dart';
+import 'features/treatment_offers/screens/doctor_clinical_handoff_screen.dart';
+import 'features/treatment_offers/screens/doctor_offer_clearance_screen.dart';
+import 'features/treatment_offers/screens/doctor_procedure_availability_screen.dart';
+import 'features/treatment_offers/screens/doctor_procedure_booking_confirm_screen.dart';
+import 'features/treatment_offers/screens/doctor_offer_status_history_screen.dart';
+
 // Profile & Settings
 import 'features/profile_settings/doctor_profile_screen.dart';
 import 'features/profile_settings/doctor_settings_hub_screen.dart';
@@ -90,8 +105,9 @@ import 'features/profile_settings/support_app_info_screen.dart';
 import 'features/profile_settings/security_privacy_screen.dart';
 import 'features/profile_settings/professional_credentials_screen.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SessionService().init();
   unawaited(FcmService.instance.initialize());
   runApp(const CareIdDoctorApp());
 }
@@ -107,9 +123,13 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
   static const MethodChannel _navChannel =
       MethodChannel('com.careid.doctor/navigation');
 
+  StreamSubscription<RemoteMessage>? _fcmOpenedSub;
+  StreamSubscription<RemoteMessage>? _fcmForegroundSub;
+
   @override
   void initState() {
     super.initState();
+    _initFcmDeepLinks();
     _navChannel.setMethodCallHandler((call) async {
       if (call.method == 'navigate') {
         final route = call.arguments?['route'] as String?;
@@ -130,6 +150,85 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
         }
       }
     });
+  }
+
+  void _initFcmDeepLinks() {
+    _fcmOpenedSub = FcmService.instance.onMessageOpenedApp.listen((message) {
+      _handleFcmNavigation(message);
+    });
+
+    _fcmForegroundSub = FcmService.instance.onForegroundMessage.listen((message) {
+      NotificationService().getUnreadCount();
+      final cashDiscountId = _extractCashDiscountRequestId(message.data);
+      final offerId = _extractTreatmentOfferId(message.data);
+      if (cashDiscountId != null || offerId != null) {
+        final ctx = AppRoutes.navigatorKey.currentContext;
+        if (ctx != null && ctx.mounted) {
+          final title = message.notification?.title ?? 'CareID Update';
+          final body = message.notification?.body ?? 'Tap to view request details.';
+          ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+            SnackBar(
+              content: Text('$title: $body'),
+              action: SnackBarAction(
+                label: 'View',
+                onPressed: () => _handleFcmNavigation(message),
+              ),
+            ),
+          );
+        }
+      }
+    });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final initialMessage = FcmService.instance.consumeInitialMessage();
+      if (initialMessage != null) {
+        _handleFcmNavigation(initialMessage);
+      }
+    });
+  }
+
+  String? _extractTreatmentOfferId(Map<String, dynamic> data) {
+    final raw = data['treatmentOfferId'] ?? data['offerId'];
+    if (raw == null) return null;
+    final id = raw.toString().trim();
+    return id.isEmpty ? null : id;
+  }
+
+  String? _extractCashDiscountRequestId(Map<String, dynamic> data) {
+    final raw = data['cashDiscountRequestId'] ?? data['requestId'];
+    if (raw == null) return null;
+    final id = raw.toString().trim();
+    return id.isEmpty ? null : id;
+  }
+
+  void _handleFcmNavigation(RemoteMessage message) {
+    final cashDiscountId = _extractCashDiscountRequestId(message.data);
+    if (cashDiscountId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        AppRoutes.navigatorKey.currentState?.pushNamed(
+          AppRoutes.cashDiscountRequests,
+          arguments: {'requestId': cashDiscountId},
+        );
+      });
+      return;
+    }
+
+    final offerId = _extractTreatmentOfferId(message.data);
+    if (offerId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        AppRoutes.navigatorKey.currentState?.pushNamed(
+          AppRoutes.treatmentOfferDetail,
+          arguments: {'offerId': offerId},
+        );
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _fcmOpenedSub?.cancel();
+    _fcmForegroundSub?.cancel();
+    super.dispose();
   }
 
   @override
@@ -250,6 +349,28 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
         AppRoutes.notificationCenter: (context) =>
             const DoctorNotificationCenterScreen(),
         AppRoutes.patientMessages: (context) => const PatientMessagesScreen(),
+
+        // Treatment Offers
+        AppRoutes.treatmentOffers: (context) =>
+            const DoctorTreatmentOffersScreen(),
+        AppRoutes.acceptedTreatmentOffers: (context) =>
+            const DoctorAcceptedOffersScreen(),
+        AppRoutes.treatmentOfferCreate: (context) =>
+            const DoctorTreatmentOfferCreateScreen(),
+        AppRoutes.treatmentOfferDetail: (context) =>
+            const DoctorTreatmentOfferDetailScreen(),
+        AppRoutes.cashDiscountRequests: (context) =>
+            const DoctorCashDiscountRequestsScreen(),
+        AppRoutes.offerClinicalHandoff: (context) =>
+            const DoctorClinicalHandoffScreen(),
+        AppRoutes.offerClearance: (context) =>
+            const DoctorOfferClearanceScreen(),
+        AppRoutes.offerProcedureAvailability: (context) =>
+            const DoctorProcedureAvailabilityScreen(),
+        AppRoutes.offerBookingConfirm: (context) =>
+            const DoctorProcedureBookingConfirmScreen(),
+        AppRoutes.offerStatusHistory: (context) =>
+            const DoctorOfferStatusHistoryScreen(),
 
         // Profile & Settings
         AppRoutes.doctorProfile: (context) => const DoctorProfileScreen(),

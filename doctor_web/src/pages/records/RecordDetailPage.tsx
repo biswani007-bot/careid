@@ -20,14 +20,17 @@ import {
   Eye,
   Loader2,
 } from 'lucide-react';
+import { ApiError } from '@/services/apiClient';
 import { patientService, MedicalRecord, PatientProfileDetail } from '@/services/patientService';
 import { dashboardService, DoctorProfile } from '@/services/dashboardService';
 import { authService } from '@/services/authService';
 import { RecordErrorBoundary } from '@/components/shared/RecordErrorBoundary';
 import { ClinicalRecordPrintView } from './ClinicalRecordPrintView';
+import { parseClinicalNotes } from '@/utils/clinicalNotesFormatter';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
 import {
   appendSubjectQueryParams,
+  getSafeReturnTo,
   resolveSubjectFromSearchParams,
 } from '@/utils/clinicalSubject';
 
@@ -105,6 +108,7 @@ const RecordDetailContent: React.FC = () => {
   const patientIdParam = resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || null;
   const familyMemberIdParam = resolvedSubject.familyMemberId;
   const recipientTypeParam = resolvedSubject.recipientType;
+  const returnTo = getSafeReturnTo(searchParams);
 
   const [zoomLevel, setZoomLevel] = useState(100);
   const [record, setRecord] = useState<MedicalRecord | null>(null);
@@ -117,6 +121,7 @@ const RecordDetailContent: React.FC = () => {
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatusCode, setErrorStatusCode] = useState<number | null>(null);
   const [isPreparingPrint, setIsPreparingPrint] = useState<boolean>(false);
   const [printError, setPrintError] = useState<string | null>(null);
 
@@ -125,6 +130,7 @@ const RecordDetailContent: React.FC = () => {
   const loadData = React.useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    setErrorStatusCode(null);
     try {
       // 1. Fetch doctor profile for clinician metadata
       try {
@@ -200,6 +206,7 @@ const RecordDetailContent: React.FC = () => {
         }
       }
     } catch (err: unknown) {
+      setErrorStatusCode(err instanceof ApiError ? err.statusCode : null);
       setError(
         err instanceof Error
           ? err.message
@@ -333,6 +340,15 @@ const RecordDetailContent: React.FC = () => {
     );
   }
 
+  const isAccessDenied = Boolean(
+    errorStatusCode === 401 ||
+      errorStatusCode === 403 ||
+      (error &&
+        /401|403|unauthorized|forbidden|permission|consent|access denied|required to access|not authorized/i.test(
+          error
+        ))
+  );
+
   if (error || !record) {
     return (
       <div className="w-full max-w-xl mx-auto py-16 text-center space-y-4">
@@ -340,7 +356,11 @@ const RecordDetailContent: React.FC = () => {
           <AlertTriangle className="size-8" />
         </div>
         <h2 className="text-xl font-bold text-slate-900">
-          {isClinicalRoute ? 'Clinical Report Unavailable' : 'Medical Record Unavailable'}
+          {isAccessDenied
+            ? 'Access Denied — Authorization Required'
+            : isClinicalRoute
+            ? 'Clinical Report Unavailable'
+            : 'Medical Record Unavailable'}
         </h2>
         <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
           {error || `Unable to locate clinical record with ID #${id}.`}
@@ -358,19 +378,20 @@ const RecordDetailContent: React.FC = () => {
             type="button"
             onClick={() =>
               navigate(
-                patientIdParam || familyMemberIdParam
-                  ? appendSubjectQueryParams('/records', {
-                      patientId: patientIdParam,
-                      familyMemberId: familyMemberIdParam,
-                      recipientType: familyMemberIdParam ? 'FAMILY_MEMBER' : 'SELF',
-                    })
-                  : '/records'
+                returnTo ||
+                  (patientIdParam || familyMemberIdParam
+                    ? appendSubjectQueryParams('/records', {
+                        patientId: patientIdParam,
+                        familyMemberId: familyMemberIdParam,
+                        recipientType: familyMemberIdParam ? 'FAMILY_MEMBER' : 'SELF',
+                      })
+                    : '/records')
               )
             }
             className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="size-3.5" />
-            <span>Return to Medical Records</span>
+            <span>{returnTo ? 'Back to Clearance' : 'Return to Medical Records'}</span>
           </button>
         </div>
       </div>
@@ -451,6 +472,7 @@ const RecordDetailContent: React.FC = () => {
   // Clinical findings cleaning
   const chiefComplaint = cleanClinicalText(record.chiefComplaint);
   const clinicalNotes = cleanClinicalText(record.clinicalNotes);
+  const parsedClinicalNotes = parseClinicalNotes(clinicalNotes);
   const treatmentPlan = cleanClinicalText(record.treatmentPlan);
   const followUpInstructions = cleanClinicalText(record.followUpInstructions);
 
@@ -532,6 +554,16 @@ const RecordDetailContent: React.FC = () => {
       {/* 1. Document Viewer Top Bar (Figma node 1:5721) */}
       <div className="bg-white border border-[#cbc4d4] rounded-xl px-4 py-2.5 flex items-center justify-between gap-4 shadow-sm flex-wrap">
         <div className="flex items-center gap-2.5">
+          {returnTo && (
+            <button
+              type="button"
+              onClick={() => navigate(returnTo)}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors inline-flex items-center gap-1.5 cursor-pointer mr-1"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span>Back to Clearance</span>
+            </button>
+          )}
           <div className="size-7 rounded bg-purple-100 text-[#5b14b8] flex items-center justify-center font-bold text-xs uppercase">
             {formatBadge}
           </div>
@@ -764,10 +796,40 @@ const RecordDetailContent: React.FC = () => {
                 </div>
               )}
 
-              {clinicalNotes ? (
+              {parsedClinicalNotes.kind === 'structured' ? (
+                <div className="space-y-3 bg-slate-50 p-3.5 rounded-lg border border-slate-100">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="font-bold text-slate-700">Clinical Notes:</span>
+                    {parsedClinicalNotes.sourceLabel && (
+                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-[#28006d] border border-indigo-200">
+                        {parsedClinicalNotes.sourceLabel}
+                      </span>
+                    )}
+                  </div>
+                  <div className="space-y-3">
+                    {parsedClinicalNotes.sections.map((section) => (
+                      <div key={section.title} className="bg-white rounded-lg border border-slate-200 p-3 space-y-2">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-[#5b14b8]">
+                          {section.title}
+                        </h4>
+                        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+                          {section.items.map((item) => (
+                            <div key={`${section.title}-${item.label}`} className="flex flex-col">
+                              <dt className="text-[11px] font-semibold text-slate-500">{item.label}</dt>
+                              <dd className="text-[#191c1d] whitespace-pre-line font-medium">{item.value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : parsedClinicalNotes.plainText ? (
                 <div className="space-y-1 bg-slate-50 p-3 rounded-lg border border-slate-100">
                   <span className="font-bold text-slate-700">Clinical Notes:</span>
-                  <p className="text-[#191c1d] whitespace-pre-line leading-relaxed">{clinicalNotes}</p>
+                  <p className="text-[#191c1d] whitespace-pre-line leading-relaxed">
+                    {parsedClinicalNotes.plainText}
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-1 bg-slate-50 p-3 rounded-lg border border-slate-100">

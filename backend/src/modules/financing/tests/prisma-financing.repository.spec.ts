@@ -65,11 +65,14 @@ describe('PrismaFinancingRepository Unit Tests', () => {
     expect(options.map((o) => o.id)).toContain('opt-zerocost-care');
   });
 
-  it('should create an application with atomic sequence number and encrypted sensitive fields', async () => {
+  it('should create an application with atomic sequence number, linked offer IDs, and encrypted sensitive fields', async () => {
     const created = await repo.createApplication({
       userId: 'user-1',
       optionId: 'opt-zerocost-care',
       partnerName: 'CareCredit Health',
+      facilityId: 'fac-1',
+      treatmentOfferId: 'offer-1',
+      financingOfferId: 'fin-offer-1',
       requestedAmount: 50000,
       tenureMonths: 6,
       monthlyEstimatedEmi: 8333,
@@ -81,12 +84,26 @@ describe('PrismaFinancingRepository Unit Tests', () => {
     expect(created.id).toBeDefined();
     expect(created.applicationNumber).toBe('FIN-2026-00015');
     expect(mockCrypto.encrypt).toHaveBeenCalledTimes(2);
-    expect(mockDb.financingApplication.create).toHaveBeenCalled();
+    expect(mockDb.financingApplication.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          facilityId: 'fac-1',
+          treatmentOfferId: 'offer-1',
+          financingOfferId: 'fin-offer-1',
+        }),
+      }),
+    );
     expect(mockDb.financingApplicationHistory.create).toHaveBeenCalled();
   });
 
-  it('should update application status and write audit history atomically', async () => {
-    const updated = await repo.updateApplicationStatus('app-1', 'APPROVED', 'Verified by clinical desk');
+  it('should update application status and write reviewer identity in audit history atomically', async () => {
+    const updated = await repo.updateApplicationStatus(
+      'app-1',
+      'APPROVED',
+      'Verified by clinical desk',
+      'reviewer-123',
+      'STAFF',
+    );
     expect(updated).toBeDefined();
     expect(updated?.status).toBe('APPROVED');
     expect(mockDb.financingApplication.update).toHaveBeenCalledWith(
@@ -99,6 +116,8 @@ describe('PrismaFinancingRepository Unit Tests', () => {
         data: expect.objectContaining({
           applicationId: 'app-1',
           newStatus: 'APPROVED',
+          performedBy: 'reviewer-123',
+          performerRole: 'STAFF',
         }),
       }),
     );

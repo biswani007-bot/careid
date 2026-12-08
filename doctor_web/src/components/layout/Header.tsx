@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Bell, HelpCircle, Menu, Search, Settings, X } from 'lucide-react';
 import { Logo } from '@/components/shared/Logo';
 import { useAuth } from '@/context/AuthContext';
+import { useUnreadNotificationCount } from '@/hooks/useUnreadNotificationCount';
 
 interface HeaderProps {
   onToggleSidebar?: () => void;
@@ -15,6 +16,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const unreadCount = useUnreadNotificationCount();
 
   return (
     <header className="sticky top-0 z-40 h-16 w-full bg-white border-b border-[#e1e3e4] px-4 sm:px-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex items-center justify-between">
@@ -54,18 +56,26 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right: Actions Cluster & User Profile */}
       <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-        {/* Notifications Button with Red Badge */}
+        {/* Notifications Button with Live Unread Badge */}
         <button
           type="button"
           onClick={() => navigate('/notifications')}
           className="relative p-2 rounded-full text-[#494552] hover:bg-[#f3f4f5] hover:text-[#191c1d] transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
-          aria-label="View notifications (1 unread)"
+          aria-label={
+            unreadCount > 0
+              ? `View notifications (${unreadCount} unread)`
+              : 'View notifications'
+          }
         >
           <Bell className="size-5" />
-          <span
-            className="absolute top-1.5 right-1.5 size-2 bg-[#ba1a1a] rounded-full border border-white"
-            aria-hidden="true"
-          />
+          {unreadCount > 0 && (
+            <span
+              className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 bg-[#ba1a1a] text-white text-[10px] font-bold rounded-full border border-white flex items-center justify-center leading-none"
+              aria-hidden="true"
+            >
+              {unreadCount > 99 ? '99+' : unreadCount}
+            </span>
+          )}
         </button>
 
         {/* Help & Support Button */}

@@ -54,6 +54,39 @@ export interface CreateTreatmentOfferProcedurePayload {
   clinicalJustification: string;
 }
 
+export interface ClinicalHandoffCareTeamMember {
+  role: string;
+  name: string;
+  department?: string;
+  contact?: string;
+}
+
+export interface ClinicalHandoffDTO {
+  offerId: string;
+  offerNumber?: string;
+  offerStatus?: string;
+  isAccepted: boolean;
+  handoffStatus: 'PENDING' | 'RECORDED' | string;
+  handoffRecorded: boolean;
+  recordedAt?: string | null;
+  recordedBy?: string | null;
+  clinicalSummary?: string | null;
+  handoffNotes?: string | null;
+  careTeam?: ClinicalHandoffCareTeamMember[];
+  procedurePriority?: string;
+  preOpInstructions?: string | null;
+  allergyAlerts?: string | null;
+}
+
+export interface RecordClinicalHandoffPayload {
+  clinicalSummary?: string;
+  handoffNotes?: string;
+  careTeam?: ClinicalHandoffCareTeamMember[];
+  procedurePriority?: string;
+  preOpInstructions?: string;
+  allergyAlerts?: string;
+}
+
 export interface TreatmentOfferHistoryEntry {
   id: string;
   action: string;
@@ -181,6 +214,7 @@ export interface BindFinancingPayload {
 export interface BoundFinancingOfferDTO {
   id: string;
   offerNumber?: string;
+  applicationNumber?: string;
   treatmentOfferId: string;
   patientProfileId?: string;
   partnerName: string;
@@ -191,6 +225,7 @@ export interface BoundFinancingOfferDTO {
   processingFee: number;
   creditTier?: string;
   status: string;
+  isPartnerApproved?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -753,6 +788,40 @@ export const treatmentOfferService = {
       return (data as { data: { success: boolean; message?: string } }).data;
     }
     return data as { success: boolean; message?: string };
+  },
+
+  /**
+   * Post-acceptance Clinical Handoff: Get handoff state
+   * Endpoint: GET /api/v1/doctors/treatment-offers/:offerId/handoff
+   */
+  async getClinicalHandoff(offerId: string): Promise<ClinicalHandoffDTO> {
+    const res = await apiClient.get<ClinicalHandoffDTO | { data: ClinicalHandoffDTO }>(
+      `/api/v1/doctors/treatment-offers/${encodeURIComponent(offerId)}/handoff`
+    );
+    const data = res.data;
+    if (data && typeof data === 'object' && 'data' in data && (data as { data: ClinicalHandoffDTO }).data) {
+      return (data as { data: ClinicalHandoffDTO }).data;
+    }
+    return data as ClinicalHandoffDTO;
+  },
+
+  /**
+   * Post-acceptance Clinical Handoff: Record handoff (requires patient acceptance)
+   * Endpoint: POST /api/v1/doctors/treatment-offers/:offerId/handoff
+   */
+  async recordClinicalHandoff(
+    offerId: string,
+    payload: RecordClinicalHandoffPayload
+  ): Promise<ClinicalHandoffDTO> {
+    const res = await apiClient.post<ClinicalHandoffDTO | { data: ClinicalHandoffDTO }>(
+      `/api/v1/doctors/treatment-offers/${encodeURIComponent(offerId)}/handoff`,
+      payload
+    );
+    const data = res.data;
+    if (data && typeof data === 'object' && 'data' in data && (data as { data: ClinicalHandoffDTO }).data) {
+      return (data as { data: ClinicalHandoffDTO }).data;
+    }
+    return data as ClinicalHandoffDTO;
   },
 };
 

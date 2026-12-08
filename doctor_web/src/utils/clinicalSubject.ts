@@ -582,3 +582,73 @@ export function filterRecordsByClinicalSubject<
     );
   });
 }
+
+export interface RecordRouteCandidate {
+  id: string;
+  title?: string | null;
+  status?: string | null;
+  familyMemberId?: string | null;
+  encounters?: Array<{ encounterType?: string | null }> | null;
+  attachments?: Array<{ category?: string | null; mimeType?: string | null; fileName?: string | null }> | null;
+}
+
+export function getSafeReturnTo(searchParams: URLSearchParams): string | null {
+  const raw = searchParams.get('returnTo');
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//')) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function buildRecordViewerRoute(
+  record: RecordRouteCandidate,
+  subject: {
+    patientId?: string | null;
+    familyMemberId?: string | null;
+    recipientType?: string | null;
+  },
+  returnTo?: string | null
+): string {
+  const cats = (record.attachments || []).map((a) => cleanStr(a.category).toUpperCase());
+  const encType = cleanStr(record.encounters?.[0]?.encounterType).toUpperCase();
+  const titleLower = cleanStr(record.title).toLowerCase();
+
+  const isImaging =
+    encType === 'IMAGING_RECORD' ||
+    encType === 'RADIOLOGY' ||
+    encType === 'IMAGING' ||
+    cats.some((c) =>
+      ['RADIOLOGY', 'IMAGING', 'DENTAL_IMAGING', 'DENTAL_XRAY', 'RETINAL_IMAGING', 'MRI', 'CT', 'XRAY', 'ULTRASOUND'].includes(c)
+    ) ||
+    /\b(x-?ray|mri|ct\s*scan|ultrasound|radiology|imaging|echocardiogram|angiogram|fluoroscopy|dicom)\b/i.test(titleLower);
+
+  const isLab =
+    !isImaging &&
+    (encType === 'LAB_REPORT' ||
+      encType === 'LAB_RESULT' ||
+      cats.some((c) => ['LAB_REPORT', 'LAB_RESULT', 'LABORATORY', 'PATHOLOGY'].includes(c)) ||
+      /\b(lab|laboratory|cbc|cmp|metabolic|blood\s*panel|lipid|coagulation|inr|hba1c|urinalysis|pathology)\b/i.test(titleLower));
+
+  const encodedId = encodeURIComponent(record.id);
+  const basePath = isImaging
+    ? `/records/imaging/${encodedId}`
+    : isLab
+    ? `/records/labs/${encodedId}`
+    : `/records/${encodedId}`;
+
+  const effectiveFmId = cleanStr(subject.familyMemberId) || cleanStr(record.familyMemberId) || null;
+  const routeWithSubject = appendSubjectQueryParams(basePath, {
+    patientId: subject.patientId,
+    familyMemberId: effectiveFmId,
+    recipientType: effectiveFmId ? 'FAMILY_MEMBER' : (subject.recipientType as 'SELF' | 'FAMILY_MEMBER' | undefined) || 'SELF',
+  });
+
+  if (returnTo && returnTo.startsWith('/') && !returnTo.startsWith('//')) {
+    const separator = routeWithSubject.includes('?') ? '&' : '?';
+    return `${routeWithSubject}${separator}returnTo=${encodeURIComponent(returnTo)}`;
+  }
+
+  return routeWithSubject;
+}

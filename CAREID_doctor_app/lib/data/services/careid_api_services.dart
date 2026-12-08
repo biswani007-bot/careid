@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
 import '../../core/services/fcm_service.dart';
 import '../../core/services/session_service.dart';
+import '../../features/treatment_offers/models/treatment_offer_models.dart';
 import '../models/api_models.dart';
 
 // ==========================================
@@ -892,6 +894,68 @@ class AppointmentService {
     );
     return response.success;
   }
+
+  /// GET /api/v1/schedules/doctor/:doctorProfileId/availability
+  Future<DoctorAvailabilityResponse> getDoctorAvailability(
+    String doctorProfileId, {
+    required String fromDate,
+    required String toDate,
+    String? facilityId,
+    String? serviceId,
+  }) async {
+    final query = <String, dynamic>{
+      'fromDate': fromDate,
+      'toDate': toDate,
+      if (facilityId != null && facilityId.isNotEmpty) 'facilityId': facilityId,
+      if (serviceId != null && serviceId.isNotEmpty) 'serviceId': serviceId,
+    };
+    final response = await _client.get<DoctorAvailabilityResponse>(
+      ApiConstants.scheduleDoctorAvailability(doctorProfileId),
+      queryParameters: query,
+      fromJsonT: (json) => DoctorAvailabilityResponse.fromJson(
+        json is Map<String, dynamic> ? json : <String, dynamic>{},
+      ),
+    );
+    return response.data ??
+        DoctorAvailabilityResponse(doctorProfileId: doctorProfileId);
+  }
+
+  /// POST /api/v1/appointments/holds
+  Future<SlotHoldModel> createSlotHold({
+    required String facilityId,
+    required String slotId,
+    String? procedureCategory,
+    int holdDurationMinutes = 45,
+  }) async {
+    final response = await _client.post<SlotHoldModel>(
+      ApiConstants.appointmentHolds,
+      body: {
+        'facilityId': facilityId,
+        'slotId': slotId,
+        if (procedureCategory != null && procedureCategory.isNotEmpty)
+          'procedureCategory': procedureCategory,
+        'holdDurationMinutes': holdDurationMinutes,
+      },
+      fromJsonT: (json) => SlotHoldModel.fromJson(
+        json is Map<String, dynamic> ? json : <String, dynamic>{},
+      ),
+    );
+    return response.data!;
+  }
+
+  /// POST /api/v1/appointments
+  Future<OfferAppointmentItem> bookProcedureAppointment(
+    Map<String, dynamic> payload,
+  ) async {
+    final response = await _client.post<OfferAppointmentItem>(
+      ApiConstants.appointments,
+      body: payload,
+      fromJsonT: (json) => OfferAppointmentItem.fromJson(
+        json is Map<String, dynamic> ? json : <String, dynamic>{},
+      ),
+    );
+    return response.data!;
+  }
 }
 
 // ==========================================
@@ -1035,6 +1099,8 @@ class ReferralService {
 class NotificationService {
   final ApiClient _client = ApiClient();
 
+  static final ValueNotifier<int> unreadCountNotifier = ValueNotifier<int>(0);
+
   Future<List<NotificationItem>> getNotifications({int page = 1, int limit = 20}) async {
     final response = await _client.get<List<NotificationItem>>(
       ApiConstants.notifications,
@@ -1046,7 +1112,51 @@ class NotificationService {
         return [];
       },
     );
-    return response.data ?? [];
+    final list = response.data ?? [];
+    unreadCountNotifier.value = list.where((n) => n.status.toUpperCase() != 'READ').length;
+    return list;
+  }
+
+  Future<int> getUnreadCount() async {
+    try {
+      final response = await _client.get<int>(
+        ApiConstants.notificationsUnreadCount,
+        fromJsonT: (json) {
+          if (json is Map<String, dynamic>) {
+            final count = json['unreadCount'] ?? json['count'] ?? 0;
+            return count is int ? count : int.tryParse(count.toString()) ?? 0;
+          }
+          if (json is int) return json;
+          return 0;
+        },
+      );
+      final count = response.data ?? 0;
+      unreadCountNotifier.value = count;
+      return count;
+    } catch (_) {
+      return unreadCountNotifier.value;
+    }
+  }
+
+  Future<bool> markAsRead(String id) async {
+    if (id.isEmpty) return false;
+    final response = await _client.put(
+      ApiConstants.notificationMarkRead(id),
+    );
+    if (response.success && unreadCountNotifier.value > 0) {
+      unreadCountNotifier.value = unreadCountNotifier.value - 1;
+    }
+    return response.success;
+  }
+
+  Future<bool> markAllAsRead() async {
+    final response = await _client.put(
+      ApiConstants.notificationsReadAll,
+    );
+    if (response.success) {
+      unreadCountNotifier.value = 0;
+    }
+    return response.success;
   }
 
   Future<NotificationPreferencesModel> getPreferences() async {
@@ -1243,69 +1353,248 @@ class PetService {
 class DoctorTreatmentOfferService {
   final ApiClient _client = ApiClient();
 
+  Map<String, dynamic> _unwrapMap(dynamic json) {
+    if (json is Map<String, dynamic>) {
+      if (json['data'] is Map<String, dynamic>) {
+        return json['data'] as Map<String, dynamic>;
+      }
+      return json;
+    }
+    return {};
+  }
+
+  List<Map<String, dynamic>> _unwrapList(dynamic json) {
+    if (json is List) {
+      return json.whereType<Map<String, dynamic>>().toList();
+    }
+    if (json is Map<String, dynamic> && json['data'] is List) {
+      return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
+    }
+    return [];
+  }
+
   /// List all treatment offers created by the doctor
   /// GET /api/v1/doctors/treatment-offers
-  Future<List<Map<String, dynamic>>> getTreatmentOffers({
+  Future<List<TreatmentOfferModel>> getTreatmentOffers({
     String? status,
+    String? patientId,
+    String? search,
     int page = 1,
     int limit = 20,
   }) async {
     final params = <String, dynamic>{'page': page, 'limit': limit};
     if (status != null && status.isNotEmpty) params['status'] = status;
-    final response = await _client.get<List<Map<String, dynamic>>>(
+    if (patientId != null && patientId.isNotEmpty) params['patientId'] = patientId;
+    if (search != null && search.isNotEmpty) params['search'] = search;
+    final response = await _client.get<List<TreatmentOfferModel>>(
       ApiConstants.doctorTreatmentOffers,
       queryParameters: params,
-      fromJsonT: (json) {
-        if (json is List) {
-          return json.whereType<Map<String, dynamic>>().toList();
-        }
-        if (json is Map<String, dynamic> && json['data'] is List) {
-          return (json['data'] as List).whereType<Map<String, dynamic>>().toList();
-        }
-        return [];
-      },
+      fromJsonT: (json) => _unwrapList(json).map(TreatmentOfferModel.fromJson).toList(),
     );
     return response.data ?? [];
   }
 
   /// Get details of a single treatment offer
   /// GET /api/v1/doctors/treatment-offers/:id
-  Future<Map<String, dynamic>> getOfferById(String id) async {
-    final response = await _client.get<Map<String, dynamic>>(
+  Future<TreatmentOfferModel> getOfferById(String id) async {
+    final response = await _client.get<TreatmentOfferModel>(
       ApiConstants.doctorTreatmentOfferById(id),
-      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+      fromJsonT: (json) => TreatmentOfferModel.fromJson(_unwrapMap(json)),
     );
-    return response.data ?? {};
+    return response.data!;
   }
 
   /// Create a draft treatment offer
   /// POST /api/v1/doctors/treatment-offers
+  Future<TreatmentOfferModel> createOffer(Map<String, dynamic> offerData) async {
+    final response = await _client.post<TreatmentOfferModel>(
+      ApiConstants.doctorTreatmentOffers,
+      body: offerData,
+      fromJsonT: (json) => TreatmentOfferModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// Backwards-compatible alias for createOffer
   Future<Map<String, dynamic>> createTreatmentOffer(Map<String, dynamic> offerData) async {
     final response = await _client.post<Map<String, dynamic>>(
       ApiConstants.doctorTreatmentOffers,
       body: offerData,
-      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+      fromJsonT: _unwrapMap,
     );
     return response.data ?? {};
   }
 
   /// Update an existing treatment offer
   /// PUT /api/v1/doctors/treatment-offers/:id
+  Future<TreatmentOfferModel> updateOffer(String id, Map<String, dynamic> offerData) async {
+    final response = await _client.put<TreatmentOfferModel>(
+      ApiConstants.doctorTreatmentOfferById(id),
+      body: offerData,
+      fromJsonT: (json) => TreatmentOfferModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// Backwards-compatible alias for updateOffer
   Future<Map<String, dynamic>> updateTreatmentOffer(String id, Map<String, dynamic> offerData) async {
     final response = await _client.put<Map<String, dynamic>>(
       ApiConstants.doctorTreatmentOfferById(id),
       body: offerData,
-      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+      fromJsonT: _unwrapMap,
     );
     return response.data ?? {};
   }
 
-  /// Dispatch offer to patient
+  /// Get facility pricing & discount governance rules
+  /// GET /api/v1/facilities/:id/pricing-rules
+  Future<FacilityPricingRules> getPricingRules(String facilityId) async {
+    final response = await _client.get<FacilityPricingRules>(
+      ApiConstants.facilityPricingRules(facilityId),
+      fromJsonT: (json) => FacilityPricingRules.fromJson(_unwrapMap(json)),
+    );
+    return response.data ?? FacilityPricingRules(facilityId: facilityId);
+  }
+
+  /// Get chargemaster procedure price for a specific facility
+  /// GET /api/v1/facilities/:id/procedures/:code/price
+  Future<ChargemasterPrice?> getChargemasterPrice(String facilityId, String procedureCode) async {
+    try {
+      final response = await _client.get<ChargemasterPrice>(
+        ApiConstants.facilityProcedurePrice(facilityId, procedureCode),
+        fromJsonT: (json) => ChargemasterPrice.fromJson(_unwrapMap(json)),
+      );
+      return response.data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// List available healthcare financing options
+  /// GET /api/v1/financing/options
+  Future<List<FinancingOptionModel>> getFinancingOptions() async {
+    final response = await _client.get<List<FinancingOptionModel>>(
+      ApiConstants.financingOptions,
+      fromJsonT: (json) => _unwrapList(json).map(FinancingOptionModel.fromJson).toList(),
+    );
+    return response.data ?? [];
+  }
+
+  /// List all financing partner packages
+  /// GET /api/v1/financing/packages
+  Future<List<FinancingOptionModel>> getFinancingPackages() async {
+    final response = await _client.get<List<FinancingOptionModel>>(
+      ApiConstants.financingPackages,
+      fromJsonT: (json) => _unwrapList(json).map(FinancingOptionModel.fromJson).toList(),
+    );
+    return response.data ?? [];
+  }
+
+  /// Bind partner healthcare financing package to treatment proposal
+  /// PUT /api/v1/doctors/treatment-offers/:offerId/financing
+  Future<BoundFinancingModel> bindFinancing(String offerId, Map<String, dynamic> payload) async {
+    final response = await _client.put<BoundFinancingModel>(
+      ApiConstants.doctorTreatmentOfferFinancing(offerId),
+      body: payload,
+      fromJsonT: (json) => BoundFinancingModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// Retrieve bound partner financing offer for treatment proposal
+  /// GET /api/v1/doctors/treatment-offers/:offerId/financing
+  Future<BoundFinancingModel?> getBoundFinancing(String offerId) async {
+    try {
+      final response = await _client.get<BoundFinancingModel>(
+        ApiConstants.doctorTreatmentOfferFinancing(offerId),
+        fromJsonT: (json) => BoundFinancingModel.fromJson(_unwrapMap(json)),
+      );
+      return response.data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Physician attests to clinical necessity and appropriateness of proposed care
+  /// POST /api/v1/doctors/treatment-offers/:offerId/attest
+  Future<ClinicianAttestationModel> attestOffer(
+    String offerId, {
+    required String statement,
+    String? licenseNumber,
+    String termsVersion = '2026.1',
+    String? digitalSignatureHash,
+    bool confirmTruthfulness = true,
+  }) async {
+    final response = await _client.post<ClinicianAttestationModel>(
+      ApiConstants.doctorTreatmentOfferAttest(offerId),
+      body: {
+        'statement': statement,
+        'confirmTruthfulness': confirmTruthfulness,
+        if (licenseNumber != null && licenseNumber.isNotEmpty) 'licenseNumber': licenseNumber,
+        'termsVersion': termsVersion,
+        if (digitalSignatureHash != null && digitalSignatureHash.isNotEmpty)
+          'digitalSignatureHash': digitalSignatureHash,
+      },
+      fromJsonT: (json) => ClinicianAttestationModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// Get current clinical review decision and notes
+  /// GET /api/v1/doctors/treatment-offers/:offerId/clinical-review
+  Future<ClinicalReviewModel> getClinicalReview(String offerId) async {
+    final response = await _client.get<ClinicalReviewModel>(
+      ApiConstants.doctorTreatmentOfferClinicalReview(offerId),
+      fromJsonT: (json) => ClinicalReviewModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// Submit multidisciplinary clinical review for treatment offer
+  /// POST /api/v1/doctors/treatment-offers/:offerId/clinical-review
+  Future<ClinicalReviewModel> submitClinicalReview(
+    String offerId, {
+    String action = 'APPROVED',
+    required String comments,
+    List<String>? reviewCriteria,
+  }) async {
+    final response = await _client.post<ClinicalReviewModel>(
+      ApiConstants.doctorTreatmentOfferClinicalReview(offerId),
+      body: {
+        'action': action,
+        'comments': comments,
+        'reviewCriteria': ?reviewCriteria,
+      },
+      fromJsonT: (json) => ClinicalReviewModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// Lock draft and dispatch offer to patient
   /// POST /api/v1/doctors/treatment-offers/:id/dispatch
+  Future<TreatmentOfferModel> dispatchOffer(
+    String offerId, {
+    int expectedVersion = 1,
+    String? attestationStatement,
+  }) async {
+    final body = <String, dynamic>{
+      'expectedVersion': expectedVersion,
+      if (attestationStatement != null && attestationStatement.isNotEmpty)
+        'attestationStatement': attestationStatement,
+    };
+    final response = await _client.post<TreatmentOfferModel>(
+      ApiConstants.doctorTreatmentOfferDispatch(offerId),
+      body: body,
+      fromJsonT: (json) => TreatmentOfferModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// Backwards-compatible alias for dispatchOffer
   Future<Map<String, dynamic>> dispatchTreatmentOffer(String id) async {
     final response = await _client.post<Map<String, dynamic>>(
       ApiConstants.doctorTreatmentOfferDispatch(id),
-      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+      fromJsonT: _unwrapMap,
     );
     return response.data ?? {};
   }
@@ -1315,22 +1604,95 @@ class DoctorTreatmentOfferService {
   Future<Map<String, dynamic>> getOfferStatus(String id) async {
     final response = await _client.get<Map<String, dynamic>>(
       ApiConstants.doctorTreatmentOfferStatus(id),
-      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+      fromJsonT: _unwrapMap,
     );
     return response.data ?? {};
   }
 
   /// Cancel an offer
   /// POST /api/v1/doctors/treatment-offers/:id/cancel
+  Future<TreatmentOfferModel> cancelOffer(
+    String offerId, {
+    required String cancellationReason,
+    int expectedVersion = 1,
+  }) async {
+    final response = await _client.post<TreatmentOfferModel>(
+      ApiConstants.doctorTreatmentOfferCancel(offerId),
+      body: {
+        'cancellationReason': cancellationReason,
+        'expectedVersion': expectedVersion,
+      },
+      fromJsonT: (json) => TreatmentOfferModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// Backwards-compatible alias for cancelOffer
   Future<Map<String, dynamic>> cancelTreatmentOffer(String id, {String? reason}) async {
     final body = <String, dynamic>{};
-    if (reason != null && reason.isNotEmpty) body['reason'] = reason;
+    if (reason != null && reason.isNotEmpty) {
+      body['cancellationReason'] = reason;
+      body['reason'] = reason;
+    }
     final response = await _client.post<Map<String, dynamic>>(
       ApiConstants.doctorTreatmentOfferCancel(id),
       body: body,
-      fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
+      fromJsonT: _unwrapMap,
     );
     return response.data ?? {};
+  }
+
+  /// GET /api/v1/doctors/treatment-offers/:offerId/handoff
+  Future<ClinicalHandoffModel> getClinicalHandoff(String offerId) async {
+    final response = await _client.get<ClinicalHandoffModel>(
+      ApiConstants.doctorTreatmentOfferHandoff(offerId),
+      fromJsonT: (json) => ClinicalHandoffModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// POST /api/v1/doctors/treatment-offers/:offerId/handoff
+  Future<ClinicalHandoffModel> recordClinicalHandoff(
+    String offerId,
+    Map<String, dynamic> payload,
+  ) async {
+    final response = await _client.post<ClinicalHandoffModel>(
+      ApiConstants.doctorTreatmentOfferHandoff(offerId),
+      body: payload,
+      fromJsonT: (json) => ClinicalHandoffModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// GET /api/v1/doctors/treatment-offers/:offerId/clearance
+  Future<OfferClearanceModel> getOfferClearance(String offerId) async {
+    final response = await _client.get<OfferClearanceModel>(
+      ApiConstants.doctorTreatmentOfferClearance(offerId),
+      fromJsonT: (json) => OfferClearanceModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// PUT /api/v1/doctors/treatment-offers/:offerId/clearance
+  Future<OfferClearanceModel> updateOfferClearance(
+    String offerId,
+    Map<String, dynamic> payload,
+  ) async {
+    final response = await _client.put<OfferClearanceModel>(
+      ApiConstants.doctorTreatmentOfferClearance(offerId),
+      body: payload,
+      fromJsonT: (json) => OfferClearanceModel.fromJson(_unwrapMap(json)),
+    );
+    return response.data!;
+  }
+
+  /// GET /api/v1/doctors/treatment-offers/:offerId/appointments
+  Future<List<OfferAppointmentItem>> getOfferAppointments(String offerId) async {
+    final response = await _client.get<List<OfferAppointmentItem>>(
+      ApiConstants.doctorTreatmentOfferAppointments(offerId),
+      fromJsonT: (json) => _unwrapList(json).map(OfferAppointmentItem.fromJson).toList(),
+    );
+    return response.data ?? [];
   }
 }
 
@@ -1953,7 +2315,6 @@ class InteractionService {
     if (patientProfileId == null || recipientType == null || !result.matchesSubject(patientProfileId, recipientType, familyMemberId)) {
       throw ApiException(statusCode: 409, message: 'Screening response does not match the selected clinical subject.');
     }
-    unawaited(FcmService.instance.initialize());
     return result;
   }
 }
@@ -1963,50 +2324,115 @@ class MessagingService {
 
   /// List patient-doctor conversations
   Future<List<PatientConversationModel>> getConversations() async {
-    try {
-      final response = await _client.get<List<PatientConversationModel>>(
-        ApiConstants.messagingConversations,
-        fromJsonT: (json) {
-          if (json is List) {
-            return json.map((e) => PatientConversationModel.fromJson(e as Map<String, dynamic>)).toList();
-          }
-          return [];
-        },
-      );
-      return response.data ?? [];
-    } catch (_) {
-      return [];
+    final response = await _client.get<List<PatientConversationModel>>(
+      ApiConstants.messagingConversations,
+      fromJsonT: (json) {
+        if (json is List) {
+          return json
+              .map((e) =>
+                  PatientConversationModel.fromJson(e as Map<String, dynamic>))
+              .toList();
+        }
+        return [];
+      },
+    );
+    if (!response.success) {
+      throw Exception(response.message.isNotEmpty ? response.message : 'Failed to load conversations');
     }
+    return response.data ?? [];
+  }
+
+  /// Create or reuse a conversation with a patient
+  Future<PatientConversationModel?> createConversation({
+    required String participantId,
+    String? subject,
+    String? initialMessage,
+    String? clientMessageId,
+  }) async {
+    final response = await _client.post<PatientConversationModel>(
+      ApiConstants.messagingConversations,
+      body: {
+        'participantId': participantId,
+        if (subject != null && subject.isNotEmpty) 'subject': subject,
+        if (initialMessage != null && initialMessage.isNotEmpty)
+          'initialMessage': initialMessage,
+        if (clientMessageId != null && clientMessageId.isNotEmpty)
+          'clientMessageId': clientMessageId,
+      },
+      fromJsonT: (json) =>
+          PatientConversationModel.fromJson(json as Map<String, dynamic>),
+    );
+    if (!response.success) {
+      throw Exception(response.message.isNotEmpty ? response.message : 'Failed to start conversation');
+    }
+    return response.data;
   }
 
   /// Get messages in conversation
   Future<List<DirectMessageModel>> getMessages(String conversationId) async {
-    try {
-      final response = await _client.get<List<DirectMessageModel>>(
-        ApiConstants.messagingConversationMessages(conversationId),
-        fromJsonT: (json) {
-          if (json is List) {
-            return json.map((e) => DirectMessageModel.fromJson(e as Map<String, dynamic>)).toList();
-          }
-          return [];
-        },
-      );
-      return response.data ?? [];
-    } catch (_) {
-      return [];
+    final response = await _client.get<List<DirectMessageModel>>(
+      ApiConstants.messagingConversationMessages(conversationId),
+      fromJsonT: (json) {
+        if (json is List) {
+          return json
+              .map((e) => DirectMessageModel.fromJson(e as Map<String, dynamic>))
+              .toList();
+        }
+        return [];
+      },
+    );
+    if (!response.success) {
+      throw Exception(response.message.isNotEmpty ? response.message : 'Failed to load messages');
     }
+    return response.data ?? [];
   }
 
-  /// Send message
-  Future<bool> sendMessage(String conversationId, String text) async {
+  /// Send message with optional clientMessageId for idempotent retry
+  Future<DirectMessageModel?> sendMessage(
+    String conversationId,
+    String text, {
+    String? clientMessageId,
+  }) async {
+    final response = await _client.post<DirectMessageModel>(
+      ApiConstants.messagingSendMessage(conversationId),
+      body: {
+        'content': text,
+        if (clientMessageId != null && clientMessageId.isNotEmpty)
+          'clientMessageId': clientMessageId,
+      },
+      fromJsonT: (json) =>
+          DirectMessageModel.fromJson(json as Map<String, dynamic>),
+    );
+    if (!response.success) {
+      throw Exception(response.message.isNotEmpty ? response.message : 'Failed to send message');
+    }
+    return response.data;
+  }
+
+  /// Mark conversation messages as read
+  Future<bool> markAsRead(String conversationId) async {
     try {
-      final response = await _client.post(
-        ApiConstants.messagingSendMessage,
-        body: {'conversationId': conversationId, 'text': text},
+      final response = await _client.put(
+        ApiConstants.messagingConversationRead(conversationId),
+        body: const {},
       );
       return response.success;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Get total unread count for current user
+  Future<int> getUnreadCount() async {
+    try {
+      final response = await _client.get<int>(
+        ApiConstants.messagingUnreadCount,
+        fromJsonT: (json) =>
+            json is Map ? (json['unreadCount'] as num?)?.toInt() ?? 0 : 0,
+      );
+      return response.data ?? 0;
+    } catch (_) {
+      return 0;
     }
   }
 }

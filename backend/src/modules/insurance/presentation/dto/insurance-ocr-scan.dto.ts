@@ -25,6 +25,12 @@ export class InsuranceOcrScanResponseDto {
     providerName: string;
     policyNumber: string;
     coverageDetails?: string;
+    memberName?: string;
+    insuranceType?: string;
+    validUpTo?: string;
+    groupNumber?: string;
+    planName?: string;
+    effectiveDate?: string;
   };
 
   @ApiProperty({ example: 0.95, description: 'OCR extraction confidence score (0.0 to 1.0)' })

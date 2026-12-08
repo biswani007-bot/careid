@@ -335,6 +335,43 @@ describe('InsuranceService', () => {
         'National Health',
         'POL-ADMIN-1',
         undefined,
+        undefined,
+      );
+    });
+
+    it('should preserve extracted memberName when confirming OCR scan', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findOcrRecordById.mockResolvedValue({
+        id: 'ocr-rec-member',
+        patientProfileId: mockProfileId,
+      });
+      mockRepo.findPolicyByProfileId.mockResolvedValue(null);
+      mockRepo.createPolicy.mockResolvedValue({
+        id: 'policy-with-member',
+        patientProfileId: mockProfileId,
+        providerName: 'CarePlus',
+        policyNumber: 'CP-9988',
+        memberName: 'Arjun Sharma',
+      });
+      mockRepo.createHistory.mockResolvedValue({});
+      mockRepo.createAuditLog.mockResolvedValue({});
+
+      const result = await service.confirmOcrScan(mockUserId, ['PATIENT'], {
+        ocrId: 'ocr-rec-member',
+        confirmedData: {
+          providerName: 'CarePlus',
+          policyNumber: 'CP-9988',
+          memberName: 'Arjun Sharma',
+        },
+      });
+
+      expect(result.policyId).toBe('policy-with-member');
+      expect(mockRepo.createPolicy).toHaveBeenCalledWith(
+        mockProfileId,
+        'CarePlus',
+        'CP-9988',
+        undefined,
+        'Arjun Sharma',
       );
     });
 
@@ -710,6 +747,109 @@ describe('InsuranceService', () => {
         'victim-profile-id',
         ['DOCTOR'],
       );
+    });
+  });
+
+  describe('Gemini Insurance OCR Integration', () => {
+    it('should extract insurance card fields including memberName via GeminiOcrClient when configured', async () => {
+      const mockGeminiClient = {
+        isConfigured: jest.fn().mockReturnValue(true),
+        getModelName: jest.fn().mockReturnValue('gemini-2.5-flash'),
+        extractInsuranceCard: jest.fn().mockResolvedValue({
+          providerName: 'CareShield PPO',
+          policyNumber: 'CS-778899',
+          memberName: 'Biswa Patient',
+          insuranceType: 'Health',
+          validUpTo: '2028-12-31',
+          groupNumber: 'GRP-442',
+          copayDetails: '$20 PCP / $40 Specialist',
+          confidence: 0,
+        }),
+      };
+
+      const geminiService = new InsuranceService(
+        mockRepo as any,
+        mockQrService as any,
+        mockLogger as any,
+        undefined,
+        undefined, // No Python OcrWorkerClient needed
+        undefined,
+        mockGeminiClient as any,
+      );
+
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.saveOcrRecord.mockResolvedValue({ id: 'ocr-gemini-1' });
+
+      // Valid minimal PNG header
+      const pngBuffer = Buffer.from(
+        '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+        'hex',
+      );
+
+      const result = await geminiService.scanInsuranceCard(
+        mockUserId,
+        ['PATIENT'],
+        {},
+        {
+          buffer: pngBuffer,
+          size: pngBuffer.length,
+          mimetype: 'image/png',
+          originalname: 'card.png',
+        },
+      );
+
+      expect(result.ocrId).toBe('ocr-gemini-1');
+      expect(result.engine).toContain('Google-Gemini-AI');
+      expect(result.isSimulated).toBe(false);
+      expect(result.extractedData.providerName).toBe('CareShield PPO');
+      expect(result.extractedData.policyNumber).toBe('CS-778899');
+      expect(result.extractedData.memberName).toBe('Biswa Patient');
+      expect(result.extractedData.insuranceType).toBe('Health');
+      expect(result.extractedData.validUpTo).toBe('2028-12-31');
+      expect(result.extractedData.groupNumber).toBe('GRP-442');
+    });
+
+    it('should rethrow provider error without fabricating data when GeminiOcrClient fails', async () => {
+      const mockGeminiClient = {
+        isConfigured: jest.fn().mockReturnValue(true),
+        getModelName: jest.fn().mockReturnValue('gemini-2.5-flash'),
+        extractInsuranceCard: jest
+          .fn()
+          .mockRejectedValue(
+            new ServiceUnavailableException('Gemini OCR temporary rate limit'),
+          ),
+      };
+
+      const geminiService = new InsuranceService(
+        mockRepo as any,
+        mockQrService as any,
+        mockLogger as any,
+        undefined,
+        undefined,
+        undefined,
+        mockGeminiClient as any,
+      );
+
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      const pngBuffer = Buffer.from(
+        '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+        'hex',
+      );
+
+      await expect(
+        geminiService.scanInsuranceCard(
+          mockUserId,
+          ['PATIENT'],
+          {},
+          {
+            buffer: pngBuffer,
+            size: pngBuffer.length,
+            mimetype: 'image/png',
+            originalname: 'card.png',
+          },
+        ),
+      ).rejects.toThrow(ServiceUnavailableException);
+      expect(mockRepo.saveOcrRecord).not.toHaveBeenCalled();
     });
   });
 });

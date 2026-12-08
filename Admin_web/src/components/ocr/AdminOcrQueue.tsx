@@ -72,6 +72,15 @@ export const AdminOcrQueue: React.FC<AdminOcrQueueProps> = ({ onNavigate, onLogo
     setTimeout(() => setToastMessage(null), 3500);
   };
 
+  const formatReviewerLabel = (reviewer?: string | null) => {
+    const raw = String(reviewer || '').trim();
+    if (!raw || raw.toLowerCase() === 'unassigned') return 'Unassigned';
+    if (raw === 'SYSTEM_AUTO_APPROVAL') return 'Auto-Review Engine';
+    if (raw.toLowerCase().startsWith('gemini')) return 'CareID AI OCR';
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(raw)) return 'Admin Reviewer';
+    return raw;
+  };
+
   // TanStack Query
   const filters = useMemo(
     () => ({
@@ -548,11 +557,11 @@ export const AdminOcrQueue: React.FC<AdminOcrQueueProps> = ({ onNavigate, onLogo
                     queueData?.items.map((item) => (
                       <tr key={item.id}>
                         {/* OCR ID */}
-                        <td>
+                        <td className="whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => handleNav(`/admin/ocr/verify/${item.id}`)}
-                            className="font-bold text-[#28006d] hover:underline"
+                            className="font-bold text-[#28006d] hover:underline whitespace-nowrap"
                           >
                             {item.ocrId}
                           </button>
@@ -633,25 +642,35 @@ export const AdminOcrQueue: React.FC<AdminOcrQueueProps> = ({ onNavigate, onLogo
 
                         {/* Status */}
                         <td>
-                          <span
-                            className={`ocr-status-badge ${
-                              item.status === 'Approved'
-                                ? 'ocr-status-approved'
-                                : item.status === 'Under Review'
-                                ? 'ocr-status-under-review'
-                                : item.status === 'Rejected'
-                                ? 'ocr-status-rejected'
-                                : 'ocr-status-pending'
-                            }`}
-                          >
-                            {item.status}
-                          </span>
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className={`ocr-status-badge ${
+                                item.status === 'Approved'
+                                  ? 'ocr-status-approved'
+                                  : item.status === 'Under Review'
+                                  ? 'ocr-status-under-review'
+                                  : item.status === 'Rejected'
+                                  ? 'ocr-status-rejected'
+                                  : 'ocr-status-pending'
+                              }`}
+                            >
+                              {item.status}
+                            </span>
+                            {item.status !== 'Approved' && item.reviewReasonLabel && (
+                              <span
+                                className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5"
+                                title={item.reviewReasonDescription}
+                              >
+                                {item.reviewReasonLabel}
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         {/* Reviewer */}
-                        <td>
-                          <span className="text-xs text-[#494552]">
-                            {item.reviewer}
+                        <td className="whitespace-nowrap">
+                          <span className="text-xs font-medium text-[#494552]">
+                            {formatReviewerLabel(item.reviewer)}
                           </span>
                         </td>
 
@@ -796,6 +815,17 @@ export const AdminOcrQueue: React.FC<AdminOcrQueueProps> = ({ onNavigate, onLogo
                 <p className="text-xs text-[#494552]">
                   Patient: <strong className="text-[#191c1e]">{selectedReviewItem.patientName}</strong> ({selectedReviewItem.patientId}) • Uploaded {selectedReviewItem.uploadDate}
                 </p>
+                {selectedReviewItem.status !== 'Approved' && selectedReviewItem.reviewReasonDescription && (
+                  <div className="mt-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                    <strong>{selectedReviewItem.reviewReasonLabel || 'Manual Review Required'}:</strong>{' '}
+                    {selectedReviewItem.reviewReasonDescription}
+                    {selectedReviewItem.documentSubjectName && (
+                      <span className="block mt-1 text-[11px]">
+                        Extracted Document Subject: <strong>{selectedReviewItem.documentSubjectName}</strong> | Registered Patient: <strong>{selectedReviewItem.patientName}</strong>
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
 
               <button
@@ -892,46 +922,93 @@ export const AdminOcrQueue: React.FC<AdminOcrQueueProps> = ({ onNavigate, onLogo
             </div>
 
             {/* Modal Actions */}
-            <div className="p-4 bg-[#f8f9fb] border-t border-[#cbc4d4] flex items-center justify-between flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={() => setSelectedReviewItem(null)}
-                className="px-5 py-2 rounded-full border border-[#cbc4d4] text-xs font-bold text-[#494552] hover:bg-white"
-              >
-                {t('ocrQueue.reviewModal.cancel', 'Close')}
-              </button>
+            {(() => {
+              const isTerminal =
+                selectedReviewItem.status === 'Approved' ||
+                selectedReviewItem.status === 'Rejected';
+              const isActionBusy =
+                approveMutation.isPending || rejectMutation.isPending;
+              const isDisabled = isTerminal || isActionBusy;
 
-              <div className="flex items-center gap-2">
-                {!showRejectInput ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowRejectInput(true)}
-                    className="px-4 py-2 rounded-full border border-rose-300 text-rose-700 bg-rose-50 text-xs font-bold hover:bg-rose-100 flex items-center gap-1.5"
-                  >
-                    <Ban size={14} />
-                    <span>{t('ocrQueue.reviewModal.reject', 'Reject / Flag Document')}</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleReject(selectedReviewItem)}
-                    className="px-4 py-2 rounded-full bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 flex items-center gap-1.5"
-                  >
-                    <Ban size={14} />
-                    <span>Confirm Rejection</span>
-                  </button>
-                )}
+              return (
+                <>
+                  {selectedReviewItem.status === 'Approved' &&
+                    selectedReviewItem.isIdentityMismatch && (
+                      <div className="mx-4 mb-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold">
+                        Identity mismatch flagged on this approved record — requires authorized clinician/admin review.
+                      </div>
+                    )}
+                  <div className="p-4 bg-[#f8f9fb] border-t border-[#cbc4d4] flex items-center justify-between flex-wrap gap-3">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedReviewItem(null)}
+                        className="px-5 py-2 rounded-full border border-[#cbc4d4] text-xs font-bold text-[#494552] hover:bg-white"
+                      >
+                        {t('ocrQueue.reviewModal.cancel', 'Close')}
+                      </button>
+                      {isTerminal && (
+                        <span
+                          className={`px-3 py-1 rounded-full text-[11px] font-bold ${
+                            selectedReviewItem.status === 'Approved'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          Decision finalized: {selectedReviewItem.status}
+                        </span>
+                      )}
+                    </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleApprove(selectedReviewItem)}
-                  className="px-6 py-2 rounded-full bg-[#006a60] text-white text-xs font-bold hover:bg-[#005149] flex items-center gap-1.5 shadow-xs"
-                >
-                  <Check size={14} />
-                  <span>{t('ocrQueue.reviewModal.approve', 'Approve Extraction')}</span>
-                </button>
-              </div>
-            </div>
+                    <div className="flex items-center gap-2">
+                      {!showRejectInput ? (
+                        <button
+                          type="button"
+                          disabled={isDisabled}
+                          onClick={() => setShowRejectInput(true)}
+                          className={`px-4 py-2 rounded-full border border-rose-300 text-rose-700 bg-rose-50 text-xs font-bold flex items-center gap-1.5 ${
+                            isDisabled
+                              ? 'opacity-45 cursor-not-allowed'
+                              : 'hover:bg-rose-100'
+                          }`}
+                        >
+                          <Ban size={14} />
+                          <span>{t('ocrQueue.reviewModal.reject', 'Reject / Flag Document')}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isDisabled}
+                          onClick={() => handleReject(selectedReviewItem)}
+                          className={`px-4 py-2 rounded-full bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5 ${
+                            isDisabled
+                              ? 'opacity-45 cursor-not-allowed'
+                              : 'hover:bg-rose-700'
+                          }`}
+                        >
+                          <Ban size={14} />
+                          <span>Confirm Rejection</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isDisabled}
+                        onClick={() => handleApprove(selectedReviewItem)}
+                        className={`px-6 py-2 rounded-full bg-[#006a60] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs ${
+                          isDisabled
+                            ? 'opacity-45 cursor-not-allowed'
+                            : 'hover:bg-[#005149]'
+                        }`}
+                      >
+                        <Check size={14} />
+                        <span>{t('ocrQueue.reviewModal.approve', 'Approve Extraction')}</span>
+                      </button>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </div>
       )}

@@ -317,6 +317,7 @@ export interface TreatmentOfferState {
   netProcedureCost: number;
 
   // Financing
+  financingEligible?: boolean;
   financingPackageId: string;
   financingPackageName: string;
   monthlyInstallment: string;
@@ -470,6 +471,7 @@ export function dtoToOfferState(dto: TreatmentOfferDTO): TreatmentOfferState {
     discountValue: dto.discountAmount || 0,
     calculatedDiscount: dto.discountAmount || 0,
     netProcedureCost: net,
+    financingEligible: dto.financingEligible,
     financingPackageId: dto.financingEligible ? '' : 'prompt-cash',
     financingPackageName: dto.financingEligible
       ? `Healthcare Financing (${tenure} Months)`

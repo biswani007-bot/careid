@@ -13,7 +13,6 @@ import {
   Building,
   Clock,
   Bell,
-  User,
   Plus,
   Activity,
   ChevronLeft,
@@ -22,7 +21,6 @@ import {
   Send,
   Smartphone,
   CreditCard,
-  QrCode,
   AlertCircle,
 } from 'lucide-react';
 import { TreatmentOfferState, dtoToOfferState, enrichOfferStateWithPatient } from './types';
@@ -34,7 +32,12 @@ import {
   formatAppointmentError,
 } from '@/services/appointmentService';
 import { facilityService, FacilityRoomDTO } from '@/services/facilityService';
-import { treatmentOfferService, formatTreatmentOfferError } from '@/services/treatmentOfferService';
+import {
+  treatmentOfferService,
+  PreOpClearanceDTO,
+  BoundFinancingOfferDTO,
+  formatTreatmentOfferError,
+} from '@/services/treatmentOfferService';
 import { extractCleanClinicalIndication } from '@/utils/clinicalDataSanitizer';
 import {
   dynamicConsultationService,
@@ -104,6 +107,8 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
   const [isSlotsLoading, setIsSlotsLoading] = useState<boolean>(false);
   const [selectedSlot, setSelectedSlot] = useState<ScheduleSlotDTO | null>(null);
   const [activeHoldId, setActiveHoldId] = useState<string | null>(null);
+  const [clearance, setClearance] = useState<PreOpClearanceDTO | null>(null);
+  const [boundFinancing, setBoundFinancing] = useState<BoundFinancingOfferDTO | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Dynamic Appointment Policies & Holiday Calendar
@@ -149,13 +154,30 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
         if (!cancelled) setLoadError(formatTreatmentOfferError(err));
       });
 
+    treatmentOfferService.getPreOpClearance(id)
+      .then((clr) => {
+        if (!cancelled) setClearance(clr);
+      })
+      .catch(() => {
+        if (!cancelled) setClearance(null);
+      });
+
+    treatmentOfferService.getBoundFinancing(id)
+      .then((fin) => {
+        if (!cancelled) setBoundFinancing(fin);
+      })
+      .catch(() => {
+        if (!cancelled) setBoundFinancing(null);
+      });
+
     return () => {
       cancelled = true;
     };
   }, [id]);
 
   const doctorName = user?.fullName ? `Dr. ${user.fullName.replace(/^Dr\.\s*/i, '')}` : offer.attendingDoctor || 'Attending Physician';
-  const doctorShortName = user?.fullName ? `Dr. ${user.fullName.replace(/^Dr\.\s*/i, '').split(' ').pop() || user.fullName}` : (offer.attendingDoctor || 'Attending Physician');
+  const cleanDocBase = (user?.fullName || '').replace(/^Dr\.\s*/i, '').replace(/,.*$/, '').trim();
+  const doctorShortName = cleanDocBase ? `Dr. ${cleanDocBase.split(/\s+/).pop()}` : (offer.attendingDoctor || 'Attending Physician');
   const doctorInitials = (user?.fullName || offer.attendingDoctor || 'AP')
     .replace(/^Dr\.\s*/i, '')
     .split(' ')
@@ -202,8 +224,8 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
     const diff = start.getDate() - day + (day === 0 ? -6 : 1);
     const mon = new Date(start.setDate(diff));
 
-    const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-    return [0, 1, 2, 3, 4].map((offset) => {
+    const names = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    return [0, 1, 2, 3, 4, 5, 6].map((offset) => {
       const cur = new Date(mon);
       cur.setDate(mon.getDate() + offset);
       return {
@@ -270,21 +292,40 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
 
       try {
         setIsSlotsLoading(true);
-        const schedules = await appointmentService.listSchedules({ facilityId: facId });
-        if (!cancelled && schedules.length > 0 && weekDays.length > 0) {
+        const doctorProfileId =
+          offer.doctorProfileId ||
+          offer.attendingDoctorId ||
+          (user as { profile?: { id?: string } })?.profile?.id ||
+          user?.id ||
+          '';
+
+        if (doctorProfileId && weekDays.length > 0) {
           const fromDate = weekDays[0].iso;
           const toDate = weekDays[weekDays.length - 1].iso;
-          const slots = await appointmentService.getScheduleSlots(schedules[0].id, fromDate, toDate);
+          const availability = await appointmentService.getDoctorAvailability(doctorProfileId, {
+            fromDate,
+            toDate,
+            facilityId: facId,
+          });
           if (!cancelled) {
+            if (availability.timezone) setFacilityTimezone(availability.timezone);
+            const slots = Array.isArray(availability.slots) ? availability.slots : [];
             setLiveSlots(slots);
             const targetIso = weekDays[selectedDayIndex]?.iso;
             const daySlots = slots.filter((s) => s.slotDate === targetIso);
-            const firstAvailable = daySlots.find((s) => s.status === 'AVAILABLE');
-            if (firstAvailable) {
-              setSelectedSlot(firstAvailable);
-            } else {
-              setSelectedSlot(null);
+            let firstAvailable = daySlots.find((s) => s.status === 'AVAILABLE');
+            if (!firstAvailable) {
+              const firstAvailIdx = weekDays.findIndex((wd) =>
+                slots.some((s) => s.slotDate === wd.iso && s.status === 'AVAILABLE')
+              );
+              if (firstAvailIdx >= 0) {
+                setSelectedDayIndex(firstAvailIdx);
+                firstAvailable = slots.find(
+                  (s) => s.slotDate === weekDays[firstAvailIdx].iso && s.status === 'AVAILABLE'
+                );
+              }
             }
+            setSelectedSlot(firstAvailable || null);
           }
         } else if (!cancelled) {
           setLiveSlots([]);
@@ -372,29 +413,35 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
     navigate(`/treatment-offers/${offer.offerId}/schedule`, { state: offer });
   };
 
+  const handleCancelScheduling = async () => {
+    if (activeHoldId) {
+      try {
+        await appointmentService.releaseAppointmentHold(activeHoldId);
+      } catch {
+        // Best-effort hold release
+      }
+      setActiveHoldId(null);
+    }
+    navigate(`/treatment-offers/${offer.offerId}/clearance`, { state: offer });
+  };
+
   const handleConfirmBooking = async () => {
+    if (isBooking) return;
     setIsBooking(true);
     setBookingError(null);
     try {
-      // Release active hold right before booking so slot status reverts from BLOCKED to AVAILABLE
-      if (activeHoldId) {
-        try {
-          await appointmentService.releaseAppointmentHold(activeHoldId);
-        } catch {
-          // If already released or expired, proceed with booking
-        }
-        setActiveHoldId(null);
-      }
-
       if (!selectedSlot) {
         throw new Error('Please select an authentic procedural slot before confirming reservation.');
       }
+      if (!canConfirmBooking) {
+        throw new Error(bookingGateReason || 'Required clinical or financing gates are not yet satisfied.');
+      }
 
       const doctorProfileId =
-        user?.id ||
-        (user as { profile?: { id?: string } })?.profile?.id ||
         offer.doctorProfileId ||
         offer.attendingDoctorId ||
+        (user as { profile?: { id?: string } })?.profile?.id ||
+        user?.id ||
         (user as { sub?: string })?.sub ||
         '';
       const patientProfileId = offer.patientId;
@@ -434,9 +481,12 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
         notes: `Procedure booking for Treatment Offer #${offer.offerId}`,
         ...(selectedSlot?.scheduleId ? { scheduleId: selectedSlot.scheduleId } : {}),
         ...(selectedSlot?.id ? { slotId: selectedSlot.id } : {}),
+        ...(activeHoldId ? { holdId: activeHoldId } : {}),
         ...(isOfferUuid ? { treatmentOfferId: offer.offerId } : {}),
       });
 
+      // Backend atomically converts hold to BOOKED; clear local reference after success
+      setActiveHoldId(null);
       setBookedAppointment(newAppt);
       setMode('confirmed');
       navigate(`/treatment-offers/${offer.offerId}/scheduled?appointmentId=${encodeURIComponent(newAppt.id)}`, {
@@ -472,6 +522,31 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
     navigate(url, { state: { ...offer, appointmentId: apptId } });
   };
 
+  const discountPercent = offer.baselineFee > 0 ? Math.round((offer.calculatedDiscount / offer.baselineFee) * 100) : 0;
+  const financingStatus = String(boundFinancing?.status || '').toUpperCase();
+  const isFinancingConfirmed = boundFinancing
+    ? financingStatus === 'APPROVED' || financingStatus === 'ACTIVE'
+    : !offer.financingEligible;
+  const offerStatusUpper = String((offer as TreatmentOfferState & { status?: string }).status || '').toUpperCase();
+  const isOfferAccepted = !offerStatusUpper || ['RATIFIED_ACCEPTED', 'ACCEPTED'].includes(offerStatusUpper);
+  const clearanceRequirements = clearance?.requirements || [];
+  const clearanceCompleted = clearance?.completedGatesCount ?? clearanceRequirements.filter((r) => ['CLEARED', 'APPROVED', 'WAIVED'].includes(String(r.status).toUpperCase())).length;
+  const clearanceTotal = clearance?.totalGatesCount ?? clearanceRequirements.length;
+  const clearancePercentage = clearance?.readinessPercentage ?? (clearanceTotal > 0 ? Math.round((clearanceCompleted / clearanceTotal) * 100) : 0);
+  const isClearanceReady = clearance ? clearance.overallStatus === 'CLEARED' : false;
+  const bookingGateReason = !selectedSlot
+    ? 'Select an available procedure slot first.'
+    : !isOfferAccepted
+    ? `Treatment offer must be accepted by the patient (current status: ${offerStatusUpper || 'PENDING'}).`
+    : !isFinancingConfirmed
+    ? `Financing approval is required before scheduling (status: ${financingStatus || 'PENDING'}).`
+    : !clearance
+    ? 'Verifying clinical clearance requirements...'
+    : !isClearanceReady
+    ? `Pre-procedure clinical clearance is incomplete (${clearance.overallStatus}).`
+    : null;
+  const canConfirmBooking = Boolean(!isBooking && selectedSlot && isOfferAccepted && isFinancingConfirmed && isClearanceReady);
+
   return (
     <div className="w-full bg-[#f8f9fa] min-h-screen text-[#0f172a] font-['Plus_Jakarta_Sans',sans-serif] flex flex-col">
       {/* Toast Notification */}
@@ -482,16 +557,16 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
         </div>
       )}
 
-      {/* TOP WORKSPACE HEADER (Figma standard top strip) */}
-      <header className="h-14 border-b border-[#e1e3e4] bg-[#f8f9fa] px-8 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2 text-xs text-slate-500 font-medium">
+      {/* TOP WORKSPACE HEADER (Responsive) */}
+      <header className="min-h-14 border-b border-[#e1e3e4] bg-[#f8f9fa] px-4 sm:px-6 lg:px-8 py-2 flex items-center justify-between gap-3 flex-wrap shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-slate-500 font-medium flex-wrap min-w-0">
           <span className="font-semibold text-slate-700">Clinical Workspace</span>
           <span>&gt;</span>
           <span className="text-[#3f1d8b] font-bold">Enterprise View</span>
           <span>•</span>
           <Link to="/patients" className="hover:text-slate-800 transition-colors">Patients</Link>
           <span>/</span>
-          <Link to={`/patients/${offer.patientId}`} className="hover:text-slate-800 transition-colors">
+          <Link to={`/patients/${offer.patientId}`} className="hover:text-slate-800 transition-colors truncate max-w-[200px] sm:max-w-none">
             {offer.patientName} ({offer.patientCid})
           </Link>
           <span>/</span>
@@ -500,14 +575,14 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
           </Link>
           <span>/</span>
           <span className="bg-purple-100 text-[#3f1d8b] font-bold px-2 py-0.5 rounded text-[11px]">
-            {mode === 'select' && 'Cath Lab Slot Selection'}
+            {mode === 'select' && 'Doctor Procedure Availability'}
             {mode === 'review' && 'Slot Confirmation & Final Review'}
             {mode === 'confirmed' && 'Procedure Scheduled Successfully'}
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="hidden sm:flex items-center gap-1.5 text-xs font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
             <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
             <span>Live EHR Sync</span>
           </div>
@@ -541,8 +616,8 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
         </div>
       </header>
 
-      {/* PATIENT CLINICAL CONTEXT RIBBON (Figma node 1:10206 / 1:10786 / 1:11274) */}
-      <div className="border-b border-[#e1e3e4] bg-white px-8 py-3 shrink-0">
+      {/* PATIENT CLINICAL CONTEXT RIBBON */}
+      <div className="border-b border-[#e1e3e4] bg-white px-4 sm:px-6 lg:px-8 py-3 shrink-0">
         <div className="max-w-[1280px] mx-auto flex items-center justify-between flex-wrap gap-4">
           <div className="flex items-center gap-3">
             <div className="size-10 rounded-xl bg-[#3f1d8b] text-white flex items-center justify-center font-bold text-sm shrink-0">
@@ -601,28 +676,42 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
             <div>
               <div className="flex items-center gap-2 mb-1">
                 <h1 className="text-2xl font-bold tracking-tight text-[#0f172a]">
-                  Cath Lab Procedural Slot Selection
+                  Doctor Procedure Availability & Slot Selection
                 </h1>
                 <span className="bg-cyan-50 text-cyan-800 border border-cyan-200 text-xs font-bold px-2.5 py-0.5 rounded-full">
-                  Financial Clearance Ratified (100%) • Offer #{offer.offerId} v1.0 Final
+                  {isFinancingConfirmed ? 'Financial Clearance Ratified' : 'Financing Pending Review'} • Offer #{offer.offerId}
                 </span>
               </div>
               <p className="text-xs text-slate-500">
-                Assign designated procedural suite, clinical team, and operating slot for approved diagnostic catheterization.
+                Select an available doctor procedure slot from {doctorName}'s assigned clinic schedule at {offer.facility || user.organization || 'the facility'}.
               </p>
             </div>
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => triggerToast('Cath Lab filter preferences opened.')}
+                onClick={() => {
+                  setWeekOffset((prev) => prev);
+                  triggerToast('Refreshing doctor procedure availability...');
+                }}
                 className="border border-[#e2e8f0] bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
               >
-                <span>Suite Filter</span>
+                <span>Refresh Availability</span>
               </button>
               <button
                 type="button"
-                onClick={() => triggerToast('Provisional slot hold active pending clinician confirmation.')}
+                onClick={async () => {
+                  if (!activeHoldId) {
+                    triggerToast(selectedSlot ? 'Slot selected; hold will be created when proceeding to review.' : 'No active slot hold.');
+                    return;
+                  }
+                  try {
+                    const hold = await appointmentService.getAppointmentHold(activeHoldId);
+                    triggerToast(`Hold active (${hold.remainingSeconds ? `${Math.ceil(hold.remainingSeconds / 60)}m remaining` : 'Active'}).`);
+                  } catch (err: unknown) {
+                    triggerToast(formatAppointmentError(err));
+                  }
+                }}
                 className="border border-[#e2e8f0] bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <span>Recheck Hold Status</span>
@@ -685,7 +774,7 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                   <div className="flex items-center gap-2">
                     <Calendar className="size-4 text-[#3f1d8b]" />
                     <h3 className="font-bold text-sm text-[#0f172a]">
-                      Week of {weekDays[0]?.dateLabel} – {weekDays[4]?.dateLabel}
+                      Week of {weekDays[0]?.dateLabel} – {weekDays[weekDays.length - 1]?.dateLabel}
                     </h3>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -1005,12 +1094,12 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                 </div>
               </div>
 
-              {/* Equipment Verification Capsule */}
+              {/* Schedule Verification Capsule */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex items-center justify-between text-xs text-slate-600 flex-wrap gap-2">
-                <span className="font-bold text-slate-800">Suite 3 Verified Resources:</span>
-                <span>• Fluoroscopy C-Arm 4K (Online)</span>
-                <span>• IABP Standby (Active)</span>
-                <span>• Hemodynamic Console Q3 (Calibrated)</span>
+                <span className="font-bold text-slate-800">Assigned Clinic Schedule:</span>
+                <span>• Attending: {doctorName}</span>
+                <span>• Facility: {offer.facility || user.organization || 'Clinical Center'}</span>
+                <span>• {facilityRooms[0]?.roomName || offer.department || 'Facility Procedure Slot'} ({facilityTimezone})</span>
               </div>
             </div>
 
@@ -1025,7 +1114,7 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                     </h3>
                   </div>
                   <span className="bg-[#3f1d8b] text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase">
-                    SUITE 3
+                    ASSIGNED SCHEDULE
                   </span>
                 </div>
 
@@ -1078,10 +1167,10 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Anesthesia Care:</span>
+                    <span className="text-slate-500">Clinical Protocol:</span>
                     <span className="text-right font-medium text-slate-700">
-                      Monitored Anesthesia (MAC)<br />
-                      <span className="text-[10px] text-emerald-700 font-bold">Tier 1 Standby Cleared</span>
+                      Per Clinical Plan<br />
+                      <span className="text-[10px] text-slate-500 font-semibold">{offer.department || 'Facility Procedure Slot'}</span>
                     </span>
                   </div>
                 </div>
@@ -1095,25 +1184,23 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                     <span className="flex items-center gap-1.5">
                       <CheckCircle2 className="size-3 text-emerald-600" /> Financial Authorization
                     </span>
-                    <span className="font-semibold text-emerald-700">Ratified (15% Cash Disc)</span>
+                    <span className={`font-semibold ${isFinancingConfirmed ? 'text-emerald-700' : 'text-amber-700'}`}>
+                      {isFinancingConfirmed ? `Ratified (${discountPercent}% Disc)` : 'Pending Review'}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between text-slate-700">
                     <span className="flex items-center gap-1.5">
                       <CheckCircle2 className="size-3 text-emerald-600" /> Informed Consent
                     </span>
-                    <span className="font-semibold text-emerald-700">Biometric Signed</span>
+                    <span className="font-semibold text-emerald-700">Patient Ratified</span>
                   </div>
                   <div className="flex items-center justify-between text-slate-700">
                     <span className="flex items-center gap-1.5">
-                      <Clock className="size-3 text-amber-500" /> Metabolic Panel (PT/INR, BMP)
+                      <Clock className="size-3 text-amber-500" /> Pre-Op Clearance
                     </span>
-                    <span className="font-semibold text-amber-700">Pre-op Window</span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-700">
-                    <span className="flex items-center gap-1.5">
-                      <CheckCircle2 className="size-3 text-emerald-600" /> Escort / Transportation
+                    <span className="font-semibold text-slate-700">
+                      {clearance ? `${clearanceCompleted}/${clearanceTotal} (${clearance.overallStatus})` : 'Loading...'}
                     </span>
-                    <span className="font-semibold text-slate-800">Designated Adult Escort</span>
                   </div>
                 </div>
 
@@ -1148,7 +1235,7 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
 
                   <button
                     type="button"
-                    onClick={() => triggerToast('Scheduling cancelled; hold remains active.')}
+                    onClick={handleCancelScheduling}
                     className="text-[11px] text-slate-400 hover:text-slate-600 py-1 text-center cursor-pointer"
                   >
                     ✕ Cancel Scheduling
@@ -1164,318 +1251,366 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
       {/* MODE 2: SLOT CONFIRMATION & FINAL REVIEW (FIGMA NODE 1:10786)             */}
       {/* ========================================================================= */}
       {mode === 'review' && (
-        <main className="flex-1 overflow-y-auto px-8 py-6 max-w-[1280px] w-full mx-auto flex flex-col gap-6 animate-in fade-in">
-          {/* Progress Tracker (Figma 1:10786) */}
-          <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-4 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] grid grid-cols-3 gap-3 text-xs">
+        <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6 max-w-[1280px] w-full mx-auto flex flex-col gap-6 animate-in fade-in">
+          {/* Progress Tracker */}
+          <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-4 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             {/* Step 1 */}
-            <div className="flex items-center gap-3 p-2 rounded-xl bg-emerald-50/50 border border-emerald-100">
+            <div className="flex items-center gap-3 p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-100 min-w-0">
               <div className="size-7 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-xs shrink-0">
                 ✓
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">STEP 1 • COMPLETE</span>
-                <span className="font-bold text-slate-800">Slot Selection</span>
+                <span className="font-bold text-slate-800 block truncate">Slot Selection</span>
               </div>
             </div>
 
             {/* Step 2 (ACTIVE) */}
-            <div className="flex items-center gap-3 p-2 rounded-xl bg-purple-50 border-2 border-[#5b14b8] shadow-xs">
+            <div className="flex items-center gap-3 p-2.5 rounded-xl bg-purple-50 border-2 border-[#5b14b8] shadow-xs min-w-0">
               <div className="size-7 rounded-full bg-[#5b14b8] text-white flex items-center justify-center font-bold text-xs shrink-0">
                 2
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-[10px] uppercase font-extrabold text-[#3f1d8b] block">CURRENT STEP</span>
-                <span className="font-extrabold text-[#3f1d8b]">Confirmation & Final Review</span>
+                <span className="font-extrabold text-[#3f1d8b] block truncate">Confirmation &amp; Final Review</span>
               </div>
             </div>
 
             {/* Step 3 */}
-            <div className="flex items-center gap-3 p-2 rounded-xl bg-slate-50 border border-slate-200 opacity-60">
+            <div className="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200 opacity-70 min-w-0">
               <div className="size-7 rounded-full bg-slate-200 text-slate-600 flex items-center justify-center font-bold text-xs shrink-0">
                 3
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">UPCOMING</span>
-                <span className="font-medium text-slate-600">Scheduled & Dispatched</span>
+                <span className="font-medium text-slate-600 block truncate">Scheduled &amp; Synced</span>
               </div>
             </div>
           </div>
 
           {/* Hero Review Banner */}
-          <div className="rounded-[16px] bg-white border border-slate-200 p-6 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div>
+          <div className="rounded-[16px] bg-white border border-slate-200 p-5 sm:p-6 shadow-sm flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+            <div className="min-w-0">
               <span className="text-[10px] uppercase font-bold text-[#3f1d8b] tracking-wider block">
-                PROCEDURAL SLOT LOCKED
+                SCHEDULING REVIEW
               </span>
-              <h1 className="text-2xl font-bold tracking-tight text-[#0f172a] mt-0.5">
-                Ready to Schedule Cath Lab Procedure
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#0f172a] mt-0.5">
+                Ready to Schedule Procedure
               </h1>
-              <p className="text-xs text-slate-500 mt-1 max-w-xl">
-                Review clinical order, confirmed procedural slot, prerequisite lab mandates, and patient notification dispatch before final scheduling commitment.
+              <p className="text-xs text-slate-500 mt-1 max-w-xl leading-relaxed">
+                Verify procedure date, time, facility, financial status, and clinical clearance gates before confirming the appointment.
               </p>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
-              <div className="bg-purple-50 border border-purple-200 p-3 rounded-xl flex flex-col text-right">
-                <span className="text-[9px] uppercase font-bold text-purple-700">RESERVED SLOT</span>
-                <span className="font-black text-xs text-[#0f172a]">
-                  {(weekDays[selectedDayIndex] || weekDays[2]).dateLabel}
-                  {selectedSlot ? ` @ ${selectedSlot.startTime}` : ''}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 w-full lg:w-auto shrink-0">
+              <div className="bg-purple-50 border border-purple-200 p-3 rounded-xl flex flex-col sm:text-right min-w-0">
+                <span className="text-[9px] uppercase font-bold text-purple-700">SELECTED SLOT</span>
+                <span className="font-bold text-xs text-[#0f172a] truncate">
+                  {selectedSlot
+                    ? `${selectedSlot.slotDate} • ${selectedSlot.startTime}–${selectedSlot.endTime}`
+                    : 'No slot selected'}
                 </span>
               </div>
-              <div className="bg-cyan-50 border border-cyan-200 p-3 rounded-xl flex flex-col text-right">
-                <span className="text-[9px] uppercase font-bold text-cyan-800">FINANCIAL CLEARANCE</span>
-                <span className="font-bold text-xs text-cyan-900">Underwriting Locked (100%)</span>
+              <div className={`border p-3 rounded-xl flex flex-col sm:text-right min-w-0 ${
+                isFinancingConfirmed
+                  ? 'bg-emerald-50 border-emerald-200'
+                  : 'bg-amber-50 border-amber-200'
+              }`}>
+                <span className={`text-[9px] uppercase font-bold ${
+                  isFinancingConfirmed ? 'text-emerald-800' : 'text-amber-800'
+                }`}>FINANCIAL STATUS</span>
+                <span className={`font-bold text-xs truncate ${
+                  isFinancingConfirmed ? 'text-emerald-900' : 'text-amber-900'
+                }`}>
+                  {isFinancingConfirmed
+                    ? (boundFinancing ? `Verified (${boundFinancing.status})` : 'Verified / Self-Pay')
+                    : `Pending (${financingStatus || 'REQUIRED'})`}
+                </span>
               </div>
             </div>
           </div>
 
           {/* 2-COLUMN REVIEW MATRIX */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
             {/* LEFT 2/3 COLUMN */}
-            <div className="lg:col-span-2 flex flex-col gap-6">
+            <div className="lg:col-span-2 flex flex-col gap-6 min-w-0">
               {/* Card 1: Procedural & Facility Specifications */}
-              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Building className="size-4 text-[#3f1d8b]" />
+              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 sm:p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Building className="size-4 text-[#3f1d8b] shrink-0" />
                     <h3 className="font-bold text-sm text-[#0f172a]">
-                      Procedural & Facility Specifications
+                      Procedural &amp; Facility Specifications
                     </h3>
                   </div>
-                  <span className="bg-cyan-100 text-cyan-900 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                    Cath Lab Suite 3 Locked
+                  <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                    selectedSlot
+                      ? 'bg-purple-100 text-[#3f1d8b]'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}>
+                    {selectedSlot ? 'Slot Ready for Confirmation' : 'Select Slot Required'}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">PROCEDURE DESCRIPTION</span>
-                    <span className="font-bold text-[#0f172a]">{offer.procedureName}</span>
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
+                    <span className="text-[10px] uppercase font-bold text-slate-400">PROCEDURE</span>
+                    <span className="font-bold text-[#0f172a] break-words">{offer.procedureName || 'Clinical Procedure'}</span>
                     <span className="text-[11px] text-slate-500 font-mono">
-                      {offer.cptCode ? `CPT Code #${offer.cptCode}` : 'CPT Code Pending'}
+                      {offer.cptCode ? `CPT #${offer.cptCode}` : `Offer #${offer.offerId.slice(0, 8).toUpperCase()}`}
                     </span>
                   </div>
 
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
                     <span className="text-[10px] uppercase font-bold text-slate-400">CLINICAL INDICATION</span>
-                    <span className="font-bold text-[#0f172a]">{extractCleanClinicalIndication(offer.clinicalNecessity, offer.procedureName) || 'Authorized Clinical Procedure'}</span>
-                    <span className="text-[11px] text-slate-500">
-                      {offer.referralId ? `Ref #${offer.referralId}` : `Offer #${offer.offerId}`}
+                    <span className="font-bold text-[#0f172a] break-words">
+                      {extractCleanClinicalIndication(offer.clinicalNecessity, offer.procedureName) || 'Authorized Clinical Procedure'}
+                    </span>
+                    <span className="text-[11px] text-slate-500 truncate">
+                      {offer.referralId ? `Ref #${offer.referralId}` : `Patient: ${offer.patientName}`}
                     </span>
                   </div>
 
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
                     <span className="text-[10px] uppercase font-bold text-slate-400">FACILITY LOCATION</span>
-                    <span className="font-bold text-[#0f172a]">{offer.facility || 'Designated Clinical Center'}</span>
-                    <span className="text-[11px] text-slate-500">
-                      {facilityRooms[0] ? `${facilityRooms[0].roomName} (${facilityRooms[0].roomNumber})` : offer.department || 'Interventional Suite'}
+                    <span className="font-bold text-[#0f172a] break-words">{offer.facility || user.organization || 'Designated Clinical Center'}</span>
+                    <span className="text-[11px] text-slate-500 truncate">
+                      {facilityRooms[0] ? `${facilityRooms[0].roomName} (${facilityRooms[0].roomNumber})` : offer.department || 'Clinical Care Unit'}
                     </span>
                   </div>
 
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">SURGICAL SCHEDULE & DURATION</span>
-                    <span className="font-bold text-[#3f1d8b]">
-                      {selectedSlot?.slotDate || (weekDays[selectedDayIndex] || weekDays[2]).dateLabel} • {selectedSlot?.startTime || '09:30'} – {selectedSlot?.endTime || '11:00'}
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
+                    <span className="text-[10px] uppercase font-bold text-slate-400">DATE, TIME &amp; DURATION</span>
+                    <span className="font-bold text-[#3f1d8b] break-words">
+                      {selectedSlot
+                        ? `${selectedSlot.slotDate} • ${selectedSlot.startTime} – ${selectedSlot.endTime}`
+                        : 'No slot selected'}
                     </span>
                     <span className="text-[11px] text-slate-500">
-                      {selectedSlot?.durationMinutes || 90} Mins OR Block Allocation
+                      {selectedSlot?.durationMinutes ? `${selectedSlot.durationMinutes} minutes` : 'Duration per selected slot'}
                     </span>
                   </div>
 
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">PATIENT ARRIVAL & BASELINE</span>
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
+                    <span className="text-[10px] uppercase font-bold text-slate-400">PATIENT CHECK-IN</span>
                     <span className="font-bold text-[#0f172a]">
-                      {selectedSlot ? `2 Hours Prior to ${selectedSlot.startTime}` : '2 Hours Prior to Slot'}
+                      {selectedSlot ? `Arrive prior to ${selectedSlot.startTime}` : 'Per facility instructions'}
                     </span>
-                    <span className="text-[11px] text-slate-500">Vascular access prep & baseline vitals</span>
+                    <span className="text-[11px] text-slate-500">Standard facility registration &amp; intake</span>
                   </div>
 
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">ATTENDING SPECIALIST</span>
-                    <span className="font-bold text-[#0f172a]">{doctorName}, MD</span>
-                    <span className="text-[11px] text-slate-500">
-                      {user.specialty || 'Attending Specialist'}
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
+                    <span className="text-[10px] uppercase font-bold text-slate-400">ATTENDING PHYSICIAN</span>
+                    <span className="font-bold text-[#0f172a] break-words">{doctorName}</span>
+                    <span className="text-[11px] text-slate-500 truncate">
+                      {user.specialty || offer.doctorSpecialty || 'Attending Specialist'}
                       {user.profile?.licenseNumber ? ` • Lic #${user.profile.licenseNumber}` : ''}
                     </span>
                   </div>
                 </div>
-
-                <div className="bg-purple-50/60 border border-purple-200 p-3 rounded-xl flex items-center justify-between text-xs">
-                  <span className="font-bold text-purple-950">DESIGNATED CLINICAL TEAM:</span>
-                  <span className="text-purple-900 font-medium">Assigned Facility Procedural Roster</span>
-                  <span className="bg-purple-200 text-purple-800 text-[9px] font-bold px-2 py-0.5 rounded">Per Facility Schedule</span>
-                </div>
               </div>
 
-              {/* Card 2: Financial Ratification Snapshot */}
-              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-3">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              {/* Card 2: Financial Status Snapshot */}
+              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 sm:p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 flex-wrap">
                   <div>
-                    <h3 className="font-bold text-sm text-[#0f172a]">Financial Ratification Snapshot</h3>
-                    <p className="text-xs text-slate-500">Care ID Guaranteed In-House Clearance</p>
+                    <h3 className="font-bold text-sm text-[#0f172a]">Financial &amp; Offer Summary</h3>
+                    <p className="text-xs text-slate-500">Authoritative treatment offer &amp; financing status</p>
                   </div>
-                  <span className="bg-cyan-100 text-cyan-900 text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                    <Lock className="size-2.5" /> Locked & Underwritten
+                  <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 ${
+                    isFinancingConfirmed
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}>
+                    <Lock className="size-2.5" />
+                    <span>{isFinancingConfirmed ? 'Financial Gate Verified' : 'Financing Verification Pending'}</span>
                   </span>
                 </div>
 
                 <div className="flex flex-col gap-2 text-xs">
-                  <div className="flex justify-between py-1">
-                    <span className="text-slate-600">Standard Cath Lab Hospital Facility Fee</span>
-                    <span className="font-bold text-slate-800">${offer.baselineFee.toLocaleString()}.00</span>
+                  <div className="flex justify-between gap-2 py-1">
+                    <span className="text-slate-600">Standard Procedure Fee</span>
+                    <span className="font-bold text-slate-800">{facilityCurrency} ${offer.baselineFee.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                   </div>
-                  <div className="flex justify-between py-1 text-emerald-700 bg-emerald-50 px-2.5 rounded-lg border border-emerald-100">
-                    <span className="font-medium">Prompt Cash Settlement Privilege (15.0% Direct Waiver)</span>
-                    <span className="font-bold">-${offer.calculatedDiscount.toLocaleString()}.00</span>
-                  </div>
-                  <div className="flex justify-between items-center py-2 border-t border-slate-200 mt-1">
+                  {offer.calculatedDiscount > 0 && (
+                    <div className="flex justify-between gap-2 py-1 text-emerald-700 bg-emerald-50 px-2.5 rounded-lg border border-emerald-100">
+                      <span className="font-medium">Offer Discount ({discountPercent}%)</span>
+                      <span className="font-bold">-${offer.calculatedDiscount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between items-center gap-2 py-2 border-t border-slate-200 mt-1">
                     <div>
-                      <span className="font-bold text-sm text-slate-800 block">Net Patient Responsibility</span>
-                      <span className="text-[11px] text-slate-500">Underwritten under Care ID Zero-Surprise Covenant</span>
+                      <span className="font-bold text-sm text-slate-800 block">Net Procedure Amount</span>
+                      <span className="text-[11px] text-slate-500">Per accepted treatment offer {offer.offerId.slice(0, 8).toUpperCase()}</span>
                     </div>
                     <span className="text-xl font-black text-[#3f1d8b]">{offer.totalPayable}</span>
                   </div>
                 </div>
 
-                <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <CreditCard className="size-4 text-[#3f1d8b]" />
-                    <span className="font-bold text-slate-800">Care ID 0% APR Plan Active</span>
-                    <span className="text-slate-500">• {offer.monthlyInstallment}/month x 12 installments</span>
+                <div className="bg-slate-50 border border-slate-200 p-3 rounded-xl flex items-center justify-between gap-2 text-xs flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CreditCard className="size-4 text-[#3f1d8b] shrink-0" />
+                    <span className="font-bold text-slate-800 truncate">
+                      {boundFinancing?.partnerName || offer.financingPackageName || 'Self-Pay / Standard'}
+                    </span>
+                    {boundFinancing?.applicationNumber && (
+                      <span className="text-slate-500 font-mono text-[11px]">
+                        • {boundFinancing.applicationNumber}
+                      </span>
+                    )}
                   </div>
-                  <span className="text-emerald-700 font-semibold text-[11px]">Patient Ratified</span>
+                  <span className={`font-semibold text-[11px] ${isFinancingConfirmed ? 'text-emerald-700' : 'text-amber-700'}`}>
+                    {boundFinancing ? boundFinancing.status : (offer.financingEligible ? 'No Application Submitted' : 'Verified')}
+                  </span>
                 </div>
               </div>
 
               {/* Card 3: Patient Preparation & Clinical Instructions */}
-              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-3">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 sm:p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 flex-wrap">
                   <div>
                     <h3 className="font-bold text-sm text-[#0f172a]">
-                      Patient Preparation & Clinical Instructions
+                      Patient Preparation &amp; Clinical Instructions
                     </h3>
-                    <p className="text-xs text-slate-500">Pre-catheterization safety orders & discharge logistics</p>
+                    <p className="text-xs text-slate-500">Instructions sourced from treatment offer &amp; clinical profile</p>
                   </div>
-                  <span className="text-xs text-slate-400">3 Directives Set</span>
                 </div>
 
                 <div className="flex flex-col gap-2.5 text-xs">
-                  <div className="bg-purple-50/50 border border-purple-200 p-3 rounded-xl flex flex-col gap-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-[#3f1d8b]">NPO Fasting Protocol</span>
-                      <span className="bg-rose-100 text-rose-800 text-[9px] font-bold px-1.5 py-0.2 rounded">Mandatory</span>
-                    </div>
-                    <p className="text-[11px] text-slate-600">
-                      Strict fasting (no solids or liquids except essential medication with small sip of water) beginning 8 hours prior to the scheduled procedure.
+                  <div className="bg-purple-50/50 border border-purple-200 p-3.5 rounded-xl flex flex-col gap-1">
+                    <span className="font-bold text-[#3f1d8b]">Physician Clinical Notes</span>
+                    <p className="text-[12px] text-slate-700 leading-relaxed break-words">
+                      {offer.doctorNotes?.trim() ||
+                        'Follow attending physician pre-procedure preparation instructions and arrive on time for facility intake.'}
                     </p>
                   </div>
 
-                  <div className="bg-[#fafafc] border border-slate-200 p-3 rounded-xl flex flex-col gap-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-800">Medication Hold Orders & Allergies</span>
-                      <span className="bg-amber-100 text-amber-800 text-[9px] font-bold px-1.5 py-0.2 rounded">Safety Check</span>
+                  {offer.patientAllergy && (
+                    <div className="bg-amber-50/60 border border-amber-200 p-3.5 rounded-xl flex flex-col gap-1">
+                      <span className="font-bold text-amber-900">Documented Allergy Note</span>
+                      <p className="text-[12px] text-amber-800 break-words">{offer.patientAllergy}</p>
                     </div>
-                    <p className="text-[11px] text-slate-600">
-                      Hold Metformin 48 hours prior to contrast dye injection. Confirm zero oral anticoagulants within 24 hours. Penicillin allergy alert confirmed on sterile prep manifold.
-                    </p>
-                  </div>
-
-                  <div className="bg-[#fafafc] border border-slate-200 p-3 rounded-xl flex flex-col gap-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-800">Post-Puncture Monitored Discharge</span>
-                      <span className="bg-cyan-100 text-cyan-800 text-[9px] font-bold px-1.5 py-0.2 rounded">Same-Day</span>
-                    </div>
-                    <p className="text-[11px] text-slate-600">
-                      Anticipate 4-hour monitored recovery bed stay following access closure. Designated adult escort required; no public transit or driving permitted.
-                    </p>
-                  </div>
+                  )}
                 </div>
               </div>
             </div>
 
             {/* RIGHT 1/3 COLUMN */}
-            <div className="flex flex-col gap-6">
+            <div className="flex flex-col gap-6 min-w-0">
               {/* Card 1: Prerequisite Gatekeeper */}
               <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h4 className="font-bold text-xs uppercase tracking-wider text-slate-400">
-                    PREREQUISITE GATEKEEPER
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500">
+                    SCHEDULING GATES
                   </h4>
-                  <span className="bg-amber-100 text-amber-900 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                    3 of 5 Complete
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                    isClearanceReady
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-900'
+                  }`}>
+                    {clearance ? `${clearanceCompleted} of ${clearanceTotal} Cleared` : 'Evaluating...'}
                   </span>
                 </div>
 
                 <div className="flex flex-col gap-1.5">
                   <div className="flex justify-between text-xs">
-                    <span className="text-slate-600 font-medium">Procedure Readiness Gauge</span>
-                    <span className="font-bold text-[#3f1d8b]">60%</span>
+                    <span className="text-slate-600 font-medium">Clearance Readiness</span>
+                    <span className="font-bold text-[#3f1d8b]">{clearance ? `${clearancePercentage}%` : '—'}</span>
                   </div>
                   <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                    <div className="w-[60%] h-full bg-gradient-to-r from-amber-400 to-[#5b14b8] rounded-full" />
+                    <div
+                      className="h-full bg-gradient-to-r from-amber-400 to-[#5b14b8] rounded-full transition-all"
+                      style={{ width: `${clearance ? clearancePercentage : 0}%` }}
+                    />
                   </div>
-                  <span className="text-[10px] text-amber-700 font-medium mt-1">
-                    1 Action required by Nov 2 to guarantee slot
+                  <span className={`text-[11px] font-medium mt-1 ${isClearanceReady ? 'text-emerald-700' : 'text-amber-700'}`}>
+                    {isClearanceReady
+                      ? 'All mandatory pre-procedure requirements cleared'
+                      : `Clearance status: ${clearance?.overallStatus || 'PENDING'}`}
                   </span>
                 </div>
 
                 <div className="flex flex-col gap-2 pt-2 text-xs border-t border-slate-100">
-                  <div className="flex items-center gap-2 text-emerald-800">
-                    <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
-                    <span>Financial Clearance (Underwritten & confirmed)</span>
+                  <div className={`flex items-center gap-2 ${isOfferAccepted ? 'text-emerald-800' : 'text-amber-800'}`}>
+                    {isOfferAccepted ? (
+                      <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertCircle className="size-4 text-amber-600 shrink-0" />
+                    )}
+                    <span>Patient Offer Acceptance ({offerStatusUpper || 'PENDING'})</span>
                   </div>
-                  <div className="flex items-center gap-2 text-emerald-800">
-                    <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
-                    <span>Biometric Patient Consent (Signed in App)</span>
+
+                  <div className={`flex items-center gap-2 ${isFinancingConfirmed ? 'text-emerald-800' : 'text-amber-800'}`}>
+                    {isFinancingConfirmed ? (
+                      <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertCircle className="size-4 text-amber-600 shrink-0" />
+                    )}
+                    <span>Financial Gate ({boundFinancing?.status || (offer.financingEligible ? 'PENDING' : 'Verified')})</span>
                   </div>
-                  <div className="flex items-center gap-2 text-emerald-800">
-                    <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
-                    <span>Cath Lab Resource Lock (Suite 3 Reserved)</span>
-                  </div>
-                  <div className="flex items-center gap-2 text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200">
-                    <AlertCircle className="size-4 text-amber-600 shrink-0" />
-                    <div>
-                      <span className="font-bold">Coagulation Panel Order</span>
-                      <p className="text-[10px] text-amber-700">Pre-procedure lab clearance tracked via CareID clearance ledger.</p>
+
+                  {clearanceRequirements.length > 0 ? (
+                    clearanceRequirements.map((req) => {
+                      const reqCleared = ['CLEARED', 'APPROVED', 'WAIVED'].includes(String(req.status).toUpperCase());
+                      return (
+                        <div
+                          key={req.code || req.id}
+                          className={`flex items-center gap-2 ${
+                            reqCleared
+                              ? 'text-emerald-800'
+                              : 'text-amber-800 bg-amber-50 p-2 rounded-lg border border-amber-200'
+                          }`}
+                        >
+                          {reqCleared ? (
+                            <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
+                          ) : (
+                            <AlertCircle className="size-4 text-amber-600 shrink-0" />
+                          )}
+                          <div className="min-w-0">
+                            <span className={`${reqCleared ? '' : 'font-bold'} break-words`}>{req.name}</span>
+                            {!reqCleared && (
+                              <p className="text-[10px] text-amber-700">Status: {req.status}</p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="text-[11px] text-slate-500">
+                      {clearance ? 'No additional pre-operative requirements.' : 'Loading clearance requirements...'}
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2 text-slate-600">
-                    <Clock className="size-4 text-blue-500 shrink-0" />
-                    <div>
-                      <span>Anesthesia Handoff Clearance</span>
-                      <p className="text-[10px] text-slate-400">Pre-op clinical clearance verification</p>
-                    </div>
-                  </div>
+                  )}
                 </div>
               </div>
 
-              {/* Card 2: Automated Dispatches */}
+              {/* Card 2: Patient Sync Preview */}
               <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-3">
-                <h4 className="font-bold text-xs uppercase tracking-wider text-slate-400">
-                  AUTOMATED DISPATCHES
+                <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500">
+                  PATIENT PORTAL SYNC
                 </h4>
                 <div className="flex flex-col gap-2 text-xs">
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-slate-50">
-                    <span className="font-medium text-slate-700">Care ID App Push (Digital prep guide)</span>
-                    <span className="bg-purple-100 text-purple-800 text-[9px] font-bold px-1.5 py-0.2 rounded">Queued</span>
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50">
+                    <span className="font-medium text-slate-700">Patient App Upcoming List</span>
+                    <span className="bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded">On Confirm</span>
                   </div>
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-slate-50">
-                    <span className="font-medium text-slate-700">SMS Priority Alert (Registered Contact)</span>
-                    <span className="bg-purple-100 text-purple-800 text-[9px] font-bold px-1.5 py-0.2 rounded">Queued</span>
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50">
+                    <span className="font-medium text-slate-700">In-App Confirmation Notification</span>
+                    <span className="bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded">On Confirm</span>
                   </div>
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-slate-50">
-                    <span className="font-medium text-slate-700">Email & Calendar ICS (Pre-op attached)</span>
-                    <span className="bg-purple-100 text-purple-800 text-[9px] font-bold px-1.5 py-0.2 rounded">Queued</span>
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50">
+                    <span className="font-medium text-slate-700">Push Notification</span>
+                    <span className="bg-slate-200 text-slate-700 text-[10px] font-bold px-2 py-0.5 rounded">Device Dependent</span>
                   </div>
                 </div>
-                <p className="text-[10px] text-slate-400 leading-relaxed">
-                  Procedural hold release requires 48-hour prior clinician notice to allow emergency triage reallocation.
-                </p>
               </div>
 
               {/* Action Box */}
               <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-3">
+                {bookingGateReason && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">
+                    {bookingGateReason}
+                  </div>
+                )}
                 {bookingError && (
                   <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">
                     {bookingError}
@@ -1484,32 +1619,25 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
                 <button
                   type="button"
                   onClick={handleConfirmBooking}
-                  disabled={isBooking}
-                  className="w-full py-3 bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-bold rounded-xl shadow-md hover:opacity-95 transition-opacity flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  disabled={!canConfirmBooking}
+                  className="w-full py-3 px-4 bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-bold rounded-xl shadow-md hover:opacity-95 transition-opacity flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  <span>{isBooking ? 'Locking Appointment...' : 'Confirm & Schedule Procedure'}</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <span>{isBooking ? 'Confirming Appointment...' : 'Confirm & Schedule Procedure'}</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleBackToSelect}
-                  className="w-full py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                  disabled={isBooking}
+                  className="w-full py-2.5 px-4 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   <span>Change Procedural Slot</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={handleBackToSelect}
-                  className="text-xs text-[#3f1d8b] hover:underline text-center cursor-pointer py-1"
-                >
-                  ← Back to Slot Selection
-                </button>
-
                 <div className="border-t border-slate-100 pt-2 flex items-center justify-between text-[11px] text-slate-500">
-                  <span>Doctor E-Signature: Authorized</span>
-                  <span className="font-bold text-slate-800">{doctorShortName}</span>
+                  <span>Attending Clinician</span>
+                  <span className="font-bold text-slate-800 truncate">{doctorShortName}</span>
                 </div>
               </div>
             </div>
@@ -1521,67 +1649,61 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
       {/* MODE 3: PROCEDURE SCHEDULED SUCCESSFULLY (FIGMA NODE 1:11274)            */}
       {/* ========================================================================= */}
       {mode === 'confirmed' && (
-        <main className="flex-1 overflow-y-auto px-8 py-6 max-w-[1280px] w-full mx-auto flex flex-col gap-6 animate-in fade-in">
-          {/* HERO SUCCESS BANNER (Deep Purple Gradient into Dark Indigo - Figma 1:11274) */}
-          <div className="relative rounded-[16px] overflow-hidden bg-gradient-to-r from-[#28006d] via-[#1e1b4b] to-[#28006d] text-white p-6 shadow-md border border-purple-900/50 flex flex-col gap-4">
+        <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-8 py-6 max-w-[1280px] w-full mx-auto flex flex-col gap-6 animate-in fade-in">
+          {/* HERO SUCCESS BANNER */}
+          <div className="relative rounded-[16px] overflow-hidden bg-gradient-to-r from-[#28006d] via-[#1e1b4b] to-[#28006d] text-white p-5 sm:p-6 shadow-md border border-purple-900/50 flex flex-col gap-4">
             <div className="flex items-start gap-4">
-              <div className="size-12 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0 text-emerald-300">
-                <CheckCircle2 className="size-7 stroke-[2.5]" />
+              <div className="size-11 sm:size-12 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0 text-emerald-300">
+                <CheckCircle2 className="size-6 sm:size-7 stroke-[2.5]" />
               </div>
-              <div className="flex flex-col gap-1">
-                <div className="flex items-center gap-2">
+              <div className="flex flex-col gap-1 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full">
-                    SCHEDULE LOCK VERIFIED
+                    {bookedAppointment?.status || 'SCHEDULED'}
                   </span>
-                  <span className="text-purple-300 text-xs font-mono">• Care ID Core Engine</span>
+                  <span className="text-purple-200 text-xs font-mono">
+                    Offer #{offer.offerId.slice(0, 8).toUpperCase()}
+                  </span>
                 </div>
-                <h1 className="text-2xl font-bold tracking-tight text-white">
+                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white break-words">
                   Procedure Scheduled Successfully
                 </h1>
-                <p className="text-xs text-purple-100/90 leading-relaxed max-w-3xl">
-                  {offer.procedureName || 'Diagnostic Procedure'} officially booked and locked into {offer.facility || user.organization || 'the assigned clinical facility'}. Automated patient prep instructions, fasting guidelines, and calendar invitations have been securely dispatched.
+                <p className="text-xs text-purple-100/90 leading-relaxed max-w-3xl break-words">
+                  {offer.procedureName || bookedAppointment?.reason || 'Clinical Procedure'} has been saved to the CareID schedule at {bookedAppointment?.facility?.name || offer.facility || user.organization || 'the assigned clinical facility'} and synced to {offer.patientName}&apos;s CareID Patient App.
                 </p>
               </div>
             </div>
 
             {/* 5-Metric Quick Bar */}
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3 pt-3 border-t border-purple-800/60 text-xs">
-              <div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 pt-3 border-t border-purple-800/60 text-xs">
+              <div className="min-w-0">
                 <span className="text-[10px] uppercase font-bold text-purple-300 block">APPOINTMENT ID</span>
-                <span className="font-mono font-bold text-white">
-                  {bookedAppointment?.appointmentNumber
-                    ? `#${bookedAppointment.appointmentNumber}`
-                    : bookedAppointment?.id
-                    ? `#${bookedAppointment.id.slice(0, 8).toUpperCase()}`
-                    : offer.offerId
-                    ? `#PROC-${offer.offerId.slice(0, 8).toUpperCase()}`
-                    : '#PROC-CONFIRMED'}
+                <span className="font-mono font-bold text-white break-all">
+                  {bookedAppointment?.appointmentNumber || bookedAppointment?.id || 'Pending ID'}
                 </span>
               </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-purple-300 block">SCHEDULED SLOT</span>
-                <span className="font-bold text-cyan-300">
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase font-bold text-purple-300 block">DATE &amp; TIME</span>
+                <span className="font-bold text-cyan-300 break-words">
                   {bookedAppointment?.appointmentDate
-                    ? `${bookedAppointment.appointmentDate} • ${bookedAppointment.startTime}`
-                    : 'Upcoming Procedural Slot'}
+                    ? `${String(bookedAppointment.appointmentDate).split('T')[0]} • ${bookedAppointment.startTime}${bookedAppointment.endTime ? `–${bookedAppointment.endTime}` : ''}`
+                    : 'Not persisted'}
                 </span>
               </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-purple-300 block">FACILITY & SUITE</span>
-                <span className="font-bold text-white">
-                  {offer.facility || user.organization || 'Authorized Facility'}
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase font-bold text-purple-300 block">FACILITY</span>
+                <span className="font-bold text-white break-words">
+                  {bookedAppointment?.facility?.name || offer.facility || user.organization || 'Authorized Facility'}
                 </span>
               </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-purple-300 block">ATTENDING OPERATOR</span>
-                <span className="font-bold text-white">{doctorName}, MD</span>
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase font-bold text-purple-300 block">ATTENDING DOCTOR</span>
+                <span className="font-bold text-white break-words">{doctorName}</span>
               </div>
-              <div>
-                <span className="text-[10px] uppercase font-bold text-purple-300 block">LOCKED TIMESTAMP</span>
-                <span className="font-bold text-slate-300">
-                  {bookedAppointment?.createdAt
-                    ? new Date(bookedAppointment.createdAt).toLocaleString()
-                    : 'Just now'}
+              <div className="min-w-0">
+                <span className="text-[10px] uppercase font-bold text-purple-300 block">BOOKING STATUS</span>
+                <span className="font-bold text-emerald-300">
+                  {bookedAppointment?.status || 'PENDING'}
                 </span>
               </div>
             </div>
@@ -1589,318 +1711,334 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
 
           {/* PROCEDURAL BOOKING LIFECYCLE STEPPER */}
           <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 flex-wrap">
               <h3 className="font-bold text-xs uppercase tracking-wider text-[#0f172a]">
                 PROCEDURAL BOOKING LIFECYCLE
               </h3>
               <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-                Phase 5 of 6 Completed
+                Stage 5 of 6 • {bookedAppointment?.status || 'SCHEDULED'}
               </span>
             </div>
 
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5 text-center">
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-1">
-                <CheckCircle2 className="size-4 text-emerald-600" />
-                <span className="text-xs font-bold text-slate-800">01 Treatment Approved</span>
-                <span className="text-[10px] text-slate-400">Offer Ratified</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2.5 text-center">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-1 min-w-0">
+                <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
+                <span className="text-xs font-bold text-slate-800">01 Treatment Offer</span>
+                <span className="text-[10px] text-slate-500 truncate max-w-full">{offerStatusUpper || 'Accepted'}</span>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-1">
-                <CheckCircle2 className="size-4 text-emerald-600" />
-                <span className="text-xs font-bold text-slate-800">02 Financial Clearance</span>
-                <span className="text-[10px] text-slate-400">{offer.financingPackageName || 'Financing Cleared'}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-1">
-                <CheckCircle2 className="size-4 text-emerald-600" />
-                <span className="text-xs font-bold text-slate-800">03 Clinical Handoff</span>
-                <span className="text-[10px] text-slate-400">Clearance Verified</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-1">
-                <CheckCircle2 className="size-4 text-emerald-600" />
-                <span className="text-xs font-bold text-slate-800">04 Slot Selected</span>
-                <span className="text-[10px] text-slate-400">{facilityRooms[0]?.roomName || 'Suite Held'}</span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-purple-50 border-2 border-[#5b14b8] flex flex-col items-center gap-1 shadow-xs">
-                <div className="size-4 rounded-full bg-[#5b14b8] flex items-center justify-center">
-                  <span className="size-1.5 rounded-full bg-white animate-pulse" />
-                </div>
-                <span className="text-xs font-extrabold text-[#3f1d8b]">05 Procedure Scheduled</span>
-                <span className="text-[10px] text-purple-700 font-bold">
-                  {bookedAppointment?.appointmentDate ? 'Confirmed' : 'Pending Confirmation'}
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-1 min-w-0">
+                <CheckCircle2 className={`size-4 shrink-0 ${isFinancingConfirmed ? 'text-emerald-600' : 'text-amber-600'}`} />
+                <span className="text-xs font-bold text-slate-800">02 Financial Gate</span>
+                <span className="text-[10px] text-slate-500 truncate max-w-full">
+                  {boundFinancing ? boundFinancing.status : (isFinancingConfirmed ? 'Verified' : 'Pending Review')}
                 </span>
               </div>
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-dashed border-cyan-300 flex flex-col items-center gap-1">
-                <Calendar className="size-4 text-cyan-600" />
-                <span className="text-xs font-bold text-slate-800">06 Pre-Op Prep</span>
-                <span className="text-[10px] text-cyan-700 font-bold">Pre-Op Readiness Next</span>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-1 min-w-0">
+                <CheckCircle2 className={`size-4 shrink-0 ${isClearanceReady ? 'text-emerald-600' : 'text-amber-600'}`} />
+                <span className="text-xs font-bold text-slate-800">03 Clinical Clearance</span>
+                <span className="text-[10px] text-slate-500 truncate max-w-full">{clearance?.overallStatus || 'Verified'}</span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center gap-1 min-w-0">
+                <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
+                <span className="text-xs font-bold text-slate-800">04 Slot Selected</span>
+                <span className="text-[10px] text-slate-500 truncate max-w-full">
+                  {bookedAppointment?.startTime || selectedSlot?.startTime || 'Slot Held'}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-purple-50 border-2 border-[#5b14b8] flex flex-col items-center gap-1 shadow-xs min-w-0">
+                <div className="size-4 rounded-full bg-[#5b14b8] flex items-center justify-center shrink-0">
+                  <span className="size-1.5 rounded-full bg-white" />
+                </div>
+                <span className="text-xs font-extrabold text-[#3f1d8b]">05 Procedure Booked</span>
+                <span className="text-[10px] text-purple-700 font-bold truncate max-w-full">
+                  {bookedAppointment?.status || 'SCHEDULED'}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 border border-dashed border-cyan-300 flex flex-col items-center gap-1 min-w-0">
+                <Calendar className="size-4 text-cyan-600 shrink-0" />
+                <span className="text-xs font-bold text-slate-800">06 Pre-Op Readiness</span>
+                <span className="text-[10px] text-cyan-700 font-bold truncate max-w-full">Next Step</span>
               </div>
             </div>
           </div>
 
           {/* 2-COLUMN CONFIRMED WORKSPACE */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
             {/* LEFT 2/3 COLUMN */}
-            <div className="lg:col-span-2 flex flex-col gap-6">
-              {/* Card 1: Confirmed Procedural Record */}
-              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Activity className="size-4 text-[#3f1d8b]" />
+            <div className="lg:col-span-2 flex flex-col gap-6 min-w-0">
+              {/* Card 1: Persisted Appointment Record */}
+              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 sm:p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Activity className="size-4 text-[#3f1d8b] shrink-0" />
                     <h3 className="font-bold text-sm text-[#0f172a]">
-                      Confirmed Procedural Record
+                      Persisted Appointment Record
                     </h3>
                   </div>
                   <span className="bg-purple-100 text-[#3f1d8b] text-[10px] font-bold px-2.5 py-0.5 rounded-full">
-                    {facilityRooms[0]?.roomName || offer.facility || user.organization || 'Procedure Suite'}
+                    {bookedAppointment?.status || 'SCHEDULED'}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">PROCEDURAL SCOPE</span>
-                    <span className="font-bold text-[#0f172a]">{offer.procedureName || 'Clinical Procedure'}</span>
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
+                    <span className="text-[10px] uppercase font-bold text-slate-400">PROCEDURE</span>
+                    <span className="font-bold text-[#0f172a] break-words">
+                      {bookedAppointment?.reason || offer.procedureName || 'Clinical Procedure'}
+                    </span>
                     <span className="text-[11px] text-slate-500">
-                      {offer.cptCode ? `CPT ${offer.cptCode}` : 'Authorized Procedural Scope'}
+                      {offer.cptCode ? `CPT ${offer.cptCode}` : `Patient: ${offer.patientName}`}
                     </span>
                   </div>
 
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">PATIENT ARRIVAL WINDOW</span>
-                    <span className="font-bold text-[#0f172a]">
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
+                    <span className="text-[10px] uppercase font-bold text-slate-400">SCHEDULED WINDOW</span>
+                    <span className="font-bold text-[#0f172a] break-words">
                       {bookedAppointment?.appointmentDate
-                        ? `${bookedAppointment.appointmentDate} (2 hrs prior to ${bookedAppointment.startTime})`
-                        : '2 Hours Prior to Scheduled Slot'}
+                        ? `${String(bookedAppointment.appointmentDate).split('T')[0]} • ${bookedAppointment.startTime}–${bookedAppointment.endTime}`
+                        : 'Pending'}
                     </span>
-                    <span className="text-[11px] text-slate-500">Pre-op prep &amp; IV access bay</span>
+                    <span className="text-[11px] text-slate-500">
+                      {bookedAppointment?.durationMinutes ? `${bookedAppointment.durationMinutes} min` : 'Per schedule'}
+                      {bookedAppointment?.timezone ? ` • ${bookedAppointment.timezone}` : ''}
+                    </span>
                   </div>
 
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">ATTENDING SPECIALIST</span>
-                    <span className="font-bold text-[#0f172a]">{doctorName}, MD</span>
-                    <span className="text-[11px] text-slate-500">
-                      {user.specialty || 'Attending Specialist'}
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
+                    <span className="text-[10px] uppercase font-bold text-slate-400">ATTENDING PHYSICIAN</span>
+                    <span className="font-bold text-[#0f172a] break-words">{doctorName}</span>
+                    <span className="text-[11px] text-slate-500 truncate">
+                      {user.specialty || offer.doctorSpecialty || 'Attending Specialist'}
                       {user.profile?.licenseNumber ? ` • Lic #${user.profile.licenseNumber}` : ''}
                     </span>
                   </div>
 
-                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col gap-1">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">ANESTHESIA PROTOCOL</span>
-                    <span className="font-bold text-[#0f172a]">MAC Tier 1 Standby</span>
-                    <span className="text-[11px] text-slate-500">Mild conscious sedation / Local anesthesia</span>
+                  <div className="bg-[#fafafc] border border-slate-200 p-3.5 rounded-xl flex flex-col justify-between gap-1 min-w-0">
+                    <span className="text-[10px] uppercase font-bold text-slate-400">DEPARTMENT / PROTOCOL</span>
+                    <span className="font-bold text-[#0f172a] break-words">{offer.department || 'Clinical Procedure'}</span>
+                    <span className="text-[11px] text-slate-500">Appointment #{bookedAppointment?.appointmentNumber || '—'}</span>
                   </div>
                 </div>
 
-                <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-xl flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-3">
+                <div className="bg-slate-50 border border-slate-200 p-3.5 rounded-xl flex items-center justify-between gap-3 text-xs flex-wrap">
+                  <div className="flex items-center gap-3 min-w-0">
                     <MapPin className="size-5 text-[#3f1d8b] shrink-0" />
-                    <div>
-                      <span className="font-bold text-slate-800 block">
-                        {offer.facility || user.organization || 'Authorized Clinical Facility'}
+                    <div className="min-w-0">
+                      <span className="font-bold text-slate-800 block break-words">
+                        {bookedAppointment?.facility?.name || offer.facility || user.organization || 'Authorized Clinical Facility'}
                       </span>
-                      <span className="text-[11px] text-slate-500">
-                        {offer.department || 'Interventional Care Unit'}
+                      <span className="text-[11px] text-slate-500 break-words">
+                        {bookedAppointment?.facility?.address || offer.department || 'Facility address on file'}
                       </span>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => triggerToast('Directions copied to clipboard.')}
-                    className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer shadow-2xs"
+                    onClick={() => {
+                      const addr = bookedAppointment?.facility?.address || bookedAppointment?.facility?.name || offer.facility || 'Clinical Facility';
+                      navigator.clipboard?.writeText(addr).catch(() => {});
+                      triggerToast(`Facility copied: ${addr}`);
+                    }}
+                    className="border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs cursor-pointer shadow-2xs shrink-0"
                   >
-                    Directions
+                    Copy Location
                   </button>
                 </div>
 
-                <div className="bg-emerald-50/60 border border-emerald-200 p-3 rounded-xl flex items-center justify-between text-xs text-emerald-900">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
-                    <span>Care ID Patient Financial Lock Underwritten: Total Protected Amount: $4,420.00 • Agreement #FIN-TR8921-12M (0% APR)</span>
+                <div className={`border p-3 rounded-xl flex items-center justify-between gap-2 text-xs flex-wrap ${
+                  isFinancingConfirmed
+                    ? 'bg-emerald-50/60 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50/60 border-amber-200 text-amber-900'
+                }`}>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CheckCircle2 className={`size-4 shrink-0 ${isFinancingConfirmed ? 'text-emerald-600' : 'text-amber-600'}`} />
+                    <span className="break-words">
+                      Offer Total: {facilityCurrency} ${offer.netProcedureCost.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      {boundFinancing?.applicationNumber ? ` • Financing ${boundFinancing.applicationNumber}` : ''}
+                    </span>
                   </div>
-                  <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0">
-                    Guaranteed Settled
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                    isFinancingConfirmed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                  }`}>
+                    {boundFinancing ? boundFinancing.status : (isFinancingConfirmed ? 'Verified' : 'Pending Review')}
                   </span>
                 </div>
               </div>
 
-              {/* Card 2: Automatic Patient Dispatch Status */}
-              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2">
-                    <Send className="size-4 text-[#3f1d8b]" />
+              {/* Card 2: Patient Synchronization & Notification Status */}
+              <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 sm:p-6 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3 flex-wrap">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Send className="size-4 text-[#3f1d8b] shrink-0" />
                     <h3 className="font-bold text-sm text-[#0f172a]">
-                      Automatic Patient Dispatch Status
+                      Patient Portal Sync &amp; Notifications
                     </h3>
                   </div>
-                  <span className="text-xs text-emerald-700 font-semibold flex items-center gap-1">
-                    <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
-                    Live Dispatch Verification
+                  <span className="text-xs text-slate-600 font-semibold">
+                    Backend Record: {bookedAppointment?.status || 'SCHEDULED'}
                   </span>
                 </div>
 
                 <div className="flex flex-col gap-3 text-xs">
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between">
-                    <div className="flex items-start gap-3">
-                      <Smartphone className="size-4 text-purple-700 shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-bold text-slate-800">Care ID Patient App Instant Push</span>
-                        <p className="text-[11px] text-slate-500">Delivered with interactive Fasting Guidelines & NPO countdown clock.</p>
-                        <span className="text-[10px] text-slate-400">Device: iPhone 15 Pro • Token verified • Acknowledged by patient</span>
-                      </div>
-                    </div>
-                    <span className="bg-cyan-100 text-cyan-900 text-[10px] font-bold px-2 py-0.5 rounded">Delivered</span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between">
-                    <div className="flex items-start gap-3">
-                      <Send className="size-4 text-purple-700 shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-bold text-slate-800">SMS Priority Link & GPS Wayfinding</span>
-                        <p className="text-[11px] text-slate-500">
-                          Notification routed to {offer.patientName} via Care ID Patient Portal & Registered Contact.
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <Calendar className="size-4 text-purple-700 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="font-bold text-slate-800 block">CareID Patient App Upcoming Appointments</span>
+                        <p className="text-[11px] text-slate-500 break-words">
+                          Persisted under {offer.patientName}&apos;s appointments ({bookedAppointment?.appointmentNumber || bookedAppointment?.id || 'Pending'}).
                         </p>
-                        <span className="text-[10px] text-slate-400">Appointment #{bookedAppointment?.appointmentNumber || bookedAppointment?.id || 'Confirmed'}</span>
                       </div>
                     </div>
-                    <span className="bg-cyan-100 text-cyan-900 text-[10px] font-bold px-2 py-0.5 rounded">Scheduled</span>
+                    <span className="bg-emerald-100 text-emerald-900 text-[10px] font-bold px-2 py-0.5 rounded shrink-0">
+                      {bookedAppointment?.id ? 'Persisted' : 'Pending'}
+                    </span>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between">
-                    <div className="flex items-start gap-3">
-                      <QrCode className="size-4 text-purple-700 shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-bold text-slate-800">Digital Health ID Card Sync</span>
-                        <p className="text-[11px] text-slate-500">Procedural check-in pass synced with Care ID Patient App.</p>
-                        <span className="text-[10px] text-slate-400">Facility: {offer.facility || 'Registered Clinical Center'}</span>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <Smartphone className="size-4 text-purple-700 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="font-bold text-slate-800 block">Patient In-App Notification</span>
+                        <p className="text-[11px] text-slate-500 break-words">
+                          Confirmation notification queued in CareID Notification Center for {offer.patientName}.
+                        </p>
                       </div>
                     </div>
-                    <span className="bg-cyan-100 text-cyan-900 text-[10px] font-bold px-2 py-0.5 rounded">Synced</span>
+                    <span className="bg-purple-100 text-[#3f1d8b] text-[10px] font-bold px-2 py-0.5 rounded shrink-0">
+                      In-App Sent
+                    </span>
                   </div>
 
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between">
-                    <div className="flex items-start gap-3">
-                      <User className="size-4 text-purple-700 shrink-0 mt-0.5" />
-                      <div>
-                        <span className="font-bold text-slate-800">Designated Escort Notification</span>
-                        <p className="text-[11px] text-slate-500">Post-procedure discharge pick-up instructions delivered to patient portal.</p>
-                        <span className="text-[10px] text-slate-400">Required for same-day outpatient post-sedation release</span>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <Send className="size-4 text-slate-500 shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <span className="font-bold text-slate-800 block">External Push / SMS Dispatch</span>
+                        <p className="text-[11px] text-slate-500 break-words">
+                          Delivered only when patient device token and notification gateway credentials are active.
+                        </p>
                       </div>
                     </div>
-                    <span className="bg-emerald-100 text-emerald-900 text-[10px] font-bold px-2 py-0.5 rounded">Confirmed</span>
+                    <span className="bg-slate-200 text-slate-700 text-[10px] font-bold px-2 py-0.5 rounded shrink-0">
+                      Device Dependent
+                    </span>
                   </div>
                 </div>
               </div>
             </div>
 
             {/* RIGHT 1/3 COLUMN */}
-            <div className="flex flex-col gap-6">
-              {/* Card 1: Required Clinical Milestones */}
+            <div className="flex flex-col gap-6 min-w-0">
+              {/* Card 1: Clinical Clearance Milestones */}
               <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-4">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <h4 className="font-bold text-xs uppercase tracking-wider text-slate-400">
-                    Required Clinical Milestones
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                  <h4 className="font-bold text-xs uppercase tracking-wider text-slate-500">
+                    CLINICAL MILESTONES
                   </h4>
+                  <span className="text-[10px] font-bold text-slate-500">
+                    {clearance ? `${clearanceCompleted}/${clearanceTotal} Cleared` : 'Synced'}
+                  </span>
                 </div>
 
-                <div className="flex flex-col gap-3 text-xs">
-                  <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200 flex flex-col gap-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-amber-950">Pre-Procedure Lab Draw</span>
-                      <span className="bg-amber-100 text-amber-900 text-[9px] font-bold px-1.5 py-0.2 rounded">
-                        Prior to {bookedAppointment?.appointmentDate || 'Procedure'}
-                      </span>
+                <div className="flex flex-col gap-2.5 text-xs">
+                  {clearanceRequirements.length > 0 ? (
+                    clearanceRequirements.map((req) => {
+                      const reqCleared = ['CLEARED', 'APPROVED', 'WAIVED'].includes(String(req.status).toUpperCase());
+                      return (
+                        <div
+                          key={req.code || req.id}
+                          className={`p-3 rounded-xl border flex flex-col gap-1 ${
+                            reqCleared
+                              ? 'bg-emerald-50/50 border-emerald-200'
+                              : 'bg-amber-50/60 border-amber-200'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-bold text-slate-900 break-words">{req.name}</span>
+                            <span className={`text-[9px] font-bold px-2 py-0.5 rounded shrink-0 ${
+                              reqCleared ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
+                            }`}>
+                              {req.status}
+                            </span>
+                          </div>
+                          {req.unmetReason && (
+                            <p className="text-[11px] text-amber-800 break-words">{req.unmetReason}</p>
+                          )}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 text-xs">
+                      No additional clinical prerequisites configured for this offer.
                     </div>
-                    <p className="text-[11px] text-amber-800">
-                      Required pre-operative lab panel must be verified in the CareID clearance record prior to procedure start.
-                    </p>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-blue-50/60 border border-blue-200 flex flex-col gap-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-blue-950">Pre-Op Anesthesia Clearance Call</span>
-                      <span className="bg-blue-100 text-blue-900 text-[9px] font-bold px-1.5 py-0.2 rounded">
-                        Pre-Op Window
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-blue-800">
-                      {offer.facility || 'Facility'} Pre-Admission Testing (PAT) assessment and airway/allergy verification.
-                    </p>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col gap-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-slate-800">
-                        {facilityRooms[0] ? `${facilityRooms[0].roomName} Prep` : 'Procedural Suite Prep'}
-                      </span>
-                      <span className="bg-slate-200 text-slate-700 text-[9px] font-bold px-1.5 py-0.2 rounded">
-                        {bookedAppointment?.appointmentDate || 'Day of Procedure'}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Sterile radial access sheath kit & pressure transducer calibration locked for {doctorName}.
-                    </p>
-                  </div>
+                  )}
                 </div>
               </div>
 
               {/* Card 2: Physician Action Console */}
               <div className="bg-white border border-[#e2e8f0] rounded-[16px] p-5 shadow-[0px_1px_1px_rgba(0,0,0,0.05)] flex flex-col gap-3">
-                <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
+                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
                   PHYSICIAN ACTION CONSOLE
                 </span>
 
                 <button
                   type="button"
                   onClick={handleGoToAppointmentDetails}
-                  className="w-full py-3 bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-bold rounded-xl shadow-md hover:opacity-95 transition-opacity flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-3 px-4 bg-gradient-to-b from-[#a44cff] to-[#5b14b8] text-white text-xs font-bold rounded-xl shadow-md hover:opacity-95 transition-opacity flex items-center justify-center gap-2 cursor-pointer text-center"
                 >
-                  <span>View Scheduled Procedure & Appointment Details</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <span>View Scheduled Procedure &amp; Appointment Details</span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
 
                 <button
                   type="button"
                   onClick={handleGoToPreOpChecklist}
-                  className="w-full py-2.5 border border-purple-200 bg-purple-50/60 hover:bg-purple-100 text-[#3f1d8b] text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2"
+                  className="w-full py-2.5 px-4 border border-purple-200 bg-purple-50/60 hover:bg-purple-100 text-[#3f1d8b] text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-2 text-center"
                 >
-                  <Activity className="size-4" />
+                  <Activity className="size-4 shrink-0" />
                   <span>Inspect Pre-Procedure Readiness Checklist</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => navigate(`/patients/${offer.patientId}`)}
-                  className="text-xs text-slate-600 hover:text-slate-900 py-1 text-center cursor-pointer"
+                  className="w-full py-2 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs text-slate-700 font-semibold text-center cursor-pointer truncate"
                 >
                   ← Return to {offer.patientName} Clinical Profile
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => triggerToast('Booking Dossier & Consent PDF exported.')}
-                  className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-700 font-semibold hover:text-[#3f1d8b] cursor-pointer"
+                  onClick={() => {
+                    window.print();
+                    triggerToast('Print summary dialog opened.');
+                  }}
+                  className="pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-700 font-semibold hover:text-[#3f1d8b] cursor-pointer"
                 >
-                  <span className="flex items-center gap-1.5">
-                    <FileText className="size-3.5 text-slate-500" />
-                    Booking Dossier & Consent PDF
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <FileText className="size-3.5 text-slate-500 shrink-0" />
+                    <span className="truncate">Print Scheduling Summary</span>
                   </span>
-                  <span className="text-purple-700 font-bold">Download</span>
+                  <span className="text-purple-700 font-bold shrink-0">Print</span>
                 </button>
               </div>
 
-              {/* Card 3: Cryptographic EHR Verification */}
+              {/* Card 3: Appointment Audit Reference */}
               <div className="bg-slate-50 border border-slate-200 rounded-[16px] p-4 flex flex-col gap-2 text-xs">
                 <div className="flex items-center gap-1.5 text-slate-800 font-bold">
-                  <ShieldCheck className="size-4 text-emerald-600" />
-                  <span>Cryptographic EHR Verification</span>
+                  <ShieldCheck className="size-4 text-emerald-600 shrink-0" />
+                  <span>Appointment Audit Reference</span>
                 </div>
-                <p className="text-[10px] text-slate-500 leading-relaxed">
-                  This scheduling transaction has been sealed using Care ID's SHA-256 integrity ledger. All pre-op parameters comply with HIPAA Security Rule 45 CFR Part 164.
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Persisted appointment identifier in the CareID backend database.
                 </p>
-                <div className="bg-white p-2 rounded border border-slate-200 font-mono text-[9px] text-slate-600 break-all">
-                  SHA256: 4b91f638c502e8f118de00184bba74902b7c7a5128106c820a
+                <div className="bg-white p-2 rounded border border-slate-200 font-mono text-[10px] text-slate-600 break-all">
+                  {bookedAppointment?.id || offer.offerId}
                 </div>
-                <div className="flex justify-between items-center text-[10px] text-slate-500 pt-1">
-                  <span>Signed: Michael Chang, MD</span>
-                  <span className="text-emerald-700 font-bold">Status: Validated & Immutable</span>
+                <div className="flex justify-between items-center gap-2 text-[10px] text-slate-500 pt-1">
+                  <span className="truncate">Clinician: {doctorName}</span>
+                  <span className="text-emerald-700 font-bold shrink-0">Status: {bookedAppointment?.status || 'SCHEDULED'}</span>
                 </div>
               </div>
             </div>
@@ -1909,16 +2047,16 @@ export const ProcedureSchedulingPage: React.FC<ProcedureSchedulingPageProps> = (
       )}
 
       {/* FOOTER */}
-      <footer className="h-12 border-t border-[#e1e3e4] bg-[#f8f9fa] px-8 flex items-center justify-between text-[11px] text-slate-500 mt-auto shrink-0">
+      <footer className="min-h-12 border-t border-[#e1e3e4] bg-[#f8f9fa] px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500 mt-auto shrink-0">
         <div className="flex items-center gap-2">
           <span>Care ID Enterprise Health Platform • Hospital Policy Standard 2026</span>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-4 flex-wrap justify-center">
           <span className="text-emerald-700 font-semibold flex items-center gap-1">
             <ShieldCheck className="size-3.5" />
-            Scheduling Ledger Active
+            CareID Scheduling Active
           </span>
-          <Link to="/settings" className="hover:underline">Privacy & Terms</Link>
+          <Link to="/settings" className="hover:underline">Privacy &amp; Terms</Link>
           <Link to="/settings" className="hover:underline">Help Center</Link>
         </div>
       </footer>

@@ -26,10 +26,14 @@ class AppointmentCancelledScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rawArg = appointmentArg ?? ModalRoute.of(context)?.settings.arguments;
+    final routeArg = ModalRoute.of(context)?.settings.arguments;
+    final rawArg = routeArg ?? appointmentArg;
 
     Appointment apt;
     String recordedReason = 'Physician Emergency Duty';
+    final bool isRealMapArgs = rawArg is Map;
+    final bool returnReferral =
+        isRealMapArgs ? (rawArg['returnReferral'] == true) : true;
 
     if (rawArg is Appointment) {
       apt = rawArg;
@@ -96,11 +100,21 @@ class AppointmentCancelledScreen extends StatelessWidget {
                 const SizedBox(height: 16),
 
                 // 3. Patient Summary & Appointment Information Card (Node 10:7036)
-                _buildPatientSummaryCard(apt, initials, recordedReason),
+                _buildPatientSummaryCard(
+                  apt,
+                  initials,
+                  recordedReason,
+                  isRealMapArgs: isRealMapArgs,
+                  returnReferral: returnReferral,
+                ),
                 const SizedBox(height: 16),
 
                 // 4. Clinical Governance & Dispatch Protocol Card (Node 10:7114)
-                _buildDispatchProtocolCard(apt),
+                _buildDispatchProtocolCard(
+                  apt,
+                  isRealMapArgs: isRealMapArgs,
+                  returnReferral: returnReferral,
+                ),
                 const SizedBox(height: 16),
 
                 // 5. Actions Area (Node 10:7154)
@@ -216,22 +230,14 @@ class AppointmentCancelledScreen extends StatelessWidget {
                           ),
                         ),
                         child: ClipOval(
-                          child: Image.asset(
-                            'assets/images/doctor_vance_avatar.png',
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                Container(
-                                  color: const Color(0xFF006971),
-                                  alignment: Alignment.center,
-                                  child: const Text(
-                                    'DV',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
+                          child: Container(
+                            color: const Color(0xFF006971),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.person_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
                           ),
                         ),
                       ),
@@ -547,8 +553,10 @@ class AppointmentCancelledScreen extends StatelessWidget {
   Widget _buildPatientSummaryCard(
     Appointment apt,
     String initials,
-    String recordedReason,
-  ) {
+    String recordedReason, {
+    bool isRealMapArgs = false,
+    bool returnReferral = true,
+  }) {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -731,7 +739,9 @@ class AppointmentCancelledScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '${apt.time} – 11:15 AM EST (45 Mins)',
+                      isRealMapArgs
+                          ? apt.time
+                          : '${apt.time} – 11:15 AM EST (45 Mins)',
                       style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
@@ -768,8 +778,8 @@ class AppointmentCancelledScreen extends StatelessWidget {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
+                  children: [
+                    const Text(
                       'LOCATION & DESK',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
@@ -779,27 +789,29 @@ class AppointmentCancelledScreen extends StatelessWidget {
                         letterSpacing: 0.5,
                       ),
                     ),
-                    SizedBox(height: 2),
+                    const SizedBox(height: 2),
                     Text(
-                      'Clinic Facility',
-                      style: TextStyle(
+                      isRealMapArgs ? 'Facility unavailable' : 'Clinic Facility',
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
                         color: Color(0xFF191C1D),
                       ),
                     ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Suite 400, Check-in Kiosk 2, Room 412',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF494552),
-                        letterSpacing: 0.5,
+                    if (!isRealMapArgs) ...[
+                      const SizedBox(height: 2),
+                      const Text(
+                        'Suite 400, Check-in Kiosk 2, Room 412',
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF494552),
+                          letterSpacing: 0.5,
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -855,84 +867,86 @@ class AppointmentCancelledScreen extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 16),
+          if (returnReferral) ...[
+            const SizedBox(height: 16),
 
-          // Inbound Referral Provenance Box (Node 10:7087)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F4F5),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'INBOUND REFERRAL PROVENANCE',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF494552),
-                          letterSpacing: 0.3,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: const [
-                        Icon(
-                          Icons.replay_rounded,
-                          size: 12,
-                          color: Color(0xFF006971),
-                        ),
-                        SizedBox(width: 4),
-                        Text(
-                          'Returned to Queue',
+            // Inbound Referral Provenance Box (Node 10:7087)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3F4F5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'INBOUND REFERRAL PROVENANCE',
                           style: TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
                             fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF006971),
-                            letterSpacing: 0.5,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF494552),
+                            letterSpacing: 0.3,
                           ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
-                      ],
+                      ),
+                      const SizedBox(width: 8),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: const [
+                          Icon(
+                            Icons.replay_rounded,
+                            size: 12,
+                            color: Color(0xFF006971),
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            'Returned to Queue',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF006971),
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Referred Patient • Dr. Sarah Jenkins (Cardiology) #REF-4491',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF191C1D),
                     ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Referred Patient • Dr. Sarah Jenkins (Cardiology) #REF-4491',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF191C1D),
                   ),
-                ),
-                const SizedBox(height: 4),
-                const Text(
-                  'Original referral ticket reinstated with primary triage flag.',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFF494552),
-                    letterSpacing: 0.5,
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Original referral ticket reinstated with primary triage flag.',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF494552),
+                      letterSpacing: 0.5,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
           const SizedBox(height: 12),
 
           // Cancellation Reason & Auth Banner (Node 10:7099)
@@ -983,17 +997,19 @@ class AppointmentCancelledScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Row(
-                  children: const [
-                    Icon(
+                  children: [
+                    const Icon(
                       Icons.access_time_rounded,
                       size: 13,
                       color: Color(0xFF494552),
                     ),
-                    SizedBox(width: 6),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Cancelled Today, 08:42 AM EST • Physician Authorized',
-                        style: TextStyle(
+                        isRealMapArgs
+                            ? 'Cancelled • Physician Authorized'
+                            : 'Cancelled Today, 08:42 AM EST • Physician Authorized',
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
@@ -1013,7 +1029,11 @@ class AppointmentCancelledScreen extends StatelessWidget {
   }
 
   // --- 4. Clinical Governance & Dispatch Protocol Card (Node 10:7114) ---
-  Widget _buildDispatchProtocolCard(Appointment apt) {
+  Widget _buildDispatchProtocolCard(
+    Appointment apt, {
+    bool isRealMapArgs = false,
+    bool returnReferral = true,
+  }) {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -1113,7 +1133,9 @@ class AppointmentCancelledScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Encrypted cancellation SMS & push notification dispatched with priority re-booking link to ${apt.patient.name}.',
+                      isRealMapArgs
+                          ? 'Cancellation notification dispatched to ${apt.patient.name}.'
+                          : 'Encrypted cancellation SMS & push notification dispatched with priority re-booking link to ${apt.patient.name}.',
                       style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
@@ -1151,8 +1173,8 @@ class AppointmentCancelledScreen extends StatelessWidget {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
+                  children: [
+                    const Text(
                       'Hospital EHR Synchronized',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
@@ -1162,10 +1184,12 @@ class AppointmentCancelledScreen extends StatelessWidget {
                         letterSpacing: 0.1,
                       ),
                     ),
-                    SizedBox(height: 2),
+                    const SizedBox(height: 2),
                     Text(
-                      'Slot released back to Epic/Cerner outpatient availability pool at 08:42 AM.',
-                      style: TextStyle(
+                      isRealMapArgs
+                          ? 'Slot released back to outpatient availability pool.'
+                          : 'Slot released back to Epic/Cerner outpatient availability pool at 08:42 AM.',
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 14,
                         fontWeight: FontWeight.w400,
@@ -1178,57 +1202,59 @@ class AppointmentCancelledScreen extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          if (returnReferral) ...[
+            const SizedBox(height: 14),
 
-          // Item 3: Referral Queue (Node 10:7143)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 28,
-                height: 28,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF87F3FF),
-                  shape: BoxShape.circle,
+            // Item 3: Referral Queue (Node 10:7143)
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 28,
+                  height: 28,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF87F3FF),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.assignment_return_outlined,
+                    size: 14,
+                    color: Color(0xFF004F55),
+                  ),
                 ),
-                child: const Icon(
-                  Icons.assignment_return_outlined,
-                  size: 14,
-                  color: Color(0xFF004F55),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
-                      'Referral Queue Updated',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF191C1D),
-                        letterSpacing: 0.1,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: const [
+                      Text(
+                        'Referral Queue Updated',
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF191C1D),
+                          letterSpacing: 0.1,
+                        ),
                       ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      'Ticket #REF-4491 returned to Dr. Sarah Jenkins primary triage desk.',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w400,
-                        color: Color(0xFF494552),
-                        height: 1.38,
+                      SizedBox(height: 2),
+                      Text(
+                        'Ticket #REF-4491 returned to Dr. Sarah Jenkins primary triage desk.',
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 14,
+                          fontWeight: FontWeight.w400,
+                          color: Color(0xFF494552),
+                          height: 1.38,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ],
       ),
     );

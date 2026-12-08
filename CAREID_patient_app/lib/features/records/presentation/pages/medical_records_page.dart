@@ -39,37 +39,37 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
   int _selectedCategoryIndex = 0;
   final List<String> _categories = [
     'All Records',
-    'Reports',
+    'Lab Reports',
     'Prescriptions',
-    'Consultations',
-    'Referrals',
-    'Vaccinations',
+    'Immunizations',
   ];
 
   final TextEditingController _searchController = TextEditingController();
   List<RecordDetailData> _backendRecords = [];
   bool _isLoading = false;
   String? _loadError;
+  String? _partialLoadWarning;
 
   @override
   void initState() {
     super.initState();
-    _fetchLiveRecords();
+    _loadRecords();
     AppDataSyncManager.instance.recordsTick.addListener(_onRecordsTick);
   }
 
   void _onRecordsTick() {
     if (mounted) {
-      _fetchLiveRecords();
+      _loadRecords();
     }
   }
 
-  void _fetchLiveRecords() async {
+  Future<void> _loadRecords() async {
     if (HealthRecordsService.isTestMode) return;
     if (mounted) {
       setState(() {
         _isLoading = true;
         _loadError = null;
+        _partialLoadWarning = null;
       });
     }
     try {
@@ -89,8 +89,10 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
         patientName: patientName,
       );
       final refFuture = HealthRecordsService.instance.getReferrals(patientName: patientName);
+      final uploadsFuture = HealthRecordsService.instance.getMyOcrUploads();
 
       final results = await Future.wait([recFuture, rxFuture, refFuture]);
+      final uploadsRes = await uploadsFuture;
       final recRes = results[0];
       final rxRes = results[1];
       final refRes = results[2];
@@ -101,19 +103,62 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
         if (refRes.isSuccess && refRes.data != null) ...refRes.data!,
       ];
 
+      if (uploadsRes.isSuccess && uploadsRes.data != null) {
+        final existingRecordIds = combined.map((r) => r.id).where((id) => id.isNotEmpty).toSet();
+        final existingAttachmentIds = combined
+            .expand((r) => r.attachments)
+            .map((a) => a.id ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet();
+        for (final job in uploadsRes.data!) {
+          final pubId = job['publishedMedicalRecordId']?.toString() ?? '';
+          final attId = job['medicalAttachmentId']?.toString() ?? '';
+          if ((pubId.isNotEmpty && existingRecordIds.contains(pubId)) ||
+              (attId.isNotEmpty && existingAttachmentIds.contains(attId))) {
+            continue;
+          }
+          final mapped = RecordDetailData.fromOcrJobJson(job, patientName: patientName);
+          if (mapped == null) continue;
+          final catUpper = mapped.category.toUpperCase();
+          if (catUpper == 'DENTAL' || catUpper == 'VISION' || catUpper == 'PET') continue;
+          combined.add(mapped);
+        }
+      }
+
+      combined.sort((a, b) {
+        final da = a.sortTimestamp ?? DateTime.tryParse(a.serviceDate) ?? DateTime.fromMillisecondsSinceEpoch(0);
+        final db = b.sortTimestamp ?? DateTime.tryParse(b.serviceDate) ?? DateTime.fromMillisecondsSinceEpoch(0);
+        return db.compareTo(da);
+      });
+
+      final failedSources = <String>[
+        if (!recRes.isSuccess) 'records',
+        if (!rxRes.isSuccess) 'prescriptions',
+        if (!refRes.isSuccess) 'referrals',
+      ];
+
       if (mounted) {
         setState(() {
           _backendRecords = combined;
-          _loadError = (!recRes.isSuccess && combined.isEmpty)
-              ? (recRes.errorMessage ?? 'Unable to load health records')
-              : null;
+          if (failedSources.length == 3 || (!recRes.isSuccess && combined.isEmpty)) {
+            _loadError = recRes.errorMessage ?? 'Unable to load health records. Please tap Retry.';
+            _partialLoadWarning = null;
+          } else if (failedSources.isNotEmpty) {
+            _loadError = null;
+            _partialLoadWarning = 'Some ${failedSources.join(', ')} could not be loaded. Tap Retry to refresh.';
+          } else {
+            _loadError = null;
+            _partialLoadWarning = null;
+          }
           _isLoading = false;
         });
       }
     } catch (e) {
+      debugPrint('[MedicalRecordsPage] Failed to load records: $e');
       if (mounted) {
         setState(() {
-          _loadError = 'Unable to load health records: $e';
+          _loadError = 'Unable to load health records right now. Please tap Retry.';
+          _partialLoadWarning = null;
           _isLoading = false;
         });
       }
@@ -131,35 +176,8 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
       if (catUpper.contains('VIS') || catUpper.contains('OPT') || catUpper.contains('EYE')) return false;
       if (catUpper == 'PET' || catUpper.startsWith('PET_') || catUpper.contains('VETERINAR')) return false;
 
-      final catLower = rec.category.toLowerCase();
-      final typeLower = rec.recordType.toLowerCase();
       final titleLower = rec.title.toLowerCase();
-      bool matchesCategory = true;
-      switch (selectedCat) {
-        case 'Reports':
-          const reportCategories = {'LAB_RESULT', 'RADIOLOGY', 'GENERAL_MEDICAL_REPORT', 'DENTAL_IMAGING', 'DENTAL_XRAY', 'RETINAL_IMAGING', 'DENTAL_REPORT', 'EYE_TEST_REPORT'};
-          matchesCategory = catLower == 'lab report' || rec.attachments.any((a) => reportCategories.contains(a.category?.toUpperCase()));
-          break;
-        case 'Prescriptions':
-          matchesCategory = catLower.contains('prescrip') || typeLower.contains('prescrip') || titleLower.contains('prescrip') || titleLower.contains('allergy');
-          break;
-        case 'Consultations':
-          matchesCategory = catLower.contains('consult') ||
-              typeLower.contains('consult') ||
-              catLower.contains('clinical') ||
-              typeLower.contains('clinical');
-          break;
-        case 'Referrals':
-          matchesCategory = catLower.contains('referral') || typeLower.contains('referral');
-          break;
-        case 'Vaccinations':
-          matchesCategory = catLower.contains('vaccin') || catLower.contains('immun');
-          break;
-        case 'All Records':
-        default:
-          matchesCategory = true;
-      }
-
+      final matchesCategory = rec.matchesSubcategoryFilter(selectedCat);
       if (!matchesCategory) return false;
       if (q.isEmpty) return true;
       return titleLower.contains(q) ||
@@ -177,6 +195,19 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
   }
 
   void _navigateToRecordDetails(RecordDetailData data) {
+    if (data.isOcrPendingItem && data.id.isEmpty && data.attachments.isNotEmpty) {
+      final att = data.attachments.first;
+      Navigator.of(context).pushNamed(
+        AppRoutes.documentViewer,
+        arguments: {
+          'title': data.title,
+          'fileUrl': att.fileUrl,
+          'attachmentId': att.id,
+          'mimeType': att.mimeType,
+        },
+      );
+      return;
+    }
     Navigator.of(context).pushNamed(
       AppRoutes.recordDetail,
       arguments: data,
@@ -259,57 +290,102 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
         children: [
           // Scrollable Content
           SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(
-                top: 72,
-                bottom: 24,
-                left: 16,
-                right: 16,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Care ID Vault Encrypted Status Card (Figma node 20:31910)
-                  _buildVaultStatusBanner(),
+            child: RefreshIndicator(
+              onRefresh: _loadRecords,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(
+                  top: 72,
+                  bottom: 24,
+                  left: 16,
+                  right: 16,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Care ID Vault Encrypted Status Card (Figma node 20:31910)
+                    _buildVaultStatusBanner(),
 
-                  const SizedBox(height: 20),
+                    const SizedBox(height: 20),
 
-                  // Search and Filter Bar (Figma node 20:31939)
-                  _buildSearchAndFilterBar(),
+                    // Search and Filter Bar (Figma node 20:31939)
+                    _buildSearchAndFilterBar(),
 
-                  const SizedBox(height: 20),
+                    const SizedBox(height: 20),
 
-                  // Category Filter Chips (Figma node 20:31949)
-                  _buildCategoryChips(),
+                    // Category Filter Chips (Figma node 20:31949)
+                    _buildCategoryChips(),
 
-                  const SizedBox(height: 24),
+                    const SizedBox(height: 24),
 
-                  // Health Timeline Section: Recent History (Figma node 20:31962)
-                  _buildRecentHistoryHeader(),
+                    // Health Timeline Section: Recent History (Figma node 20:31962)
+                    _buildRecentHistoryHeader(),
 
-                  const SizedBox(height: 14),
+                    const SizedBox(height: 14),
 
-                  if (_isLoading)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20),
-                      child: Center(
-                        child: CircularProgressIndicator(color: Color(0xFF28006D)),
-                      ),
-                    )
-                  else if (_loadError != null && _backendRecords.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Center(
-                        child: Text(
-                          _loadError!,
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            color: const Color(0xFFBA1A1A),
-                          ),
+                    if (_partialLoadWarning != null && !_isLoading) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 14),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF4E5),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFFFD8A8)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.warning_amber_rounded, color: Color(0xFFB45309), size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _partialLoadWarning!,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  color: const Color(0xFF92400E),
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _loadRecords,
+                              child: const Text('Retry'),
+                            ),
+                          ],
                         ),
                       ),
-                    )
+                    ],
+
+                    if (_isLoading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Center(
+                          child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                        ),
+                      )
+                    else if (_loadError != null && _backendRecords.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _loadError!,
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14,
+                                  color: const Color(0xFFBA1A1A),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              ElevatedButton.icon(
+                                onPressed: _loadRecords,
+                                icon: const Icon(Icons.refresh, size: 18),
+                                label: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
                   // Live Backend Records
                   else if (!HealthRecordsService.isTestMode && _filteredRecords.isNotEmpty) ...[
                     ..._filteredRecords.map((rec) => Padding(
@@ -326,7 +402,8 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                         title: rec.title,
                         clinic: rec.providerClinic,
                         doctor: rec.providerName,
-                        actionLabel: 'View Details',
+                        statusBadgeLabel: rec.ocrUploadStatus ?? rec.verificationBadgeLabel,
+                        actionLabel: rec.isOcrPendingItem ? 'View Scan' : 'View Details',
                         onTap: () => _navigateToRecordDetails(rec),
                       ),
                     )),
@@ -368,6 +445,7 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                 ],
               ),
             ),
+          ),
           ),
 
           // Floating Action Button (+ FAB, Figma node 20:32049)
@@ -923,16 +1001,7 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
         ),
         GestureDetector(
           onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Calendar timeline filter opening...',
-                  style: GoogleFonts.plusJakartaSans(fontSize: 13),
-                ),
-                behavior: SnackBarBehavior.floating,
-                duration: const Duration(seconds: 1),
-              ),
-            );
+            Navigator.pushNamed(context, AppRoutes.myAppointments);
           },
           child: Text(
             'View Calendar',
@@ -956,6 +1025,7 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
     required String title,
     required String clinic,
     required String doctor,
+    String? statusBadgeLabel,
     required String actionLabel,
     required VoidCallback onTap,
   }) {
@@ -1033,24 +1103,55 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF56F5F8),
+                              color: (statusBadgeLabel == null ||
+                                      statusBadgeLabel == 'Clinician Verified' ||
+                                      statusBadgeLabel == 'Finalized' ||
+                                      statusBadgeLabel == 'Active Prescription')
+                                  ? const Color(0xFF56F5F8)
+                                  : (statusBadgeLabel == 'Rejected'
+                                      ? const Color(0xFFFCE8E6)
+                                      : statusBadgeLabel == 'Needs Correction'
+                                          ? const Color(0xFFFFF4E5)
+                                          : statusBadgeLabel == 'Approved'
+                                              ? const Color(0xFFE6F4EA)
+                                              : statusBadgeLabel == 'Patient Uploaded'
+                                                  ? const Color(0xFFF1F5F9)
+                                                  : const Color(0xFFEDE7F6)),
                               borderRadius: BorderRadius.circular(9999),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                SvgPicture.asset(
-                                  'assets/icons/record_verified_shield.svg',
-                                  width: 11,
-                                  height: 11,
-                                ),
-                                const SizedBox(width: 4),
+                                if (statusBadgeLabel == null ||
+                                    statusBadgeLabel == 'Clinician Verified' ||
+                                    statusBadgeLabel == 'Finalized' ||
+                                    statusBadgeLabel == 'Active Prescription') ...[
+                                  SvgPicture.asset(
+                                    'assets/icons/record_verified_shield.svg',
+                                    width: 11,
+                                    height: 11,
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
                                 Text(
-                                  'Verified',
+                                  statusBadgeLabel ?? 'Clinician Verified',
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
-                                    color: const Color(0xFF006E70),
+                                    color: (statusBadgeLabel == null ||
+                                            statusBadgeLabel == 'Clinician Verified' ||
+                                            statusBadgeLabel == 'Finalized' ||
+                                            statusBadgeLabel == 'Active Prescription')
+                                        ? const Color(0xFF006E70)
+                                        : (statusBadgeLabel == 'Rejected'
+                                            ? const Color(0xFFBA1A1A)
+                                            : statusBadgeLabel == 'Needs Correction'
+                                                ? const Color(0xFFB45309)
+                                                : statusBadgeLabel == 'Approved'
+                                                    ? const Color(0xFF0F6D3F)
+                                                    : statusBadgeLabel == 'Patient Uploaded'
+                                                        ? const Color(0xFF475569)
+                                                        : const Color(0xFF4F319C)),
                                   ),
                                 ),
                               ],

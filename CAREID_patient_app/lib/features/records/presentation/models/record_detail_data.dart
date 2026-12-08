@@ -49,6 +49,48 @@ class RecordDetailData {
   final String observationsDate;
   final String verificationId;
   final String id;
+
+  /// Matches the standardized 4-chip domain filter ('All Records', 'Lab Reports', 'Prescriptions', 'Immunizations')
+  /// using authoritative backend classification fields (category, recordType, attachment categories).
+  bool matchesSubcategoryFilter(String filterLabel) {
+    final catUpper = category.toUpperCase();
+    final typeUpper = recordType.toUpperCase();
+    final attCats = attachments
+        .map((a) => (a.category ?? '').toUpperCase())
+        .where((c) => c.isNotEmpty)
+        .toSet();
+
+    switch (filterLabel) {
+      case 'Lab Reports':
+        return catUpper.contains('LAB') ||
+            typeUpper.contains('LAB') ||
+            catUpper.contains('RADIOLOGY') ||
+            catUpper.contains('IMAGING') ||
+            attCats.any((c) =>
+                c.contains('LAB') ||
+                c == 'RADIOLOGY' ||
+                c == 'DENTAL_REPORT' ||
+                c == 'DENTAL_IMAGING' ||
+                c == 'DENTAL_XRAY' ||
+                c == 'EYE_TEST_REPORT' ||
+                c == 'RETINAL_IMAGING' ||
+                c == 'GENERAL_MEDICAL_REPORT');
+      case 'Prescriptions':
+        return catUpper.contains('PRESCRIP') ||
+            typeUpper.contains('PRESCRIP') ||
+            typeUpper.contains('RX') ||
+            attCats.any((c) => c.contains('PRESCRIP'));
+      case 'Immunizations':
+        return catUpper.contains('IMMUNIZ') ||
+            catUpper.contains('VACCIN') ||
+            typeUpper.contains('IMMUNIZ') ||
+            typeUpper.contains('VACCIN') ||
+            attCats.any((c) => c.contains('IMMUNIZ') || c.contains('VACCIN'));
+      case 'All Records':
+      default:
+        return true;
+    }
+  }
   final bool isFamilySupportingDocument;
   final String? familyMemberId;
   final String? recipientType;
@@ -56,10 +98,38 @@ class RecordDetailData {
   final String? ownershipStatus;
   final bool isAmbiguousOwnership;
   final bool isLegacyMedicalReport;
+  final String? ocrUploadStatus;
+  final String? ocrReviewNotes;
+  final String? ocrJobId;
+  final bool isOcrPendingItem;
+  final DateTime? sortTimestamp;
+  final bool isVerified;
+  final String verificationBadgeLabel;
+  final String sourceType;
+  final String? treatmentPlan;
+  final String? followUpInstructions;
+  final List<Map<String, dynamic>> prescribedMedications;
+  final List<Map<String, dynamic>> vitalSigns;
+  final List<Map<String, dynamic>> diagnoses;
+  final List<Map<String, dynamic>> procedures;
+  final String? facilityName;
+  final String? encounterType;
+  final int? refillsCompleted;
+  final int? maxRefills;
+  final String? prescriptionStatus;
 
   String get recordDate => serviceDate;
   String get hospital => providerClinic;
   String get doctorName => providerName;
+
+  bool get isConsultationRecord {
+    final cat = category.toUpperCase();
+    final enc = (encounterType ?? '').toUpperCase();
+    final t = title.toUpperCase();
+    return cat.contains('CONSULT') ||
+        enc.contains('CONSULT') ||
+        t.contains('CONSULTATION');
+  }
 
   const RecordDetailData({
     required this.title,
@@ -94,6 +164,25 @@ class RecordDetailData {
     this.ownershipStatus,
     this.isAmbiguousOwnership = false,
     this.isLegacyMedicalReport = false,
+    this.ocrUploadStatus,
+    this.ocrReviewNotes,
+    this.ocrJobId,
+    this.isOcrPendingItem = false,
+    this.sortTimestamp,
+    this.isVerified = false,
+    this.verificationBadgeLabel = 'Patient Uploaded',
+    this.sourceType = 'Uploaded by Patient',
+    this.treatmentPlan,
+    this.followUpInstructions,
+    this.prescribedMedications = const [],
+    this.vitalSigns = const [],
+    this.diagnoses = const [],
+    this.procedures = const [],
+    this.facilityName,
+    this.encounterType,
+    this.refillsCompleted,
+    this.maxRefills,
+    this.prescriptionStatus,
   });
 
   bool matchesPrescriptionSubject(String? memberId) => memberId == null
@@ -247,6 +336,12 @@ class RecordDetailData {
         rawUpper == 'LAB_RESULT' ||
         rawUpper == 'LABORATORY') {
       category = 'Lab Report';
+    } else if (rawUpper == 'IMAGING_RECORD' ||
+        rawUpper == 'IMAGING' ||
+        rawUpper == 'RADIOLOGY') {
+      category = 'Imaging';
+    } else if (rawUpper == 'CLINICAL_REPORT') {
+      category = 'Clinical Report';
     } else if (rawUpper == 'CLINICAL_NOTE' ||
         rawUpper == 'CLINICAL' ||
         rawUpper == 'SOAP' ||
@@ -393,21 +488,55 @@ class RecordDetailData {
         ? rawId.substring(0, rawId.length > 10 ? 10 : rawId.length).toUpperCase()
         : 'REC-2026';
 
-    final patientIdDisplay = (json['patientId']?.toString().startsWith('CID-') ?? false)
-        ? json['patientId']!.toString()
-        : 'CID-${shortId.replaceAll(RegExp(r'[^A-Z0-9]'), '')}';
+    final patientIdDisplay = (json['patientNumber']?.toString().trim().isNotEmpty ?? false)
+        ? json['patientNumber'].toString().trim()
+        : ((json['patientId']?.toString().startsWith('CID-') ?? false)
+            ? json['patientId']!.toString()
+            : 'Not recorded');
+
+    final bool backendVerified = json['isVerified'] == true;
+    final String sourceTypeStr = json['sourceType']?.toString() ??
+        (backendVerified ? 'Prescribed by Doctor' : 'Uploaded by Patient');
+    final bool isOcrReviewed = !backendVerified &&
+        (sourceTypeStr.toLowerCase().contains('ocr') ||
+            (json['clinicalNotes']?.toString().contains('verifiedByClinician') == true));
+    final String verificationBadge = backendVerified
+        ? 'Clinician Verified'
+        : (isOcrReviewed ? 'OCR Reviewed' : 'Patient Uploaded');
+
+    final resolvedPatientName =
+        json['clinicalSubjectName']?.toString().trim().isNotEmpty == true
+            ? json['clinicalSubjectName'].toString().trim()
+            : (json['patientName']?.toString().trim().isNotEmpty == true
+                ? json['patientName'].toString().trim()
+                : (patientName?.trim().isNotEmpty == true ? patientName!.trim() : 'Not recorded'));
+
+    final vitalsList = (json['vitalSigns'] is List)
+        ? (json['vitalSigns'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : const <Map<String, dynamic>>[];
+    final diagList = (json['diagnoses'] is List)
+        ? (json['diagnoses'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : const <Map<String, dynamic>>[];
+    final procList = (json['procedures'] is List)
+        ? (json['procedures'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : const <Map<String, dynamic>>[];
+    final firstEnc = (json['encounters'] is List && (json['encounters'] as List).isNotEmpty && (json['encounters'] as List).first is Map)
+        ? Map<String, dynamic>.from((json['encounters'] as List).first as Map)
+        : null;
 
     return RecordDetailData(
+      sortTimestamp: DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
+          DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
       title: title,
       category: category,
       recordType: recordType,
       serviceDate: serviceDate,
       lastAccessed: 'Synced',
-      patientName: patientName ?? 'Patient',
+      patientName: resolvedPatientName,
       patientId: patientIdDisplay,
       primaryDiagnosis: diagnosis,
       providerName: doctor,
-      providerLicense: isPatientUploaded ? 'Self-Managed Patient Document' : 'CareID Verified Provider',
+      providerLicense: backendVerified ? 'CareID Verified Provider' : 'Self-Managed Patient Document',
       providerSpecialty: recordType,
       providerSubSpecialty: json['status']?.toString() ?? (isPatientUploaded ? 'Self-Managed' : 'Clinical Record'),
       providerInitials: hasRealDoctor && initials.isNotEmpty ? initials : (isPatientUploaded ? 'PT' : (initials.isNotEmpty ? initials : 'MD')),
@@ -415,14 +544,24 @@ class RecordDetailData {
       providerSuite: clinic,
       previewImage: previewImg,
       previewTag: attachments.first.isPdf ? 'PDF Report' : 'Image Scan',
-      previewBadge: isPatientUploaded ? 'Patient Upload' : 'Care ID',
-      previewExportTag: isPatientUploaded ? 'PATIENT UPLOAD' : 'AUTHENTICATED RECORD',
+      previewBadge: verificationBadge,
+      previewExportTag: backendVerified ? 'CLINICIAN VERIFIED RECORD' : 'PATIENT UPLOADED RECORD',
       previewCode: shortId,
       attachments: attachments,
       doctorObservations: observations,
       observationsDate: serviceDate,
       verificationId: 'ID: #$shortId',
       id: rawId,
+      isVerified: backendVerified,
+      verificationBadgeLabel: verificationBadge,
+      sourceType: sourceTypeStr,
+      treatmentPlan: json['treatmentPlan']?.toString(),
+      followUpInstructions: json['followUpInstructions']?.toString(),
+      vitalSigns: vitalsList,
+      diagnoses: diagList,
+      procedures: procList,
+      facilityName: firstEnc?['facilityName']?.toString() ?? rawFacilityName,
+      encounterType: firstEnc?['encounterType']?.toString() ?? json['subCategory']?.toString(),
     );
   }
 
@@ -461,44 +600,68 @@ class RecordDetailData {
       ...medicationLines,
       if (json['notes'] != null && json['notes'].toString().trim().isNotEmpty) json['notes'].toString(),
     ].join('\n');
+    final medsList = items.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    final bool rxVerified = !ambiguous && !isDraft && !isUnknown && status != 'UPLOADED';
+    final String rxBadge = isDraft
+        ? 'Draft'
+        : (isUnknown || ambiguous
+            ? 'Unverified'
+            : (status == 'ACTIVE'
+                ? 'Active Prescription'
+                : (status == 'DISPENSED' || status == 'COLLECTED' || status == 'COMPLETED'
+                    ? 'Finalized'
+                    : (status == 'DISCONTINUED' || status == 'CANCELLED' ? status : 'Clinician Verified'))));
+
     return RecordDetailData(
+      sortTimestamp: DateTime.tryParse(json['createdAt']?.toString() ?? '') ??
+          DateTime.tryParse(json['updatedAt']?.toString() ?? ''),
       title: title,
       category: 'Prescription',
       recordType: ambiguous ? 'Prescription — ownership unverified' : (isDraft ? 'Draft prescription — not issued' : (isUnknown ? 'Prescription — status unconfirmed' : 'Electronic Prescription')),
       serviceDate: serviceDate,
       lastAccessed: 'Synced',
-      patientName: ambiguous ? 'Ownership unverified' : (json['clinicalSubjectName']?.toString() ?? patientName ?? 'Patient'),
-      patientId: json['patientProfileId']?.toString() ?? '',
+      patientName: ambiguous ? 'Ownership unverified' : (json['clinicalSubjectName']?.toString() ?? patientName ?? 'Not recorded'),
+      patientId: json['patientNumber']?.toString() ?? json['patientProfileId']?.toString() ?? 'Not recorded',
       familyMemberId: json['familyMemberId']?.toString(),
       recipientType: json['recipientType']?.toString(),
       clinicalSubjectName: json['clinicalSubjectName']?.toString(),
       ownershipStatus: json['ownershipStatus']?.toString(),
       isAmbiguousOwnership: ambiguous,
       isLegacyMedicalReport: json['isLegacyMedicalReport'] == true,
-      primaryDiagnosis: json['diagnosis']?.toString() ?? json['diagnosisCode']?.toString() ?? 'Not provided',
+      primaryDiagnosis: json['diagnosis']?.toString() ?? json['diagnosisCode']?.toString() ?? 'Not recorded',
       providerName: safeDoctor,
       providerLicense: 'Status: $status',
       providerSpecialty: frequency.isNotEmpty ? frequency : 'As directed',
       providerSubSpecialty: isDraft ? 'Not issued' : (isUnknown ? 'Status unconfirmed' : (json['collected'] == true ? 'Collected' : 'Pending Pickup')),
       providerInitials: 'RX',
-      providerClinic: 'CareID Pharmacy Network',
-      providerSuite: 'Read-Only Prescription Record',
+      providerClinic: json['facilityName']?.toString() ?? 'CareID Pharmacy Network',
+      providerSuite: 'Digital Prescription Record',
       previewImage: '',
       previewTag: isDraft ? 'Unissued draft' : (isUnknown ? 'Status unconfirmed' : 'Digital Rx'),
-      previewBadge: 'Care ID',
+      previewBadge: rxBadge,
       previewExportTag: 'DIGITAL PRESCRIPTION RECORD',
       previewCode: 'RX-$shortId',
-      attachments: isDraft || isUnknown ? [] : [
+      attachments: isDraft || isUnknown || rawId.isEmpty ? [] : [
         RecordAttachment(
           name: 'Prescription_$shortId.pdf',
           meta: 'Official E-Prescription Record',
           isPdf: true,
+          fileUrl: '/prescriptions/$rawId/export?format=PDF',
+          mimeType: 'application/pdf',
         ),
       ],
-      doctorObservations: recordedNotes.isNotEmpty ? recordedNotes : 'Not provided',
+      doctorObservations: recordedNotes.isNotEmpty ? recordedNotes : 'Not recorded',
       observationsDate: serviceDate,
       verificationId: 'ID: #RX-$shortId',
       id: rawId,
+      isVerified: rxVerified,
+      verificationBadgeLabel: rxBadge,
+      sourceType: 'Prescribed by Doctor',
+      prescribedMedications: medsList,
+      facilityName: json['facilityName']?.toString(),
+      refillsCompleted: (json['refillCount'] as num?)?.toInt(),
+      maxRefills: (json['maxRefills'] as num?)?.toInt(),
+      prescriptionStatus: status,
     );
   }
 
@@ -553,6 +716,172 @@ class RecordDetailData {
       observationsDate: serviceDate,
       verificationId: 'ID: #$refNum ($shortId)',
       id: rawId,
+    );
+  }
+
+  /// Maps an OCR job response from GET /ocr/jobs into a domain-classified RecordDetailData
+  /// for inline display inside Medical, Dental, or Vision categories with real backend status.
+  static RecordDetailData? fromOcrJobJson(
+    Map<String, dynamic> job, {
+    String? patientName,
+  }) {
+    final docTypeRaw = (job['documentType'] ?? '').toString().toUpperCase();
+    // Insurance cards belong to the Insurance hub, not clinical Medical/Dental/Vision vaults
+    if (docTypeRaw.contains('INSURANCE')) return null;
+
+    final pages = job['pages'] is List ? job['pages'] as List : const [];
+    final firstPage = pages.isNotEmpty && pages.first is Map
+        ? Map<String, dynamic>.from(pages.first as Map)
+        : const <String, dynamic>{};
+    final meta = firstPage['processingMetadata'] is Map
+        ? Map<String, dynamic>.from(firstPage['processingMetadata'] as Map)
+        : const <String, dynamic>{};
+
+    final fields = <String, String>{};
+    if (job['extractedFields'] is List) {
+      for (final f in job['extractedFields'] as List) {
+        if (f is Map && f['fieldName'] != null && f['fieldValue'] != null) {
+          fields[f['fieldName'].toString().toLowerCase()] = f['fieldValue'].toString();
+        }
+      }
+    }
+
+    final extractedDocType = (fields['documenttype'] ?? '').toUpperCase();
+    final title = (fields['title']?.trim().isNotEmpty == true)
+        ? fields['title']!.trim()
+        : (meta['originalFilename']?.toString().trim().isNotEmpty == true)
+            ? meta['originalFilename'].toString().trim()
+            : 'Scanned ${docTypeRaw.replaceAll('_', ' ')}';
+    final titleUpper = title.toUpperCase();
+
+    final providerClinic = fields['providerorfacility'] ??
+        fields['clinicname'] ??
+        fields['clinicoroptometrist'] ??
+        '';
+    final providerName = fields['prescribingdoctor'] ??
+        fields['dentistname'] ??
+        fields['doctorname'] ??
+        '';
+    final clinicUpper = providerClinic.toUpperCase();
+    final doctorUpper = providerName.toUpperCase();
+
+    String domainCategory = 'GENERAL_MEDICAL';
+    String subRecordType = 'Medical Report';
+    if (docTypeRaw.contains('DENT') ||
+        extractedDocType.contains('DENT') ||
+        clinicUpper.contains('DENTAL') ||
+        doctorUpper.contains('DDS')) {
+      domainCategory = 'DENTAL';
+    } else if (docTypeRaw.contains('VIS') ||
+        extractedDocType.contains('VISION') ||
+        extractedDocType.contains('OPTOM') ||
+        clinicUpper.contains('OPTOM') ||
+        clinicUpper.contains('EYE')) {
+      domainCategory = 'VISION';
+    }
+
+    if (docTypeRaw.contains('LAB') ||
+        extractedDocType.contains('LAB') ||
+        titleUpper.contains('LAB')) {
+      if (domainCategory == 'GENERAL_MEDICAL') domainCategory = 'LAB_REPORT';
+      subRecordType = 'Lab Report';
+    } else if (docTypeRaw.contains('PRESCRIP') ||
+        extractedDocType.contains('PRESCRIP') ||
+        titleUpper.contains('PRESCRIP') ||
+        titleUpper.contains('RX')) {
+      if (domainCategory == 'GENERAL_MEDICAL') domainCategory = 'PRESCRIPTION';
+      subRecordType = 'Prescription';
+    } else if (docTypeRaw.contains('VACCIN') ||
+        docTypeRaw.contains('IMMUN') ||
+        extractedDocType.contains('VACCIN') ||
+        extractedDocType.contains('IMMUN')) {
+      if (domainCategory == 'GENERAL_MEDICAL') domainCategory = 'IMMUNIZATION';
+      subRecordType = 'Immunization';
+    }
+
+    final rawStatus = (job['patientUploadStatus'] ?? job['status'] ?? 'PROCESSING')
+        .toString()
+        .toUpperCase();
+    String statusLabel = 'Processing';
+    if (rawStatus == 'AWAITING_REVIEW' || rawStatus == 'REVIEW_REQUIRED') {
+      statusLabel = 'Awaiting Review';
+    } else if (rawStatus == 'NEEDS_CORRECTION') {
+      statusLabel = 'Needs Correction';
+    } else if (rawStatus == 'REJECTED' || rawStatus == 'FAILED') {
+      statusLabel = 'Rejected';
+    } else if (rawStatus == 'APPROVED' || rawStatus == 'COMPLETED') {
+      statusLabel = 'Approved';
+    }
+
+    final createdAt = (job['createdAt'] ?? '').toString();
+    final dateLabel = createdAt.length >= 10 ? createdAt.substring(0, 10) : 'Recent';
+    final attachmentId = job['medicalAttachmentId']?.toString();
+    final mimeType = job['attachmentMimeType']?.toString();
+    final fileName = job['attachmentFileName']?.toString() ?? title;
+    final fileUrl = firstPage['imagePath']?.toString() ??
+        (job['attachmentFileName'] != null
+            ? '/api/v1/attachments/file/${job['attachmentFileName']}'
+            : null);
+    final isPdf = (mimeType?.toLowerCase().contains('pdf') ?? false) ||
+        fileName.toLowerCase().endsWith('.pdf');
+    final reviewNotes = job['reviewNotes']?.toString();
+    final jobId = job['id']?.toString() ?? '';
+
+    return RecordDetailData(
+      id: job['publishedMedicalRecordId']?.toString() ?? '',
+      ocrJobId: jobId,
+      ocrUploadStatus: statusLabel,
+      ocrReviewNotes: reviewNotes,
+      isOcrPendingItem: statusLabel != 'Approved',
+      title: title,
+      category: domainCategory,
+      recordType: subRecordType,
+      serviceDate: dateLabel,
+      lastAccessed: statusLabel,
+      patientName: job['patientName']?.toString() ??
+          job['targetPatientName']?.toString() ??
+          patientName ??
+          'Patient',
+      patientId: job['patientNumber']?.toString() ??
+          job['patientId']?.toString() ??
+          job['targetProfileId']?.toString() ??
+          '',
+      primaryDiagnosis: fields['documenteddiagnosis'] ??
+          fields['procedureortooth'] ??
+          'OCR Document Upload ($statusLabel)',
+      providerName: providerName.isNotEmpty ? providerName : 'Uploaded Scan',
+      providerLicense: statusLabel,
+      providerSpecialty: subRecordType,
+      providerSubSpecialty: statusLabel,
+      providerInitials: 'SC',
+      providerClinic: providerClinic.isNotEmpty
+          ? providerClinic
+          : (reviewNotes != null && reviewNotes.isNotEmpty ? reviewNotes : 'Pending verification'),
+      providerSuite: '',
+      previewImage: 'assets/images/dental_panoramic_xray.png',
+      previewTag: subRecordType,
+      previewBadge: statusLabel,
+      previewExportTag: statusLabel.toUpperCase(),
+      previewCode: jobId.length >= 8 ? '#OCR-${jobId.substring(0, 8).toUpperCase()}' : '#OCR',
+      attachments: [
+        if (fileUrl != null || (attachmentId != null && attachmentId.isNotEmpty))
+          RecordAttachment(
+            id: attachmentId,
+            name: fileName,
+            filename: fileName,
+            fileUrl: fileUrl,
+            mimeType: mimeType,
+            meta: 'Uploaded Scan • $statusLabel',
+            isPdf: isPdf,
+            category: subRecordType.toUpperCase().replaceAll(' ', '_'),
+          ),
+      ],
+      doctorObservations: reviewNotes?.isNotEmpty == true
+          ? reviewNotes!
+          : (fields['clinicalnotes'] ?? fields['summarytext'] ?? 'Uploaded via CareID camera scan.'),
+      observationsDate: dateLabel,
+      verificationId: jobId.length >= 8 ? '#OCR-${jobId.substring(0, 8).toUpperCase()}' : '#OCR',
+      sortTimestamp: DateTime.tryParse(createdAt) ?? DateTime.tryParse(job['updatedAt']?.toString() ?? ''),
     );
   }
 }

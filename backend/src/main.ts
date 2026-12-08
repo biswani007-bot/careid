@@ -132,6 +132,15 @@ async function bootstrap() {
 
   await app.listen(port, host);
 
+  const httpServer = app.getHttpServer();
+  if (httpServer) {
+    // Keep server keep-alive well above mobile client idle timeout to prevent
+    // mid-request FIN races ("Connection closed before full header was received").
+    httpServer.keepAliveTimeout = 65000;
+    httpServer.headersTimeout = 70000;
+    httpServer.requestTimeout = 120000;
+  }
+
   logger.log(
     `CareID API is running on http://${host}:${port}/${globalPrefix}/v1 (${
       isProduction ? 'production' : 'development'

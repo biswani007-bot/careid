@@ -768,6 +768,7 @@ export class DoctorRepository implements IDoctorRepository {
     if (options.excludePet) {
       where.AND = [
         ...(where.AND || []),
+        { petId: null },
         {
           encounters: {
             none: {
@@ -880,6 +881,7 @@ export class DoctorRepository implements IDoctorRepository {
     if (options.excludePet) {
       recordWhere.AND = [
         ...(recordWhere.AND || []),
+        { petId: null },
         {
           encounters: {
             none: {
@@ -926,6 +928,7 @@ export class DoctorRepository implements IDoctorRepository {
             { medicalRecordId: null },
             {
               medicalRecord: {
+                petId: null,
                 encounters: {
                   none: {
                     encounterType: {
@@ -972,6 +975,7 @@ export class DoctorRepository implements IDoctorRepository {
 
       const recordExcludePetSql = options.excludePet
         ? Prisma.sql`
+            AND medical_records.pet_id IS NULL
             AND NOT EXISTS (
               SELECT 1 FROM medical_encounters me
               WHERE me.medical_record_id = medical_records.id
@@ -991,10 +995,17 @@ export class DoctorRepository implements IDoctorRepository {
             AND medical_attachments.category::text NOT IN ('PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD')
             AND (
               medical_attachments.medical_record_id IS NULL
-              OR NOT EXISTS (
-                SELECT 1 FROM medical_encounters me2
-                WHERE me2.medical_record_id = medical_attachments.medical_record_id
-                  AND UPPER(COALESCE(me2.encounter_type, '')) IN ('PET', 'VETERINARY', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD')
+              OR (
+                NOT EXISTS (
+                  SELECT 1 FROM medical_records mr_pet
+                  WHERE mr_pet.id = medical_attachments.medical_record_id
+                    AND mr_pet.pet_id IS NOT NULL
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM medical_encounters me2
+                  WHERE me2.medical_record_id = medical_attachments.medical_record_id
+                    AND UPPER(COALESCE(me2.encounter_type, '')) IN ('PET', 'VETERINARY', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD')
+                )
               )
             )
           `

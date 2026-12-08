@@ -9,6 +9,7 @@ import {
   UpdateNotificationPreferenceDto, RetryQueueDto,
 } from '../../presentation/dto/notification-enterprise.dto';
 import { SmsGatewayService } from '../../infrastructure/sms-gateway.service';
+import { FcmService } from '../../infrastructure/fcm.service';
 import { Optional } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
 
@@ -20,6 +21,8 @@ export class NotificationService {
     private readonly logger: Logger,
     @Optional()
     private readonly smsGateway?: SmsGatewayService,
+    @Optional()
+    private readonly fcmService?: FcmService,
   ) {}
 
   // ─── Dashboard ─────────────────────────────────────────────────────────
@@ -104,6 +107,7 @@ export class NotificationService {
   // ─── Notifications ───────────────────────────────────────────────────────
 
   async createNotification(userId: string, dto: CreateNotificationDto): Promise<NotificationResponseDto> {
+    let pushAllowed = true;
     // Check recipient preferences if recipientUserId provided
     if (dto.recipientUserId) {
       const pref = await this.notificationRepository.getPreferenceByUserId(dto.recipientUserId);
@@ -112,20 +116,116 @@ export class NotificationService {
         if (channel === 'EMAIL' && !pref.emailEnabled) {
           this.logger.warn({ msg: 'Email notifications disabled for recipient', recipientUserId: dto.recipientUserId });
         }
+        if (channel === 'SMS' && !pref.smsEnabled) {
+          this.logger.warn({ msg: 'SMS notifications disabled for recipient', recipientUserId: dto.recipientUserId });
+        }
+        if (pref.pushEnabled === false) {
+          pushAllowed = false;
+        }
+      }
+
+      // Idempotency guard: avoid duplicate notifications for the same appointment lifecycle event
+      const appointmentId = dto.metadata?.appointmentId ? String(dto.metadata.appointmentId) : null;
+      const eventType = dto.metadata?.eventType ? String(dto.metadata.eventType) : null;
+      if (appointmentId && eventType && typeof this.notificationRepository.findNotifications === 'function') {
+        try {
+          const existing = await this.notificationRepository.findNotifications(dto.recipientUserId);
+          const duplicate = existing.find((n: any) => {
+            if (!n?.metadata) return false;
+            try {
+              const meta = typeof n.metadata === 'string' ? JSON.parse(n.metadata) : n.metadata;
+              return (
+                String(meta?.appointmentId || '') === appointmentId &&
+                String(meta?.eventType || '') === eventType
+              );
+            } catch {
+              return false;
+            }
+          });
+          if (duplicate) {
+            return this.mapNotification(duplicate);
+          }
+        } catch {
+          // Continue with normal creation if idempotency lookup fails
+        }
       }
     }
 
-    const notification = await this.notificationRepository.createNotification(dto);
+    const pushTitle = dto.title;
+    const pushBody =
+      (dto.metadata?.nonPhiPushBody && String(dto.metadata.nonPhiPushBody)) ||
+      'You have a new update in CareID. Open the app to view details.';
 
-    // Queue for delivery
+    let pushDeliveryStatus: 'DELIVERED' | 'PENDING' | 'FAILED' | 'DISABLED' = pushAllowed ? 'PENDING' : 'DISABLED';
+    if (pushAllowed && dto.recipientUserId && this.fcmService) {
+      try {
+        const pushRes = typeof (this.fcmService as any).sendPushNotificationWithResult === 'function'
+          ? await this.fcmService.sendPushNotificationWithResult(
+              dto.recipientUserId,
+              pushTitle,
+              pushBody,
+              {
+                ...(dto.metadata?.appointmentId ? { appointmentId: String(dto.metadata.appointmentId) } : {}),
+                ...(dto.metadata?.eventType ? { eventType: String(dto.metadata.eventType) } : {}),
+                type: dto.notificationType || 'PATIENT',
+              },
+            )
+          : await this.fcmService.sendPushNotification(
+              dto.recipientUserId,
+              pushTitle,
+              pushBody,
+              {
+                ...(dto.metadata?.appointmentId ? { appointmentId: String(dto.metadata.appointmentId) } : {}),
+                ...(dto.metadata?.eventType ? { eventType: String(dto.metadata.eventType) } : {}),
+                type: dto.notificationType || 'PATIENT',
+              },
+            );
+        pushDeliveryStatus = (pushRes as any)?.status || 'PENDING';
+      } catch {
+        pushDeliveryStatus = 'FAILED';
+      }
+    }
+
+    const enrichedDto: CreateNotificationDto = {
+      ...dto,
+      metadata: {
+        ...(dto.metadata || {}),
+        pushDeliveryStatus,
+      },
+    };
+
+    const notification = await this.notificationRepository.createNotification(enrichedDto);
+
+    // Queue for delivery and set honest status based on channel & real provider evidence
+    const channel = (dto.channel || 'IN_APP').toUpperCase();
     await this.notificationRepository.createQueueItem(notification.id, 1);
-    await this.notificationRepository.updateNotificationStatus(notification.id, 'QUEUED');
+
+    let persistedStatus = 'QUEUED';
+    let sentAt: Date | undefined;
+    if (channel === 'PUSH') {
+      if (pushDeliveryStatus === 'DELIVERED') {
+        persistedStatus = 'DELIVERED';
+        sentAt = new Date();
+      } else if (pushDeliveryStatus === 'FAILED') {
+        persistedStatus = 'FAILED';
+      } else {
+        persistedStatus = 'PENDING';
+      }
+    } else if (channel === 'IN_APP') {
+      // IN_APP is stored in the notification center immediately; SENT reflects inbox availability
+      persistedStatus = 'SENT';
+      sentAt = new Date();
+    }
+
+    await this.notificationRepository.updateNotificationStatus(notification.id, persistedStatus, sentAt);
+    notification.status = persistedStatus;
+    if (sentAt) notification.sentAt = sentAt;
 
     await this.notificationRepository.createAuditLog({
       notificationId: notification.id,
-      action: 'NOTIFICATION_QUEUED',
+      action: `NOTIFICATION_${persistedStatus}`,
       performedBy: userId,
-      details: `Created & queued notification '${notification.title}' for channel ${notification.channel}`,
+      details: `Created notification '${notification.title}' for channel ${notification.channel} (push: ${pushDeliveryStatus})`,
     });
 
     return this.mapNotification(notification);

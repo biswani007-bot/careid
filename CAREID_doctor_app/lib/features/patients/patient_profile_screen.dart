@@ -2996,6 +2996,62 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
             ),
           ),
         ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pushNamed(
+                    context,
+                    AppRoutes.treatmentOfferCreate,
+                    arguments: patient,
+                  );
+                },
+                icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                label: const Text(
+                  'Create Treatment Offer',
+                  overflow: TextOverflow.ellipsis,
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF5B14B8),
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFF5B14B8), width: 1),
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pushNamed(
+                    context,
+                    AppRoutes.treatmentOffers,
+                    arguments: patient,
+                  );
+                },
+                icon: const Icon(Icons.assignment_outlined, size: 18),
+                label: const Text(
+                  'Treatment Offers',
+                  overflow: TextOverflow.ellipsis,
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF006971),
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFF006971), width: 1),
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ],
     );
   }

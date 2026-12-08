@@ -2,6 +2,7 @@ import React from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BarChart3,
+  BadgePercent,
   Building2,
   FileText,
   LayoutDashboard,
@@ -40,6 +41,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { name: 'Facilities', path: '/facilities', icon: Building2 },
     { name: 'Clinical Reports', path: '/reports', icon: BarChart3 },
     { name: 'Treatment Lifecycle', path: '/treatment-offers', icon: Stethoscope },
+    { name: 'Cash Discount Requests', path: '/cash-discount-requests', icon: BadgePercent },
   ];
 
   return (

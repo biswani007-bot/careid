@@ -134,6 +134,14 @@ export interface DiagnosticLabReport {
   createdAt?: string;
 }
 
+export const NOTIFICATIONS_UPDATED_EVENT = 'careid:notifications-updated';
+
+export function dispatchNotificationsUpdated(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(NOTIFICATIONS_UPDATED_EVENT));
+  }
+}
+
 export interface DashboardNotification {
   id: string;
   recipientUserId?: string;
@@ -146,7 +154,7 @@ export interface DashboardNotification {
   priority?: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | string;
   channel?: string;
   status?: string;
-  metadata?: Record<string, unknown> | null;
+  metadata?: Record<string, unknown> | string | null;
   scheduledAt?: string | null;
   sentAt?: string | null;
   readAt?: string | null;
@@ -378,11 +386,43 @@ export const dashboardService = {
   },
 
   /**
+   * Fetch unread notification count
+   * GET /api/v1/notifications/unread-count
+   */
+  async getUnreadNotificationCount(): Promise<number> {
+    const res = await apiClient.get<{ unreadCount?: number; count?: number } | number>(
+      '/api/v1/notifications/unread-count'
+    );
+    const payload = res && typeof res === 'object' && 'data' in res ? res.data : res;
+    if (typeof payload === 'number') {
+      return Number.isFinite(payload) ? Math.max(0, payload) : 0;
+    }
+    if (payload && typeof payload === 'object') {
+      const raw =
+        typeof payload.unreadCount === 'number'
+          ? payload.unreadCount
+          : typeof payload.count === 'number'
+          ? payload.count
+          : 0;
+      return Number.isFinite(raw) ? Math.max(0, raw) : 0;
+    }
+    return 0;
+  },
+
+  /**
    * Mark a notification as read
    * PUT /api/v1/notifications/:id/read (Postman folder: 14. Notifications & Alerts)
    */
   async markNotificationRead(notificationId: string): Promise<void> {
     await apiClient.put(`/api/v1/notifications/${notificationId}/read`);
+  },
+
+  /**
+   * Mark all notifications as read
+   * PUT /api/v1/notifications/read-all
+   */
+  async markAllNotificationsRead(): Promise<void> {
+    await apiClient.put('/api/v1/notifications/read-all');
   },
 
   /**

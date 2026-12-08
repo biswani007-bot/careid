@@ -2,17 +2,25 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:care_id_patient_app/core/routing/app_routes.dart';
-import 'package:care_id_patient_app/core/theme/app_colors.dart';
 import 'package:care_id_patient_app/core/state/app_data_sync_manager.dart';
+import 'package:care_id_patient_app/features/family/data/family_service.dart';
+import 'package:care_id_patient_app/features/pet/data/pet_service.dart';
 import '../../data/health_records_service.dart';
 import '../../data/confirmed_ocr_notes.dart';
 
-/// Screen enabling patient to explicitly confirm which CareID Record Category
-/// the verified extracted document should be saved into.
+/// Screen enabling patient to explicitly confirm the clinical ownership
+/// destination (SELF, FAMILY MEMBER, or PET) for the verified extracted record.
 class ChooseRecordCategoryPage extends StatefulWidget {
   final Map<String, dynamic>? initialData;
+  final Future<List<Map<String, dynamic>>> Function()? familyLoaderOverride;
+  final Future<List<Map<String, dynamic>>> Function()? petLoaderOverride;
 
-  const ChooseRecordCategoryPage({super.key, this.initialData});
+  const ChooseRecordCategoryPage({
+    super.key,
+    this.initialData,
+    this.familyLoaderOverride,
+    this.petLoaderOverride,
+  });
 
   @override
   State<ChooseRecordCategoryPage> createState() => _ChooseRecordCategoryPageState();
@@ -20,8 +28,19 @@ class ChooseRecordCategoryPage extends StatefulWidget {
 
 class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
   Map<String, dynamic> _data = {};
-  String _selectedCategory = 'GENERAL_MEDICAL'; // 'GENERAL_MEDICAL', 'LAB_REPORT', 'CLINICAL_NOTE', 'DENTAL', 'VISION', 'PET', 'FAMILY'
-  String _preservedMedicalCategory = 'GENERAL_MEDICAL';
+  String _resolvedCategory = 'GENERAL_MEDICAL';
+  String _selectedDestination = 'SELF'; // 'SELF' | 'FAMILY_MEMBER' | 'PET'
+
+  List<Map<String, dynamic>> _familyMembers = [];
+  bool _loadingFamily = false;
+  String? _familyError;
+  String? _selectedMemberId;
+
+  List<Map<String, dynamic>> _pets = [];
+  bool _loadingPets = false;
+  String? _petError;
+  String? _selectedPetId;
+
   bool _isSaving = false;
 
   @override
@@ -35,44 +54,182 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
         _data = Map<String, dynamic>.from(widget.initialData!);
       }
 
-      final detectedCat = (_data['category']?.toString() ?? '').trim().toUpperCase();
-      if (detectedCat == 'DENTAL' || detectedCat.startsWith('DENTAL_')) {
-        _selectedCategory = 'DENTAL';
-      } else if (detectedCat == 'VISION' ||
-          detectedCat.startsWith('VISION_') ||
-          detectedCat.startsWith('OPHTHAL') ||
-          detectedCat.startsWith('RETINAL') ||
-          detectedCat.startsWith('OPTICAL')) {
-        _selectedCategory = 'VISION';
-      } else if (detectedCat == 'PET' ||
-          detectedCat.startsWith('PET_') ||
-          detectedCat.contains('VETERINAR')) {
-        _selectedCategory = 'PET';
-      } else if (detectedCat == 'LAB_REPORT' ||
-          detectedCat == 'LAB_RESULT' ||
-          detectedCat == 'LABORATORY') {
-        _selectedCategory = 'LAB_REPORT';
-        _preservedMedicalCategory = 'LAB_REPORT';
-      } else if (detectedCat == 'CLINICAL_NOTE' ||
-          detectedCat == 'CLINICAL' ||
-          detectedCat == 'SOAP' ||
-          detectedCat == 'PROGRESS_NOTE') {
-        _selectedCategory = 'CLINICAL_NOTE';
-        _preservedMedicalCategory = 'CLINICAL_NOTE';
+      _resolvedCategory = _normalizePreservedCategory(_data['category']?.toString());
+      final preselectedDest = (_data['recipientType']?.toString() ?? '').trim().toUpperCase();
+      if (preselectedDest == 'FAMILY_MEMBER' || (_data['familyMemberId']?.toString().isNotEmpty ?? false)) {
+        _selectedDestination = 'FAMILY_MEMBER';
+        _selectedMemberId = _data['familyMemberId']?.toString();
+        _loadFamilyMembers();
+      } else if (preselectedDest == 'PET' || (_data['petId']?.toString().isNotEmpty ?? false)) {
+        _selectedDestination = 'PET';
+        _selectedPetId = _data['petId']?.toString();
+        _loadPets();
       } else {
-        _selectedCategory = 'GENERAL_MEDICAL';
-        _preservedMedicalCategory = 'GENERAL_MEDICAL';
+        _selectedDestination = 'SELF';
       }
+    }
+  }
+
+  String _normalizePreservedCategory(String? raw) {
+    final token = (raw ?? '').trim().toUpperCase();
+    if (token == 'LAB_REPORT' || token == 'LAB_RESULT' || token == 'LABORATORY') {
+      return 'LAB_REPORT';
+    }
+    if (token == 'CLINICAL_REPORT' || token == 'GENERAL_MEDICAL_REPORT' || token == 'DISCHARGE_SUMMARY') {
+      return 'CLINICAL_REPORT';
+    }
+    if (token == 'IMAGING_RECORD' || token == 'IMAGING' || token == 'RADIOLOGY') {
+      return 'IMAGING_RECORD';
+    }
+    if (token == 'CLINICAL_NOTE' || token == 'CLINICAL') {
+      return 'CLINICAL_NOTE';
+    }
+    if (token == 'DENTAL' || token.startsWith('DENTAL_')) {
+      return 'DENTAL';
+    }
+    if (token == 'VISION' || token.startsWith('VISION_') || token.startsWith('OPHTHAL')) {
+      return 'VISION';
+    }
+    return 'GENERAL_MEDICAL';
+  }
+
+  String _categoryDisplayLabel(String cat) {
+    switch (cat) {
+      case 'LAB_REPORT':
+        return 'Record • Report • Lab Report';
+      case 'CLINICAL_REPORT':
+        return 'Record • Report • Clinical Report';
+      case 'IMAGING_RECORD':
+        return 'Record • Report • Imaging Record';
+      case 'CLINICAL_NOTE':
+        return 'Record • Clinical Note';
+      case 'DENTAL':
+        return 'Dental Record';
+      case 'VISION':
+        return 'Vision Record';
+      default:
+        return 'Record';
+    }
+  }
+
+  Future<void> _loadFamilyMembers() async {
+    if (_loadingFamily) return;
+    setState(() {
+      _loadingFamily = true;
+      _familyError = null;
+    });
+    try {
+      List<Map<String, dynamic>> members;
+      if (widget.familyLoaderOverride != null) {
+        members = await widget.familyLoaderOverride!();
+      } else {
+        final res = await FamilyService.instance.getMembers();
+        if (!mounted) return;
+        if (!res.isSuccess || res.data == null) {
+          setState(() {
+            _loadingFamily = false;
+            _familyError = res.errorMessage ?? 'Failed to load family members.';
+          });
+          return;
+        }
+        members = res.data!;
+      }
+      if (!mounted) return;
+      setState(() {
+        _familyMembers = members;
+        _loadingFamily = false;
+        if (_selectedMemberId != null &&
+            !_familyMembers.any((m) => m['id']?.toString() == _selectedMemberId)) {
+          _selectedMemberId = null;
+        }
+        if (_selectedMemberId == null && _familyMembers.length == 1) {
+          _selectedMemberId = _familyMembers.first['id']?.toString();
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingFamily = false;
+        _familyError = 'Failed to load family members: $e';
+      });
+    }
+  }
+
+  Future<void> _loadPets() async {
+    if (_loadingPets) return;
+    setState(() {
+      _loadingPets = true;
+      _petError = null;
+    });
+    try {
+      List<Map<String, dynamic>> pets;
+      if (widget.petLoaderOverride != null) {
+        pets = await widget.petLoaderOverride!();
+      } else {
+        final res = await PetService.instance.getPets();
+        if (!mounted) return;
+        if (!res.isSuccess || res.data == null) {
+          setState(() {
+            _loadingPets = false;
+            _petError = res.errorMessage ?? 'Failed to load pet profiles.';
+          });
+          return;
+        }
+        pets = res.data!;
+      }
+      if (!mounted) return;
+      setState(() {
+        _pets = pets;
+        _loadingPets = false;
+        if (_selectedPetId != null &&
+            !_pets.any((p) => p['id']?.toString() == _selectedPetId)) {
+          _selectedPetId = null;
+        }
+        if (_selectedPetId == null && _pets.length == 1) {
+          _selectedPetId = _pets.first['id']?.toString();
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loadingPets = false;
+        _petError = 'Failed to load pet profiles: $e';
+      });
+    }
+  }
+
+  void _selectDestination(String dest) {
+    setState(() {
+      _selectedDestination = dest;
+    });
+    if (dest == 'FAMILY_MEMBER' && _familyMembers.isEmpty) {
+      _loadFamilyMembers();
+    } else if (dest == 'PET' && _pets.isEmpty) {
+      _loadPets();
     }
   }
 
   Future<void> _handleConfirmAndSave() async {
     if (_isSaving) return;
 
-    if (_selectedCategory == 'FAMILY') {
-      Navigator.of(context).pushNamed(
-        AppRoutes.chooseFamilyMember,
-        arguments: _data,
+    if (_selectedDestination == 'FAMILY_MEMBER' &&
+        (_selectedMemberId == null || _selectedMemberId!.trim().isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select a linked family member before saving.'),
+          backgroundColor: Color(0xFF92400E),
+        ),
+      );
+      return;
+    }
+
+    if (_selectedDestination == 'PET' &&
+        (_selectedPetId == null || _selectedPetId!.trim().isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select an owned pet profile before saving.'),
+          backgroundColor: Color(0xFF92400E),
+        ),
       );
       return;
     }
@@ -91,6 +248,10 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
     final mimeType = _data['mimeType']?.toString() ?? 'image/jpeg';
     final recordType = _data['documentType']?.toString() ?? 'Medical Document';
 
+    final String? familyMemberId =
+        _selectedDestination == 'FAMILY_MEMBER' ? _selectedMemberId : null;
+    final String? petId = _selectedDestination == 'PET' ? _selectedPetId : null;
+
     try {
       dynamic response;
       if (fileBytes != null && fileBytes.isNotEmpty) {
@@ -98,7 +259,7 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
           title: title,
           fileBytes: fileBytes,
           fileName: filename,
-          category: _selectedCategory,
+          category: _resolvedCategory,
           recordType: recordType,
           doctorName: doctor,
           facilityName: facility,
@@ -106,11 +267,13 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
           chiefComplaint: _data['documentedDiagnosis']?.toString(),
           serviceDate: _data['documentDate']?.toString(),
           mimeType: mimeType,
+          familyMemberId: familyMemberId,
+          petId: petId,
         );
       } else {
         response = await HealthRecordsService.instance.createRecord(
           title: title,
-          category: _selectedCategory,
+          category: _resolvedCategory,
           recordType: recordType,
           chiefComplaint: _data['documentedDiagnosis']?.toString() ?? '',
           clinicalNotes: notes,
@@ -118,6 +281,8 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
           attendingDoctor: doctor,
           facilityName: facility,
           date: _data['documentDate']?.toString() ?? DateTime.now().toIso8601String(),
+          familyMemberId: familyMemberId,
+          petId: petId,
         );
       }
 
@@ -129,8 +294,11 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
           AppRoutes.recordSavedSuccess,
           (route) => route.isFirst,
           arguments: {
-            'category': _selectedCategory,
+            'category': _resolvedCategory,
             'title': title,
+            'recipientType': _selectedDestination,
+            if (familyMemberId != null) 'familyMemberId': familyMemberId,
+            if (petId != null) 'petId': petId,
           },
         );
       } else {
@@ -183,8 +351,25 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF4FF),
+                        borderRadius: BorderRadius.circular(9999),
+                        border: Border.all(color: const Color(0xFF28006D).withValues(alpha: 0.2)),
+                      ),
+                      child: Text(
+                        _categoryDisplayLabel(_resolvedCategory),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF28006D),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                     Text(
-                      'Where would you like to save this record?',
+                      'Who does this record belong to?',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
@@ -193,7 +378,7 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Select the appropriate CareID category for organized clinical tracking.',
+                      'Select the clinical owner profile where this record and original scan should be stored.',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 14,
                         color: const Color(0xFF64748B),
@@ -201,54 +386,42 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
                     ),
                     const SizedBox(height: 20),
 
-                    // Category Option 1: Medical / Health Records
-                    _buildCategoryOption(
-                      keyId: 'GENERAL_MEDICAL',
-                      title: 'Medical Report',
-                      description: 'Prescriptions, lab reports, discharge summaries, hospital records',
-                      icon: Icons.medical_services_outlined,
-                      color: const Color(0xFF0284C7),
+                    _buildDestinationOption(
+                      key: const Key('destination_option_self'),
+                      destId: 'SELF',
+                      title: 'SELF',
+                      description: 'Save under your own CareID account holder profile',
+                      icon: Icons.person_outline_rounded,
+                      color: const Color(0xFF28006D),
                     ),
                     const SizedBox(height: 12),
 
-                    // Category Option 2: Dental Records
-                    _buildCategoryOption(
-                      keyId: 'DENTAL',
-                      title: 'Dental Records',
-                      description: 'Teeth examinations, clinic invoices, scaling and cleaning reports',
-                      icon: Icons.sentiment_satisfied_alt_outlined,
-                      color: const Color(0xFFD97706),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Category Option 3: Vision Records
-                    _buildCategoryOption(
-                      keyId: 'VISION',
-                      title: 'Vision Records',
-                      description: 'Optometry refraction prescriptions, OD/OS numbers, optical scans',
-                      icon: Icons.visibility_outlined,
-                      color: const Color(0xFF7C3AED),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Category Option 4: Pet Records
-                    _buildCategoryOption(
-                      keyId: 'PET',
-                      title: 'Pet Records',
-                      description: 'Veterinary examinations, pet vaccinations, and companion lab tests',
-                      icon: Icons.pets_rounded,
-                      color: const Color(0xFF00696B),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Category Option 5: Family Records
-                    _buildCategoryOption(
-                      keyId: 'FAMILY',
-                      title: 'Family Records',
-                      description: 'Save under authorized linked family member or dependent profile',
+                    _buildDestinationOption(
+                      key: const Key('destination_option_family_member'),
+                      destId: 'FAMILY_MEMBER',
+                      title: 'FAMILY MEMBER',
+                      description: 'Save under an authorized linked family member or dependent',
                       icon: Icons.family_restroom_outlined,
                       color: const Color(0xFF059669),
                     ),
+                    if (_selectedDestination == 'FAMILY_MEMBER') ...[
+                      const SizedBox(height: 10),
+                      _buildFamilyPicker(),
+                    ],
+                    const SizedBox(height: 12),
+
+                    _buildDestinationOption(
+                      key: const Key('destination_option_pet'),
+                      destId: 'PET',
+                      title: 'PET',
+                      description: 'Save under one of your registered companion pet profiles',
+                      icon: Icons.pets_rounded,
+                      color: const Color(0xFF00696B),
+                    ),
+                    if (_selectedDestination == 'PET') ...[
+                      const SizedBox(height: 10),
+                      _buildPetPicker(),
+                    ],
                   ],
                 ),
               ),
@@ -259,7 +432,6 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Confirmation Notice
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
@@ -272,7 +444,7 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Original scanned image and extracted fields will be permanently stored under your profile.',
+                            'Original scanned document and verified metadata will be strictly isolated under the selected owner.',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 12,
                               color: const Color(0xFF475569),
@@ -284,7 +456,6 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Action Buttons
                   Row(
                     children: [
                       Expanded(
@@ -308,6 +479,7 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
                       Expanded(
                         flex: 2,
                         child: ElevatedButton.icon(
+                          key: const Key('destination_confirm_save_button'),
                           onPressed: _isSaving ? null : _handleConfirmAndSave,
                           icon: _isSaving
                               ? const SizedBox(
@@ -324,7 +496,7 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
                             ),
                           ),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF0284C7),
+                            backgroundColor: const Color(0xFF28006D),
                             foregroundColor: Colors.white,
                             minimumSize: const Size(double.infinity, 52),
                             elevation: 2,
@@ -345,25 +517,237 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
     );
   }
 
-  Widget _buildCategoryOption({
-    required String keyId,
+  Widget _buildFamilyPicker() {
+    if (_loadingFamily) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    if (_familyError != null) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEF2F2),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFFECACA)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _familyError!,
+                style: GoogleFonts.plusJakartaSans(fontSize: 12, color: const Color(0xFF991B1B)),
+              ),
+            ),
+            TextButton(onPressed: _loadFamilyMembers, child: const Text('Retry')),
+          ],
+        ),
+      );
+    }
+    if (_familyMembers.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFFDE68A)),
+        ),
+        child: Text(
+          'No linked family members found on your account.',
+          style: GoogleFonts.plusJakartaSans(fontSize: 12, color: const Color(0xFF92400E)),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF059669).withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Select Family Member',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF059669),
+            ),
+          ),
+          const SizedBox(height: 8),
+          ..._familyMembers.map((member) {
+            final id = member['id']?.toString() ?? '';
+            final name = member['fullName']?.toString() ?? 'Family Member';
+            final rel = member['relationship']?.toString() ?? '';
+            final selected = _selectedMemberId == id;
+            return InkWell(
+              key: Key('destination_family_member_$id'),
+              onTap: () => setState(() => _selectedMemberId = id),
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: selected ? const Color(0xFFECFDF5) : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: selected ? const Color(0xFF059669) : const Color(0xFFE2E8F0),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: selected ? const Color(0xFF059669) : const Color(0xFF94A3B8),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        rel.isNotEmpty ? '$name ($rel)' : name,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                          color: const Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPetPicker() {
+    if (_loadingPets) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    if (_petError != null) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEF2F2),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFFECACA)),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _petError!,
+                style: GoogleFonts.plusJakartaSans(fontSize: 12, color: const Color(0xFF991B1B)),
+              ),
+            ),
+            TextButton(onPressed: _loadPets, child: const Text('Retry')),
+          ],
+        ),
+      );
+    }
+    if (_pets.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFFDE68A)),
+        ),
+        child: Text(
+          'No pets registered on your account.',
+          style: GoogleFonts.plusJakartaSans(fontSize: 12, color: const Color(0xFF92400E)),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFF00696B).withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Select Pet Profile',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF00696B),
+            ),
+          ),
+          const SizedBox(height: 8),
+          ..._pets.map((pet) {
+            final id = pet['id']?.toString() ?? '';
+            final name = pet['name']?.toString() ?? 'Pet';
+            final species = pet['species']?.toString() ?? '';
+            final selected = _selectedPetId == id;
+            return InkWell(
+              key: Key('destination_pet_$id'),
+              onTap: () => setState(() => _selectedPetId = id),
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: selected ? const Color(0xFFF0FDFA) : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: selected ? const Color(0xFF00696B) : const Color(0xFFE2E8F0),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: selected ? const Color(0xFF00696B) : const Color(0xFF94A3B8),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        species.isNotEmpty ? '$name ($species)' : name,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                          color: const Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDestinationOption({
+    Key? key,
+    required String destId,
     required String title,
     required String description,
     required IconData icon,
     required Color color,
   }) {
-    final isSelected = keyId == 'GENERAL_MEDICAL'
-        ? (_selectedCategory == 'GENERAL_MEDICAL' ||
-            _selectedCategory == 'LAB_REPORT' ||
-            _selectedCategory == 'CLINICAL_NOTE')
-        : _selectedCategory == keyId;
+    final isSelected = _selectedDestination == destId;
 
     return GestureDetector(
-      onTap: () => setState(() {
-        _selectedCategory = keyId == 'GENERAL_MEDICAL'
-            ? _preservedMedicalCategory
-            : keyId;
-      }),
+      key: key,
+      onTap: () => _selectDestination(destId),
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
@@ -377,7 +761,7 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
           ),
           boxShadow: [
             BoxShadow(
-              color: isSelected ? color.withOpacity(0.08) : const Color(0x04000000),
+              color: isSelected ? color.withValues(alpha: 0.08) : const Color(0x04000000),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),
@@ -389,7 +773,7 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
               width: 48,
               height: 48,
               decoration: BoxDecoration(
-                color: isSelected ? color.withOpacity(0.12) : const Color(0xFFF1F5F9),
+                color: isSelected ? color.withValues(alpha: 0.12) : const Color(0xFFF1F5F9),
                 shape: BoxShape.circle,
               ),
               child: Icon(

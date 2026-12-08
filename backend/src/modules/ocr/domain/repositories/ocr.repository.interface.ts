@@ -45,6 +45,7 @@ export interface IOcrRepository {
     data: {
       reviewStatus: string;
       reviewNotes?: string;
+      confirmIdentityOverride?: boolean;
       corrections?: Array<{
         fieldId?: string;
         fieldName: string;

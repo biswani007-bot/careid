@@ -6,12 +6,14 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 
 import '../../../../core/network/api_client.dart';
 import '../../../../core/network/api_constants.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
+import '../widgets/authenticated_attachment_preview.dart';
 
 /// Page 31: Document Viewer
 /// Figma node: 20:32097
@@ -235,6 +237,8 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
     String? fileUrl;
     String? filePath;
     String? mimeType;
+    String? attachmentId;
+    String? recordId;
 
     if (routeArgs is String) {
       title = routeArgs;
@@ -249,6 +253,8 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
       if (routeArgs['fileUrl'] is String) fileUrl = routeArgs['fileUrl'] as String;
       if (routeArgs['filePath'] is String) filePath = routeArgs['filePath'] as String;
       if (routeArgs['mimeType'] is String) mimeType = routeArgs['mimeType'] as String;
+      if (routeArgs['attachmentId'] is String) attachmentId = routeArgs['attachmentId'] as String;
+      if (routeArgs['recordId'] is String) recordId = routeArgs['recordId'] as String;
     }
 
     final bool isPdf = (mimeType?.toLowerCase().contains('pdf') ?? false) ||
@@ -287,103 +293,62 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
                       ),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
-                        child: isPdf
-                            ? Container(
-                                width: 340,
-                                padding: const EdgeInsets.all(24),
-                                color: const Color(0xFF0F172A),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 64,
-                                      height: 64,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFEF4444).withValues(alpha: 0.2),
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: const Center(
-                                        child: Icon(Icons.picture_as_pdf_rounded, color: Color(0xFFEF4444), size: 36),
-                                      ),
+                        child: (fileBytes != null && fileBytes.isNotEmpty)
+                            ? (isPdf
+                                ? SizedBox(
+                                    width: MediaQuery.of(context).size.width - 32,
+                                    height: MediaQuery.of(context).size.height * 0.72,
+                                    child: PdfPreview(
+                                      build: (_) async => fileBytes!,
+                                      useActions: false,
+                                      allowPrinting: false,
+                                      allowSharing: false,
+                                      canChangeOrientation: false,
+                                      canChangePageFormat: false,
+                                      canDebug: false,
                                     ),
-                                    const SizedBox(height: 16),
-                                    Text(
-                                      title,
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                      ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      fileBytes != null
-                                          ? 'Encrypted PDF Document • ${(fileBytes.length / 1024).toStringAsFixed(1)} KB'
-                                          : 'Encrypted CareID Vault PDF Document',
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 12,
-                                        color: const Color(0xFF94A3B8),
-                                      ),
-                                      textAlign: TextAlign.center,
-                                    ),
-                                    const SizedBox(height: 20),
-                                    ElevatedButton.icon(
-                                      onPressed: () => _openPdf(fileBytes, title, fileUrl),
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: const Color(0xFF006971),
-                                        foregroundColor: Colors.white,
-                                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                      ),
-                                      icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                                      label: Text(
-                                        'Open in Document Viewer',
-                                        style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600, fontSize: 13),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              )
-                            : (fileBytes != null && fileBytes.isNotEmpty)
-                                ? Image.memory(
+                                  )
+                                : Image.memory(
                                     fileBytes,
                                     fit: BoxFit.contain,
                                     errorBuilder: (ctx, err, st) => _buildDocumentUnavailable(),
-                                  )
-                                : (filePath != null && File(filePath).existsSync())
-                                    ? Image.file(
+                                  ))
+                            : (filePath != null && File(filePath).existsSync())
+                                ? (isPdf
+                                    ? SizedBox(
+                                        width: MediaQuery.of(context).size.width - 32,
+                                        height: MediaQuery.of(context).size.height * 0.72,
+                                        child: PdfPreview(
+                                          build: (_) async => await File(filePath!).readAsBytes(),
+                                          useActions: false,
+                                          allowPrinting: false,
+                                          allowSharing: false,
+                                          canChangeOrientation: false,
+                                          canChangePageFormat: false,
+                                          canDebug: false,
+                                        ),
+                                      )
+                                    : Image.file(
                                         File(filePath),
                                         fit: BoxFit.contain,
                                         errorBuilder: (ctx, err, st) => _buildDocumentUnavailable(),
+                                      ))
+                                : ((fileUrl != null && fileUrl.isNotEmpty) ||
+                                        (attachmentId != null && attachmentId.isNotEmpty) ||
+                                        (recordId != null && recordId.isNotEmpty))
+                                    ? SizedBox(
+                                        width: MediaQuery.of(context).size.width - 32,
+                                        height: MediaQuery.of(context).size.height * 0.72,
+                                        child: AuthenticatedAttachmentPreview(
+                                          fileUrl: fileUrl,
+                                          filename: title,
+                                          attachmentId: attachmentId,
+                                          recordId: recordId,
+                                          mimeType: mimeType,
+                                          isPdf: isPdf,
+                                        ),
                                       )
-                                    : (fileUrl != null && fileUrl.isNotEmpty)
-                                        ? Builder(
-                                            builder: (ctx) {
-                                              String resolved = fileUrl!;
-                                              if (resolved.startsWith('/')) {
-                                                String base = ApiConstants.baseUrl;
-                                                if (base.endsWith('/api/v1') && resolved.startsWith('/api/v1/')) {
-                                                  base = base.substring(0, base.length - '/api/v1'.length);
-                                                }
-                                                resolved = '$base$resolved';
-                                              }
-                                              final tok = SessionManager.instance.accessToken ?? '';
-                                              final expected = Uri.parse(ApiConstants.baseUrl);
-                                              final uri = Uri.tryParse(resolved);
-                                              if (uri == null || (!uri.isScheme('http') && !uri.isScheme('https'))) {
-                                                return _buildDocumentUnavailable();
-                                              }
-                                              final isSameOrigin = uri.origin == expected.origin;
-                                              return Image.network(
-                                                resolved,
-                                                fit: BoxFit.contain,
-                                                headers: (isSameOrigin && tok.isNotEmpty) ? {'Authorization': 'Bearer $tok'} : null,
-                                                errorBuilder: (ctx, err, st) => _buildDocumentUnavailable(),
-                                              );
-                                            },
-                                          )
-                                        : _buildDocumentUnavailable(),
+                                    : _buildDocumentUnavailable(),
                       ),
                     ),
                   ),

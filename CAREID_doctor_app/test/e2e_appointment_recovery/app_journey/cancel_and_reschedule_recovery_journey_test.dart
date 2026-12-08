@@ -61,39 +61,42 @@ void main() {
       initialRoute: initialRoute,
       onGenerateRoute: (settings) {
         final args = settings.arguments ?? (settings.name == initialRoute ? initialArgs : null);
+        final resolvedSettings = settings.arguments != null
+            ? settings
+            : RouteSettings(name: settings.name, arguments: args);
         final appointmentArg = extractAppointment(args);
         switch (settings.name) {
           case AppRoutes.cancelAppointment:
             return MaterialPageRoute(
-              settings: settings,
+              settings: resolvedSettings,
               builder: (_) => CancelAppointmentScreen(
                 appointmentArg: appointmentArg,
               ),
             );
           case AppRoutes.cancellationConfirmation:
             return MaterialPageRoute(
-              settings: settings,
+              settings: resolvedSettings,
               builder: (_) => CancellationConfirmationScreen(
                 appointmentArg: appointmentArg,
               ),
             );
           case AppRoutes.appointmentCancelled:
             return MaterialPageRoute(
-              settings: settings,
+              settings: resolvedSettings,
               builder: (_) => AppointmentCancelledScreen(
                 appointmentArg: appointmentArg,
               ),
             );
           case AppRoutes.rescheduleAppointment:
             return MaterialPageRoute(
-              settings: settings,
+              settings: resolvedSettings,
               builder: (_) => RescheduleAppointmentScreen(
                 appointmentArg: appointmentArg,
               ),
             );
           default:
             return MaterialPageRoute(
-              settings: settings,
+              settings: resolvedSettings,
               builder: (_) => CancelAppointmentScreen(
                 appointmentArg: appointmentArg,
               ),

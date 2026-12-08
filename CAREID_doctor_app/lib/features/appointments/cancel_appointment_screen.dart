@@ -236,22 +236,14 @@ class _CancelAppointmentScreenState extends State<CancelAppointmentScreen> {
                           ),
                         ),
                         child: ClipOval(
-                          child: Image.asset(
-                            'assets/images/doctor_vance_avatar.png',
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                Container(
-                                  color: const Color(0xFF006971),
-                                  alignment: Alignment.center,
-                                  child: const Text(
-                                    'DV',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
+                          child: Container(
+                            color: const Color(0xFF006971),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.person_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
                           ),
                         ),
                       ),

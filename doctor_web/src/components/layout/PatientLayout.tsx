@@ -2,11 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
   BarChart3,
+  BadgePercent,
   Bell,
   ChevronDown,
   HelpCircle,
   LayoutDashboard,
   LogOut,
+  Menu,
   MessageSquare,
   Plus,
   Search,
@@ -14,12 +16,14 @@ import {
   Settings,
   User,
   Users,
+  X,
 } from 'lucide-react';
 import { Logo } from '@/components/shared/Logo';
 import { Breadcrumbs } from './Breadcrumbs';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
+import { useUnreadNotificationCount } from '@/hooks/useUnreadNotificationCount';
 import {
   appendSubjectQueryParams,
   resolveSubjectFromSearchParams,
@@ -39,6 +43,7 @@ export const PatientLayout: React.FC = () => {
   const location = useLocation();
   const { user, logout } = useAuth();
   const { selectedSubject } = useClinicalSubject();
+  const unreadCount = useUnreadNotificationCount();
 
   const isSpecialWorkstation =
     location.pathname.includes('/financing') ||
@@ -86,6 +91,7 @@ export const PatientLayout: React.FC = () => {
   const isPrescriptionsActive = location.pathname.startsWith('/records/prescriptions');
 
   const isReferralsRoute = location.pathname.startsWith('/referrals');
+  const isCashDiscountRoute = location.pathname.startsWith('/cash-discount-requests');
   const isChatRoute =
     location.pathname === '/chat' ||
     location.pathname.startsWith('/chat/') ||
@@ -156,6 +162,11 @@ export const PatientLayout: React.FC = () => {
 
   const [isPatientsExpanded, setIsPatientsExpanded] = useState(() => isPatientsRoute);
   const [isReportsExpanded, setIsReportsExpanded] = useState(() => isReportsRoute);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    setIsSidebarOpen(false);
+  }, [location.pathname, location.search]);
 
   useEffect(() => {
     if (isPatientsRoute) setIsPatientsExpanded(true);
@@ -166,15 +177,28 @@ export const PatientLayout: React.FC = () => {
   }, [isReportsRoute]);
 
   return (
-    <div className="min-h-screen bg-[#f8f9fa] text-[#191c1d] flex font-sans">
-      {/* Left: Full-Height Dedicated Clinical Sidebar (Figma node 1:6934 / 1:667) */}
+    <div className="min-h-screen bg-[#f8f9fa] text-[#191c1d] flex font-sans overflow-x-hidden">
+      {/* Mobile/Tablet Backdrop Overlay */}
+      {isSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/30 xl:hidden print:hidden no-print"
+          onClick={() => setIsSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Left: Full-Height Dedicated Clinical Sidebar (Responsive Drawer below 1280px) */}
       <aside
-        className="w-64 shrink-0 bg-[#f3f4f5] border-r border-[#e1e3e4] h-screen sticky top-0 flex flex-col justify-between overflow-y-auto z-40 print:hidden no-print"
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 w-64 shrink-0 bg-[#f3f4f5] border-r border-[#e1e3e4] h-screen flex flex-col justify-between overflow-y-auto transition-transform duration-200 ease-in-out print:hidden no-print',
+          'xl:sticky xl:top-0 xl:z-40 xl:translate-x-0',
+          isSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        )}
         aria-label="CareID Doctor Portal Navigation"
       >
         <div className="flex flex-col">
           {/* 1. CareID Brand Logo (Figma node 1:6936) */}
-          <div className="pt-6 px-6 h-14 flex items-center">
+          <div className="pt-6 px-6 h-14 flex items-center justify-between">
             <NavLink
               to="/dashboard"
               className="flex items-center focus:outline-none focus:ring-2 focus:ring-[#5b14b8] rounded-md"
@@ -182,6 +206,14 @@ export const PatientLayout: React.FC = () => {
             >
               <Logo size="md" />
             </NavLink>
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(false)}
+              className="xl:hidden p-1.5 rounded-lg text-[#494552] hover:bg-slate-200/70 focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
+              aria-label="Close navigation sidebar"
+            >
+              <X className="size-5" />
+            </button>
           </div>
 
           {/* 2. Clinician Identity Card (Figma node 1:6939) */}
@@ -393,6 +425,26 @@ export const PatientLayout: React.FC = () => {
               <span>Office Chat</span>
             </NavLink>
 
+            {/* Cash Discount Requests */}
+            <NavLink
+              to="/cash-discount-requests"
+              className={cn(
+                'w-full h-11 flex items-center gap-3 px-4 rounded-full text-sm font-medium transition-colors',
+                isCashDiscountRoute
+                  ? 'bg-[#3f1d8b] text-[#ab8efd] font-semibold'
+                  : 'text-[#494552] hover:bg-slate-200/60 hover:text-[#191c1d]'
+              )}
+            >
+              <BadgePercent
+                className={cn(
+                  'size-4.5 shrink-0 transition-colors',
+                  isCashDiscountRoute ? 'text-[#ab8efd]' : 'text-[#494552]'
+                )}
+                aria-hidden="true"
+              />
+              <span>Cash Discount Requests</span>
+            </NavLink>
+
             {/* Reports (Collapsible Group — Figma node 1:2877/1:4514/1:6986) */}
             <div className="space-y-1">
               <button
@@ -532,35 +584,85 @@ export const PatientLayout: React.FC = () => {
 
       {/* Right: Main Content Wrapper (Figma node 1:6658 / 1:474) */}
       <div className="flex-1 min-w-0 flex flex-col bg-[#f8f9fa] min-h-screen">
+        {/* Compact Mobile/Tablet Drawer Bar for Special Workstation Routes */}
+        {isSpecialWorkstation && (
+          <div className="xl:hidden sticky top-0 z-30 h-12 bg-white border-b border-[#e1e3e4] px-4 flex items-center justify-between gap-3 shrink-0 print:hidden no-print">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen((prev) => !prev)}
+                aria-label={isSidebarOpen ? 'Close navigation sidebar' : 'Open navigation sidebar'}
+                className="p-1.5 rounded-lg text-[#494552] hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#5b14b8] shrink-0"
+              >
+                {isSidebarOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+              </button>
+              <NavLink to="/dashboard" className="shrink-0" aria-label="CareID Home">
+                <Logo size="sm" />
+              </NavLink>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/notifications')}
+              className="relative p-1.5 rounded-full text-[#494552] hover:bg-slate-100 transition-colors focus:outline-none shrink-0"
+              aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
+            >
+              <Bell className="size-4.5" />
+              {unreadCount > 0 && (
+                <span className="absolute top-0 right-0 min-w-[16px] h-[16px] px-1 bg-[#ba1a1a] text-white text-[9px] font-bold rounded-full border border-white flex items-center justify-center leading-none">
+                  {unreadCount > 99 ? '99+' : unreadCount}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+
         {/* Workspace Header - TopNavBar (Figma node 1:6659 / 1:475) */}
         {!isSpecialWorkstation && (
-          <header className="h-16 w-full bg-[#f8f9fa] border-b border-[#e1e3e4] px-6 flex items-center justify-between drop-shadow-[0px_1px_1px_rgba(0,0,0,0.05)] sticky top-0 z-30 shrink-0 print:hidden no-print">
-            {/* Left: Global Search Input (Figma node 1:6661) */}
-            <div className="relative w-full max-w-[410px]">
-              <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#7a7583]">
-                <Search className="size-4.5" aria-hidden="true" />
+          <header className="h-16 w-full bg-[#f8f9fa] border-b border-[#e1e3e4] px-4 sm:px-6 flex items-center justify-between gap-3 drop-shadow-[0px_1px_1px_rgba(0,0,0,0.05)] sticky top-0 z-30 shrink-0 print:hidden no-print">
+            {/* Left: Drawer Toggle & Global Search Input (Figma node 1:6661) */}
+            <div className="flex items-center gap-3 flex-1 min-w-0">
+              <button
+                type="button"
+                onClick={() => setIsSidebarOpen((prev) => !prev)}
+                aria-label={isSidebarOpen ? 'Close navigation sidebar' : 'Open navigation sidebar'}
+                className="xl:hidden p-1.5 rounded-lg text-[#494552] hover:bg-slate-200/70 focus:outline-none focus:ring-2 focus:ring-[#5b14b8] shrink-0"
+              >
+                {isSidebarOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+              </button>
+              <div className="relative w-full max-w-[410px] min-w-0">
+                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#7a7583]">
+                  <Search className="size-4.5" aria-hidden="true" />
+                </div>
+                <input
+                  type="search"
+                  placeholder="Search patients, ID, or appointments..."
+                  className="w-full h-10 pl-10 pr-4 rounded-full bg-[#f3f4f5] border border-[#cbc4d4] text-sm text-[#191c1d] placeholder:text-[#494552] focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 transition-colors"
+                />
               </div>
-              <input
-                type="search"
-                placeholder="Search patients, ID, or appointments..."
-                className="w-full h-10 pl-10 pr-4 rounded-full bg-[#f3f4f5] border border-[#cbc4d4] text-sm text-[#191c1d] placeholder:text-[#494552] focus:outline-none focus:ring-2 focus:ring-[#5b14b8]/30 transition-colors"
-              />
             </div>
 
             {/* Right: Utility Controls & Clinician Thumbnail (Figma node 1:6668) */}
             <div className="flex items-center gap-2 shrink-0">
-              {/* Notifications Button with Red Badge */}
+              {/* Notifications Button with Live Unread Badge */}
               <button
                 type="button"
                 onClick={() => navigate('/notifications')}
                 className="relative p-2 rounded-full text-[#494552] hover:bg-slate-200/60 transition-colors focus:outline-none"
-                aria-label="Notifications"
+                aria-label={
+                  unreadCount > 0
+                    ? `Notifications (${unreadCount} unread)`
+                    : 'Notifications'
+                }
               >
                 <Bell className="size-5" />
-                <span
-                  className="absolute top-2 right-2 size-2 bg-[#ba1a1a] rounded-full border border-white"
-                  aria-hidden="true"
-                />
+                {unreadCount > 0 && (
+                  <span
+                    className="absolute top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 bg-[#ba1a1a] text-white text-[10px] font-bold rounded-full border border-white flex items-center justify-center leading-none"
+                    aria-hidden="true"
+                  >
+                    {unreadCount > 99 ? '99+' : unreadCount}
+                  </span>
+                )}
               </button>
 
               {/* Help Button */}
@@ -615,8 +717,8 @@ export const PatientLayout: React.FC = () => {
           id="main-content"
           tabIndex={-1}
           className={cn(
-            'flex-1 outline-none overflow-y-auto',
-            isSpecialWorkstation ? 'p-0' : 'p-6'
+            'flex-1 outline-none overflow-y-auto overflow-x-hidden',
+            isSpecialWorkstation ? 'p-0' : 'p-4 sm:p-6'
           )}
         >
           <div className={cn(isSpecialWorkstation ? 'w-full' : 'max-w-[1440px] mx-auto w-full')}>

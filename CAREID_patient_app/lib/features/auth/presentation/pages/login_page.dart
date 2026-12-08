@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/utils/country_code_helper.dart';
 import '../../data/auth_service.dart';
@@ -361,12 +362,8 @@ class _LoginPageState extends State<LoginPage> {
           alignment: Alignment.center,
           children: [
             // Dead-Centered Logo
-            Center(
-              child: Image.asset(
-                'assets/images/card_id_badge.png',
-                height: 24,
-                fit: BoxFit.contain,
-              ),
+            const Center(
+              child: CareIdBrandLogo.compact(height: 28),
             ),
 
             // Right-aligned Language Pill

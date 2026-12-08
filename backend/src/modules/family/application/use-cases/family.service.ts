@@ -384,16 +384,34 @@ export class FamilyService {
     if (!member) throw new NotFoundException('Family member not found');
     if (member.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
 
-    // Check for duplicate active consent in same category for same member
+    const now = new Date();
+    let parsedExpiresAt: Date | undefined;
+    if (dto.expiresAt) {
+      parsedExpiresAt = new Date(dto.expiresAt);
+      if (Number.isNaN(parsedExpiresAt.getTime()) || parsedExpiresAt <= now) {
+        throw new BadRequestException('Consent expiry date must be in the future');
+      }
+    }
+
+    // Check for duplicate active consent in same category for same member; auto-expire stale ones
     const existingConsents = await this.familyRepository.findConsentsByMember(dto.familyMemberId, true);
-    const duplicate = existingConsents.find((c) => c.category === dto.category && c.isActive);
-    if (duplicate) {
-      throw new BadRequestException(`Active consent for category ${dto.category} already exists for this member`);
+    for (const c of existingConsents) {
+      if (c.category === dto.category && c.isActive) {
+        if (c.expiresAt && new Date(c.expiresAt) <= now) {
+          await this.familyRepository.updateConsentRecord(c.id, {
+            isActive: false,
+            revokedAt: now,
+          });
+          await this.familyRepository.createConsentHistory(c.id, 'REVOKED', userId, 'Automatically expired');
+        } else {
+          throw new BadRequestException(`Active consent for category ${dto.category} already exists for this member`);
+        }
+      }
     }
 
     const record = await this.familyRepository.createConsentRecord(profileId, dto.familyMemberId, {
       category: dto.category,
-      expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
+      expiresAt: parsedExpiresAt,
       notes: dto.notes,
     });
 
@@ -409,8 +427,17 @@ export class FamilyService {
     if (record.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
     if (!record.isActive) throw new BadRequestException('Cannot update a revoked consent');
 
+    const now = new Date();
+    let parsedExpiresAt: Date | undefined;
+    if (dto.expiresAt) {
+      parsedExpiresAt = new Date(dto.expiresAt);
+      if (Number.isNaN(parsedExpiresAt.getTime()) || parsedExpiresAt <= now) {
+        throw new BadRequestException('Consent expiry date must be in the future');
+      }
+    }
+
     const updated = await this.familyRepository.updateConsentRecord(consentId, {
-      expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : undefined,
+      expiresAt: parsedExpiresAt,
       notes: dto.notes,
     });
 
@@ -438,7 +465,20 @@ export class FamilyService {
   async getConsents(userId: string): Promise<ConsentRecordResponseDto[]> {
     const profileId = await this.resolveProfile(userId);
     const consents = await this.familyRepository.findConsentsByProfile(profileId, true);
-    return consents.map((c) => this.mapConsent(c));
+    const now = new Date();
+    const active: any[] = [];
+    for (const c of consents) {
+      if (c.expiresAt && new Date(c.expiresAt) <= now) {
+        await this.familyRepository.updateConsentRecord(c.id, {
+          isActive: false,
+          revokedAt: now,
+        });
+        await this.familyRepository.createConsentHistory(c.id, 'REVOKED', userId, 'Automatically expired');
+      } else {
+        active.push(c);
+      }
+    }
+    return active.map((c) => this.mapConsent(c));
   }
 
   async getConsentHistory(userId: string): Promise<ConsentHistoryResponseDto[]> {

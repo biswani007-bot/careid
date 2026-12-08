@@ -6,6 +6,14 @@ import * as fs from 'fs';
 const DEFAULT_FIREBASE_CREDENTIALS_PATH =
   '/app/secrets/firebase/careid-6bee5-firebase-adminsdk-fbsvc-a46953d21c.json';
 
+export interface FcmDeliveryResult {
+  status: 'DELIVERED' | 'PENDING' | 'FAILED';
+  attemptedTokens: number;
+  successCount: number;
+  failureCount: number;
+  reason?: string;
+}
+
 /**
  * Firebase Cloud Messaging (FCM) service for generic, non-PHI push notifications.
  *
@@ -86,13 +94,37 @@ export class FcmService implements OnModuleInit {
     body: string,
     data?: Record<string, string>,
   ): Promise<void> {
+    await this.sendPushNotificationWithResult(userId, title, body, data);
+  }
+
+  /**
+   * Sends a generic non-PHI push notification and returns structured delivery evidence.
+   */
+  async sendPushNotificationWithResult(
+    userId: string,
+    title: string,
+    body: string,
+    data?: Record<string, string>,
+  ): Promise<FcmDeliveryResult> {
     if (!this.initialized) {
-      return;
+      return {
+        status: 'PENDING',
+        attemptedTokens: 0,
+        successCount: 0,
+        failureCount: 0,
+        reason: 'Firebase Admin SDK not initialized',
+      };
     }
 
     const tokens = this.getDeviceTokens(userId);
     if (tokens.length === 0) {
-      return;
+      return {
+        status: 'PENDING',
+        attemptedTokens: 0,
+        successCount: 0,
+        failureCount: 0,
+        reason: 'No registered device tokens for user',
+      };
     }
 
     try {
@@ -116,10 +148,26 @@ export class FcmService implements OnModuleInit {
           }
         }
       });
+
+      return {
+        status: response.successCount > 0 ? 'DELIVERED' : 'FAILED',
+        attemptedTokens: tokens.length,
+        successCount: response.successCount,
+        failureCount: response.failureCount,
+        ...(response.successCount === 0 ? { reason: 'FCM delivery failed for all device tokens' } : {}),
+      };
     } catch (error) {
+      const msg = (error as Error).message;
       this.logger.error(
-        `Failed to send FCM push notification to user ${userId}: ${(error as Error).message}`,
+        `Failed to send FCM push notification to user ${userId}: ${msg}`,
       );
+      return {
+        status: 'FAILED',
+        attemptedTokens: tokens.length,
+        successCount: 0,
+        failureCount: tokens.length,
+        reason: msg,
+      };
     }
   }
 }

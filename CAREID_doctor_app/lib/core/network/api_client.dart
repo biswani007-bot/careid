@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show Uint8List, visibleForTesting;
+import 'dart:math';
+import 'package:flutter/foundation.dart' show Uint8List, debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import '../constants/api_constants.dart';
 import '../routes/app_routes.dart';
 import '../services/session_service.dart';
@@ -23,7 +25,7 @@ class ApiException implements Exception {
   });
 
   @override
-  String toString() => 'ApiException [$statusCode]: $message';
+  String toString() => message;
 }
 
 class ApiResponse<T> {
@@ -63,7 +65,23 @@ class ApiClient {
   ApiClient._internal();
 
   final SessionService _session = SessionService();
-  final http.Client _httpClient = http.Client();
+  http.Client _httpClient = _createHttpClient();
+  static final Random _jitterRandom = Random();
+  Completer<bool>? _refreshCompleter;
+
+  static http.Client _createHttpClient() {
+    final ioClient = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6)
+      ..idleTimeout = const Duration(seconds: 30);
+    return IOClient(ioClient);
+  }
+
+  void _resetHttpClient() {
+    try {
+      _httpClient.close();
+    } catch (_) {}
+    _httpClient = _createHttpClient();
+  }
 
   @visibleForTesting
   static http.Client? testHttpClient;
@@ -72,7 +90,7 @@ class ApiClient {
 
   http.Client get _activeClient => testHttpClient ?? _httpClient;
 
-  static const Duration _timeout = Duration(seconds: 15);
+  static const Duration _timeout = Duration(seconds: 12);
 
   Uri _buildUri(String path, [Map<String, dynamic>? queryParameters]) {
     final String cleanPath = path.startsWith('/') ? path : '/$path';
@@ -111,40 +129,119 @@ class ApiClient {
     }
   }
 
+  Future<void> _backoffWithJitter(int attempt) async {
+    final baseMs = attempt == 0 ? 250 : 650;
+    final jitterMs = _jitterRandom.nextInt(150);
+    await Future<void>.delayed(Duration(milliseconds: baseMs + jitterMs));
+  }
+
   Future<http.Response> _executeWithRefresh(
-    Future<http.Response> Function() requestFn,
-  ) async {
+    Future<http.Response> Function() requestFn, {
+    bool allowRetry = false,
+  }) async {
     if (isTestEnvironment && testHttpClient == null) {
       throw ApiException(
         statusCode: 0,
         message: 'Network execution disabled in test environment.',
       );
     }
-    try {
-      final response = await requestFn().timeout(_timeout);
-      if (response.statusCode == 401) {
-        // Attempt silent token refresh
-        final refreshed = await _refreshToken();
-        if (refreshed) {
-          // Retry original request with newly acquired token
-          return await requestFn().timeout(_timeout);
+
+    const int maxTransientRetries = 2;
+    for (int attempt = 0; attempt <= maxTransientRetries; attempt++) {
+      final String attemptBaseUrl = ApiConstants.baseUrl;
+      try {
+        final response = await requestFn().timeout(_timeout);
+        if (response.statusCode == 401) {
+          final refreshed = await _refreshToken();
+          if (refreshed) {
+            return await requestFn().timeout(_timeout);
+          }
         }
+        if (allowRetry &&
+            attempt < maxTransientRetries &&
+            (response.statusCode == 502 ||
+                response.statusCode == 503 ||
+                response.statusCode == 504)) {
+          await _backoffWithJitter(attempt);
+          continue;
+        }
+        return response;
+      } on SocketException catch (e) {
+        _resetHttpClient();
+        debugPrint('[DoctorApiClient] SocketException (attempt $attempt): ${e.message}');
+        if (attempt < maxTransientRetries) {
+          final switched = ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
+          if (switched || allowRetry) {
+            if (!switched) {
+              await _backoffWithJitter(attempt);
+            }
+            continue;
+          }
+        }
+        throw ApiException(
+          statusCode: 0,
+          message: 'Unable to reach CareID server. Please check your connection and try again.',
+        );
+      } on HttpException catch (e) {
+        _resetHttpClient();
+        debugPrint('[DoctorApiClient] HttpException (attempt $attempt): ${e.message}');
+        if (allowRetry && attempt < maxTransientRetries) {
+          await _backoffWithJitter(attempt);
+          continue;
+        }
+        throw ApiException(
+          statusCode: 0,
+          message: 'Connection to CareID was interrupted. Please tap Retry.',
+        );
+      } on http.ClientException catch (e) {
+        _resetHttpClient();
+        debugPrint('[DoctorApiClient] ClientException (attempt $attempt): ${e.message}');
+        if (allowRetry && attempt < maxTransientRetries) {
+          await _backoffWithJitter(attempt);
+          continue;
+        }
+        throw ApiException(
+          statusCode: 0,
+          message: 'Connection to CareID was interrupted. Please tap Retry.',
+        );
+      } on TimeoutException catch (e) {
+        _resetHttpClient();
+        debugPrint('[DoctorApiClient] TimeoutException (attempt $attempt): ${e.message}');
+        if (allowRetry && attempt < maxTransientRetries) {
+          await _backoffWithJitter(attempt);
+          continue;
+        }
+        throw ApiException(
+          statusCode: 408,
+          message: 'The CareID server is taking longer than expected. Please try again.',
+        );
       }
-      return response;
-    } on SocketException {
-      throw ApiException(
-        statusCode: 0,
-        message: 'No internet connection or cannot reach CareID backend.',
-      );
-    } on TimeoutException {
-      throw ApiException(
-        statusCode: 408,
-        message: 'Connection timed out. Please try again.',
-      );
     }
+
+    throw ApiException(
+      statusCode: 0,
+      message: 'Unable to reach CareID server. Please check your connection and try again.',
+    );
   }
 
   Future<bool> _refreshToken() async {
+    if (_refreshCompleter != null) {
+      return _refreshCompleter!.future;
+    }
+    _refreshCompleter = Completer<bool>();
+    try {
+      final result = await _attemptRefreshToken();
+      _refreshCompleter!.complete(result);
+      return result;
+    } catch (_) {
+      _refreshCompleter!.complete(false);
+      return false;
+    } finally {
+      _refreshCompleter = null;
+    }
+  }
+
+  Future<bool> _attemptRefreshToken() async {
     final refreshToken = await _session.getRefreshToken();
     if (refreshToken == null || refreshToken.isEmpty) {
       return false;
@@ -231,7 +328,7 @@ class ApiClient {
       final uri = _buildUri(path, queryParameters);
       final headers = await _headers(requiresAuth: requiresAuth);
       return _activeClient.get(uri, headers: headers);
-    });
+    }, allowRetry: true);
     return _processResponse<T>(response, fromJsonT);
   }
 
@@ -245,7 +342,7 @@ class ApiClient {
       final uri = _buildUri(path, queryParameters);
       final headers = await _headers(requiresAuth: requiresAuth);
       return _activeClient.get(uri, headers: headers);
-    });
+    }, allowRetry: true);
     if (response.statusCode >= 200 && response.statusCode < 300) {
       return response.bodyBytes;
     }
@@ -260,6 +357,7 @@ class ApiClient {
     bool requiresAuth = true,
     T Function(dynamic)? fromJsonT,
   }) async {
+    final bool isIdempotent = body is Map && body['clientMessageId'] != null;
     final response = await _executeWithRefresh(() async {
       final uri = _buildUri(path, queryParameters);
       final headers = await _headers(requiresAuth: requiresAuth);
@@ -268,7 +366,7 @@ class ApiClient {
         headers: headers,
         body: body != null ? jsonEncode(body) : null,
       );
-    });
+    }, allowRetry: isIdempotent);
     return _processResponse<T>(response, fromJsonT);
   }
 

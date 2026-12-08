@@ -15,6 +15,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { ApiError } from '@/services/apiClient';
 import { patientService, MedicalRecord, MedicalAttachment, PatientProfileDetail } from '@/services/patientService';
 import { DocumentPreviewModal } from '@/components/shared/DocumentPreviewModal';
 import { reportService } from '@/services/reportService';
@@ -23,6 +24,7 @@ import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
 import {
   appendSubjectQueryParams,
   buildSubjectSearchParams,
+  getSafeReturnTo,
   resolveProfileRoute,
   resolveSubjectFromSearchParams,
 } from '@/utils/clinicalSubject';
@@ -39,6 +41,7 @@ export const LabReportPage: React.FC = () => {
   );
   const queryPatientId = resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || null;
   const queryFamilyMemberId = resolvedSubject.familyMemberId;
+  const returnTo = getSafeReturnTo(searchParams);
 
   const [clinicalNotes, setClinicalNotes] = useState('');
   const [zoomLevel, setZoomLevel] = useState(100);
@@ -47,6 +50,7 @@ export const LabReportPage: React.FC = () => {
   const [patient, setPatient] = useState<PatientProfileDetail | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatusCode, setErrorStatusCode] = useState<number | null>(null);
 
   const { patients: patientList, isLoading: isListLoading } = usePatientList({ limit: 1 });
   const fallbackFirst = !queryPatientId && !queryFamilyMemberId && patientList.length > 0 ? patientList[0] : null;
@@ -87,6 +91,7 @@ export const LabReportPage: React.FC = () => {
 
     setIsLoading(true);
     setError(null);
+    setErrorStatusCode(null);
     const subjectOptions = activeFamilyMemberId
       ? { familyMemberId: activeFamilyMemberId, recipientType: 'FAMILY_MEMBER' as const }
       : { recipientType: 'SELF' as const };
@@ -138,6 +143,7 @@ export const LabReportPage: React.FC = () => {
         setRecord(labRec || null);
       }
     } catch (err: unknown) {
+      setErrorStatusCode(err instanceof ApiError ? err.statusCode : null);
       setError(err instanceof Error ? err.message : 'Failed to retrieve laboratory report.');
     } finally {
       setIsLoading(false);
@@ -189,13 +195,26 @@ export const LabReportPage: React.FC = () => {
     );
   }
 
+  const isAccessDenied = Boolean(
+    errorStatusCode === 401 ||
+      errorStatusCode === 403 ||
+      (error &&
+        /401|403|unauthorized|forbidden|permission|consent|access denied|required to access|not authorized/i.test(
+          error
+        ))
+  );
+
   if (error) {
     return (
       <div className="w-full max-w-xl mx-auto py-16 text-center space-y-4">
         <div className="size-16 rounded-full bg-rose-50 text-[#ba1a1a] mx-auto flex items-center justify-center">
           <AlertCircle className="size-8" />
         </div>
-        <h2 className="text-xl font-bold text-slate-900">Laboratory Report Unavailable</h2>
+        <h2 className="text-xl font-bold text-slate-900">
+          {isAccessDenied
+            ? 'Access Denied — Authorization Required'
+            : 'Laboratory Report Unavailable'}
+        </h2>
         <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
           {error}
         </div>
@@ -212,19 +231,20 @@ export const LabReportPage: React.FC = () => {
             type="button"
             onClick={() =>
               navigate(
-                activePatientId || activeFamilyMemberId
-                  ? appendSubjectQueryParams('/records', {
-                      patientId: activePatientId,
-                      familyMemberId: activeFamilyMemberId,
-                      recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
-                    })
-                  : '/records'
+                returnTo ||
+                  (activePatientId || activeFamilyMemberId
+                    ? appendSubjectQueryParams('/records', {
+                        patientId: activePatientId,
+                        familyMemberId: activeFamilyMemberId,
+                        recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+                      })
+                    : '/records')
               )
             }
             className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="size-3.5" />
-            <span>Return to Medical Records</span>
+            <span>{returnTo ? 'Back to Clearance' : 'Return to Medical Records'}</span>
           </button>
         </div>
       </div>
@@ -254,19 +274,20 @@ export const LabReportPage: React.FC = () => {
             type="button"
             onClick={() =>
               navigate(
-                activePatientId || activeFamilyMemberId
-                  ? appendSubjectQueryParams('/records', {
-                      patientId: activePatientId,
-                      familyMemberId: activeFamilyMemberId,
-                      recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
-                    })
-                  : '/records'
+                returnTo ||
+                  (activePatientId || activeFamilyMemberId
+                    ? appendSubjectQueryParams('/records', {
+                        patientId: activePatientId,
+                        familyMemberId: activeFamilyMemberId,
+                        recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+                      })
+                    : '/records')
               )
             }
             className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowLeft className="size-3.5" />
-            <span>Return to Medical Records</span>
+            <span>{returnTo ? 'Back to Clearance' : 'Return to Medical Records'}</span>
           </button>
         </div>
       </div>
@@ -285,11 +306,11 @@ export const LabReportPage: React.FC = () => {
         </p>
         <button
           type="button"
-          onClick={() => navigate('/records')}
+          onClick={() => navigate(returnTo || '/records')}
           className="px-5 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
         >
           <ArrowLeft className="size-3.5" />
-          <span>Return to Medical Records</span>
+          <span>{returnTo ? 'Back to Clearance' : 'Return to Medical Records'}</span>
         </button>
       </div>
     );
@@ -333,7 +354,17 @@ export const LabReportPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          {returnTo && (
+            <button
+              type="button"
+              onClick={() => navigate(returnTo)}
+              className="h-10 px-4 rounded-lg bg-slate-50 border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors flex items-center gap-1.5 shadow-sm focus:outline-none cursor-pointer"
+            >
+              <ArrowLeft className="size-4 text-[#494552]" aria-hidden="true" />
+              <span>Back to Clearance</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => window.print()}

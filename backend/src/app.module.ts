@@ -37,6 +37,7 @@ import { SupportModule } from '@modules/support/support.module';
 import { PetModule } from '@modules/pet/pet.module';
 import { FinancingModule } from '@modules/financing/financing.module';
 import { TreatmentOfferModule } from '@modules/treatment-offer/treatment-offer.module';
+import { CashDiscountModule } from '@modules/cash-discount/cash-discount.module';
 import { ClearanceModule } from '@modules/clearance/clearance.module';
 import { CptModule } from '@modules/cpt/cpt.module';
 import { CathLabModule } from '@modules/cath-lab/cath-lab.module';
@@ -84,9 +85,10 @@ import { MessagingModule } from '@modules/messaging/messaging.module';
 
     // Enterprise Domain Modules
     AuthModule,
-    PatientModule,
     ClearanceModule,
-    TreatmentOfferModule, // Placed before DoctorModule so specific /doctors/treatment-offers precedes wildcard /doctors/:id
+    TreatmentOfferModule, // Placed before PatientModule/DoctorModule so specific /doctors/treatment-offers precedes wildcard /doctors/:id
+    CashDiscountModule, // Placed before DoctorModule so /doctors/cash-discount-requests precedes /doctors/:id
+    PatientModule,
     CptModule,
     CathLabModule,
     DentalModule, // Placed before DoctorModule so specific /doctors/patients/:patientProfileId/dental-records precedes wildcard

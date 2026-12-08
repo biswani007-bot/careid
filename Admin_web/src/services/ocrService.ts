@@ -1,8 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiClient } from './apiClient';
+import { apiClient, getApiBaseUrl } from './apiClient';
 
 export type OcrConfidenceLevel = 'high' | 'medium' | 'low';
-export type OcrStatus = 'Pending' | 'Under Review' | 'Approved' | 'Rejected';
+export type OcrStatus = 'Pending' | 'Under Review' | 'Needs Correction' | 'Approved' | 'Rejected';
 export type OcrDocumentType =
   | 'Unclassified Document'
   | 'Lab Report'
@@ -16,12 +16,14 @@ export type OcrDocumentType =
   | 'Pathology Report'
   | 'Cardiology ECG Trace'
   | 'Dental Radiograph'
-  | 'Ophthalmology OCT';
+  | 'Ophthalmology OCT'
+  | 'Insurance Document';
 
 export interface OcrQueueItem {
   id: string;
   ocrId: string;
   patientId: string;
+  patientNumber?: string;
   patientName: string;
   patientAvatar?: string;
   patientInitials: string;
@@ -46,6 +48,15 @@ export interface OcrQueueItem {
   targetProfileId?: string;
   documentSubjectName?: string;
   isIdentityMismatch?: boolean;
+  virusScanStatus?: string;
+  attachmentMimeType?: string;
+  attachmentFileName?: string;
+  publishedMedicalRecordId?: string;
+  patientUploadStatus?: string;
+  reviewNotes?: string;
+  autoApprovalBlockedReason?: string;
+  reviewReasonLabel?: string;
+  reviewReasonDescription?: string;
 }
 
 export interface OcrQueueStats {
@@ -141,7 +152,55 @@ function mapDocumentType(docType?: string): OcrDocumentType {
   if (upper.includes('CARDIO') || upper.includes('ECG')) return 'Cardiology ECG Trace';
   if (upper.includes('DENTAL')) return 'Dental Radiograph';
   if (upper.includes('VISION') || upper.includes('OCT') || upper.includes('OPHTHAL')) return 'Ophthalmology OCT';
+  if (upper.includes('INSURANCE')) return 'Insurance Document';
+  if (upper.includes('HEALTH_RECORD')) return 'Medical Report';
   return 'Unclassified Document';
+}
+
+export function describeOcrBlockingReason(
+  rawReason?: string,
+  virusScanStatus?: string,
+  isIdentityMismatch?: boolean
+): { label?: string; description?: string } {
+  const token = String(rawReason || '').toUpperCase();
+  if (virusScanStatus && virusScanStatus !== 'CLEAN') {
+    return {
+      label: virusScanStatus === 'PENDING' ? 'Security Scan Pending' : 'Security Scan Incomplete',
+      description: 'Document security scanning has not completed.',
+    };
+  }
+  if (isIdentityMismatch || token.includes('IDENTITY_MISMATCH')) {
+    return {
+      label: 'Identity Mismatch',
+      description:
+        "The name extracted from the scanned document differs from the selected patient's registered name. Manual identity review is required.",
+    };
+  }
+  if (token.includes('UNVERIFIED_CLINICAL_IDENTITY') || token.includes('UNVERIFIED_SUBJECT_OWNERSHIP')) {
+    return {
+      label: 'Unverified Clinical Identity',
+      description: 'The scanned document did not provide enough information to verify the clinical subject.',
+    };
+  }
+  if (token.includes('SECURITY_SCAN')) {
+    return {
+      label: 'Security Scan Pending',
+      description: 'Document security scanning has not completed.',
+    };
+  }
+  if (token.includes('INSUFFICIENT_OCR_QUALITY')) {
+    return {
+      label: 'Low Extraction Confidence',
+      description: 'OCR confidence or extracted field coverage did not meet automatic verification thresholds.',
+    };
+  }
+  if (token.includes('MISSING_VALID_ATTACHMENT')) {
+    return {
+      label: 'Missing Source Attachment',
+      description: 'No valid source attachment was linked to this OCR task.',
+    };
+  }
+  return {};
 }
 
 export function resolveOcrJobStatus(
@@ -158,7 +217,8 @@ export function resolveOcrJobStatus(
     const latest = sorted[0];
     const rev = String(latest.reviewStatus || '').toUpperCase();
     if (rev === 'REJECTED') return 'Rejected';
-    if (rev === 'APPROVED') return 'Approved';
+    if (rev === 'APPROVED' || rev === 'CORRECTED') return 'Approved';
+    if (rev === 'NEEDS_CORRECTION') return 'Needs Correction';
   }
 
   // 2. Authoritative check on review history map
@@ -259,19 +319,26 @@ function mapRawOcrJob(
   }
 
   // Authoritative Patient Identity Resolution
-  // 1. Correlate with linked clinical attachment from medical records API
-  // 2. Correlate with patient profile or extracted clinical entity
-  let patientName = raw.patientName;
-  let patientId = raw.patientId;
+  // 1. Prefer backend-resolved PatientProfile fields on the OCR job
+  // 2. Fallback to linked attachmentPatientMap if needed
+  let patientName = raw.patientName || raw.targetPatientName;
+  let patientNumber: string | undefined = raw.patientNumber;
+  let patientId = raw.patientNumber || raw.patientId || raw.targetProfileId;
 
   if (raw.medicalAttachmentId && attachmentPatientMap?.has(raw.medicalAttachmentId)) {
     const pInfo = attachmentPatientMap.get(raw.medicalAttachmentId)!;
-    patientName = pInfo.patientName;
-    patientId = pInfo.patientNumber || pInfo.patientId;
+    if (!patientName) patientName = pInfo.patientName;
+    if (!patientNumber && pInfo.patientNumber) patientNumber = pInfo.patientNumber;
+    if (!patientId) patientId = pInfo.patientNumber || pInfo.patientId;
   }
 
   if (!patientName) {
     patientName = 'Clinical subject unavailable';
+  }
+
+  if (!patientNumber && (raw.targetProfileId || raw.patientId)) {
+    const profileUuid = String(raw.targetProfileId || raw.patientId);
+    patientId = `Profile ID: ${profileUuid.slice(0, 8)}...`;
   }
 
   // Patient ID / MRN
@@ -333,7 +400,7 @@ function mapRawOcrJob(
 
   let docUrl = raw.pages?.[0]?.imagePath || raw.documentUrl;
   if (docUrl && typeof docUrl === 'string' && docUrl.startsWith('/')) {
-    docUrl = `http://localhost:3001${docUrl}`;
+    docUrl = `${getApiBaseUrl().replace(/\/$/, '')}${docUrl}`;
   }
 
   // Parse Identity dimensions
@@ -359,11 +426,20 @@ function mapRawOcrJob(
     ? computeSimulatedDemoConfidence(String(raw.id || raw.ocrId || targetPatientName || patientName || 'demo'))
     : undefined;
 
+  const rawBlockedReason =
+    raw.autoApprovalBlockedReason || raw.pages?.[0]?.processingMetadata?.autoApprovalBlockedReason;
+  const reasonInfo = describeOcrBlockingReason(
+    rawBlockedReason,
+    raw.virusScanStatus,
+    Boolean(isIdentityMismatch)
+  );
+
   return {
     id: raw.id || `ocr-${Date.now()}`,
     ocrId: raw.ocrId || `#OCR-${(raw.id || '').slice(0, 8).toUpperCase() || '0000'}`,
     patientId,
-    patientName: targetPatientName || patientName,
+    patientNumber,
+    patientName: patientName || targetPatientName,
     patientInitials: (targetPatientName || patientName)
       .split(' ')
       .filter(Boolean)
@@ -392,6 +468,15 @@ function mapRawOcrJob(
     targetProfileId,
     documentSubjectName: documentSubjectName ? String(documentSubjectName) : undefined,
     isIdentityMismatch: Boolean(isIdentityMismatch),
+    virusScanStatus: raw.virusScanStatus,
+    attachmentMimeType: raw.attachmentMimeType,
+    attachmentFileName: raw.attachmentFileName,
+    publishedMedicalRecordId: raw.publishedMedicalRecordId,
+    patientUploadStatus: raw.patientUploadStatus,
+    reviewNotes: raw.reviewNotes,
+    autoApprovalBlockedReason: rawBlockedReason,
+    reviewReasonLabel: reasonInfo.label,
+    reviewReasonDescription: reasonInfo.description,
   };
 }
 
@@ -406,13 +491,13 @@ export async function fetchOcrQueue(
 ): Promise<{ items: OcrQueueItem[]; totalCount: number; page: number; totalPages: number }> {
   // Query live OCR jobs from backend across pages to encompass complete database
   // and correlate with live review history to accurately resolve rejection/approval statuses
-  const [jobsPage1Res, jobsPage2Res, reviewRes, historyRes, recordsRes] = await Promise.all([
+  const [jobsPage1Res, jobsPage2Res, reviewRes, historyRes] = await Promise.all([
     apiClient.get<any[]>('/api/v1/ocr/jobs?limit=100&page=1'),
     apiClient.get<any[]>('/api/v1/ocr/jobs?limit=100&page=2'),
     apiClient.get<any[]>('/api/v1/ocr/review'),
     apiClient.get<any[]>('/api/v1/ocr/reviews/history?limit=100'),
-    apiClient.get<any[]>('/api/v1/admin/medical-records?limit=50'),
   ]);
+  const recordsRes = { data: [] as any[] };
 
   if (!jobsPage1Res.success && jobsPage1Res.statusCode !== 404 && jobsPage1Res.statusCode !== 200) {
     throw new Error(jobsPage1Res.message || jobsPage1Res.error || 'Failed to fetch OCR jobs from live backend.');
@@ -851,13 +936,13 @@ export async function fetchOcrItemById(idOrOcrId: string): Promise<OcrQueueItem 
   const cleanId = idOrOcrId.replace('#', '').replace('OCR-', '').trim();
 
   try {
-    const [jobRes, textRes, fieldsRes, recordsRes, historyRes] = await Promise.all([
+    const [jobRes, textRes, fieldsRes, historyRes] = await Promise.all([
       apiClient.get<any>(`/api/v1/ocr/jobs/${cleanId}`),
       apiClient.get<any>(`/api/v1/ocr/jobs/${cleanId}/text`).catch(() => null),
       apiClient.get<any>(`/api/v1/ocr/jobs/${cleanId}/fields`).catch(() => null),
-      apiClient.get<any[]>('/api/v1/admin/medical-records?limit=50').catch(() => null),
       apiClient.get<any[]>('/api/v1/ocr/reviews/history?limit=100').catch(() => null),
     ]);
+    const recordsRes = { data: [] as any[] };
 
     const reviewHistoryMap = new Map<string, any>();
     const historyList = Array.isArray(historyRes?.data)
@@ -896,7 +981,7 @@ export async function fetchOcrItemById(idOrOcrId: string): Promise<OcrQueueItem 
           if (dlRes.success && dlRes.data?.downloadUrl) {
             let u = String(dlRes.data.downloadUrl);
             if (u.startsWith('/')) {
-              u = `http://localhost:3001${u}`;
+              u = `${getApiBaseUrl().replace(/\/$/, '')}${u}`;
             }
             item.documentUrl = u;
           }
@@ -905,7 +990,7 @@ export async function fetchOcrItemById(idOrOcrId: string): Promise<OcrQueueItem 
         }
       }
       if (item.documentUrl && typeof item.documentUrl === 'string' && item.documentUrl.startsWith('/')) {
-        item.documentUrl = `http://localhost:3001${item.documentUrl}`;
+        item.documentUrl = `${getApiBaseUrl().replace(/\/$/, '')}${item.documentUrl}`;
       }
 
       if (textRes?.success && textRes.data) {
@@ -992,17 +1077,20 @@ export function useApproveOcrMutation() {
     mutationFn: async ({
       ocrId,
       reviewNotes,
+      confirmIdentityOverride,
       corrections,
     }: {
       ocrId: string;
       reviewer?: string;
       reviewNotes?: string;
+      confirmIdentityOverride?: boolean;
       corrections?: Array<{ fieldName: string; correctedValue: string; confidence?: number }>;
     }) => {
       const cleanId = ocrId.replace('#', '').replace('OCR-', '').trim();
       const res = await apiClient.post(`/api/v1/ocr/review/${cleanId}`, {
         reviewStatus: 'APPROVED',
         reviewNotes: reviewNotes || 'Verified and approved by administrator in CareID Admin Portal.',
+        confirmIdentityOverride: confirmIdentityOverride || undefined,
         corrections: corrections && corrections.length > 0 ? corrections : undefined,
       });
       if (!res.success) {
@@ -1061,6 +1149,35 @@ export function useRejectOcrMutation() {
       queryClient.invalidateQueries({ queryKey: ['ocrReviewHistory'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'ocr', 'stats'] });
       queryClient.invalidateQueries({ queryKey: ['admin', 'dashboard', 'stats'] });
+    },
+  });
+}
+
+export function useRequestCorrectionOcrMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      ocrId,
+      reason,
+    }: {
+      ocrId: string;
+      reason: string;
+    }) => {
+      const cleanId = ocrId.replace('#', '').replace('OCR-', '').trim();
+      const res = await apiClient.post(`/api/v1/ocr/review/${cleanId}`, {
+        reviewStatus: 'NEEDS_CORRECTION',
+        reviewNotes: reason,
+      });
+      if (!res.success) {
+        throw new Error(res.message || res.error || 'Failed to request correction.');
+      }
+      return { success: true, ocrId, reason };
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['ocrQueue'] });
+      queryClient.invalidateQueries({ queryKey: ['ocrItem'] });
+      queryClient.invalidateQueries({ queryKey: ['ocrItem', variables.ocrId] });
+      queryClient.invalidateQueries({ queryKey: ['ocrQueueStats'] });
     },
   });
 }

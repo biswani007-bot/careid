@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
@@ -19,6 +20,12 @@ class InsuranceFinancingHubPage extends StatefulWidget {
 }
 
 class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
+  bool _isLoading = false;
+  String? _loadError;
+  List<Map<String, dynamic>> _applications = const [];
+  int _pendingOffersCount = 0;
+  int _acceptedOffersCount = 0;
+
   @override
   void initState() {
     super.initState();
@@ -30,8 +37,60 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
         MockInsuranceRepository.instance.isTestMode) {
       return;
     }
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _loadError = null;
+      });
+    }
     await MockInsuranceRepository.instance.syncWithBackend();
-    if (mounted) setState(() {});
+    _pendingOffersCount = MockInsuranceRepository.instance.treatmentOffers.length;
+    try {
+      final offersRes = await ApiClient.instance.get('/patients/treatment-offers');
+      if (offersRes.isSuccess && offersRes.data != null) {
+        final d = offersRes.data;
+        final List rawOffers;
+        if (d is List) {
+          rawOffers = d;
+        } else if (d is Map && d['data'] is List) {
+          rawOffers = d['data'] as List;
+        } else if (d is Map && d['data'] is Map && d['data']['data'] is List) {
+          rawOffers = d['data']['data'] as List;
+        } else {
+          rawOffers = const [];
+        }
+        int pending = 0;
+        int accepted = 0;
+        for (final item in rawOffers.whereType<Map>()) {
+          final st = (item['status']?.toString() ?? '').toUpperCase();
+          if (st == 'DISPATCHED' || st == 'PATIENT_REVIEWING' || st == 'PENDING') {
+            pending++;
+          } else if (st == 'RATIFIED_ACCEPTED' || st == 'ACCEPTED') {
+            accepted++;
+          }
+        }
+        _pendingOffersCount = pending;
+        _acceptedOffersCount = accepted;
+      }
+    } catch (_) {}
+    try {
+      final appsRes = await ApiClient.instance.get('/financing/applications');
+      if (appsRes.isSuccess && appsRes.data != null) {
+        final raw = appsRes.data is Map && appsRes.data['data'] is List
+            ? appsRes.data['data'] as List
+            : (appsRes.data is List ? appsRes.data as List : const []);
+        _applications = raw
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList();
+      }
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _isLoading = false;
+        _loadError = MockInsuranceRepository.instance.lastError;
+      });
+    }
   }
 
   @override
@@ -48,33 +107,88 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
           children: [
             _buildTopAppBar(context),
             Expanded(
-              child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildTitleRow(context),
-                    const SizedBox(height: 18),
-                    _buildComprehensiveCareVaultBanner(context),
-                    const SizedBox(height: 16),
-                    _buildPlanFinderMatchCard(context),
-                    const SizedBox(height: 24),
+              child: RefreshIndicator(
+                onRefresh: _syncHubData,
+                color: const Color(0xFF3F1D8B),
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: BouncingScrollPhysics(),
+                  ),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildTitleRow(context),
+                      if (_isLoading) ...[
+                        const SizedBox(height: 12),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: const LinearProgressIndicator(
+                            minHeight: 3,
+                            color: Color(0xFF3F1D8B),
+                            backgroundColor: Color(0xFFE8DDFF),
+                          ),
+                        ),
+                      ] else if (_loadError != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF5F5),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFFECACA)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.error_outline, color: Color(0xFFBA1A1A), size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _loadError!,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    color: const Color(0xFF7F1D1D),
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _syncHubData,
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text(
+                                  'Retry',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF3F1D8B),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 18),
                     _buildModulesHeader(),
                     const SizedBox(height: 12),
-                    _buildModule1HealthInsurance(context),
+                    _buildModule3TreatmentOffers(context, offers),
                     const SizedBox(height: 14),
                     _buildModule2TreatmentFinancing(context),
                     const SizedBox(height: 14),
-                    _buildModule3TreatmentOffers(context, offers),
-                    const SizedBox(height: 14),
                     _buildModule4CashDiscount(context),
-                    const SizedBox(height: 24),
-                    _buildFinancialCounselorSection(context),
-                    const SizedBox(height: 24),
-                    _buildPartnerHospitalsSection(hospitals),
+                    const SizedBox(height: 14),
+                    _buildFinancingApplicationsSummary(context, _applications),
+                    if (hospitals.isNotEmpty) ...[
+                      const SizedBox(height: 24),
+                      _buildPartnerHospitalsSection(hospitals),
+                    ],
                   ],
                 ),
+              ),
               ),
             ),
           ],
@@ -93,48 +207,54 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           // Left: Back Nav Button + Title + Badge
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              InkWell(
-                onTap: () {
-                  if (Navigator.of(context).canPop()) {
-                    Navigator.of(context).pop();
-                  } else {
-                    Navigator.of(context).pushReplacementNamed(AppRoutes.insuranceDashboard);
-                  }
-                },
-                borderRadius: BorderRadius.circular(9999),
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFEFF4FF),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+          Expanded(
+            child: Row(
+              children: [
+                InkWell(
+                  onTap: () {
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    } else {
+                      Navigator.of(context).pushReplacementNamed(AppRoutes.insuranceDashboard);
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(9999),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFEFF4FF),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Center(
+                      child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'Insurance & Financing',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF28006D),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Treatment Financing',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF28006D),
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Image.asset(
-                'assets/images/card_id_badge.png',
-                height: 20,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const SizedBox(),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Image.asset(
+                  'assets/images/card_id_badge.png',
+                  height: 20,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox(),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
 
           // Right: Notification Bell + Profile Avatar
           Row(
@@ -197,27 +317,34 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Insurance & Financing',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 20,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF28006D),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Treatment Financing',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF28006D),
+                ),
               ),
-            ),
-            Text(
-              'Benefits, Claims & Care Credits',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: const Color(0xFF494552),
+              Text(
+                'Benefits, Claims & Care Credits',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: const Color(0xFF494552),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
+        const SizedBox(width: 8),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           decoration: BoxDecoration(
@@ -254,308 +381,6 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
     );
   }
 
-  Widget _buildComprehensiveCareVaultBanner(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF28006D), Color(0xFF3F1D8B)],
-          begin: Alignment(-0.8, -0.6),
-          end: Alignment(0.8, 0.6),
-        ),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x3328006D),
-            blurRadius: 18,
-            offset: Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'HEALTH COVERAGE VAULT',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.8,
-                      color: const Color(0xFF56F5F8),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Comprehensive\nCare Balance',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                      height: 1.2,
-                    ),
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.15),
-                  borderRadius: BorderRadius.circular(9999),
-                ),
-                child: Text(
-                  '256-BIT ENCRYPTED',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.5,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 18),
-          Row(
-            children: [
-              // Approved Credit Line
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Approved Credit Line',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          color: const Color(0xFFCFBDFF),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        r'$6,500.00',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          const Icon(Icons.check_circle, size: 12, color: Color(0xFF56F5F8)),
-                          const SizedBox(width: 4),
-                          Text(
-                            'Ready to use',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFF56F5F8),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              // Active Policies
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Active Policies',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          color: const Color(0xFFCFBDFF),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '0 Pending',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: const Color(0xFFFFDAD6),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          const Icon(Icons.warning_amber, size: 12, color: Color(0xFFFFB68D)),
-                          const SizedBox(width: 4),
-                          Text(
-                            'Action needed',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFFFFB68D),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFF5AF8FB),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    'Care ID #CID-8849-21P',
-                    style: GoogleFonts.robotoMono(
-                      fontSize: 12,
-                      color: const Color(0xFFCFBDFF),
-                    ),
-                  ),
-                ],
-              ),
-              GestureDetector(
-                onTap: () {
-                  Navigator.of(context).pushNamed(AppRoutes.accessHistory);
-                },
-                child: Row(
-                  children: [
-                    Text(
-                      'Audit Log',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF5AF8FB),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    const Icon(
-                      Icons.arrow_forward_ios,
-                      size: 10,
-                      color: Color(0xFF5AF8FB),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPlanFinderMatchCard(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFFDCE9FF),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: const BoxDecoration(
-              color: Color(0xFF00696B),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.health_and_safety,
-              color: Colors.white,
-              size: 22,
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'PLAN FINDER MATCH',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.6,
-                    color: const Color(0xFF00696B),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Need coverage? Compare partner plans',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF0B1C30),
-                  ),
-                ),
-                Text(
-                  'Tailored directly to your medical history & budget',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    color: const Color(0xFF494552),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          GestureDetector(
-            onTap: () {
-              Navigator.of(context).pushNamed(AppRoutes.addInsuranceMethod);
-            },
-            behavior: HitTestBehavior.opaque,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF28006D),
-                borderRadius: BorderRadius.circular(9999),
-              ),
-              child: Text(
-                'Compare',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildModulesHeader() {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -583,196 +408,6 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildModule1HealthInsurance(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFCBC4D4).withOpacity(0.4)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0A000000),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFDAD6),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Center(
-                  child: SvgPicture.asset(
-                    InsuranceAssets.healthWarningTriangle,
-                    width: 22,
-                    height: 22,
-                    errorBuilder: (_, __, ___) => const Icon(
-                      Icons.warning_amber_rounded,
-                      color: Color(0xFF93000A),
-                      size: 24,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          'Health Insurance',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF0B1C30),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFFDAD6),
-                            borderRadius: BorderRadius.circular(9999),
-                          ),
-                          child: Text(
-                            'ACTION REQUIRED',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                              color: const Color(0xFF93000A),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Primary policy missing or expired. Add insurance to bypass out-of-pocket check-in deposits.',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        height: 1.35,
-                        color: const Color(0xFF494552),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF4FF),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () {
-                      Navigator.of(context).pushNamed(AppRoutes.uninsuredStatus);
-                    },
-                    behavior: HitTestBehavior.opaque,
-                    child: Row(
-                      children: [
-                        const Icon(Icons.shield_outlined, size: 18, color: Color(0xFF28006D)),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Uninsured Status',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF0B1C30),
-                                ),
-                              ),
-                              Text(
-                                'State marketplace & discount vault',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 11,
-                                  color: const Color(0xFF494552),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    GestureDetector(
-                      onTap: () {
-                        Navigator.of(context).pushNamed(AppRoutes.uninsuredStatus);
-                      },
-                      behavior: HitTestBehavior.opaque,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        margin: const EdgeInsets.only(right: 6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFDCE9FF),
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: Text(
-                          'View Status',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF28006D),
-                          ),
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
-                        Navigator.of(context).pushNamed(AppRoutes.addInsuranceMethod);
-                      },
-                      behavior: HitTestBehavior.opaque,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF28006D),
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: Text(
-                          'Link Policy',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -834,15 +469,15 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF5AF8FB),
+                            color: const Color(0xFFE5EEFF),
                             borderRadius: BorderRadius.circular(9999),
                           ),
                           child: Text(
-                            '0% APR ELIGIBLE',
+                            'CATALOG PLANS',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 9,
                               fontWeight: FontWeight.w800,
-                              color: const Color(0xFF002020),
+                              color: const Color(0xFF28006D),
                             ),
                           ),
                         ),
@@ -850,7 +485,7 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Split upcoming dental, vision, or elective surgery costs into 6, 12, or 24 monthly installments.',
+                      'Review active CareID financing plans and submit an application for partner underwriting.',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 13,
                         height: 1.35,
@@ -865,21 +500,21 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
           const SizedBox(height: 14),
           Row(
             children: [
-              _buildFinancingStat('INTEREST', '0% APR', const Color(0xFF00696B)),
+              _buildFinancingStat('CATALOG', '${MockInsuranceRepository.instance.financingOptions.length} Plans', const Color(0xFF28006D)),
               const SizedBox(width: 8),
-              _buildFinancingStat('PRE-QUALIFIED', r'$6,500', const Color(0xFF28006D)),
+              _buildFinancingStat('APPLICATIONS', '${_applications.length}', const Color(0xFF00696B)),
               const SizedBox(width: 8),
-              _buildFinancingStat('IMPACT', 'Soft Pull', const Color(0xFF00696B)),
+              _buildFinancingStat('APPROVAL', 'Underwritten', const Color(0xFF494552)),
             ],
           ),
           const SizedBox(height: 14),
           Row(
             children: [
-              const Icon(Icons.check_circle_outline, size: 14, color: Color(0xFF00696B)),
+              const Icon(Icons.verified_user_outlined, size: 14, color: Color(0xFF00696B)),
               const SizedBox(width: 4),
               Expanded(
                 child: Text(
-                  'No paperwork required • Instant Soft Pull',
+                  'Terms & APR depend on selected plan and partner approval',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.plusJakartaSans(
@@ -1060,7 +695,7 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                             borderRadius: BorderRadius.circular(9999),
                           ),
                           child: Text(
-                            '${offers.length} PENDING',
+                            '$_pendingOffersCount PENDING',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 9,
                               fontWeight: FontWeight.w800,
@@ -1085,71 +720,14 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
             ],
           ),
           const SizedBox(height: 14),
-          for (final offer in offers) ...[
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEFF4FF),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          offer.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF0B1C30),
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          offer.subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 11,
-                            color: const Color(0xFF494552),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '\$${offer.amount.toStringAsFixed(0)}',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: const Color(0xFF28006D),
-                        ),
-                      ),
-                      Text(
-                        offer.discountBadge,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF00696B),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-          const SizedBox(height: 10),
+          Row(
+            children: [
+              _buildFinancingStat('PENDING OFFERS', '$_pendingOffersCount', const Color(0xFF28006D)),
+              const SizedBox(width: 8),
+              _buildFinancingStat('ACCEPTED OFFERS', '$_acceptedOffersCount', const Color(0xFF00696B)),
+            ],
+          ),
+          const SizedBox(height: 14),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -1193,7 +771,7 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                     children: [
                       Flexible(
                         child: Text(
-                          'Review & Accept Quotes',
+                          'Review Treatment Offers',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.plusJakartaSans(
@@ -1278,15 +856,15 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(
-                            color: const Color(0xFF56F5F8),
+                            color: const Color(0xFFE5EEFF),
                             borderRadius: BorderRadius.circular(9999),
                           ),
                           child: Text(
-                            'UP TO 20% OFF',
+                            'DOCTOR REVIEW',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 9,
                               fontWeight: FontWeight.w800,
-                              color: const Color(0xFF006E70),
+                              color: const Color(0xFF28006D),
                             ),
                           ),
                         ),
@@ -1294,7 +872,7 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Pay upfront with direct bank debit or Care ID Cash Balance to receive prompt-pay provider rebates.',
+                      'Select a verified facility, procedure, and doctor to request a cash discount or payment arrangement.',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 13,
                         height: 1.35,
@@ -1319,14 +897,14 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                 Expanded(
                   child: Row(
                     children: [
-                      const Icon(Icons.bolt, size: 20, color: Color(0xFF00696B)),
+                      const Icon(Icons.verified_outlined, size: 20, color: Color(0xFF00696B)),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Instant Provider Settlement',
+                              'Facility & Doctor Confirmation',
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -1334,7 +912,7 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                               ),
                             ),
                             Text(
-                              'Bypass third-party billing administrative fees',
+                              'Discounts apply only after explicit doctor approval',
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 11,
                                 color: const Color(0xFF494552),
@@ -1358,7 +936,7 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                       borderRadius: BorderRadius.circular(9999),
                     ),
                     child: Text(
-                      'Activate',
+                      'Start Request',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -1533,6 +1111,101 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
     );
   }
 
+  Widget _buildFinancingApplicationsSummary(
+    BuildContext context,
+    List<Map<String, dynamic>> apps,
+  ) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFCBC4D4).withOpacity(0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Financing Applications',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF0B1C30),
+                ),
+              ),
+              Text(
+                '${apps.length} Total',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF28006D),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (apps.isEmpty)
+            Text(
+              'No financing applications submitted yet.',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                color: const Color(0xFF494552),
+              ),
+            )
+          else
+            ...apps.take(3).map(
+                  (app) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            app['treatmentName']?.toString() ??
+                                app['applicationNumber']?.toString() ??
+                                'Financing Application',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF0B1C30),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF4FF),
+                            borderRadius: BorderRadius.circular(9999),
+                          ),
+                          child: Text(
+                            (app['status']?.toString() ?? 'PENDING')
+                                .toUpperCase(),
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF28006D),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildPartnerHospitalsSection(List<PartnerHospital> hospitals) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1541,7 +1214,7 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              'PARTNER HOSPITALS HONORING CARE ID',
+              'PARTICIPATING FACILITIES',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 11,
                 fontWeight: FontWeight.w800,
@@ -1550,7 +1223,7 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
               ),
             ),
             Text(
-              '12 Nearby',
+              '${hospitals.length} Verified',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,

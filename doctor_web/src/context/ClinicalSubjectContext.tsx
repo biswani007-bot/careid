@@ -65,6 +65,21 @@ export const ClinicalSubjectProvider: React.FC<{ children: React.ReactNode }> = 
         .map((s) => normalizeClinicalSubject(s))
         .filter((s): s is ClinicalSubject => s !== null);
       setAvailableSubjectsState(normalized);
+      setSelectedSubjectState((prev) => {
+        if (!prev) return prev;
+        const fresh = normalized.find(
+          (s) =>
+            s.clinicalSubjectId === prev.clinicalSubjectId &&
+            s.clinicalSubjectType === prev.clinicalSubjectType
+        );
+        if (!fresh) return prev;
+        try {
+          sessionStorage.setItem(STORAGE_KEY, JSON.stringify(fresh));
+        } catch {
+          // ignore storage errors
+        }
+        return fresh;
+      });
     },
     []
   );

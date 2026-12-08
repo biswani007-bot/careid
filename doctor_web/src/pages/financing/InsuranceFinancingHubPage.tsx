@@ -14,6 +14,11 @@ import { cn } from '@/lib/utils';
 import { usePatientProfile } from '@/hooks/usePatients';
 import { calculateAge } from '@/services/patientService';
 import { consultationService, ConsultationItem } from '@/services/consultationService';
+import {
+  treatmentOfferService,
+  TreatmentOfferDTO,
+  BoundFinancingOfferDTO,
+} from '@/services/treatmentOfferService';
 import { dynamicConsultationService } from '@/services/dynamicConsultationService';
 import { formatFacilityCurrency } from '@/utils/facilityLocalization';
 
@@ -85,7 +90,7 @@ const FINANCING_PACKAGES: FinancingPackage[] = [
     enrollmentFee: '$25 Annual Servicing Fee (Waived Year 1)',
     penaltyFee: 'None',
     availableCredit: 'Up to $15,000.00',
-    creditStatus: 'Pre-Approved Tier A',
+    creditStatus: 'Subject to Credit Review',
     creditStatusColor: 'text-[#0f766e]',
     isPopular: false,
   },
@@ -121,6 +126,8 @@ export const InsuranceFinancingHubPage: React.FC = () => {
   // Fetch real patient profile from backend API
   const { patient: livePatient } = usePatientProfile(id);
   const [activeConsultation, setActiveConsultation] = useState<ConsultationItem | null>(null);
+  const [latestOffer, setLatestOffer] = useState<TreatmentOfferDTO | null>(null);
+  const [boundFinancing, setBoundFinancing] = useState<BoundFinancingOfferDTO | null>(null);
   const [hubCurrency, setHubCurrency] = useState<string>('USD');
 
   useEffect(() => {
@@ -132,8 +139,30 @@ export const InsuranceFinancingHubPage: React.FC = () => {
           if ((matching as any).currency) setHubCurrency((matching as any).currency);
         }
       }).catch(() => {});
+
+      treatmentOfferService.listTreatmentOffers({ patientId: id, limit: 1 })
+        .then((res) => {
+          const first = res.data?.[0];
+          if (first) {
+            setLatestOffer(first);
+            if (first.currency) setHubCurrency(first.currency);
+            treatmentOfferService.getBoundFinancing(first.id)
+              .then(setBoundFinancing)
+              .catch(() => setBoundFinancing(null));
+          }
+        })
+        .catch(() => {});
     }
   }, [id]);
+
+  const baselineFee = latestOffer?.grossEstimate ?? 0;
+  const discountAmount = latestOffer?.discountAmount ?? 0;
+  const netPrincipal = latestOffer?.netPayable ?? 0;
+  const discountPercent = baselineFee > 0 ? Math.round((discountAmount / baselineFee) * 100) : 0;
+  const financingStatus = String(boundFinancing?.status || '').toUpperCase();
+  const isFinancingConfirmed = boundFinancing
+    ? financingStatus === 'APPROVED' || financingStatus === 'ACTIVE'
+    : false;
 
   const hubAgeNum = livePatient?.dateOfBirth ? calculateAge(livePatient.dateOfBirth) : null;
   const genderCode = livePatient?.gender ? livePatient.gender.charAt(0).toUpperCase() : '';
@@ -177,9 +206,10 @@ export const InsuranceFinancingHubPage: React.FC = () => {
       .getFinancingPackages()
       .then((pkgs) => {
         if (!active || pkgs.length === 0) return;
+        const principal = netPrincipal > 0 ? netPrincipal : 0;
         const mapped: FinancingPackage[] = pkgs.map((p, idx) => {
           const tenure = p.tenureMonths?.[0] || 12;
-          const total = 4420 * (1 + (p.apr / 100) * (tenure / 12));
+          const total = principal * (1 + (p.apr / 100) * (tenure / 12));
           const monthly = total / tenure;
           return {
             id: p.code.toLowerCase(),
@@ -199,7 +229,7 @@ export const InsuranceFinancingHubPage: React.FC = () => {
             aprDisplay: `${p.apr}% APR Fixed Rate`,
             enrollmentFee: p.processingFee > 0 ? `${formatFacilityCurrency(p.processingFee, hubCurrency)} Processing Fee` : 'Zero enrollment fee',
             penaltyFee: 'None (Pay anytime without penalty)',
-            availableCredit: `Up to ${formatFacilityCurrency(Math.round(4420 * (p.maxLoanMultiplier || 1.5)), hubCurrency)}`,
+            availableCredit: principal > 0 ? `Up to ${formatFacilityCurrency(Math.round(principal * (p.maxLoanMultiplier || 1.5)), hubCurrency)}` : 'Calculated on offer',
             creditStatus: `Min Credit Score: ${p.minCreditScore}`,
             creditStatusColor: 'text-[#047857]',
             isPopular: idx === 0,
@@ -212,7 +242,7 @@ export const InsuranceFinancingHubPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [netPrincipal, hubCurrency]);
 
   const selectedPkg =
     livePackages.find((pkg) => pkg.id === selectedPackageId) || livePackages[0] || FINANCING_PACKAGES[0];
@@ -399,16 +429,18 @@ export const InsuranceFinancingHubPage: React.FC = () => {
                 Hospital Standard<br />Baseline
               </p>
               <p className="text-base font-bold text-white line-through decoration-white/70 mt-1">
-                $5,200.00
+                {baselineFee > 0 ? formatFacilityCurrency(baselineFee, hubCurrency) : 'Pending Offer'}
               </p>
             </div>
 
-            {/* 15% Prompt Cash Settlement */}
+            {/* Prompt Cash Settlement */}
             <div className="px-4 text-left">
               <p className="text-[11px] font-medium text-[#34d399] leading-tight">
-                15% Prompt Cash<br />Settlement
+                {discountPercent}% Settlement<br />Discount
               </p>
-              <p className="text-base font-bold text-[#34d399] mt-1">-$780.00</p>
+              <p className="text-base font-bold text-[#34d399] mt-1">
+                {discountAmount > 0 ? `-${formatFacilityCurrency(discountAmount, hubCurrency)}` : '—'}
+              </p>
             </div>
 
             {/* Net Financing Base */}
@@ -416,7 +448,9 @@ export const InsuranceFinancingHubPage: React.FC = () => {
               <p className="text-[11px] font-bold text-[#2dd4bf] tracking-wider uppercase leading-tight">
                 NET FINANCING BASE
               </p>
-              <p className="text-2xl font-extrabold text-white mt-0.5">$4,420.00</p>
+              <p className="text-2xl font-extrabold text-white mt-0.5">
+                {netPrincipal > 0 ? formatFacilityCurrency(netPrincipal, hubCurrency) : 'Pending'}
+              </p>
             </div>
           </div>
         </div>
@@ -429,11 +463,23 @@ export const InsuranceFinancingHubPage: React.FC = () => {
                 Compare Available Financing Packages
               </h2>
               <p className="text-xs text-[#64748b]">
-                Structured patient installment plans calibrated to the $4,420.00 procedure balance.
+                {netPrincipal > 0
+                  ? `Structured patient installment plans calibrated to the ${formatFacilityCurrency(netPrincipal, hubCurrency)} procedure balance.`
+                  : 'Structured patient installment plans calibrated to the active treatment offer balance.'}
               </p>
             </div>
-            <span className="bg-[#f0fdfa] border border-[#99f6e4] text-[#0d9488] text-xs font-semibold px-3 py-1 rounded-full self-start sm:self-auto">
-              Soft-Inquiry Pre-Approved
+            <span className={`text-xs font-semibold px-3 py-1 rounded-full self-start sm:self-auto border ${
+              boundFinancing
+                ? isFinancingConfirmed
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                  : 'bg-amber-50 border-amber-200 text-amber-800'
+                : 'bg-[#f0fdfa] border-[#99f6e4] text-[#0d9488]'
+            }`}>
+              {boundFinancing
+                ? isFinancingConfirmed
+                  ? `Financing Approved (${boundFinancing.partnerName})`
+                  : `Pending Review (${boundFinancing.status})`
+                : 'Financing Simulation'}
             </span>
           </div>
 
@@ -588,7 +634,9 @@ export const InsuranceFinancingHubPage: React.FC = () => {
             <h3 className="text-sm font-bold text-[#1e293b] tracking-wider uppercase">
               SIDE-BY-SIDE FINANCING SPECIFICATION BREAKDOWN
             </h3>
-            <span className="text-xs text-[#64748b]">Calculated on Net Principal: $4,420.00</span>
+            <span className="text-xs text-[#64748b]">
+              Calculated on Net Principal: {netPrincipal > 0 ? formatFacilityCurrency(netPrincipal, hubCurrency) : 'Pending Offer'}
+            </span>
           </div>
 
           <div className="overflow-x-auto">
@@ -731,8 +779,8 @@ export const InsuranceFinancingHubPage: React.FC = () => {
                       selectedPackageId === 'careid-0' && 'bg-[#faf5ff]/60'
                     )}
                   >
-                    <span className="font-extrabold text-[#0f172a] text-sm">$4,420.00 </span>
-                    <span className="text-[11px] text-[#059669] font-normal">(Save $0 in interest)</span>
+                    <span className="font-extrabold text-[#0f172a] text-sm">{livePackages[0]?.totalPayableDisplay || '—'} </span>
+                    <span className="text-[11px] text-[#059669] font-normal">(0% interest)</span>
                   </td>
                   <td
                     className={cn(
@@ -740,8 +788,8 @@ export const InsuranceFinancingHubPage: React.FC = () => {
                       selectedPackageId === 'healthpay-bridge' && 'bg-[#faf5ff]/60'
                     )}
                   >
-                    <span className="font-semibold text-[#1e293b]">$4,764.00 </span>
-                    <span className="text-[11px] text-[#64748b]">(+$344.00 total fee)</span>
+                    <span className="font-semibold text-[#1e293b]">{livePackages[1]?.totalPayableDisplay || '—'} </span>
+                    <span className="text-[11px] text-[#64748b]">({livePackages[1]?.aprDisplay || '5.9% APR'})</span>
                   </td>
                   <td
                     className={cn(
@@ -749,8 +797,8 @@ export const InsuranceFinancingHubPage: React.FC = () => {
                       selectedPackageId === 'medpay-flex' && 'bg-[#faf5ff]/60'
                     )}
                   >
-                    <span className="font-semibold text-[#1e293b]">$5,083.20 </span>
-                    <span className="text-[11px] text-[#64748b]">(+$663.20 total fee)</span>
+                    <span className="font-semibold text-[#1e293b]">{livePackages[2]?.totalPayableDisplay || '—'} </span>
+                    <span className="text-[11px] text-[#64748b]">({livePackages[2]?.aprDisplay || '9.9% APR'})</span>
                   </td>
                 </tr>
 
@@ -850,7 +898,7 @@ export const InsuranceFinancingHubPage: React.FC = () => {
                       selectedPackageId === 'careid-0' && 'bg-[#faf5ff]/60'
                     )}
                   >
-                    Instant Cath Lab Clearance Hold
+                    Instant Procedure Clearance Hold
                   </td>
                   <td
                     className={cn(

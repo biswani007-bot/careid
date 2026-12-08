@@ -615,31 +615,47 @@ export class ClearanceService {
       let unmetReason: string | null = null;
 
       // Special handling for offer lifecycle-linked requirements
+      const isOfferAccepted =
+        (offer.status as string) === 'ACCEPTED' || (offer.status as string) === 'RATIFIED_ACCEPTED';
+      const hasApprovedFinancing = Boolean(
+        offer.financingApplications &&
+          offer.financingApplications.some((fa: any) => ['APPROVED', 'ACTIVE', 'DISBURSED'].includes(fa.status)),
+      );
+      const hasPendingFinancing = Boolean(
+        offer.financingApplications &&
+          offer.financingApplications.some((fa: any) =>
+            ['PENDING', 'SUBMITTED', 'UNDER_REVIEW', 'ACCEPTED_PENDING_REVIEW'].includes(fa.status),
+          ),
+      );
+
       if (req.code === 'REQ-FINANCIAL') {
         const dec = decisionsForReq[0];
-        if (dec) {
+        if (dec && dec.status !== 'PENDING') {
           reqStatus = dec.status;
           clearedAt = dec.decisionTimestamp;
           clearedBy = dec.reviewerId;
           notes = dec.clinicalRemarks;
-        } else if (offer.financingApplications && offer.financingApplications.some((fa: any) => fa.status === 'APPROVED')) {
+        } else if (hasApprovedFinancing) {
           reqStatus = 'CLEARED';
-          notes = 'Healthcare financing application approved and ratified.';
-        } else if ((offer.status as string) === 'ACCEPTED' || (offer.status as string) === 'RATIFIED_ACCEPTED') {
+          notes = 'Healthcare financing application approved and verified.';
+        } else if (hasPendingFinancing || (offer.financingEligible && (offer.recommendedTenureMonths ?? 0) > 0)) {
+          reqStatus = 'PENDING';
+          unmetReason = 'Financing approval from verified partner is pending.';
+        } else if (isOfferAccepted) {
           reqStatus = 'CLEARED';
-          notes = 'Financial settlement & payment plan accepted by patient.';
+          notes = 'Self-pay / prompt settlement accepted by patient.';
         } else {
           reqStatus = 'PENDING';
           unmetReason = 'Financial authorization & payment settlement pending patient acceptance.';
         }
       } else if (req.code === 'REQ-LEGAL-CONSENT') {
         const dec = decisionsForReq[0];
-        if (dec) {
+        if (dec && dec.status !== 'PENDING') {
           reqStatus = dec.status;
           clearedAt = dec.decisionTimestamp;
           clearedBy = dec.reviewerId;
           notes = dec.clinicalRemarks;
-        } else if ((offer.status as string) === 'ACCEPTED' || (offer.status as string) === 'RATIFIED_ACCEPTED') {
+        } else if (isOfferAccepted) {
           reqStatus = 'CLEARED';
           notes = `Consent ratified by ${offer.patient?.firstName || 'patient'}.`;
         } else {
@@ -648,12 +664,12 @@ export class ClearanceService {
         }
       } else if (req.code === 'REQ-OFFER-AGREEMENT') {
         const dec = decisionsForReq[0];
-        if (dec) {
+        if (dec && dec.status !== 'PENDING') {
           reqStatus = dec.status;
           clearedAt = dec.decisionTimestamp;
           clearedBy = dec.reviewerId;
           notes = dec.clinicalRemarks;
-        } else if ((offer.status as string) === 'ACCEPTED' || (offer.status as string) === 'RATIFIED_ACCEPTED') {
+        } else if (isOfferAccepted) {
           reqStatus = 'CLEARED';
           notes = `Offer #${offer.offerNumber} v${offer.version}.0 accepted and archived.`;
         } else {
@@ -741,11 +757,17 @@ export class ClearanceService {
       };
     });
 
+    const isOfferAcceptedOverall =
+      (offer.status as string) === 'ACCEPTED' || (offer.status as string) === 'RATIFIED_ACCEPTED';
     const readinessPercentage = totalGates > 0 ? Math.round((completedGates / totalGates) * 100) : 0;
     let overallStatus = 'PENDING';
     if (dynamicRequirements.some((r) => r.status === 'REJECTED')) {
       overallStatus = 'REJECTED';
-    } else if (dynamicRequirements.every((r) => r.status === 'CLEARED' || !r.isMandatory)) {
+    } else if (
+      isOfferAcceptedOverall &&
+      dynamicRequirements.length > 0 &&
+      dynamicRequirements.every((r) => r.status === 'CLEARED' || !r.isMandatory)
+    ) {
       overallStatus = 'CLEARED';
     } else if (completedGates > 0) {
       overallStatus = 'PARTIALLY_CLEARED';
@@ -934,10 +956,15 @@ export class ClearanceService {
 
     const offer = await this.db.treatmentOffer.findUnique({
       where: { id: offerId },
-      include: { procedures: true },
+      include: { procedures: true, financingApplications: true },
     });
     if (!offer) {
       throw new NotFoundException(`Treatment offer '${offerId}' not found`);
+    }
+    if (!['RATIFIED_ACCEPTED', 'ACCEPTED'].includes(offer.status as string)) {
+      throw new BadRequestException(
+        `Cannot update clinical clearance: Treatment offer is currently ${offer.status}. Patient acceptance is required before clearance progression.`,
+      );
     }
 
     // Ensure clearance record and baseline decisions exist
@@ -1003,6 +1030,28 @@ export class ClearanceService {
     }
     if (payload.surgicalClearance) {
       normalizeLegacy(payload.surgicalClearance, 'REQ-SURGICAL-PREP');
+    }
+
+    const hasApprovedFinancing = Boolean(
+      offer.financingApplications &&
+        offer.financingApplications.some((fa: any) => ['APPROVED', 'ACTIVE', 'DISBURSED'].includes(fa.status)),
+    );
+    const hasPendingFinancing = Boolean(
+      offer.financingApplications &&
+        offer.financingApplications.some((fa: any) =>
+          ['PENDING', 'SUBMITTED', 'UNDER_REVIEW', 'ACCEPTED_PENDING_REVIEW'].includes(fa.status),
+        ),
+    );
+    for (const d of decisionsToApply) {
+      if (
+        d.requirementCode === 'REQ-FINANCIAL' &&
+        d.status === 'CLEARED' &&
+        (hasPendingFinancing || (offer.financingEligible && (offer.recommendedTenureMonths ?? 0) > 0 && !hasApprovedFinancing))
+      ) {
+        throw new BadRequestException(
+          'Cannot clear REQ-FINANCIAL: Financing approval from verified partner is still pending.',
+        );
+      }
     }
 
     if (decisionsToApply.length === 0) {
@@ -1140,10 +1189,18 @@ export class ClearanceService {
   async validateOfferReadinessForBooking(offerId: string) {
     const offer = await this.db.treatmentOffer.findUnique({
       where: { id: offerId },
-      include: { procedures: true },
+      include: { procedures: true, financingApplications: true },
     });
     if (!offer) {
       throw new NotFoundException(`Treatment offer '${offerId}' not found`);
+    }
+    if (!['RATIFIED_ACCEPTED', 'ACCEPTED'].includes(offer.status as string)) {
+      throw new BadRequestException(
+        `Cannot schedule appointment: Treatment offer is currently ${offer.status}. Patient acceptance is required.`,
+      );
+    }
+    if (offer.validUntil && new Date(offer.validUntil) < new Date()) {
+      throw new BadRequestException('Cannot schedule appointment: Treatment offer has expired.');
     }
 
     const clearance = await this.getOfferClearance('SYSTEM', offerId, ['ADMIN']);

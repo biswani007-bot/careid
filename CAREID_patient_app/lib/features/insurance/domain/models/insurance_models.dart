@@ -259,6 +259,7 @@ class InsurancePolicy {
 
     putIfNonEmpty('providerId', providerId);
     putIfNonEmpty('planId', planId);
+    putIfNonEmpty('memberName', memberName);
     putIfNonEmpty('groupNumber', groupNumber);
     putIfNonEmpty('insuranceType', insuranceType);
     if (isPrimary != null) {
@@ -298,6 +299,7 @@ class InsurancePolicy {
   static const Set<String> clearableUpdateFields = {
     'providerId',
     'planId',
+    'memberName',
     'groupNumber',
     'insuranceType',
     'isPrimary',

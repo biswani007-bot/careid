@@ -25,6 +25,7 @@ import { RadiologyViewerPage } from '@/pages/records/RadiologyViewerPage';
 import { InsuranceFinancingHubPage } from '@/pages/financing/InsuranceFinancingHubPage';
 import { VeterinaryPetPage } from '@/pages/pets/VeterinaryPetPage';
 import { TreatmentOffersDashboardPage } from '@/pages/treatment-offers/TreatmentOffersDashboardPage';
+import { CashDiscountRequestsPage } from '@/pages/treatment-offers/CashDiscountRequestsPage';
 import { TreatmentOfferPrescriptionPage } from '@/pages/treatment-offers/TreatmentOfferPrescriptionPage';
 import { TreatmentOfferCreatePage } from '@/pages/treatment-offers/TreatmentOfferCreatePage';
 import { TreatmentOfferReviewPage } from '@/pages/treatment-offers/TreatmentOfferReviewPage';
@@ -606,6 +607,14 @@ const router = createBrowserRouter([
       {
         path: '/treatment-offers/:id/completed',
         element: <EncounterCompletedPage />,
+      },
+      {
+        path: '/cash-discount-requests',
+        element: <CashDiscountRequestsPage />,
+      },
+      {
+        path: '/cash-discount-requests/:id',
+        element: <CashDiscountRequestsPage />,
       },
     ],
   },

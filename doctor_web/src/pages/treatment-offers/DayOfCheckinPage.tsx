@@ -21,7 +21,12 @@ import {
   Info,
 } from 'lucide-react';
 import { TreatmentOfferState, dtoToOfferState, enrichOfferStateWithPatient } from './types';
-import { treatmentOfferService, formatTreatmentOfferError } from '@/services/treatmentOfferService';
+import {
+  treatmentOfferService,
+  PreOpClearanceDTO,
+  BoundFinancingOfferDTO,
+  formatTreatmentOfferError,
+} from '@/services/treatmentOfferService';
 import { patientService, VitalSignsDTO } from '@/services/patientService';
 import { appointmentService, AppointmentDTO, formatAppointmentError } from '@/services/appointmentService';
 
@@ -86,6 +91,9 @@ export const DayOfCheckinPage: React.FC = () => {
   const [triageBayNumber, setTriageBayNumber] = useState<string>('BAY-04');
   const [isEditingVitals, setIsEditingVitals] = useState<boolean>(false);
 
+  const [clearance, setClearance] = useState<PreOpClearanceDTO | null>(null);
+  const [boundFinancing, setBoundFinancing] = useState<BoundFinancingOfferDTO | null>(null);
+
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
@@ -107,6 +115,22 @@ export const DayOfCheckinPage: React.FC = () => {
       })
       .catch((err: unknown) => {
         if (!cancelled) setLoadError(formatTreatmentOfferError(err));
+      });
+
+    treatmentOfferService.getPreOpClearance(id)
+      .then((clr) => {
+        if (!cancelled) setClearance(clr);
+      })
+      .catch(() => {
+        if (!cancelled) setClearance(null);
+      });
+
+    treatmentOfferService.getBoundFinancing(id)
+      .then((fin) => {
+        if (!cancelled) setBoundFinancing(fin);
+      })
+      .catch(() => {
+        if (!cancelled) setBoundFinancing(null);
       });
 
     return () => {
@@ -227,6 +251,21 @@ export const DayOfCheckinPage: React.FC = () => {
     });
   };
 
+  const discountPercent = offer.baselineFee > 0 ? Math.round((offer.calculatedDiscount / offer.baselineFee) * 100) : 0;
+  const financingStatus = String(boundFinancing?.status || '').toUpperCase();
+  const isFinancingConfirmed = boundFinancing
+    ? financingStatus === 'APPROVED' || financingStatus === 'ACTIVE'
+    : !offer.financingEligible;
+  const clearanceRequirements = clearance?.requirements || [];
+  const clearanceCompleted = clearance?.completedGatesCount ?? clearanceRequirements.filter((r) => ['CLEARED', 'APPROVED', 'WAIVED'].includes(String(r.status).toUpperCase())).length;
+  const clearanceTotal = clearance?.totalGatesCount ?? clearanceRequirements.length;
+  const isClinicallyCleared = Boolean(
+    clearance &&
+    String(clearance.overallStatus || '').toUpperCase() === 'CLEARED' &&
+    !clearanceRequirements.some((r) => r.isMandatory && !['CLEARED', 'APPROVED', 'WAIVED'].includes(String(r.status).toUpperCase()))
+  );
+  const latestLabReport = clearance?.availableLabReports?.[0] || null;
+
   return (
     <div className="w-full bg-[#f4f7f9] min-h-screen text-[#0f172a] font-['Plus_Jakarta_Sans',sans-serif] flex flex-col">
       {/* Toast Notification */}
@@ -256,7 +295,7 @@ export const DayOfCheckinPage: React.FC = () => {
 
           <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-600 font-semibold bg-slate-100 px-3 py-1 rounded-md">
             <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Cath Lab Station #04</span>
+            <span>Pre-Op Check-In Station</span>
           </div>
         </div>
 
@@ -310,7 +349,7 @@ export const DayOfCheckinPage: React.FC = () => {
         <div className="flex items-center gap-1.5 text-[11px] font-semibold">
           <span className="text-slate-500">Workflow:</span>
           <span className="bg-[#24005A] text-white px-2.5 py-1 rounded-md shadow-xs">
-            Cath Lab Day-of-Procedure
+            Day-of-Procedure
           </span>
           <span className="text-slate-400 px-1">›</span>
           <span className="text-slate-600 hover:text-slate-900 cursor-pointer" onClick={handleBeginVerification}>
@@ -377,7 +416,7 @@ export const DayOfCheckinPage: React.FC = () => {
                   {appointment?.startTime || '07:30'}
                 </div>
                 <div className="text-[11px] text-slate-500 font-medium">
-                  AM • Bay #04 Outpatient Pre-Op
+                  {triageBayNumber || 'Pre-Op Bay'} • Outpatient Pre-Op
                 </div>
               </div>
 
@@ -419,7 +458,7 @@ export const DayOfCheckinPage: React.FC = () => {
                   <span className="text-emerald-700 font-extrabold">{offer.totalPayable} Locked & Settled</span>
                 </div>
                 <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 text-xs font-bold px-2.5 py-1.5 rounded-lg">
-                  SELF-PAY PROMPT CONFIRMED
+                  {offer.insuranceStatus}
                 </span>
               </div>
             </div>
@@ -439,8 +478,14 @@ export const DayOfCheckinPage: React.FC = () => {
                   Pre-Procedure Readiness Matrix
                 </h2>
               </div>
-              <span className="text-xs font-semibold text-slate-600 bg-slate-100 px-3 py-1 rounded-full border border-slate-200">
-                6 of 7 Protocols Cleared • 1 Needs Attention
+              <span className={`text-xs font-semibold px-3 py-1 rounded-full border ${
+                isClinicallyCleared
+                  ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                  : 'text-amber-800 bg-amber-50 border-amber-200'
+              }`}>
+                {clearance
+                  ? `${clearanceCompleted} of ${clearanceTotal} Protocols Cleared • ${clearance.overallStatus}`
+                  : 'Evaluating Pre-Op Clearance...'}
               </span>
             </div>
 
@@ -455,19 +500,23 @@ export const DayOfCheckinPage: React.FC = () => {
                       1. Financial & Settlement
                     </span>
                   </div>
-                  <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded">
-                    COMPLETED
+                  <span className={`border text-[10px] font-bold px-2 py-0.5 rounded ${
+                    isFinancingConfirmed
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}>
+                    {isFinancingConfirmed ? 'COMPLETED' : 'PENDING REVIEW'}
                   </span>
                 </div>
-                <div className="text-xs text-slate-500 font-medium">Ref #FIN-{offer.offerId ? offer.offerId.slice(0, 8).toUpperCase() : 'TR8921-12M'}</div>
+                <div className="text-xs text-slate-500 font-medium">Ref #FIN-{offer.offerId ? offer.offerId.slice(0, 8).toUpperCase() : 'REC'}</div>
                 <div className="bg-slate-50 rounded-lg p-2.5 flex flex-col gap-1 text-xs border border-slate-100">
                   <div className="flex justify-between text-slate-600">
-                    <span>{offer.discountValue || 15}% Prompt Cash Discount:</span>
-                    <strong className="text-emerald-700">-{offer.calculatedDiscount ? `$${offer.calculatedDiscount.toFixed(2)}` : '$780.00'} Applied</strong>
+                    <span>{discountPercent}% Settlement Discount:</span>
+                    <strong className="text-emerald-700">-${(offer.calculatedDiscount || 0).toFixed(2)} Applied</strong>
                   </div>
                   <div className="flex justify-between text-slate-800 font-bold border-t border-slate-200 pt-1">
                     <span>Care ID Underwritten:</span>
-                    <strong className="text-slate-900">{offer.totalPayable || '$4,420.00'} ({offer.apr || '0.0%'} APR)</strong>
+                    <strong className="text-slate-900">{offer.totalPayable || `$${offer.netProcedureCost.toFixed(2)}`} ({offer.apr || '0.0%'} APR)</strong>
                   </div>
                 </div>
               </div>
@@ -504,27 +553,31 @@ export const DayOfCheckinPage: React.FC = () => {
                       3. Pre-Op Laboratory Panel
                     </span>
                   </div>
-                  <span className="bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold px-2 py-0.5 rounded">
-                    COMPLETED
+                  <span className={`border text-[10px] font-bold px-2 py-0.5 rounded ${
+                    latestLabReport
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}>
+                    {latestLabReport ? 'COMPLETED' : 'PENDING'}
                   </span>
                 </div>
                 <div className="text-xs text-slate-500 font-medium">
-                  {offer.facility || 'Clinical Laboratory Clearance'}
+                  {latestLabReport ? `${latestLabReport.laboratoryName} (${latestLabReport.reportedDate})` : (offer.facility || 'Clinical Laboratory Clearance')}
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 text-center bg-slate-50 rounded-lg p-2 border border-slate-100">
-                  <div>
-                    <div className="text-[10px] text-slate-400 font-bold uppercase">PT/INR</div>
-                    <div className="text-xs font-extrabold text-emerald-700">1.1 (Norm)</div>
+                {latestLabReport?.testItems && latestLabReport.testItems.length > 0 ? (
+                  <div className="grid grid-cols-3 gap-1.5 text-center bg-slate-50 rounded-lg p-2 border border-slate-100">
+                    {latestLabReport.testItems.slice(0, 3).map((item, idx) => (
+                      <div key={idx}>
+                        <div className="text-[10px] text-slate-400 font-bold uppercase truncate">{item.testName}</div>
+                        <div className="text-xs font-extrabold text-slate-800">{item.resultValue} {item.unit}</div>
+                      </div>
+                    ))}
                   </div>
-                  <div>
-                    <div className="text-[10px] text-slate-400 font-bold uppercase">BMP</div>
-                    <div className="text-xs font-extrabold text-slate-800">Normal</div>
+                ) : (
+                  <div className="bg-slate-50 rounded-lg p-2.5 text-xs text-slate-500 border border-slate-100">
+                    {clearance?.overallStatus === 'CLEARED' ? 'Lab clearance verified on file.' : 'Awaiting verified pre-op lab panel.'}
                   </div>
-                  <div>
-                    <div className="text-[10px] text-slate-400 font-bold uppercase">Creatinine</div>
-                    <div className="text-xs font-extrabold text-slate-800">0.95 mg/dL</div>
-                  </div>
-                </div>
+                )}
               </div>
 
               {/* Card 4: Anesthesia Pre-Op Clearance */}
@@ -826,7 +879,7 @@ export const DayOfCheckinPage: React.FC = () => {
                     </div>
                     <div>
                       <div className="text-xs font-bold text-slate-900">{doctorName}, MD</div>
-                      <div className="text-[11px] text-slate-500">Lead Interventional Cardiologist</div>
+                      <div className="text-[11px] text-slate-500">{offer.doctorSpecialty || 'Attending Specialist'}</div>
                     </div>
                   </div>
                   <span className="bg-purple-100 text-purple-800 text-[10px] font-bold px-2 py-0.5 rounded">
@@ -837,26 +890,26 @@ export const DayOfCheckinPage: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-xs font-bold">
-                      KV
+                      RN
                     </div>
                     <div>
-                      <div className="text-xs font-bold text-slate-900">K. Vance, BSN, RN</div>
-                      <div className="text-[11px] text-slate-500">Circulating Cath Nurse</div>
+                      <div className="text-xs font-bold text-slate-900">Assigned Nursing Team</div>
+                      <div className="text-[11px] text-slate-500">Pre-Op &amp; Procedure Nursing</div>
                     </div>
                   </div>
                   <span className="bg-blue-100 text-blue-800 text-[10px] font-bold px-2 py-0.5 rounded">
-                    SCRUBBED
+                    ASSIGNED
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     <div className="w-8 h-8 rounded-full bg-teal-100 text-teal-700 flex items-center justify-center text-xs font-bold">
-                      JM
+                      PT
                     </div>
                     <div>
-                      <div className="text-xs font-bold text-slate-900">Procedure Technologist</div>
-                      <div className="text-[11px] text-slate-500">Cardiovascular Technologist</div>
+                      <div className="text-xs font-bold text-slate-900">Procedure Support Team</div>
+                      <div className="text-[11px] text-slate-500">{offer.department || 'Clinical Support'}</div>
                     </div>
                   </div>
                   <span className="bg-teal-100 text-teal-800 text-[10px] font-bold px-2 py-0.5 rounded">

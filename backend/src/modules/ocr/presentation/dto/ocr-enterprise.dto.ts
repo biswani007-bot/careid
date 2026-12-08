@@ -86,7 +86,7 @@ export class FieldCorrectionDto {
 }
 
 export class VerifyOCRDto {
-  @ApiProperty({ example: 'APPROVED', enum: ['APPROVED', 'REJECTED', 'CORRECTED'] })
+  @ApiProperty({ example: 'APPROVED', enum: ['APPROVED', 'REJECTED', 'CORRECTED', 'NEEDS_CORRECTION'] })
   @IsNotEmpty()
   @IsString()
   reviewStatus!: string;
@@ -95,6 +95,11 @@ export class VerifyOCRDto {
   @IsOptional()
   @IsString()
   reviewNotes?: string;
+
+  @ApiPropertyOptional({ description: 'Explicit confirmation to override a detected patient identity mismatch after audit review' })
+  @IsOptional()
+  @IsBoolean()
+  confirmIdentityOverride?: boolean;
 
   @ApiPropertyOptional({ type: [FieldCorrectionDto], description: 'Field corrections applied when reviewStatus is CORRECTED' })
   @IsOptional()

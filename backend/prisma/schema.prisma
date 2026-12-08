@@ -193,6 +193,7 @@ model PatientProfile {
   conversations           Conversation[]
   reminderSchedules       PrescriptionReminderSchedule[]
   clearanceRecords        TreatmentOfferClearanceRecord[]
+  cashDiscountRequests    CashDiscountRequest[]
   safetyHolds             SafetyHoldRecord[]
   appointmentProcedureLinks AppointmentProcedureLink[]
   proceduralConsentEvidence ProceduralConsentEvidence[]
@@ -285,6 +286,8 @@ enum ConsentStatus {
 
 enum ConsentCategory {
   MEDICAL_RECORDS
+  DENTAL_RECORDS
+  VISION_RECORDS
   HEALTH_CARD
   INSURANCE
   EMERGENCY_ACCESS
@@ -408,6 +411,7 @@ model InsurancePolicy {
   planId                String?               @map("plan_id")
   providerName          String                @map("provider_name")
   policyNumber          String                @map("policy_number")
+  memberName            String?               @map("member_name")
   groupNumber           String?               @map("group_number")
   insuranceType         String?               @map("insurance_type")
   isPrimary             Boolean?              @map("is_primary")
@@ -919,6 +923,7 @@ model Facility {
   clearancePolicies              ClearancePolicy[]
   treatmentOfferClearanceRecords TreatmentOfferClearanceRecord[]
   safetyHolds                    SafetyHoldRecord[]
+  cashDiscountRequests           CashDiscountRequest[]
 
   @@map("facilities")
 }
@@ -1030,6 +1035,7 @@ model DoctorProfile {
   prescriptions        Prescription[]
   medicalEncounters    MedicalEncounter[]
   conversations        Conversation[]
+  cashDiscountRequests CashDiscountRequest[]
 
   @@map("doctor_profiles")
 }
@@ -1186,6 +1192,7 @@ model MedicalRecord {
   id                   String              @id @default(uuid())
   patientProfileId     String              @map("patient_profile_id")
   familyMemberId       String?             @map("family_member_id")
+  petId                String?             @map("pet_id")
   title                String
   chiefComplaint       String?             @map("chief_complaint")
   clinicalNotes        String?             @map("clinical_notes")
@@ -1202,6 +1209,7 @@ model MedicalRecord {
 
   patientProfile PatientProfile          @relation(fields: [patientProfileId], references: [id], onDelete: Cascade)
   familyMember   FamilyMember?           @relation(fields: [familyMemberId], references: [id], onDelete: SetNull)
+  pet            Pet?                    @relation(fields: [petId], references: [id], onDelete: Cascade)
   encounters     MedicalEncounter[]
   diagnoses      ClinicalDiagnosis[]
   vitalSigns     VitalSigns[]
@@ -1214,6 +1222,7 @@ model MedicalRecord {
 
   @@index([patientProfileId, familyMemberId])
   @@index([familyMemberId])
+  @@index([petId])
   @@map("medical_records")
 }
 
@@ -2783,6 +2792,8 @@ model Notification {
   reminderEvents PrescriptionReminderEvent[]
 
   @@index([recipientUserId, status])
+  @@index([recipientUserId, isDeleted, createdAt])
+  @@index([recipientUserId, isDeleted, status])
   @@map("notifications")
 }
 
@@ -2812,6 +2823,8 @@ model NotificationQueue {
 
   notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
 
+  @@index([status, createdAt])
+  @@index([notificationId])
   @@map("notification_queues")
 }
 
@@ -3441,7 +3454,9 @@ model TreatmentOffer {
   proceduralConsentEvidence ProceduralConsentEvidence[]
 
   @@index([doctorProfileId, status])
+  @@index([doctorProfileId, createdAt])
   @@index([patientProfileId, status])
+  @@index([patientProfileId, createdAt])
   @@index([patientProfileId, familyMemberId])
   @@index([familyMemberId])
   @@index([facilityId, status])
@@ -3865,6 +3880,7 @@ model Pet {
   vaccinations    PetVaccination[]
   clinicalRecords PetClinicalRecord[]
   appointments    Appointment[]
+  medicalRecords  MedicalRecord[]
 
   @@index([ownerUserId])
   @@index([species])
@@ -4003,8 +4019,9 @@ model ProcedureCatalogue {
   createdAt      DateTime @default(now()) @map("created_at")
   updatedAt      DateTime @default(now()) @updatedAt @map("updated_at")
 
-  facilityPrices    FacilityProcedurePrice[]
-  clearancePolicies ClearancePolicy[]
+  facilityPrices       FacilityProcedurePrice[]
+  clearancePolicies    ClearancePolicy[]
+  cashDiscountRequests CashDiscountRequest[]
 
   @@map("procedure_catalogue")
 }
@@ -4046,7 +4063,8 @@ model FinancingPackage {
   createdAt             DateTime @default(now()) @map("created_at")
   updatedAt             DateTime @default(now()) @updatedAt @map("updated_at")
 
-  facility Facility? @relation(fields: [facilityId], references: [id], onDelete: SetNull)
+  facility             Facility?             @relation(fields: [facilityId], references: [id], onDelete: SetNull)
+  cashDiscountRequests CashDiscountRequest[]
 
   @@index([facilityId])
   @@map("financing_packages")
@@ -4436,4 +4454,116 @@ model DirectReportUpload {
   @@index([uploadState, leaseExpiresAt, updatedAt], map: "dr_recovery_idx")
   @@index([familyMemberId], map: "dr_family_idx")
   @@map("direct_report_uploads")
+}
+
+model FinancingAgreement {
+  id                          String   @id @default(uuid())
+  confirmationReference       String   @unique @map("confirmation_reference") @db.VarChar(64)
+  idempotencyKey              String   @unique @map("idempotency_key") @db.VarChar(128)
+  userId                      String   @map("user_id")
+  patientProfileId            String?  @map("patient_profile_id")
+  patientName                 String   @map("patient_name") @db.VarChar(255)
+  procedureId                 String   @map("procedure_id")
+  procedureCode               String   @map("procedure_code") @db.VarChar(50)
+  procedureName               String   @map("procedure_name") @db.VarChar(255)
+  procedureCategory           String   @map("procedure_category") @db.VarChar(120)
+  facilityId                  String   @map("facility_id")
+  facilityName                String   @map("facility_name") @db.VarChar(255)
+  packageId                   String   @map("package_id")
+  packageCode                 String   @map("package_code") @db.VarChar(50)
+  packageName                 String   @map("package_name") @db.VarChar(255)
+  financingProvider           String   @map("financing_provider") @db.VarChar(120)
+  offerId                     String?  @map("offer_id")
+  offerNumber                 String?  @map("offer_number") @db.VarChar(100)
+  offerDiscountAmount         Decimal  @default(0) @map("offer_discount_amount") @db.Decimal(12, 2)
+  currency                    String   @default("USD") @db.VarChar(10)
+  standardCharge              Decimal  @map("standard_charge") @db.Decimal(12, 2)
+  facilityAdjustedCharge      Decimal  @map("facility_adjusted_charge") @db.Decimal(12, 2)
+  discountedTreatmentCost     Decimal  @map("discounted_treatment_cost") @db.Decimal(12, 2)
+  apr                         Decimal  @map("apr") @db.Decimal(5, 2)
+  processingFee               Decimal  @map("processing_fee") @db.Decimal(12, 2)
+  downPaymentPercent          Decimal  @map("down_payment_percent") @db.Decimal(5, 2)
+  downPaymentAmount           Decimal  @map("down_payment_amount") @db.Decimal(12, 2)
+  financedPrincipal           Decimal  @map("financed_principal") @db.Decimal(12, 2)
+  tenureMonths                Int      @map("tenure_months")
+  estimatedMonthlyInstallment Decimal  @map("estimated_monthly_installment") @db.Decimal(12, 2)
+  totalFinancingInterest      Decimal  @map("total_financing_interest") @db.Decimal(12, 2)
+  totalRepayment              Decimal  @map("total_repayment") @db.Decimal(12, 2)
+  totalPatientPayable         Decimal  @map("total_patient_payable") @db.Decimal(12, 2)
+  status                      String   @default("ACCEPTED_PENDING_REVIEW") @db.VarChar(40)
+  termsSummary                String   @map("terms_summary") @db.Text
+  acceptedAt                  DateTime @default(now()) @map("accepted_at")
+  createdAt                   DateTime @default(now()) @map("created_at")
+  updatedAt                   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([userId, acceptedAt])
+  @@index([patientProfileId, acceptedAt])
+  @@map("financing_agreements")
+}
+
+enum CashDiscountRequestStatus {
+  DRAFT
+  SUBMITTED
+  PENDING_DOCTOR_REVIEW
+  PENDING_SUPERVISOR_APPROVAL
+  COUNTER_OFFERED
+  APPROVED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+enum CashDiscountPaymentPreference {
+  FULL_PAYMENT
+  FINANCING
+}
+
+model CashDiscountRequest {
+  id                          String                        @id @default(uuid())
+  requestNumber               String                        @unique @map("request_number") @db.VarChar(64)
+  idempotencyKey              String?                       @unique @map("idempotency_key") @db.VarChar(128)
+  patientProfileId            String                        @map("patient_profile_id")
+  requestedByUserId           String                        @map("requested_by_user_id")
+  facilityId                  String                        @map("facility_id")
+  procedureId                 String                        @map("procedure_id")
+  doctorProfileId             String                        @map("doctor_profile_id")
+  paymentPreference           CashDiscountPaymentPreference @map("payment_preference")
+  financingPackageId          String?                       @map("financing_package_id")
+  referencePrice              Decimal                       @map("reference_price") @db.Decimal(12, 2)
+  currency                    String                        @default("USD") @db.VarChar(10)
+  requestedDiscountPercent    Decimal?                      @map("requested_discount_percent") @db.Decimal(5, 2)
+  approvedDiscountPercent     Decimal?                      @map("approved_discount_percent") @db.Decimal(5, 2)
+  approvedDiscountAmount      Decimal?                      @map("approved_discount_amount") @db.Decimal(12, 2)
+  finalPayableAmount          Decimal?                      @map("final_payable_amount") @db.Decimal(12, 2)
+  counterOfferDiscountPercent Decimal?                      @map("counter_offer_discount_percent") @db.Decimal(5, 2)
+  counterOfferDiscountAmount  Decimal?                      @map("counter_offer_discount_amount") @db.Decimal(12, 2)
+  counterOfferFinalAmount     Decimal?                      @map("counter_offer_final_amount") @db.Decimal(12, 2)
+  counterOfferNotes           String?                       @map("counter_offer_notes") @db.Text
+  patientNotes                String?                       @map("patient_notes") @db.Text
+  doctorNotes                 String?                       @map("doctor_notes") @db.Text
+  rejectionReason             String?                       @map("rejection_reason") @db.Text
+  supervisorNotes             String?                       @map("supervisor_notes") @db.Text
+  supervisorApprovedBy        String?                       @map("supervisor_approved_by")
+  status                      CashDiscountRequestStatus     @default(PENDING_DOCTOR_REVIEW)
+  doctorReviewedAt            DateTime?                     @map("doctor_reviewed_at")
+  supervisorReviewedAt        DateTime?                     @map("supervisor_reviewed_at")
+  patientAcceptedAt           DateTime?                     @map("patient_accepted_at")
+  cancelledAt                 DateTime?                     @map("cancelled_at")
+  expiresAt                   DateTime?                     @map("expires_at")
+  auditTrail                  Json                          @default("[]") @map("audit_trail")
+  createdAt                   DateTime                      @default(now()) @map("created_at")
+  updatedAt                   DateTime                      @updatedAt @map("updated_at")
+
+  patientProfile   PatientProfile    @relation(fields: [patientProfileId], references: [id], onDelete: Cascade)
+  facility         Facility          @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  procedure        ProcedureCatalogue @relation(fields: [procedureId], references: [id], onDelete: Cascade)
+  doctorProfile    DoctorProfile     @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+  financingPackage FinancingPackage? @relation(fields: [financingPackageId], references: [id], onDelete: SetNull)
+
+  @@index([patientProfileId, createdAt])
+  @@index([doctorProfileId, status, createdAt])
+  @@index([facilityId, status])
+  @@index([status, createdAt])
+  @@index([patientProfileId, facilityId, procedureId, doctorProfileId, status], map: "cdr_dup_lookup_idx")
+  @@map("cash_discount_requests")
 }

@@ -90,17 +90,75 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       return { error: 'Unauthorized or invalid conversationId' };
     }
 
-    const unreadCount = await this.chatService.getUnreadCount(
-      payload.conversationId,
-      userId,
-    );
-    await client.join(`conversation:${payload.conversationId}`);
+    try {
+      const unreadCount = await this.chatService.getUnreadCount(
+        payload.conversationId,
+        userId,
+      );
+      await client.join(`conversation:${payload.conversationId}`);
 
-    return {
-      joined: true,
-      conversationId: payload.conversationId,
-      unreadCount,
-    };
+      return {
+        joined: true,
+        conversationId: payload.conversationId,
+        unreadCount,
+      };
+    } catch (error) {
+      return {
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Forbidden: Not authorized for this conversation',
+      };
+    }
+  }
+
+  async emitNewMessage(
+    conversationId: string,
+    message: unknown,
+    recipientUserId?: string,
+    recipientUnreadCount?: number,
+  ) {
+    if (!this.server) return;
+    this.server.to(`conversation:${conversationId}`).emit('new_message', message);
+
+    if (recipientUserId) {
+      this.server.to(`user:${recipientUserId}`).emit('unread_count', {
+        conversationId,
+        unreadCount: recipientUnreadCount ?? 0,
+      });
+
+      if (!this.isUserOnline(recipientUserId)) {
+        await this.fcmService.sendPushNotification(
+          recipientUserId,
+          'New message',
+          'New message',
+          { conversationId },
+        );
+      }
+    }
+  }
+
+  emitMessagesRead(
+    conversationIds: string[],
+    readerUserId: string,
+    readAt: string,
+    totalUnreadCount?: number,
+  ) {
+    if (!this.server || conversationIds.length === 0) return;
+    const uniqueIds = Array.from(new Set(conversationIds));
+    for (const cid of uniqueIds) {
+      this.server.to(`conversation:${cid}`).emit('messages_read', {
+        conversationId: cid,
+        readerUserId,
+        readAt,
+      });
+    }
+
+    this.server.to(`user:${readerUserId}`).emit('unread_count', {
+      conversationId: uniqueIds[0],
+      unreadCount: 0,
+      ...(typeof totalUnreadCount === 'number' ? { totalUnreadCount } : {}),
+    });
   }
 
   @SubscribeMessage('send_message')

@@ -3,6 +3,8 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export enum ConsentCategory {
   MEDICAL_RECORDS = 'MEDICAL_RECORDS',
+  DENTAL_RECORDS = 'DENTAL_RECORDS',
+  VISION_RECORDS = 'VISION_RECORDS',
   HEALTH_CARD = 'HEALTH_CARD',
   INSURANCE = 'INSURANCE',
   EMERGENCY_ACCESS = 'EMERGENCY_ACCESS',

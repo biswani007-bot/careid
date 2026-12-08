@@ -83,12 +83,13 @@ export class InsuranceRepository implements IInsuranceRepository {
     })) as unknown as InsurancePlanEntity[];
   }
 
-  async createPolicy(patientProfileId: string, providerName: string, policyNumber: string, coverageDetails?: string): Promise<InsurancePolicyEntity> {
+  async createPolicy(patientProfileId: string, providerName: string, policyNumber: string, coverageDetails?: string, memberName?: string): Promise<InsurancePolicyEntity> {
     const policy = await this.db.insurancePolicy.create({
       data: {
         patientProfileId,
         providerName,
         policyNumber,
+        memberName: memberName?.trim() || null,
         coverageDetails: coverageDetails || null,
         status: 'ACTIVE',
         verificationStatus: 'PENDING',
@@ -127,6 +128,7 @@ export class InsuranceRepository implements IInsuranceRepository {
           planId: data.planId || null,
           providerName: data.providerName,
           policyNumber: data.policyNumber,
+          memberName: data.memberName ?? null,
           groupNumber: data.groupNumber ?? null,
           insuranceType: data.insuranceType ?? null,
           isPrimary: isPrimaryValue,
@@ -208,12 +210,13 @@ export class InsuranceRepository implements IInsuranceRepository {
     })) as unknown as InsurancePolicyEntity[];
   }
 
-  async updatePolicy(id: string, providerName: string, policyNumber: string, coverageDetails?: string): Promise<InsurancePolicyEntity> {
+  async updatePolicy(id: string, providerName: string, policyNumber: string, coverageDetails?: string, memberName?: string): Promise<InsurancePolicyEntity> {
     return (await this.db.insurancePolicy.update({
       where: { id },
       data: {
         providerName,
         policyNumber,
+        ...(memberName !== undefined ? { memberName: memberName?.trim() || null } : {}),
         coverageDetails: coverageDetails || undefined,
       },
       include: { beneficiaries: true, claimDrafts: true, history: { orderBy: { createdAt: 'desc' } } },
@@ -243,6 +246,7 @@ export class InsuranceRepository implements IInsuranceRepository {
       const updateData: any = {};
       if (data.providerName !== undefined && data.providerName !== null) updateData.providerName = data.providerName;
       if (data.policyNumber !== undefined && data.policyNumber !== null) updateData.policyNumber = data.policyNumber;
+      if (data.memberName !== undefined) updateData.memberName = data.memberName;
       if (data.providerId !== undefined) updateData.providerId = data.providerId;
       if (data.planId !== undefined) updateData.planId = data.planId;
       if (data.groupNumber !== undefined) updateData.groupNumber = data.groupNumber;

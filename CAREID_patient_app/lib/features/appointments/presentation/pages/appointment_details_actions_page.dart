@@ -30,6 +30,7 @@ class _AppointmentDetailsActionsPageState
   late PatientAppointment _appointment;
   AppointmentQrPass? _qrPass;
   bool _isLoadingQr = false;
+  bool _didLoadQr = false;
 
   @override
   void initState() {
@@ -42,6 +43,8 @@ class _AppointmentDetailsActionsPageState
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_didLoadQr) return;
+    _didLoadQr = true;
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is PatientAppointment) {
       _appointment = args;
@@ -151,7 +154,9 @@ class _AppointmentDetailsActionsPageState
               behavior: SnackBarBehavior.floating,
             ),
           );
-          Navigator.of(context).pushReplacementNamed(AppRoutes.myAppointments);
+          if (success) {
+            Navigator.of(context).pushReplacementNamed(AppRoutes.myAppointments);
+          }
         }
       },
     );

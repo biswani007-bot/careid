@@ -128,8 +128,9 @@ class PatientAvatarHelper {
       );
     }
 
-    if (authToken != null) {
-      return buildNetworkImage(authToken);
+    final effectiveToken = authToken ?? SessionService().cachedAccessToken;
+    if (effectiveToken != null) {
+      return buildNetworkImage(effectiveToken);
     }
 
     return FutureBuilder<String?>(

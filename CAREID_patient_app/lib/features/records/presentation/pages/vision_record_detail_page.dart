@@ -8,6 +8,7 @@ import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 import '../models/record_detail_data.dart';
+import '../widgets/authenticated_attachment_preview.dart';
 
 /// Page 30: Vision Record Detail
 /// Figma node: 20:25410 (Framed as "Care ID - Vision Record Detail")
@@ -32,6 +33,11 @@ class VisionRecordDetailPage extends StatefulWidget {
 
 class _VisionRecordDetailPageState extends State<VisionRecordDetailPage> {
   bool _isFavorite = false;
+
+  RecordDetailData? get _argData {
+    final args = ModalRoute.of(context)?.settings.arguments;
+    return args is RecordDetailData ? args : null;
+  }
 
   void _openDocument(dynamic attOrTitle) {
     if (attOrTitle is RecordAttachment) {
@@ -332,12 +338,35 @@ class _VisionRecordDetailPageState extends State<VisionRecordDetailPage> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  Image.asset(
-                    'assets/images/retinal_oct_scan.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) => const Center(
-                      child: Icon(Icons.broken_image, color: Colors.white54, size: 48),
-                    ),
+                  Builder(
+                    builder: (ctx) {
+                      final rec = _argData;
+                      final firstAtt = (rec != null && rec.attachments.isNotEmpty)
+                          ? rec.attachments.first
+                          : null;
+                      if (rec != null &&
+                          (firstAtt?.fileUrl != null ||
+                              firstAtt?.filename != null ||
+                              rec.id.isNotEmpty)) {
+                        return AuthenticatedAttachmentPreview(
+                          fileUrl: firstAtt?.fileUrl,
+                          filename: firstAtt?.filename,
+                          recordId: rec.id.isNotEmpty ? rec.id : null,
+                          mimeType: firstAtt?.mimeType,
+                          isPdf: firstAtt?.isPdf ?? false,
+                          onTap: () => _openDocument(
+                            firstAtt ?? '${rec.title}.pdf',
+                          ),
+                        );
+                      }
+                      return Image.asset(
+                        'assets/images/retinal_oct_scan.png',
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) => const Center(
+                          child: Icon(Icons.broken_image, color: Colors.white54, size: 48),
+                        ),
+                      );
+                    },
                   ),
 
                   // Dark gradient scrim

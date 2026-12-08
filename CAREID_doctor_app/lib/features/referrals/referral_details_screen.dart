@@ -59,36 +59,10 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
         _fetchEnrichedReferral(_referralId!);
       }
     } else {
-      // Default to fetching latest referrals
-      _loadDefaultReferral();
-    }
-  }
-
-  Future<void> _loadDefaultReferral() async {
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
-    try {
-      final list = await ReferralService().getReferrals(limit: 1);
-      if (list.isNotEmpty) {
-        _referralId = list.first.id;
-        await _fetchEnrichedReferral(list.first.id);
-      } else {
-        if (mounted) {
-          setState(() {
-            _isLoading = false;
-            _errorMessage = 'No referrals found.';
-          });
-        }
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _isLoading = false;
-          _errorMessage = 'Failed to load referral details: $e';
-        });
-      }
+      // Do not query GET /referrals?limit=1 when referralArg is null;
+      // render an explicit empty/missing referral state instead.
+      _isLoading = false;
+      _errorMessage = 'No referral selected.';
     }
   }
 
@@ -416,23 +390,21 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                                           color: Color(0xFF494552),
                                         ),
                                       ),
-                                      const SizedBox(height: 16),
-                                      ElevatedButton(
-                                        onPressed: () {
-                                          if (_referralId != null) {
+                                      if (_referralId != null) ...[
+                                        const SizedBox(height: 16),
+                                        ElevatedButton(
+                                          onPressed: () {
                                             _fetchEnrichedReferral(_referralId!);
-                                          } else {
-                                            _loadDefaultReferral();
-                                          }
-                                        },
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: const Color(0xFF5B14B8),
+                                          },
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: const Color(0xFF5B14B8),
+                                          ),
+                                          child: const Text(
+                                            'Retry',
+                                            style: TextStyle(color: Colors.white),
+                                          ),
                                         ),
-                                        child: const Text(
-                                          'Retry',
-                                          style: TextStyle(color: Colors.white),
-                                        ),
-                                      ),
+                                      ],
                                     ],
                                   ),
                                 ),

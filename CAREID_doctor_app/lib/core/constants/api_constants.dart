@@ -2,17 +2,49 @@ import 'package:flutter/foundation.dart';
 
 class ApiConstants {
   static const String localBackendUrl = 'http://127.0.0.1:3001/api/v1';
+  static const String lanBackendUrl = String.fromEnvironment(
+    'LAN_BACKEND_URL',
+    defaultValue: 'http://10.209.119.109:3001/api/v1',
+  );
+  static const String emulatorBackendUrl = 'http://10.0.2.2:3001/api/v1';
   static const String hostedBackendUrl = 'https://360api.vnvision.in/api/v1';
 
   static const bool _explicitLocal = bool.fromEnvironment('USE_LOCAL_BACKEND', defaultValue: true);
   static const bool _explicitHosted = bool.fromEnvironment('USE_HOSTED_BACKEND', defaultValue: false);
 
+  static String _activeLocalUrl = localBackendUrl;
+
+  static bool get isUsingLocalBackend {
+    const String custom = String.fromEnvironment('API_BASE_URL');
+    if (custom.isNotEmpty) return false;
+    if (_explicitHosted) return false;
+    return _explicitLocal || kDebugMode;
+  }
+
   static String get baseUrl {
     const String custom = String.fromEnvironment('API_BASE_URL');
     if (custom.isNotEmpty) return custom;
     if (_explicitHosted) return hostedBackendUrl;
-    if (_explicitLocal || kDebugMode) return localBackendUrl;
+    if (_explicitLocal || kDebugMode) return _activeLocalUrl;
     return hostedBackendUrl;
+  }
+
+  static bool switchToNextLocalFallback([String? failedBaseUrl]) {
+    if (!isUsingLocalBackend) return false;
+    if (failedBaseUrl != null && _activeLocalUrl != failedBaseUrl) {
+      // Another parallel request already switched away from failedBaseUrl.
+      return true;
+    }
+    final candidates = <String>[
+      localBackendUrl,
+      if (lanBackendUrl.isNotEmpty) lanBackendUrl,
+    ];
+    if (candidates.length < 2) return false;
+    final idx = candidates.indexOf(_activeLocalUrl);
+    final nextIdx = (idx + 1) % candidates.length;
+    _activeLocalUrl = candidates[nextIdx];
+    debugPrint('[DoctorApiConstants] Switched local backend URL to $_activeLocalUrl');
+    return true;
   }
 
   // 01. Environment & Health
@@ -41,6 +73,8 @@ class ApiConstants {
   static String doctorConsultationServiceById(String serviceId) => '/doctors/me/consultation-services/$serviceId';
   static String doctorConsultationServiceStatus(String serviceId) => '/doctors/me/consultation-services/$serviceId/status';
   static String scheduleSlots(String scheduleId) => '/schedules/$scheduleId/slots';
+  static String scheduleDoctorAvailability(String doctorProfileId) =>
+      '/schedules/doctor/$doctorProfileId/availability';
   static const String schedulesMeSlots = '/schedules/me/slots';
   static String scheduleMeSlotById(String slotId) => '/schedules/me/slots/$slotId';
   static const String doctorsSearch = '/doctors/search';
@@ -84,9 +118,12 @@ class ApiConstants {
   static const String facilitiesStatistics = '/facilities/statistics';
   static String facilityById(String id) => '/facilities/$id';
   static String facilityDepartments(String id) => '/facilities/$id/departments';
+  static String facilityPricingRules(String id) => '/facilities/$id/pricing-rules';
+  static String facilityProcedurePrice(String id, String code) => '/facilities/$id/procedures/$code/price';
 
   // 10. Appointments & Schedules
   static const String appointments = '/appointments';
+  static const String appointmentHolds = '/appointments/holds';
   static const String appointmentsQrVerify = '/appointments/qr/verify';
   static const String doctorMyAppointments = '/appointments/doctor/my-appointments';
   static const String doctorAppointmentsMe = '/appointments/doctor/me';
@@ -114,6 +151,9 @@ class ApiConstants {
   static const String notifications = '/notifications';
   static const String notificationPreferences = '/notifications/preferences';
   static const String notificationDashboardStats = '/notifications/dashboard/stats';
+  static const String notificationsUnreadCount = '/notifications/unread-count';
+  static const String notificationsReadAll = '/notifications/read-all';
+  static String notificationMarkRead(String id) => '/notifications/$id/read';
 
   // 15. OCR & Document Verification
   static const String ocrDashboard = '/ocr/dashboard';
@@ -153,9 +193,11 @@ class ApiConstants {
   static String prescriptionSaveToRecords(String id) => '/prescriptions/$id/save-to-records';
   static String prescriptionFinalize(String id) => '/prescriptions/$id/finalize';
 
-  static const String messagingConversations = '/messages/conversations';
-  static String messagingConversationMessages(String conversationId) => '/messages/conversations/$conversationId/messages';
-  static const String messagingSendMessage = '/messages/send';
+  static const String messagingConversations = '/conversations';
+  static String messagingConversationMessages(String conversationId) => '/conversations/$conversationId/messages';
+  static String messagingConversationRead(String conversationId) => '/conversations/$conversationId/read';
+  static const String messagingUnreadCount = '/conversations/unread-count';
+  static String messagingSendMessage(String conversationId) => '/conversations/$conversationId/messages';
 
   static const String recordShares = '/medical-records/shares';
   static String recordShareRevoke(String shareId) => '/medical-records/shares/$shareId/revoke';
@@ -180,6 +222,16 @@ class ApiConstants {
   static String doctorTreatmentOfferDispatch(String id) => '/doctors/treatment-offers/$id/dispatch';
   static String doctorTreatmentOfferStatus(String id) => '/doctors/treatment-offers/$id/status';
   static String doctorTreatmentOfferCancel(String id) => '/doctors/treatment-offers/$id/cancel';
+  static String doctorTreatmentOfferFinancing(String id) => '/doctors/treatment-offers/$id/financing';
+  static String doctorTreatmentOfferAttest(String id) => '/doctors/treatment-offers/$id/attest';
+  static String doctorTreatmentOfferClinicalReview(String id) => '/doctors/treatment-offers/$id/clinical-review';
+  static String doctorTreatmentOfferHandoff(String id) => '/doctors/treatment-offers/$id/handoff';
+  static String doctorTreatmentOfferClearance(String id) => '/doctors/treatment-offers/$id/clearance';
+  static String doctorTreatmentOfferAppointments(String id) => '/doctors/treatment-offers/$id/appointments';
+
+  // 28b. Financing
+  static const String financingOptions = '/financing/options';
+  static const String financingPackages = '/financing/packages';
 
   // Doctor Patients
   static const String doctorPatients = '/doctors/patients';

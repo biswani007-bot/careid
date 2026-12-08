@@ -1781,15 +1781,25 @@ export const patientService = {
     };
 
     // 1. If patientId or familyMemberId is provided, query doctor-authorized records directly
+    //    Enforce strict patient identity isolation: never fall back to scanning other patients
+    //    when an explicit clinical subject was requested.
     if (patientId || fmId) {
       try {
         const match = await findRecordInPatient(patientId || (fmId ? `family:${fmId}` : ''), fmId);
         if (match) return match;
       } catch (err: unknown) {
-        if (err instanceof ApiError && err.statusCode >= 500) {
+        if (
+          err instanceof ApiError &&
+          (err.statusCode === 401 || err.statusCode === 403 || err.statusCode >= 500)
+        ) {
           throw err;
         }
       }
+      throw new ApiError(
+        404,
+        `Medical record #${recordId} could not be located for this clinical subject.`,
+        'NotFoundException'
+      );
     }
 
     // 2. Try admin endpoint ONLY if authenticated user is Administrator

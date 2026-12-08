@@ -113,7 +113,10 @@ class CancellationConfirmationScreen extends StatelessWidget {
                 const SizedBox(height: 16),
 
                 // 3. Detailed Appointment Summary Card (Node 10:6849)
-                _buildDetailedAppointmentSummaryCard(apt),
+                _buildDetailedAppointmentSummaryCard(
+                  apt,
+                  returnReferralEnabled: returnReferralEnabled,
+                ),
                 const SizedBox(height: 16),
 
                 // 4. Cancellation Reason Card (Node 10:6895)
@@ -242,22 +245,14 @@ class CancellationConfirmationScreen extends StatelessWidget {
                           ),
                         ),
                         child: ClipOval(
-                          child: Image.asset(
-                            'assets/images/doctor_vance_avatar.png',
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                Container(
-                                  color: const Color(0xFF006971),
-                                  alignment: Alignment.center,
-                                  child: const Text(
-                                    'DV',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
+                          child: Container(
+                            color: const Color(0xFF006971),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.person_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
                           ),
                         ),
                       ),
@@ -485,7 +480,10 @@ class CancellationConfirmationScreen extends StatelessWidget {
   }
 
   // --- 3. Detailed Appointment Summary Card (Node 10:6849) ---
-  Widget _buildDetailedAppointmentSummaryCard(Appointment apt) {
+  Widget _buildDetailedAppointmentSummaryCard(
+    Appointment apt, {
+    bool returnReferralEnabled = true,
+  }) {
     final patient = apt.patient;
 
     // Initials: First letter of first name and last name
@@ -665,14 +663,7 @@ class CancellationConfirmationScreen extends StatelessWidget {
                           color: Color(0xFF191C1D),
                         ),
                         children: [
-                          TextSpan(text: '$dateStr • $timeStr '),
-                          const TextSpan(
-                            text: '(45 Mins)',
-                            style: TextStyle(
-                              fontWeight: FontWeight.normal,
-                              color: Color(0xFF494552),
-                            ),
-                          ),
+                          TextSpan(text: '$dateStr • $timeStr'),
                         ],
                       ),
                     ),
@@ -721,14 +712,7 @@ class CancellationConfirmationScreen extends StatelessWidget {
                         ),
                         children: [
                           TextSpan(
-                            text: 'Clinic Facility ',
-                          ),
-                          TextSpan(
-                            text: '(Suite 400, Room 412)',
-                            style: TextStyle(
-                              fontWeight: FontWeight.normal,
-                              color: Color(0xFF494552),
-                            ),
+                            text: 'Facility unavailable',
                           ),
                         ],
                       ),
@@ -782,55 +766,57 @@ class CancellationConfirmationScreen extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          if (returnReferralEnabled) ...[
+            const SizedBox(height: 12),
 
-          // Provenance Badge (Node 10:6889)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEDEEEF),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: const [
-                Icon(
-                  Icons.verified_outlined,
-                  size: 16,
-                  color: Color(0xFF006971),
-                ),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF191C1D),
-                        letterSpacing: 0.5,
-                      ),
-                      children: [
-                        TextSpan(text: 'Referred Patient • '),
-                        TextSpan(
-                          text: 'Dr. Sarah Jenkins',
-                          style: TextStyle(fontWeight: FontWeight.w600),
+            // Provenance Badge (Node 10:6889)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEDEEEF),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: const [
+                  Icon(
+                    Icons.verified_outlined,
+                    size: 16,
+                    color: Color(0xFF006971),
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF191C1D),
+                          letterSpacing: 0.5,
                         ),
-                        TextSpan(text: ' (Cardiology) '),
-                        TextSpan(
-                          text: '#REF-4491',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF494552),
+                        children: [
+                          TextSpan(text: 'Referred Patient • '),
+                          TextSpan(
+                            text: 'Dr. Sarah Jenkins',
+                            style: TextStyle(fontWeight: FontWeight.w600),
                           ),
-                        ),
-                      ],
+                          TextSpan(text: ' (Cardiology) '),
+                          TextSpan(
+                            text: '#REF-4491',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF494552),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

@@ -5,8 +5,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../main.dart';
+
 import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 import '../../data/auth_service.dart';
@@ -128,6 +131,9 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       Future.delayed(const Duration(milliseconds: 1500), () {
         if (mounted) {
           Navigator.of(context).pushNamedAndRemoveUntil(AppRoutes.home, (route) => false);
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            CareIDPatientApp.handlePendingNotificationNavigation();
+          });
         }
       });
     } else {
@@ -296,12 +302,8 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
           ),
 
           // Centered CareID Logo
-          Center(
-            child: Image.asset(
-              'assets/images/card_id_badge.png',
-              height: 24,
-              fit: BoxFit.contain,
-            ),
+          const Center(
+            child: CareIdBrandLogo.compact(height: 28),
           ),
         ],
       ),

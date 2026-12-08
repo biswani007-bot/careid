@@ -24,6 +24,7 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
   Timer? _pollingTimer;
   String? _jobId;
   bool _isProcessing = false;
+  bool _hasStartedInitialRun = false;
   String? _pollErrorMessage;
   bool _hasNoDocument = false;
   bool _extracted = false;
@@ -51,12 +52,14 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final args = ModalRoute.of(context)?.settings.arguments;
-    if (!_isProcessing) {
-      _isProcessing = true;
+    if (!_hasStartedInitialRun) {
+      _hasStartedInitialRun = true;
       if (args is Map && args['jobId'] != null) {
+        _isProcessing = true;
         _jobId = args['jobId'].toString();
         _startRealJobPolling(_jobId!);
       } else if (args is Map && args['attachmentId'] != null) {
+        _isProcessing = true;
         _submitLiveOcrJobForAttachment(
           args['attachmentId'].toString(),
           (args['documentType'] ?? args['subCategory'])?.toString() ?? 'LAB_REPORT',
@@ -91,8 +94,10 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
     String? explicitCategory,
     String? mimeType,
   }) async {
+    if (_isProcessing || _extracted) return;
     _retryExtraction = () => _processMedicalFileBytes(bytes, filename, docType, explicitCategory: explicitCategory, mimeType: mimeType);
     setState(() {
+      _isProcessing = true;
       _pollErrorMessage = null;
       _hasNoDocument = false;
     });
@@ -124,11 +129,31 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
         (upperCat == 'LAB_REPORT' ||
             upperCat == 'LAB_RESULT' ||
             upperCat == 'LABORATORY' ||
+            upperDoc == 'LAB REPORT' ||
             upperDoc.contains('LAB'));
+    final isImagingRecord = !isDental &&
+        !isVision &&
+        !isPet &&
+        !isLabReport &&
+        (upperCat == 'IMAGING_RECORD' ||
+            upperCat == 'IMAGING' ||
+            upperCat == 'RADIOLOGY' ||
+            upperDoc.contains('IMAGING'));
+    final isClinicalReport = !isDental &&
+        !isVision &&
+        !isPet &&
+        !isLabReport &&
+        !isImagingRecord &&
+        (upperCat == 'CLINICAL_REPORT' ||
+            upperCat == 'GENERAL_MEDICAL_REPORT' ||
+            upperCat == 'DISCHARGE_SUMMARY' ||
+            upperDoc.contains('CLINICAL REPORT'));
     final isClinicalNote = !isDental &&
         !isVision &&
         !isPet &&
         !isLabReport &&
+        !isImagingRecord &&
+        !isClinicalReport &&
         (upperCat == 'CLINICAL_NOTE' ||
             upperCat == 'CLINICAL' ||
             upperDoc.contains('CLINICAL NOTE') ||
@@ -142,145 +167,177 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
                 ? 'PET'
                 : (isLabReport
                     ? 'LAB_REPORT'
-                    : (isClinicalNote ? 'CLINICAL_NOTE' : 'GENERAL_MEDICAL'))));
+                    : (isImagingRecord
+                        ? 'IMAGING_RECORD'
+                        : (isClinicalReport
+                            ? 'CLINICAL_REPORT'
+                            : (isClinicalNote ? 'CLINICAL_NOTE' : 'GENERAL_MEDICAL'))))));
 
-    final res = isDental
-        ? await HealthRecordsService.instance.extractDentalRecordOcr(
-            fileBytes: bytes,
-            fileName: filename,
-            mimeType: mimeType,
-          )
-        : (isVision
-            ? await HealthRecordsService.instance.extractVisionRecordOcr(
-                fileBytes: bytes,
-                fileName: filename,
-                mimeType: mimeType,
-              )
-            : await HealthRecordsService.instance.extractHealthRecordOcr(
-                fileBytes: bytes,
-                fileName: filename,
-                mimeType: mimeType,
-              ));
+    try {
+      final res = isDental
+          ? await HealthRecordsService.instance.extractDentalRecordOcr(
+              fileBytes: bytes,
+              fileName: filename,
+              mimeType: mimeType,
+            )
+          : (isVision
+              ? await HealthRecordsService.instance.extractVisionRecordOcr(
+                  fileBytes: bytes,
+                  fileName: filename,
+                  mimeType: mimeType,
+                )
+              : await HealthRecordsService.instance.extractHealthRecordOcr(
+                  fileBytes: bytes,
+                  fileName: filename,
+                  mimeType: mimeType,
+                ));
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
-      final raw = res.data!;
-      Map<dynamic, dynamic> data = raw;
-      while (data['data'] is Map) {
-        data = data['data'] as Map;
+      if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+        final raw = res.data!;
+        Map<dynamic, dynamic> data = raw;
+        while (data['data'] is Map) {
+          data = data['data'] as Map;
+        }
+
+        final hasDocumentValues = data.entries.any((entry) {
+          if (['title', 'documentType', 'confidence', 'ocrJobId', 'verificationStatus', 'engine'].contains(entry.key)) return false;
+          final value = entry.value;
+          if (value is String) return value.trim().isNotEmpty && value.trim() != 'Extracted via CareID Gemini AI OCR';
+          if (value is List) return value.isNotEmpty;
+          if (value is Map) return value.values.any((v) => v != null && v.toString().trim().isNotEmpty);
+          return false;
+        });
+        if (!hasDocumentValues) {
+          setState(() {
+            _isProcessing = false;
+            _pollErrorMessage = 'No readable document fields were extracted. Try a clearer image or enter details manually.';
+          });
+          return;
+        }
+
+        final rawNotes = data['clinicalNotes'] ?? data['summaryText'] ?? data['personalNotes'];
+        String formattedNotes = (rawNotes is String && rawNotes.trim().isNotEmpty) ? rawNotes.trim() : '';
+        if (isVision) {
+          final List<String> visionDetails = [];
+          if (data['rightEyeSphere'] != null || data['rightEyeCylinder'] != null || data['rightEyeAxis'] != null) {
+            visionDetails.add('OD (Right Eye): SPH ${data['rightEyeSphere'] ?? '-'} | CYL ${data['rightEyeCylinder'] ?? '-'} | AXIS ${data['rightEyeAxis'] ?? '-'}');
+          }
+          if (data['leftEyeSphere'] != null || data['leftEyeCylinder'] != null || data['leftEyeAxis'] != null) {
+            visionDetails.add('OS (Left Eye): SPH ${data['leftEyeSphere'] ?? '-'} | CYL ${data['leftEyeCylinder'] ?? '-'} | AXIS ${data['leftEyeAxis'] ?? '-'}');
+          }
+          if (data['addPower'] != null) visionDetails.add('ADD: ${data['addPower']}');
+          if (data['pupillaryDistance'] != null) visionDetails.add('PD: ${data['pupillaryDistance']}');
+          if (data['prism'] != null) visionDetails.add('PRISM: ${data['prism']}');
+          if (visionDetails.isNotEmpty) {
+            formattedNotes = formattedNotes.isNotEmpty
+                ? '${visionDetails.join('\n')}\n\n$formattedNotes'
+                : visionDetails.join('\n');
+          }
+        }
+
+        final Map<String, dynamic> extractedData = {
+          'documentType': data['documentType'] ?? docType,
+          'category': resolvedCategory,
+          'confidence': data['confidence'],
+          'engine': raw['engine'] ?? 'Google-Gemini-AI',
+          'isSimulated': false,
+          'title': data['title'] ??
+              (isVision
+                  ? 'Vision Prescription'
+                  : (isDental
+                      ? 'Dental Document'
+                      : (isPet ? 'Pet Veterinary Record' : '$docType Report'))),
+          'documentDate': data['documentDate'],
+          'attendingDoctor': data['prescribingDoctor'] ?? data['attendingDoctor'] ?? data['dentistName'],
+          'patientName': data['patientName'],
+          'facilityName': data['providerOrFacility'] ?? data['clinicName'] ?? data['clinicOrOptometrist'],
+          'documentedDiagnosis': data['documentedDiagnosis'],
+          'vitals': data['vitals'],
+          'symptoms': data['symptoms'],
+          'medications': data['medications'] ?? data['medicines'],
+          'laboratoryInvestigations': data['laboratoryInvestigations'] ?? data['results'] ?? data['clinicalMeasurements'],
+          'advisedInvestigations': data['advisedInvestigations'],
+          'recommendations': data['recommendations'],
+          'additionalFields': ocrAdditionalDocumentFields(data),
+          'extractedFields': data['extractedFields'],
+          'clinicalNotes': formattedNotes.isNotEmpty ? formattedNotes : null,
+          'ocrJobId': data['ocrJobId'],
+          'fileBytes': bytes,
+          'filename': filename,
+          'mimeType': mimeType ?? 'image/jpeg',
+        };
+
+        setState(() {
+          _isProcessing = false;
+          _extracted = true;
+        });
+        Future.delayed(const Duration(milliseconds: 400), () {
+          if (mounted) {
+            Navigator.of(context).pushReplacementNamed(
+              AppRoutes.reviewHealthRecord,
+              arguments: extractedData,
+            );
+          }
+        });
+      } else {
+        setState(() {
+          _isProcessing = false;
+          _pollErrorMessage = res.errorMessage ?? 'Failed to process document with Gemini AI OCR.';
+        });
       }
-
-      final hasDocumentValues = data.entries.any((entry) {
-        if (['title', 'documentType', 'confidence', 'ocrJobId', 'verificationStatus', 'engine'].contains(entry.key)) return false;
-        final value = entry.value;
-        if (value is String) return value.trim().isNotEmpty && value.trim() != 'Extracted via CareID Gemini AI OCR';
-        if (value is List) return value.isNotEmpty;
-        if (value is Map) return value.values.any((v) => v != null && v.toString().trim().isNotEmpty);
-        return false;
-      });
-      if (!hasDocumentValues) {
-        setState(() => _pollErrorMessage = 'No readable document fields were extracted. Try a clearer image or enter details manually.');
-        return;
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+          _pollErrorMessage = 'Failed to process document with Gemini AI OCR: $e';
+        });
       }
-
-      final rawNotes = data['clinicalNotes'] ?? data['summaryText'] ?? data['personalNotes'];
-      String formattedNotes = (rawNotes is String && rawNotes.trim().isNotEmpty) ? rawNotes.trim() : '';
-      if (isVision) {
-        final List<String> visionDetails = [];
-        if (data['rightEyeSphere'] != null || data['rightEyeCylinder'] != null || data['rightEyeAxis'] != null) {
-          visionDetails.add('OD (Right Eye): SPH ${data['rightEyeSphere'] ?? '-'} | CYL ${data['rightEyeCylinder'] ?? '-'} | AXIS ${data['rightEyeAxis'] ?? '-'}');
-        }
-        if (data['leftEyeSphere'] != null || data['leftEyeCylinder'] != null || data['leftEyeAxis'] != null) {
-          visionDetails.add('OS (Left Eye): SPH ${data['leftEyeSphere'] ?? '-'} | CYL ${data['leftEyeCylinder'] ?? '-'} | AXIS ${data['leftEyeAxis'] ?? '-'}');
-        }
-        if (data['addPower'] != null) visionDetails.add('ADD: ${data['addPower']}');
-        if (data['pupillaryDistance'] != null) visionDetails.add('PD: ${data['pupillaryDistance']}');
-        if (data['prism'] != null) visionDetails.add('PRISM: ${data['prism']}');
-        if (visionDetails.isNotEmpty) {
-          formattedNotes = formattedNotes.isNotEmpty
-              ? '${visionDetails.join('\n')}\n\n$formattedNotes'
-              : visionDetails.join('\n');
-        }
-      }
-
-      final Map<String, dynamic> extractedData = {
-        'documentType': data['documentType'] ?? docType,
-        'category': resolvedCategory,
-        'confidence': data['confidence'],
-        'engine': raw['engine'] ?? 'Google-Gemini-AI',
-        'isSimulated': false,
-        'title': data['title'] ??
-            (isVision
-                ? 'Vision Prescription'
-                : (isDental
-                    ? 'Dental Document'
-                    : (isPet ? 'Pet Veterinary Record' : '$docType Report'))),
-        'documentDate': data['documentDate'],
-        'attendingDoctor': data['prescribingDoctor'] ?? data['attendingDoctor'] ?? data['dentistName'],
-        'patientName': data['patientName'],
-        'facilityName': data['providerOrFacility'] ?? data['clinicName'] ?? data['clinicOrOptometrist'],
-        'documentedDiagnosis': data['documentedDiagnosis'],
-        'vitals': data['vitals'],
-        'symptoms': data['symptoms'],
-        'medications': data['medications'] ?? data['medicines'],
-        'laboratoryInvestigations': data['laboratoryInvestigations'] ?? data['results'] ?? data['clinicalMeasurements'],
-        'advisedInvestigations': data['advisedInvestigations'],
-        'recommendations': data['recommendations'],
-        'additionalFields': ocrAdditionalDocumentFields(data),
-        'extractedFields': data['extractedFields'],
-        'clinicalNotes': formattedNotes.isNotEmpty ? formattedNotes : null,
-        'ocrJobId': data['ocrJobId'],
-        'fileBytes': bytes,
-        'filename': filename,
-        'mimeType': mimeType ?? 'image/jpeg',
-      };
-
-      setState(() => _extracted = true);
-      Future.delayed(const Duration(milliseconds: 400), () {
-        if (mounted) {
-          Navigator.of(context).pushReplacementNamed(
-            AppRoutes.reviewHealthRecord,
-            arguments: extractedData,
-          );
-        }
-      });
-    } else {
-      setState(() {
-        _pollErrorMessage = res.errorMessage ?? 'Failed to process document with Gemini AI OCR.';
-      });
     }
   }
 
 
 
-  void _submitLiveOcrJobForAttachment(String attachmentId, String docType) async {
+  Future<void> _submitLiveOcrJobForAttachment(String attachmentId, String docType) async {
+    _retryExtraction = () => _submitLiveOcrJobForAttachment(attachmentId, docType);
     setState(() {
+      _isProcessing = true;
       _pollErrorMessage = null;
       _hasNoDocument = false;
     });
 
-    final submitRes = await InsuranceService.instance.submitOcrJob(
-      attachmentId: attachmentId,
-      documentType: docType,
-    );
+    try {
+      final submitRes = await InsuranceService.instance.submitOcrJob(
+        attachmentId: attachmentId,
+        documentType: docType,
+      );
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    if (submitRes.isSuccess && submitRes.data is Map) {
-      final jobData = submitRes.data as Map;
-      final actualData = jobData['data'] is Map ? (jobData['data'] as Map) : jobData;
-      final jobId = actualData['id']?.toString();
-      if (jobId != null) {
-        _jobId = jobId;
-        _startRealJobPolling(jobId);
-        return;
+      if (submitRes.isSuccess && submitRes.data is Map) {
+        final jobData = submitRes.data as Map;
+        final actualData = jobData['data'] is Map ? (jobData['data'] as Map) : jobData;
+        final jobId = actualData['id']?.toString();
+        if (jobId != null) {
+          _jobId = jobId;
+          _startRealJobPolling(jobId);
+          return;
+        }
+      }
+
+      setState(() {
+        _isProcessing = false;
+        _pollErrorMessage = submitRes.errorMessage ?? 'Failed to submit OCR job to live backend.';
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+          _pollErrorMessage = 'Failed to submit OCR job to live backend: $e';
+        });
       }
     }
-
-    setState(() {
-      _pollErrorMessage = submitRes.errorMessage ?? 'Failed to submit OCR job to live backend.';
-    });
   }
 
   void _startRealJobPolling(String jobId) {
@@ -288,82 +345,100 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
     _pollingTimer?.cancel();
     _pollingTimer = Timer.periodic(const Duration(seconds: 2), (t) async {
       attempts++;
-      final res = await InsuranceService.instance.getOcrJob(jobId);
-      if (!mounted) return;
-
-      if (res.isSuccess && res.data is Map) {
-        final jobWrapper = res.data as Map;
-        final job = jobWrapper['data'] is Map ? (jobWrapper['data'] as Map) : jobWrapper;
-        final status = job['status']?.toString().toUpperCase();
-
-        if (status == 'COMPLETED' || status == 'REVIEW_REQUIRED') {
+      try {
+        final res = await InsuranceService.instance.getOcrJob(jobId);
+        if (!mounted) {
           t.cancel();
-          final jsonRes = await InsuranceService.instance.getOcrJobJson(jobId);
-          final fieldsRes = await InsuranceService.instance.getOcrJobFields(jobId);
-          final textRes = await InsuranceService.instance.getOcrJobText(jobId);
+          return;
+        }
 
-          final Map<String, dynamic> extractedData = {
-            'ocrId': jobId,
-            'documentType': job['documentType'] ?? 'LAB_REPORT',
-            'confidence': job['overallConfidence'],
-            'confidenceLevel': job['confidenceLevel'] ?? 'NORMAL',
-            'engine': job['extractionEngine'] ?? 'PP-OCRv4-Mobile-CPU',
-            'isSimulated': job['isSimulated'] ?? false,
-          };
+        if (res.isSuccess && res.data is Map) {
+          final jobWrapper = res.data as Map;
+          final job = jobWrapper['data'] is Map ? (jobWrapper['data'] as Map) : jobWrapper;
+          final status = job['status']?.toString().toUpperCase();
 
-          if (textRes.isSuccess && textRes.data is Map) {
-            final tData = textRes.data as Map;
-            final actualText = tData['data'] is Map ? tData['data']['text'] : tData['text'];
-            if (actualText != null) extractedData['rawText'] = actualText.toString();
-          }
+          if (status == 'COMPLETED' || status == 'REVIEW_REQUIRED') {
+            t.cancel();
+            final jsonRes = await InsuranceService.instance.getOcrJobJson(jobId);
+            final fieldsRes = await InsuranceService.instance.getOcrJobFields(jobId);
+            final textRes = await InsuranceService.instance.getOcrJobText(jobId);
 
-          if (jsonRes.isSuccess && jsonRes.data is Map) {
-            final jdata = jsonRes.data as Map;
-            final mapData = jdata['data'] is Map ? (jdata['data'] as Map) : jdata;
-            if (mapData['fields'] is Map) {
-              final fieldsMap = mapData['fields'] as Map;
-              fieldsMap.forEach((k, v) {
-                if (v is Map && v['value'] != null) {
-                  extractedData[k.toString()] = v['value'];
-                }
-              });
+            final Map<String, dynamic> extractedData = {
+              'ocrId': jobId,
+              'documentType': job['documentType'] ?? 'LAB_REPORT',
+              'confidence': job['overallConfidence'],
+              'confidenceLevel': job['confidenceLevel'] ?? 'NORMAL',
+              'engine': job['extractionEngine'] ?? 'PP-OCRv4-Mobile-CPU',
+              'isSimulated': job['isSimulated'] ?? false,
+            };
+
+            if (textRes.isSuccess && textRes.data is Map) {
+              final tData = textRes.data as Map;
+              final actualText = tData['data'] is Map ? tData['data']['text'] : tData['text'];
+              if (actualText != null) extractedData['rawText'] = actualText.toString();
             }
-          }
 
-          if (fieldsRes.isSuccess) {
-            dynamic fData = fieldsRes.data;
-            if (fData is Map && fData['data'] is List) fData = fData['data'];
-            if (fData is List) {
-              for (final item in fData) {
-                if (item is Map && item['fieldName'] != null) {
-                  extractedData[item['fieldName'].toString()] = item['fieldValue'];
+            if (jsonRes.isSuccess && jsonRes.data is Map) {
+              final jdata = jsonRes.data as Map;
+              final mapData = jdata['data'] is Map ? (jdata['data'] as Map) : jdata;
+              if (mapData['fields'] is Map) {
+                final fieldsMap = mapData['fields'] as Map;
+                fieldsMap.forEach((k, v) {
+                  if (v is Map && v['value'] != null) {
+                    extractedData[k.toString()] = v['value'];
+                  }
+                });
+              }
+            }
+
+            if (fieldsRes.isSuccess) {
+              dynamic fData = fieldsRes.data;
+              if (fData is Map && fData['data'] is List) fData = fData['data'];
+              if (fData is List) {
+                for (final item in fData) {
+                  if (item is Map && item['fieldName'] != null) {
+                    extractedData[item['fieldName'].toString()] = item['fieldValue'];
+                  }
                 }
               }
             }
-          }
 
-          if (mounted) {
-            setState(() => _extracted = true);
-            Navigator.of(context).pushReplacementNamed(
-              AppRoutes.reviewHealthRecord,
-              arguments: extractedData,
-            );
+            if (mounted) {
+              setState(() {
+                _isProcessing = false;
+                _extracted = true;
+              });
+              Navigator.of(context).pushReplacementNamed(
+                AppRoutes.reviewHealthRecord,
+                arguments: extractedData,
+              );
+            }
+            return;
+          } else if (status == 'FAILED') {
+            t.cancel();
+            setState(() {
+              _isProcessing = false;
+              _pollErrorMessage = job['failureReason']?.toString() ?? 'OCR processing failed on server';
+            });
+            return;
           }
-          return;
-        } else if (status == 'FAILED') {
+        }
+
+        if (attempts >= 20) {
           t.cancel();
           setState(() {
-            _pollErrorMessage = job['failureReason']?.toString() ?? 'OCR processing failed on server';
+            _isProcessing = false;
+            _pollErrorMessage = 'OCR processing timed out. Please review details manually.';
           });
-          return;
         }
-      }
-
-      if (attempts >= 20) {
+      } catch (e) {
         t.cancel();
-        setState(() {
-          _pollErrorMessage = 'OCR processing timed out. Please review details manually.';
-        });
+        if (mounted) {
+          setState(() {
+            _isProcessing = false;
+            _pollErrorMessage = 'OCR polling failed: $e';
+          });
+        }
       }
     });
   }
@@ -472,7 +547,10 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
                       if (_pollErrorMessage != null) ...[
                         const SizedBox(height: 16),
                         if (_retryExtraction != null)
-                          ElevatedButton(onPressed: () => _retryExtraction!(), child: const Text('Retry OCR')),
+                          ElevatedButton(
+                            onPressed: _isProcessing ? null : () => _retryExtraction!(),
+                            child: Text(_isProcessing ? 'Retrying...' : 'Retry OCR'),
+                          ),
                         if (ModalRoute.of(context)?.settings.arguments is Map && (ModalRoute.of(context)?.settings.arguments as Map)['fileBytes'] is List<int>)
                           TextButton(onPressed: () async {
                             final args = ModalRoute.of(context)!.settings.arguments as Map;

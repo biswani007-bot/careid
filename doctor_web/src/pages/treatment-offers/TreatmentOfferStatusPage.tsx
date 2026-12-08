@@ -20,9 +20,16 @@ import {
   Building,
   Hash,
   ArrowRight,
+  Lock,
 } from 'lucide-react';
 import { TreatmentOfferState, dtoToOfferState, enrichOfferStateWithPatient } from './types';
-import { treatmentOfferService, TreatmentOfferStatusResponse, formatTreatmentOfferError } from '@/services/treatmentOfferService';
+import {
+  treatmentOfferService,
+  TreatmentOfferDTO,
+  TreatmentOfferStatusResponse,
+  BoundFinancingOfferDTO,
+  formatTreatmentOfferError,
+} from '@/services/treatmentOfferService';
 import { patientService } from '@/services/patientService';
 import { useAuth } from '@/context/AuthContext';
 import { extractCleanClinicalIndication } from '@/utils/clinicalDataSanitizer';
@@ -90,7 +97,9 @@ export const TreatmentOfferStatusPage: React.FC = () => {
     return isNaN(d.getTime()) ? fallback : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   };
 
+  const [rawDto, setRawDto] = useState<TreatmentOfferDTO | null>(null);
   const [liveStatus, setLiveStatus] = useState<TreatmentOfferStatusResponse | null>(null);
+  const [boundFinancing, setBoundFinancing] = useState<BoundFinancingOfferDTO | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -109,6 +118,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
     treatmentOfferService.getTreatmentOffer(id)
       .then(async (dto) => {
         if (cancelled) return;
+        setRawDto(dto);
         const mapped = dtoToOfferState(dto);
         if (dto.patientProfileId) {
           try {
@@ -124,10 +134,35 @@ export const TreatmentOfferStatusPage: React.FC = () => {
         if (!cancelled) setLoadError((prev) => prev || formatTreatmentOfferError(err));
       });
 
+    treatmentOfferService.getBoundFinancing(id)
+      .then((fin) => {
+        if (!cancelled) setBoundFinancing(fin);
+      })
+      .catch(() => {
+        if (!cancelled) setBoundFinancing(null);
+      });
+
     return () => {
       cancelled = true;
     };
   }, [id]);
+
+  const effectiveStatus = String(liveStatus?.status || rawDto?.status || offer.status || 'DRAFT').toUpperCase();
+  const isExpired = Boolean(
+    liveStatus?.isExpired ||
+    effectiveStatus === 'EXPIRED' ||
+    (rawDto?.validUntil && new Date(rawDto.validUntil) < new Date())
+  );
+  const isAccepted = (effectiveStatus === 'RATIFIED_ACCEPTED' || effectiveStatus === 'ACCEPTED') && !isExpired;
+  const isDeclinedOrCancelled = effectiveStatus === 'DECLINED' || effectiveStatus === 'CANCELLED';
+  const isDraft = effectiveStatus === 'DRAFT';
+  const isDispatched = ['DISPATCHED', 'PATIENT_REVIEWING', 'RATIFIED_ACCEPTED', 'ACCEPTED'].includes(effectiveStatus);
+  const discountPercent = offer.baselineFee > 0 ? Math.round((offer.calculatedDiscount / offer.baselineFee) * 100) : 0;
+  const currencyCode = rawDto?.currency || offer.currency || 'USD';
+  const financingStatus = String(boundFinancing?.status || '').toUpperCase();
+  const isFinancingConfirmed = boundFinancing
+    ? financingStatus === 'APPROVED' || financingStatus === 'ACTIVE'
+    : !offer.financingEligible;
 
   const monogram = offer.patientName
     .split(' ')
@@ -224,7 +259,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <div className="flex justify-between items-start border-b border-slate-200 pb-3">
                 <div>
                   <h4 className="font-extrabold text-sm text-[#0f172a]">Care ID Clinical Agreement</h4>
-                  <p className="text-slate-500">{offer.facility || 'Hospital Heart Center'}</p>
+                  <p className="text-slate-500">{offer.facility || rawDto?.facilityName || user.organization || 'Clinical Center'}</p>
                 </div>
                 <div className="text-right">
                   <span className="font-bold text-[#3f1d8b]">Offer Ref: #{offer.offerId}</span>
@@ -254,24 +289,24 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <div className="bg-white p-3.5 rounded-lg border border-slate-200 flex flex-col gap-2">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Standard Chargemaster Baseline:</span>
-                  <span className="font-bold">${formatInteger(offer.baselineFee)}</span>
+                  <span className="font-bold">{currencyCode} ${formatCurrency(offer.baselineFee)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-600 font-semibold">
-                  <span>Prompt Cash Settlement Discount (15%):</span>
-                  <span>-${formatInteger(offer.calculatedDiscount)}</span>
+                  <span>Authorized Settlement Discount ({discountPercent}%):</span>
+                  <span>-${formatCurrency(offer.calculatedDiscount)}</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-100 pt-1 font-bold text-slate-800">
                   <span>Net Patient Responsibility:</span>
-                  <span className="text-[#3f1d8b]">{offer.totalPayable}</span>
+                  <span className="text-[#3f1d8b]">{currencyCode} ${formatCurrency(offer.netProcedureCost)}</span>
                 </div>
                 <div className="flex justify-between text-purple-700 text-[11px] pt-1">
                   <span>Financing Structure:</span>
-                  <span>{offer.termMonths > 1 ? `${offer.termMonths} Equal Monthly Installments of ${offer.monthlyInstallment} (${offer.apr})` : `Full Cash Settlement (${offer.totalPayable})`}</span>
+                  <span>{offer.termMonths > 1 ? `${offer.termMonths} Equal Monthly Installments of ${offer.monthlyInstallment} (${offer.apr})` : `Full Settlement (${currencyCode} $${formatCurrency(offer.netProcedureCost)})`}</span>
                 </div>
               </div>
 
               <div className="text-[11px] text-slate-500 leading-relaxed">
-                <strong>HIPAA & Clinical Consent Notice:</strong> This clinical offer has been digitally transmitted via TLS 1.3 encrypted Care ID healthcare protocol. Digital patient execution triggers Cath Lab preparation.
+                <strong>HIPAA & Clinical Consent Notice:</strong> This clinical offer has been digitally transmitted via TLS 1.3 encrypted Care ID healthcare protocol. Digital patient execution authorizes clinical handoff and procedural scheduling.
               </div>
             </div>
 
@@ -303,7 +338,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
           <div className="bg-white rounded-2xl max-w-[400px] w-full p-6 shadow-2xl relative flex flex-col gap-4 border border-slate-200 animate-in fade-in zoom-in-95">
             <h3 className="font-bold text-base text-[#0f172a]">Withdraw Treatment Offer?</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Withdrawing this offer will immediately revoke the patient's access to this prompt settlement package and release the temporary Cath Lab slot reservation.
+              Withdrawing this offer will immediately revoke the patient's access to this settlement package and release any linked procedural slot reservation.
             </p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -365,31 +400,97 @@ export const TreatmentOfferStatusPage: React.FC = () => {
         </button>
       </div>
 
-      {/* 2. SUCCESS & STATUS HERO BANNER (Figma 1:7990) */}
-      <div className="bg-gradient-to-r from-[rgba(236,253,245,0.95)] via-[rgba(240,253,250,0.8)] to-white border border-[rgba(167,243,208,0.9)] content-stretch flex flex-col items-start p-[25px] relative rounded-[16px] shadow-[0px_1px_2px_0px_rgba(0,0,0,0.05)] w-full gap-4">
+      {/* 2. STATUS HERO BANNER (Derived from live offer status) */}
+      <div className={`content-stretch flex flex-col items-start p-[25px] relative rounded-[16px] shadow-[0px_1px_2px_0px_rgba(0,0,0,0.05)] w-full gap-4 border ${
+        isAccepted
+          ? 'bg-gradient-to-r from-[rgba(236,253,245,0.95)] via-[rgba(240,253,250,0.8)] to-white border-[rgba(167,243,208,0.9)]'
+          : isDeclinedOrCancelled || isExpired
+          ? 'bg-gradient-to-r from-rose-50 via-rose-50/60 to-white border-rose-200'
+          : isDraft
+          ? 'bg-gradient-to-r from-slate-50 via-slate-50/70 to-white border-slate-200'
+          : 'bg-gradient-to-r from-amber-50/90 via-amber-50/50 to-white border-amber-200'
+      }`}>
         <div className="flex items-center justify-between w-full">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-full bg-emerald-500 text-white flex items-center justify-center shrink-0 shadow-sm">
-              <CheckCircle2 className="w-6 h-6" />
+            <div className={`w-10 h-10 rounded-full text-white flex items-center justify-center shrink-0 shadow-sm ${
+              isAccepted
+                ? 'bg-emerald-500'
+                : isDeclinedOrCancelled || isExpired
+                ? 'bg-rose-500'
+                : isDraft
+                ? 'bg-slate-500'
+                : 'bg-amber-500'
+            }`}>
+              {isAccepted ? (
+                <CheckCircle2 className="w-6 h-6" />
+              ) : isDeclinedOrCancelled || isExpired ? (
+                <AlertTriangle className="w-6 h-6" />
+              ) : (
+                <Clock className="w-6 h-6" />
+              )}
             </div>
             <div>
-              <div className="flex items-center gap-2.5">
-                <h2 className="text-[20px] font-bold text-[#065f46] leading-tight">
-                  Treatment Offer Sent Successfully
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className={`text-[20px] font-bold leading-tight ${
+                  isAccepted
+                    ? 'text-[#065f46]'
+                    : isDeclinedOrCancelled || isExpired
+                    ? 'text-rose-900'
+                    : isDraft
+                    ? 'text-slate-900'
+                    : 'text-amber-900'
+                }`}>
+                  {isAccepted
+                    ? 'Treatment Offer Accepted & Ratified'
+                    : isExpired
+                    ? 'Treatment Offer Expired'
+                    : effectiveStatus === 'DECLINED'
+                    ? 'Treatment Offer Declined by Patient'
+                    : effectiveStatus === 'CANCELLED'
+                    ? 'Treatment Offer Cancelled'
+                    : isDraft
+                    ? 'Treatment Offer Draft Prepared'
+                    : 'Treatment Offer Dispatched — Awaiting Patient Acceptance'}
                 </h2>
-                <span className="bg-emerald-100 text-[#065f46] border border-emerald-300 text-xs font-bold px-3 py-0.5 rounded-full">
-                  {liveStatus?.status ? `Status: ${liveStatus.status}` : 'Pending Patient Review'} (#{offer.offerId})
+                <span className={`text-xs font-bold px-3 py-0.5 rounded-full border ${
+                  isAccepted
+                    ? 'bg-emerald-100 text-[#065f46] border-emerald-300'
+                    : isDeclinedOrCancelled || isExpired
+                    ? 'bg-rose-100 text-rose-800 border-rose-300'
+                    : isDraft
+                    ? 'bg-slate-100 text-slate-700 border-slate-300'
+                    : 'bg-amber-100 text-amber-800 border-amber-300'
+                }`}>
+                  Status: {isExpired ? 'EXPIRED' : effectiveStatus} (#{offer.offerId})
                 </span>
               </div>
-              <p className="text-xs text-[#047857] font-medium mt-0.5">
-                The structured care plan and 0% financing terms have been delivered via encrypted multi-channel dispatch. {offer.patientName || 'The patient'} can now review, authorize digital financing, or decline this structured clinical care plan.
+              <p className={`text-xs font-medium mt-0.5 ${
+                isAccepted
+                  ? 'text-[#047857]'
+                  : isDeclinedOrCancelled || isExpired
+                  ? 'text-rose-700'
+                  : isDraft
+                  ? 'text-slate-600'
+                  : 'text-amber-800'
+              }`}>
+                {isAccepted
+                  ? `${offer.patientName || 'The patient'} has digitally ratified this structured care plan. Clinical handoff and procedural scheduling are now unlocked.`
+                  : isExpired
+                  ? 'This treatment proposal has passed its expiration date and can no longer be accepted or scheduled.'
+                  : effectiveStatus === 'DECLINED'
+                  ? `${offer.patientName || 'The patient'} declined this treatment offer.${liveStatus?.patientResponseNotes || rawDto?.patientResponseNotes ? ` Reason: ${liveStatus?.patientResponseNotes || rawDto?.patientResponseNotes}` : ''}`
+                  : effectiveStatus === 'CANCELLED'
+                  ? `This treatment offer was withdrawn/cancelled.${liveStatus?.cancellationReason || rawDto?.cancellationReason ? ` Reason: ${liveStatus?.cancellationReason || rawDto?.cancellationReason}` : ''}`
+                  : isDraft
+                  ? 'This treatment proposal is in DRAFT state and has not been dispatched to the patient yet.'
+                  : `The structured care plan has been delivered via encrypted multi-channel dispatch. ${offer.patientName || 'The patient'} must ratify this offer before clinical handoff or scheduling can proceed.`}
               </p>
             </div>
           </div>
         </div>
 
         {/* Quick Metadata Strip */}
-        <div className="flex items-center gap-6 pt-3 border-t border-emerald-200/60 w-full text-xs text-slate-600 font-medium">
+        <div className="flex items-center gap-6 pt-3 border-t border-slate-200/70 w-full text-xs text-slate-600 font-medium flex-wrap">
           <div className="flex items-center gap-1.5">
             <span className="text-slate-400">Offer Ref:</span>
             <strong className="text-slate-900">#{offer.offerId}</strong>
@@ -399,7 +500,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
             <span>
               {offer.dispatchedAt
                 ? `Dispatched: ${formatDateSafe(offer.dispatchedAt)}`
-                : `Status: ${liveStatus?.status || offer.status || 'PENDING'}`}
+                : `Status: ${isExpired ? 'EXPIRED' : effectiveStatus}`}
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -424,7 +525,17 @@ export const TreatmentOfferStatusPage: React.FC = () => {
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
             Offer Lifecycle Trajectory
           </span>
-          <span className="text-xs font-bold text-[#3f1d8b]">Step 3 of 5 In Progress</span>
+          <span className={`text-xs font-bold ${isDeclinedOrCancelled || isExpired ? 'text-rose-600' : isAccepted ? 'text-emerald-700' : 'text-[#3f1d8b]'}`}>
+            {isAccepted
+              ? 'Step 5 of 5 Ready • Accepted'
+              : isExpired
+              ? 'Offer Expired'
+              : isDeclinedOrCancelled
+              ? `Offer ${effectiveStatus}`
+              : isDraft
+              ? 'Step 1 of 5 • Draft'
+              : 'Step 3 of 5 In Progress'}
+          </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-5 gap-3 w-full">
@@ -443,48 +554,114 @@ export const TreatmentOfferStatusPage: React.FC = () => {
           </div>
 
           {/* Phase 2: Dispatched */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col gap-1">
-            <div className="flex items-center gap-1.5 text-emerald-600 text-xs font-bold">
-              <CheckCircle2 className="w-3.5 h-3.5" />
+          <div className={`rounded-xl p-3 flex flex-col gap-1 border ${isDispatched ? 'bg-slate-50 border-slate-200' : 'bg-slate-50/60 border-slate-200 opacity-60'}`}>
+            <div className={`flex items-center gap-1.5 text-xs font-bold ${isDispatched ? 'text-emerald-600' : 'text-slate-500'}`}>
+              {isDispatched && <CheckCircle2 className="w-3.5 h-3.5" />}
               <span>2. Dispatched</span>
             </div>
             <span className="text-[11px] text-slate-500 font-medium">
-              {formatDateSafe(offer.dispatchedAt, 'Pending Dispatch')}
+              {formatDateSafe(offer.dispatchedAt, isDraft ? 'Not Dispatched' : 'Dispatched')}
             </span>
             <span className="text-[10px] text-slate-400">Care ID Gateway</span>
           </div>
 
-          {/* Phase 3: Patient Review (Current Active) */}
-          <div className="bg-[rgba(63,29,139,0.04)] border-2 border-[#3f1d8b] rounded-xl p-3 flex flex-col gap-1 shadow-[0px_0px_0px_3px_rgba(63,29,139,0.1)]">
-            <div className="flex items-center gap-1.5 text-[#3f1d8b] text-xs font-bold">
-              <div className="w-2 h-2 rounded-full bg-[#3f1d8b] animate-pulse" />
+          {/* Phase 3: Patient Review */}
+          <div className={`rounded-xl p-3 flex flex-col gap-1 border ${
+            isAccepted
+              ? 'bg-slate-50 border-slate-200'
+              : isDeclinedOrCancelled || isExpired
+              ? 'bg-rose-50 border-rose-200'
+              : isDispatched
+              ? 'bg-[rgba(63,29,139,0.04)] border-2 border-[#3f1d8b] shadow-[0px_0px_0px_3px_rgba(63,29,139,0.1)]'
+              : 'bg-slate-50/60 border-slate-200 opacity-60'
+          }`}>
+            <div className={`flex items-center gap-1.5 text-xs font-bold ${
+              isAccepted
+                ? 'text-emerald-600'
+                : isDeclinedOrCancelled || isExpired
+                ? 'text-rose-700'
+                : isDispatched
+                ? 'text-[#3f1d8b]'
+                : 'text-slate-500'
+            }`}>
+              {isAccepted ? (
+                <CheckCircle2 className="w-3.5 h-3.5" />
+              ) : isDispatched && !isDeclinedOrCancelled && !isExpired ? (
+                <div className="w-2 h-2 rounded-full bg-[#3f1d8b] animate-pulse" />
+              ) : null}
               <span>3. Patient Review</span>
             </div>
-            <span className="text-[11px] font-bold text-[#0f172a]">Awaiting Patient Decision</span>
-            <span className="text-[10px] text-purple-700 font-semibold">14 Days Remaining</span>
+            <span className="text-[11px] font-bold text-[#0f172a]">
+              {isAccepted
+                ? 'Reviewed & Accepted'
+                : isExpired
+                ? 'Window Expired'
+                : isDeclinedOrCancelled
+                ? `Offer ${effectiveStatus}`
+                : isDispatched
+                ? 'Awaiting Patient Decision'
+                : 'Pending Dispatch'}
+            </span>
+            <span className="text-[10px] text-slate-500 font-semibold">
+              {liveStatus?.patientViewedAt
+                ? `Viewed ${formatDateSafe(liveStatus.patientViewedAt)}`
+                : liveStatus?.validUntil
+                ? `Valid until ${new Date(liveStatus.validUntil).toLocaleDateString()}`
+                : 'Awaiting view'}
+            </span>
           </div>
 
           {/* Phase 4: Digital Sign-Off */}
-          <div className="bg-slate-50/60 border border-slate-200 rounded-xl p-3 flex flex-col gap-1 opacity-60">
-            <span className="text-slate-500 text-xs font-bold">4. Digital Sign-Off</span>
-            <span className="text-[11px] text-slate-400 font-medium">Pending Execution</span>
-            <span className="text-[10px] text-slate-400">0% APR Contract</span>
+          <div className={`rounded-xl p-3 flex flex-col gap-1 border ${
+            isAccepted
+              ? 'bg-slate-50 border-slate-200'
+              : 'bg-slate-50/60 border-slate-200 opacity-60'
+          }`}>
+            <div className={`flex items-center gap-1.5 text-xs font-bold ${isAccepted ? 'text-emerald-600' : 'text-slate-500'}`}>
+              {isAccepted && <CheckCircle2 className="w-3.5 h-3.5" />}
+              <span>4. Digital Sign-Off</span>
+            </div>
+            <span className="text-[11px] text-slate-500 font-medium">
+              {isAccepted
+                ? formatDateSafe(liveStatus?.patientRespondedAt || rawDto?.patientRespondedAt, 'Ratified')
+                : isDeclinedOrCancelled || isExpired
+                ? 'Not Executed'
+                : 'Pending Execution'}
+            </span>
+            <span className="text-[10px] text-slate-400">
+              {offer.termMonths > 1 ? `${offer.apr} APR Plan` : 'Direct Settlement'}
+            </span>
           </div>
 
-          {/* Phase 5: Clinical Handoff & Cath Lab */}
+          {/* Phase 5: Clinical Handoff */}
           <button
             type="button"
-            onClick={() => navigate(`/treatment-offers/${offer.offerId}/accepted`, { state: offer })}
-            className="bg-purple-50/50 hover:bg-purple-50 border border-purple-200 hover:border-purple-300 rounded-xl p-3 flex flex-col gap-1 transition-all text-left cursor-pointer group"
+            disabled={!isAccepted}
+            onClick={() => isAccepted && navigate(`/treatment-offers/${offer.offerId}/accepted`, { state: offer })}
+            className={`rounded-xl p-3 flex flex-col gap-1 transition-all text-left border ${
+              isAccepted
+                ? 'bg-purple-50/70 hover:bg-purple-50 border-purple-300 hover:border-purple-400 cursor-pointer group'
+                : 'bg-slate-50/60 border-slate-200 opacity-60 cursor-not-allowed'
+            }`}
           >
             <div className="flex items-center justify-between w-full">
-              <span className="text-[#3f1d8b] text-xs font-bold group-hover:underline">5. Clinical Handoff</span>
-              <span className="bg-[#3f1d8b] text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">
-                Proceed
+              <span className={`text-xs font-bold ${isAccepted ? 'text-[#3f1d8b] group-hover:underline' : 'text-slate-500'}`}>
+                5. Clinical Handoff
               </span>
+              {isAccepted ? (
+                <span className="bg-[#3f1d8b] text-white text-[9px] font-bold px-1.5 py-0.5 rounded-full">
+                  Proceed
+                </span>
+              ) : (
+                <Lock className="w-3.5 h-3.5 text-slate-400" />
+              )}
             </div>
-            <span className="text-[11px] text-[#3f1d8b] font-medium">Offer Accepted</span>
-            <span className="text-[10px] text-slate-500">Begin Scheduling Flow →</span>
+            <span className={`text-[11px] font-medium ${isAccepted ? 'text-[#3f1d8b]' : 'text-slate-400'}`}>
+              {isAccepted ? 'Offer Accepted' : 'Locked'}
+            </span>
+            <span className="text-[10px] text-slate-500">
+              {isAccepted ? 'Begin Scheduling Flow →' : 'Requires Patient Acceptance'}
+            </span>
           </button>
         </div>
       </div>
@@ -505,7 +682,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
                     Target Procedure Specifications
                   </h3>
                   <p className="text-[12px] text-slate-500 font-medium">
-                    {offer.cptCode} Verified • Diagnostic Angiogram
+                    {offer.cptCode ? `${offer.cptCode} Verified • ` : ''}{offer.procedureName}
                   </p>
                 </div>
               </div>
@@ -514,7 +691,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
                   Baseline Fee
                 </span>
                 <span className="text-base font-extrabold text-[#0f172a]">
-                  ${formatCurrency(offer.baselineFee)}
+                  {currencyCode} ${formatCurrency(offer.baselineFee)}
                 </span>
               </div>
             </div>
@@ -549,16 +726,16 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <div className="flex items-center justify-between p-3 border-b border-slate-100 bg-[#f8fafc]">
                 <span className="text-slate-600 font-medium">Standard Hospital Chargemaster Baseline</span>
                 <span className="font-bold text-slate-800">
-                  ${formatCurrency(offer.baselineFee)}
+                  {currencyCode} ${formatCurrency(offer.baselineFee)}
                 </span>
               </div>
               <div className="flex items-center justify-between p-3 border-b border-slate-100 bg-emerald-50/40">
                 <div className="flex flex-col">
                   <span className="text-emerald-800 font-bold">
-                    Authorized Prompt Cash Settlement Discount ({offer.discountValue || 15}.0%)
+                    Authorized Prompt Cash Settlement Discount ({discountPercent}%)
                   </span>
                   <span className="text-[11px] text-emerald-600">
-                    Authorized clinician prompt-payment incentive (Under 20% cap)
+                    Authorized clinician prompt-payment incentive
                   </span>
                 </div>
                 <span className="font-extrabold text-emerald-700 text-sm">
@@ -568,24 +745,26 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <div className="flex items-center justify-between p-3 border-b border-slate-100 bg-[#f8fafc]">
                 <span className="text-slate-600 font-medium">Net Discounted Procedure Baseline</span>
                 <span className="font-bold text-slate-800">
-                  ${formatCurrency(offer.netProcedureCost)}
+                  {currencyCode} ${formatCurrency(offer.netProcedureCost)}
                 </span>
               </div>
               <div className="flex items-center justify-between p-3 border-b border-slate-100 bg-white">
-                <span className="text-slate-600 font-medium">Insurance Contribution (Self-Pay Patient)</span>
-                <span className="font-bold text-slate-500">Self-Pay ($0.00)</span>
+                <span className="text-slate-600 font-medium">Coverage / Payer Mode</span>
+                <span className="font-bold text-slate-500">{offer.insuranceStatus}</span>
               </div>
               <div className="flex items-center justify-between p-3.5 bg-purple-50/60 font-bold">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[#0f172a] text-xs uppercase tracking-wide">
                     Total Patient Payment Responsibility
                   </span>
-                  <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                    ${formatInteger(offer.calculatedDiscount)} USD • {offer.discountValue || 15}% Prompt Reduction
-                  </span>
+                  {offer.calculatedDiscount > 0 && (
+                    <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                      ${formatInteger(offer.calculatedDiscount)} {currencyCode} • {discountPercent}% Reduction
+                    </span>
+                  )}
                 </div>
                 <span className="text-base text-[#3f1d8b] font-extrabold">
-                  ${formatCurrency(offer.netProcedureCost)}
+                  {currencyCode} ${formatCurrency(offer.netProcedureCost)}
                 </span>
               </div>
             </div>
@@ -603,12 +782,24 @@ export const TreatmentOfferStatusPage: React.FC = () => {
                     Active Financing Integration
                   </h3>
                   <p className="text-[12px] text-slate-500 font-medium">
-                    Pre-Approved Terms • {offer.financingPackageName}
+                    {boundFinancing
+                      ? `${isFinancingConfirmed ? 'Approved' : `Status: ${boundFinancing.status}`} • ${boundFinancing.partnerName}`
+                      : offer.financingEligible
+                      ? `Proposed Terms • ${offer.financingPackageName}`
+                      : 'Prompt Cash Settlement'}
                   </p>
                 </div>
               </div>
-              <span className="bg-[#3f1d8b] text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-                {offer.termMonths > 1 ? `${offer.termMonths} Equal Monthly Payments` : 'Single Settlement'}
+              <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                isFinancingConfirmed
+                  ? 'bg-[#3f1d8b] text-white'
+                  : 'bg-amber-100 text-amber-800 border border-amber-200'
+              }`}>
+                {boundFinancing && !isFinancingConfirmed
+                  ? 'Pending Review'
+                  : offer.termMonths > 1
+                  ? `${offer.termMonths} Equal Monthly Payments`
+                  : 'Single Settlement'}
               </span>
             </div>
 
@@ -662,8 +853,8 @@ export const TreatmentOfferStatusPage: React.FC = () => {
                   2
                 </div>
                 <div>
-                  <strong className="text-slate-900 block">Cath Lab Slot Clearance & Scheduling</strong>
-                  Upon digital execution, procedural suite scheduling is authorized and registered across department calendars.
+                  <strong className="text-slate-900 block">Pre-Op Clearance & Procedural Scheduling</strong>
+                  Upon digital execution, clinical handoff and doctor procedure scheduling are authorized across facility calendars.
                 </div>
               </div>
 
@@ -756,8 +947,13 @@ export const TreatmentOfferStatusPage: React.FC = () => {
             {/* Resend Button */}
             <button
               type="button"
+              disabled={isAccepted || isDeclinedOrCancelled || isExpired || isDraft}
               onClick={handleResendSms}
-              className="w-full py-2.5 border border-[#e2e8f0] rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+              className={`w-full py-2.5 border border-[#e2e8f0] rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-2 shadow-xs ${
+                isAccepted || isDeclinedOrCancelled || isExpired || isDraft
+                  ? 'text-slate-400 bg-slate-50 cursor-not-allowed'
+                  : 'text-slate-700 hover:bg-slate-50 cursor-pointer'
+              }`}
             >
               <RotateCcw className="w-3.5 h-3.5 text-slate-500" />
               <span>Resend Patient SMS Link</span>
@@ -774,11 +970,25 @@ export const TreatmentOfferStatusPage: React.FC = () => {
             <div className="flex flex-col gap-2.5">
               <button
                 type="button"
-                onClick={() => navigate(`/treatment-offers/${offer.offerId}/accepted`, { state: offer })}
-                className="w-full py-3 bg-[#24005A] hover:bg-[#34007a] text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 cursor-pointer"
+                disabled={!isAccepted}
+                onClick={() => isAccepted && navigate(`/treatment-offers/${offer.offerId}/accepted`, { state: offer })}
+                className={`w-full py-3 text-xs font-bold rounded-xl shadow-md transition-all flex items-center justify-center gap-2 ${
+                  isAccepted
+                    ? 'bg-[#24005A] hover:bg-[#34007a] text-white cursor-pointer'
+                    : 'bg-slate-100 text-slate-400 border border-slate-200 shadow-none cursor-not-allowed'
+                }`}
               >
-                <span>Proceed to Clinical Handoff & Scheduling</span>
-                <ArrowRight className="w-4 h-4 text-emerald-400" />
+                {!isAccepted && <Lock className="w-4 h-4 text-slate-400" />}
+                <span>
+                  {isAccepted
+                    ? 'Proceed to Clinical Handoff & Scheduling'
+                    : isExpired
+                    ? 'Locked — Offer Expired'
+                    : isDeclinedOrCancelled
+                    ? `Locked — Offer ${effectiveStatus}`
+                    : 'Awaiting Patient Acceptance'}
+                </span>
+                {isAccepted && <ArrowRight className="w-4 h-4 text-emerald-400" />}
               </button>
 
               <button
@@ -792,23 +1002,42 @@ export const TreatmentOfferStatusPage: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() =>
+                disabled={!isDraft}
+                onClick={() => {
+                  if (!isDraft) return;
+                  const params = new URLSearchParams();
+                  const targetOfferId = offer.offerId || id;
+                  if (targetOfferId) {
+                    params.set('offerId', targetOfferId);
+                  }
+                  if (offer.patientId) {
+                    params.set('patientId', offer.patientId);
+                  }
+                  const qs = params.toString();
                   navigate(
-                    offer.patientId
-                      ? `/treatment-offers/new/step-1?patientId=${encodeURIComponent(offer.patientId)}`
-                      : '/treatment-offers/new/step-1',
+                    `/treatment-offers/new/step-1${qs ? `?${qs}` : ''}`,
                     { state: offer }
-                  )
-                }
-                className="w-full py-2.5 border border-[#e2e8f0] bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                  );
+                }}
+                className={`w-full py-2.5 border border-[#e2e8f0] text-xs font-bold rounded-xl transition-colors ${
+                  isDraft
+                    ? 'bg-white hover:bg-slate-50 text-slate-700 cursor-pointer'
+                    : 'bg-slate-50 text-slate-400 cursor-not-allowed'
+                }`}
+                title={!isDraft ? 'Only DRAFT offers can be modified' : undefined}
               >
-                Modify Offer Terms
+                Modify Offer Terms {!isDraft && '(Draft Only)'}
               </button>
 
               <button
                 type="button"
+                disabled={isDeclinedOrCancelled || isExpired}
                 onClick={() => setShowWithdrawConfirm(true)}
-                className="w-full py-2 text-rose-600 hover:text-rose-700 hover:bg-rose-50 text-xs font-bold rounded-xl transition-colors cursor-pointer"
+                className={`w-full py-2 text-xs font-bold rounded-xl transition-colors ${
+                  isDeclinedOrCancelled || isExpired
+                    ? 'text-slate-400 cursor-not-allowed'
+                    : 'text-rose-600 hover:text-rose-700 hover:bg-rose-50 cursor-pointer'
+                }`}
               >
                 Withdraw / Cancel Offer
               </button>
@@ -840,20 +1069,47 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <span className="font-semibold text-slate-800">{offer.attendingDoctor || 'Attending Physician'}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">Department:</span>
-              <span className="font-semibold text-slate-800">Cardiology Department</span>
+              <span className="text-slate-400">Facility:</span>
+              <span className="font-semibold text-slate-800">{offer.facility || rawDto?.facilityName || user.organization || 'Clinical Center'}</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">Hospital Rulebook:</span>
-              <span className="font-semibold text-emerald-600">Prompt-Pay Standard 2026</span>
+              <span className="text-slate-400">Offer Version:</span>
+              <span className="font-semibold text-slate-800">v{rawDto?.version ?? liveStatus?.version ?? offer.version ?? 1}.0</span>
+            </div>
+            <div className="flex flex-col gap-1.5 pt-2 border-t border-slate-100">
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">
+                Lifecycle History ({rawDto?.history?.length ?? 0} Events)
+              </span>
+              {rawDto?.history && rawDto.history.length > 0 ? (
+                <div className="flex flex-col gap-1.5 max-h-44 overflow-y-auto pr-1">
+                  {rawDto.history.map((entry) => (
+                    <div key={entry.id} className="bg-slate-50 border border-slate-200 rounded-lg p-2 flex flex-col gap-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[11px] text-[#0f172a]">{entry.action}</span>
+                        <span className="text-[10px] text-slate-400">{formatDateSafe(entry.createdAt)}</span>
+                      </div>
+                      <span className="text-[10px] text-slate-500">
+                        {entry.previousStatus} → {entry.newStatus} • {entry.performerRole}
+                      </span>
+                      {entry.notes && (
+                        <span className="text-[10px] text-slate-600 italic">{entry.notes}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-400 bg-slate-50 p-2 rounded border border-slate-200">
+                  No history events recorded yet.
+                </div>
+              )}
             </div>
             <div className="flex flex-col gap-1 pt-1 border-t border-slate-100">
               <span className="text-[10px] text-slate-400 uppercase tracking-wide">
-                Immutable Cryptographic Hash:
+                Offer Reference Hash:
               </span>
               <div className="flex items-center gap-1.5 font-mono text-[11px] text-slate-500 bg-slate-50 p-1.5 rounded border border-slate-200 break-all">
                 <Hash className="w-3.5 h-3.5 shrink-0 text-purple-600" />
-                <span>SHA256-8921-TR-VERIFIED-7A890D</span>
+                <span>{offer.auditHash || rawDto?.id || offer.offerId}</span>
               </div>
             </div>
           </div>

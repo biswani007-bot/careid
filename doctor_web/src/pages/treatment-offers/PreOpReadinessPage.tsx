@@ -18,7 +18,12 @@ import {
   Check,
 } from 'lucide-react';
 import { TreatmentOfferState, AppointmentRecord, dtoToOfferState, enrichOfferStateWithPatient } from './types';
-import { treatmentOfferService, formatTreatmentOfferError } from '@/services/treatmentOfferService';
+import {
+  treatmentOfferService,
+  PreOpClearanceDTO,
+  BoundFinancingOfferDTO,
+  formatTreatmentOfferError,
+} from '@/services/treatmentOfferService';
 import { patientService, VitalSignsDTO } from '@/services/patientService';
 import {
   appointmentService,
@@ -81,6 +86,9 @@ export const PreOpReadinessPage: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
+  const [clearance, setClearance] = useState<PreOpClearanceDTO | null>(null);
+  const [boundFinancing, setBoundFinancing] = useState<BoundFinancingOfferDTO | null>(null);
+
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
@@ -102,6 +110,22 @@ export const PreOpReadinessPage: React.FC = () => {
       })
       .catch((err: unknown) => {
         if (!cancelled) setLoadError(formatTreatmentOfferError(err));
+      });
+
+    treatmentOfferService.getPreOpClearance(id)
+      .then((clr) => {
+        if (!cancelled) setClearance(clr);
+      })
+      .catch(() => {
+        if (!cancelled) setClearance(null);
+      });
+
+    treatmentOfferService.getBoundFinancing(id)
+      .then((fin) => {
+        if (!cancelled) setBoundFinancing(fin);
+      })
+      .catch(() => {
+        if (!cancelled) setBoundFinancing(null);
       });
 
     return () => {
@@ -207,11 +231,27 @@ export const PreOpReadinessPage: React.FC = () => {
   };
 
   // Calculate dynamic clearance percentage
+  const discountPercent = offer.baselineFee > 0 ? Math.round((offer.calculatedDiscount / offer.baselineFee) * 100) : 0;
+  const financingStatus = String(boundFinancing?.status || '').toUpperCase();
+  const isFinancingConfirmed = boundFinancing
+    ? financingStatus === 'APPROVED' || financingStatus === 'ACTIVE'
+    : !offer.financingEligible;
+  const hasPendingMandatoryClearance = Boolean(
+    clearance?.requirements?.some(
+      (r) => r.isMandatory && !['CLEARED', 'APPROVED', 'WAIVED'].includes(String(r.status).toUpperCase())
+    )
+  );
+  const isBackendCleared = clearance
+    ? String(clearance.overallStatus || '').toUpperCase() === 'CLEARED' && !hasPendingMandatoryClearance
+    : true;
+
   const isSuiteReserved = Boolean(realAppointment && realAppointment.status !== 'CANCELLED');
   const baseCleared = isSuiteReserved ? 8 : 7;
   const clearedCount = baseCleared + (labCleared ? 2 : 0) + (anesthesiaCleared ? 1 : 0);
   const totalGates = 11;
-  const isFullyCleared = (clearedCount === totalGates && isSuiteReserved) || readinessRecord?.decision === 'GO';
+  const isFullyCleared =
+    isBackendCleared &&
+    ((clearedCount === totalGates && isSuiteReserved) || readinessRecord?.decision === 'GO');
   const percentage = Math.round((clearedCount / totalGates) * 100);
 
   const handleSignOffAndAdvance = async () => {
@@ -365,10 +405,10 @@ export const PreOpReadinessPage: React.FC = () => {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-[#0f172a]">
-              Cath Lab Pre-Procedure Clinical Readiness Checklist
+              Pre-Procedure Clinical Readiness Checklist
             </h1>
             <p className="text-xs text-slate-500 mt-1 max-w-2xl leading-relaxed">
-              Comprehensive multi-disciplinary gatekeeper audit verifying financial, legal, laboratory, pharmacological, and facility prerequisites prior to cardiac catheterization.
+              Comprehensive multi-disciplinary gatekeeper audit verifying financial, legal, laboratory, pharmacological, and facility prerequisites prior to {offer.procedureName}.
             </p>
           </div>
 
@@ -453,8 +493,12 @@ export const PreOpReadinessPage: React.FC = () => {
                   Category 1: Financial & Legal Authorization
                 </h3>
               </div>
-              <span className="bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1">
-                <CheckCircle2 className="size-3" /> 100% Cleared
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 ${
+                isFinancingConfirmed
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-amber-100 text-amber-800'
+              }`}>
+                <CheckCircle2 className="size-3" /> {isFinancingConfirmed ? '100% Cleared' : 'Pending Review'}
               </span>
             </div>
 
@@ -469,14 +513,14 @@ export const PreOpReadinessPage: React.FC = () => {
                       <span className="bg-emerald-100 text-emerald-800 text-[9px] font-bold px-1.5 py-0.2 rounded">COMPLETED</span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      15% Prompt settlement discount applied; $4,420.00 underwritten via primary electronic bank transfer.
+                      {discountPercent}% settlement discount applied; {offer.totalPayable || `$${offer.netProcedureCost.toLocaleString()}`} underwritten.
                     </p>
-                    <span className="text-[10px] text-slate-400 font-mono">Ledger Ref: #REV-2026-88519 • Settled Oct 18, 2026 @ 14:22 EST</span>
+                    <span className="text-[10px] text-slate-400 font-mono">Offer Ref: #{offer.offerId}</span>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => triggerToast('Receipt #REV-2026-88519 downloaded.')}
+                  onClick={() => triggerToast(`Offer #${offer.offerId} financial summary viewed.`)}
                   className="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg cursor-pointer shrink-0"
                 >
                   View Receipt
@@ -484,18 +528,28 @@ export const PreOpReadinessPage: React.FC = () => {
               </div>
 
               {/* Item 2 */}
-              <div className="p-3.5 rounded-xl bg-emerald-50/40 border border-emerald-100 flex items-center justify-between">
+              <div className={`p-3.5 rounded-xl border flex items-center justify-between ${
+                isFinancingConfirmed ? 'bg-emerald-50/40 border-emerald-100' : 'bg-amber-50/40 border-amber-200'
+              }`}>
                 <div className="flex items-start gap-3">
-                  <CheckCircle2 className="size-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <CheckCircle2 className={`size-4 shrink-0 mt-0.5 ${isFinancingConfirmed ? 'text-emerald-600' : 'text-amber-600'}`} />
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-800">2. Care ID 0% APR Financing Agreement</span>
-                      <span className="bg-emerald-100 text-emerald-800 text-[9px] font-bold px-1.5 py-0.2 rounded">COMPLETED</span>
+                      <span className="font-bold text-slate-800">2. {boundFinancing?.partnerName || offer.financingPackageName}</span>
+                      <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
+                        isFinancingConfirmed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                      }`}>
+                        {isFinancingConfirmed ? 'COMPLETED' : 'PENDING REVIEW'}
+                      </span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      In-house 12-month agreement locked (#FIN-TR8921-12M) for post-procedure cardiac rehabilitation rider.
+                      {offer.termMonths > 1
+                        ? `${offer.termMonths}-month installment plan (#FIN-${(offer.offerId || 'REC').slice(0, 8).toUpperCase()}) at ${offer.apr} APR.`
+                        : `Direct settlement agreement (#FIN-${(offer.offerId || 'REC').slice(0, 8).toUpperCase()}).`}
                     </p>
-                    <span className="text-[10px] text-slate-400 font-mono">Credit Assurance ID: #CRD-0052-768 • Automated Autopay Activated</span>
+                    <span className="text-[10px] text-slate-400 font-mono">
+                      Status: {boundFinancing?.status || (isFinancingConfirmed ? 'APPROVED' : 'PENDING')}
+                    </span>
                   </div>
                 </div>
                 <button
@@ -517,9 +571,9 @@ export const PreOpReadinessPage: React.FC = () => {
                       <span className="bg-emerald-100 text-emerald-800 text-[9px] font-bold px-1.5 py-0.2 rounded">COMPLETED</span>
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Electronically executed via Care ID mobile app on Oct 19, 2026. Biometric facial token matching national EHR standards.
+                      Electronically executed via Care ID mobile app. Biometric token verified against patient record.
                     </p>
-                    <span className="text-[10px] text-slate-400 font-mono">Cryptographic SHA-256 Sign Verified • Witnessed by Clinical Navigator Merri Dunn, RN</span>
+                    <span className="text-[10px] text-slate-400 font-mono">Cryptographic Verification • Attending: {doctorName}</span>
                   </div>
                 </div>
                 <button
@@ -667,7 +721,13 @@ export const PreOpReadinessPage: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => navigate('/records/imaging')}
+                  onClick={() => {
+                    const params = new URLSearchParams();
+                    if (offer.patientId) params.set('patientId', offer.patientId);
+                    if (id) params.set('returnTo', `/treatment-offers/${encodeURIComponent(id)}/pre-op`);
+                    const qs = params.toString();
+                    navigate(qs ? `/records/imaging?${qs}` : '/records/imaging');
+                  }}
                   className="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-lg cursor-pointer shrink-0"
                 >
                   Inspect Findings
@@ -830,7 +890,7 @@ export const PreOpReadinessPage: React.FC = () => {
                   )}
                   <div>
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-800">10. Cath Lab Suite Reservation & Resource Allocation</span>
+                      <span className="font-bold text-slate-800">10. Procedure Slot & Resource Allocation</span>
                       <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded ${
                         isSuiteReserved ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'
                       }`}>
@@ -839,12 +899,12 @@ export const PreOpReadinessPage: React.FC = () => {
                     </div>
                     <p className="text-[11px] text-slate-600 mt-0.5">
                       {isSuiteReserved
-                        ? `${offer.facility || 'Interventional Suite'} locked for ${appointment.scheduledDate} (${appointment.scheduledTime}). C-Arm Fluoroscopy calibrated. Sterile tray pre-allocated.`
-                        : 'Suite reservation pending. No procedural appointment has been confirmed in the schedule yet.'}
+                        ? `${offer.facility || 'Clinical Facility'} locked for ${appointment.scheduledDate} (${appointment.scheduledTime}).`
+                        : 'Procedure reservation pending. No procedural appointment has been confirmed in the schedule yet.'}
                     </p>
                     <span className="text-[10px] text-slate-400 font-mono">
                       {isSuiteReserved
-                        ? 'Resource Allocation #STE-SUITE-391 • Team Leads: Lead RN / Ramos'
+                        ? `Appointment #${realAppointment?.appointmentNumber || realAppointment?.id?.slice(0, 8).toUpperCase() || 'CONFIRMED'} • Attending: ${doctorName}`
                         : 'Awaiting doctor procedural slot selection'}
                     </span>
                   </div>

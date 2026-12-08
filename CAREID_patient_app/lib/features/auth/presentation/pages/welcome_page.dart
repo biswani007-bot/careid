@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/theme/app_colors.dart';
 
 /// Page 2: Welcome Screen
@@ -38,12 +39,10 @@ class _WelcomePageState extends State<WelcomePage> {
               const SizedBox(height: 12),
 
               // Hero Logo
-              Center(
-                child: Image.asset(
-                  'assets/images/care_id_logo_welcome.png',
-                  width: 200,
-                  height: 113,
-                  fit: BoxFit.contain,
+              const Center(
+                child: CareIdBrandLogo(
+                  width: 220,
+                  height: 146,
                 ),
               ),
 

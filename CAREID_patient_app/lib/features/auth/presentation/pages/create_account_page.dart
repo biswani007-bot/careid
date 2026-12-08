@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/utils/country_code_helper.dart';
 import '../../data/auth_service.dart';
@@ -206,12 +207,10 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                 const SizedBox(height: 8),
 
                 // Care ID Brand Logo
-                Center(
-                  child: Image.asset(
-                    'assets/images/care_id_logo_small.png',
-                    width: 108,
-                    height: 64,
-                    fit: BoxFit.contain,
+                const Center(
+                  child: CareIdBrandLogo(
+                    width: 150,
+                    height: 98,
                   ),
                 ),
 

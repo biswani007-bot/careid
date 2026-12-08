@@ -269,12 +269,16 @@ class InsuranceService {
     required String ocrId,
     required String providerName,
     required String policyNumber,
+    String? memberName,
     String? coverageDetails,
   }) async {
     final confirmedData = <String, dynamic>{
       'providerName': providerName,
       'policyNumber': policyNumber,
     };
+    if (memberName != null && memberName.trim().isNotEmpty) {
+      confirmedData['memberName'] = memberName.trim();
+    }
     if (coverageDetails != null && coverageDetails.trim().isNotEmpty) {
       confirmedData['coverageDetails'] = coverageDetails.trim();
     }
@@ -360,6 +364,26 @@ class InsuranceService {
       response.statusCode,
       response.errorMessage ?? 'Failed to load financing applications',
       [],
+    );
+  }
+
+  /// Submits a patient financing application via POST /financing/apply
+  Future<ApiResponse<Map<String, dynamic>>> applyForFinancing(
+    Map<String, dynamic> payload,
+  ) async {
+    final response = await _client.post('/financing/apply', body: payload);
+    if (response.isSuccess) {
+      final map = _unwrapMap(response.data);
+      if (map != null) {
+        return ApiResponse.success(response.statusCode, map);
+      }
+      return ApiResponse.success(response.statusCode, {});
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to submit financing application',
+      {},
+      response.errorData,
     );
   }
 

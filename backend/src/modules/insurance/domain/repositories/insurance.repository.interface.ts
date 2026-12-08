@@ -26,12 +26,12 @@ export interface IInsuranceRepository {
   createPlan(data: any): Promise<InsurancePlanEntity>;
   findPlans(providerId?: string): Promise<InsurancePlanEntity[]>;
 
-  createPolicy(patientProfileId: string, providerName: string, policyNumber: string, coverageDetails?: string): Promise<InsurancePolicyEntity>;
+  createPolicy(patientProfileId: string, providerName: string, policyNumber: string, coverageDetails?: string, memberName?: string): Promise<InsurancePolicyEntity>;
   createFullPolicy(data: any): Promise<InsurancePolicyEntity>;
   findPolicyById(id: string, includeDeleted?: boolean): Promise<InsurancePolicyEntity | null>;
   findPolicyByProfileId(patientProfileId: string, includeDeleted?: boolean): Promise<InsurancePolicyEntity | null>;
   findPoliciesByProfile(patientProfileId: string, includeDeleted?: boolean): Promise<InsurancePolicyEntity[]>;
-  updatePolicy(id: string, providerName: string, policyNumber: string, coverageDetails?: string): Promise<InsurancePolicyEntity>;
+  updatePolicy(id: string, providerName: string, policyNumber: string, coverageDetails?: string, memberName?: string): Promise<InsurancePolicyEntity>;
   updatePolicyDetails(id: string, data: any): Promise<InsurancePolicyEntity>;
   softDeletePolicy(id: string): Promise<void>;
   searchPolicies(query: string): Promise<InsurancePolicyEntity[]>;

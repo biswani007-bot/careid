@@ -275,4 +275,72 @@ describe('FamilyService', () => {
       expect(result.isDependent).toBe(true);
     });
   });
+
+  describe('consent categories & expiry enforcement', () => {
+    it('supports DENTAL_RECORDS and VISION_RECORDS and rejects past expiry dates', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findFamilyMemberById.mockResolvedValue({ id: mockMemberId, patientProfileId: mockProfileId });
+      mockRepo.findConsentsByMember.mockResolvedValue([]);
+
+      await expect(
+        service.grantConsent(mockUserId, {
+          familyMemberId: mockMemberId,
+          category: 'DENTAL_RECORDS' as any,
+          expiresAt: '2020-01-01',
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      const futureDate = new Date(Date.now() + 86400000 * 30).toISOString();
+      mockRepo.createConsentRecord.mockResolvedValue({
+        id: mockConsentId,
+        patientProfileId: mockProfileId,
+        familyMemberId: mockMemberId,
+        category: 'VISION_RECORDS',
+        isActive: true,
+        grantedAt: new Date(),
+        expiresAt: new Date(futureDate),
+        createdAt: new Date(),
+      });
+      const res = await service.grantConsent(mockUserId, {
+        familyMemberId: mockMemberId,
+        category: 'VISION_RECORDS' as any,
+        expiresAt: futureDate,
+      });
+      expect(res.category).toBe('VISION_RECORDS');
+      expect(res.isActive).toBe(true);
+    });
+
+    it('automatically expires past-due consents when listing active consents', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      const pastDate = new Date(Date.now() - 86400000);
+      const futureDate = new Date(Date.now() + 86400000 * 10);
+      mockRepo.findConsentsByProfile.mockResolvedValue([
+        {
+          id: 'c-expired',
+          patientProfileId: mockProfileId,
+          familyMemberId: mockMemberId,
+          category: 'MEDICAL_RECORDS',
+          isActive: true,
+          grantedAt: new Date(),
+          expiresAt: pastDate,
+          createdAt: new Date(),
+        },
+        {
+          id: 'c-valid',
+          patientProfileId: mockProfileId,
+          familyMemberId: mockMemberId,
+          category: 'DENTAL_RECORDS',
+          isActive: true,
+          grantedAt: new Date(),
+          expiresAt: futureDate,
+          createdAt: new Date(),
+        },
+      ]);
+
+      const active = await service.getConsents(mockUserId);
+      expect(active).toHaveLength(1);
+      expect(active[0].id).toBe('c-valid');
+      expect(mockRepo.updateConsentRecord).toHaveBeenCalledWith('c-expired', expect.objectContaining({ isActive: false }));
+    });
+  });
 });

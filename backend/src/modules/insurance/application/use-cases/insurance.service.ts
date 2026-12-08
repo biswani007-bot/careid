@@ -28,6 +28,7 @@ import { QrEntityType } from '@modules/qr/presentation/dto/generate-qr.dto';
 import { B2StorageService } from '@modules/storage/infrastructure/b2-storage.service';
 import { Logger } from 'nestjs-pino';
 import { OcrWorkerClient, OcrWorkerResponse } from '@modules/ocr/infrastructure/clients/ocr-worker.client';
+import { GeminiOcrClient } from '@modules/ocr/infrastructure/clients/gemini-ocr.client';
 import { DocumentFieldExtractor } from '@modules/ocr/domain/services/document-field-extractor';
 import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
 
@@ -44,6 +45,8 @@ export class InsuranceService {
     private readonly ocrWorkerClient?: OcrWorkerClient,
     @Optional()
     private readonly doctorAccessService?: DoctorPatientAccessService,
+    @Optional()
+    private readonly geminiOcrClient?: GeminiOcrClient,
   ) {}
 
   private async resolveProfile(userId: string, patientId?: string): Promise<string> {
@@ -168,6 +171,7 @@ export class InsuranceService {
       planId: p.planId || undefined,
       providerName: p.providerName,
       policyNumber: p.policyNumber,
+      memberName: p.memberName || undefined,
       groupNumber: p.groupNumber || undefined,
       insuranceType: p.insuranceType || undefined,
       isPrimary: p.isPrimary ?? undefined,
@@ -232,10 +236,10 @@ export class InsuranceService {
     let policy = await this.repository.findPolicyByProfileId(profileId);
 
     if (!policy) {
-      policy = await this.repository.createPolicy(profileId, dto.providerName, dto.policyNumber, dto.coverageDetails);
+      policy = await this.repository.createPolicy(profileId, dto.providerName, dto.policyNumber, dto.coverageDetails, dto.memberName);
       this.logger.log({ msg: 'New insurance policy created during onboarding', policyId: policy.id });
     } else {
-      policy = await this.repository.updatePolicy(policy.id, dto.providerName, dto.policyNumber, dto.coverageDetails);
+      policy = await this.repository.updatePolicy(policy.id, dto.providerName, dto.policyNumber, dto.coverageDetails, dto.memberName);
       this.logger.log({ msg: 'Insurance policy updated during onboarding', policyId: policy.id });
     }
 
@@ -693,13 +697,74 @@ export class InsuranceService {
       throw new BadRequestException('Insurance card image file or valid imageUrl must be provided for OCR scan');
     }
 
-    let extractedData: { providerName: string; policyNumber: string; coverageDetails: string };
+    let extractedData: {
+      providerName: string;
+      policyNumber: string;
+      coverageDetails: string;
+      memberName?: string;
+      insuranceType?: string;
+      validUpTo?: string;
+      groupNumber?: string;
+      planName?: string;
+      effectiveDate?: string;
+    };
     let confidence: number;
     let isSimulated = false;
     let engine = 'PP-OCRv4-Mobile-CPU';
     let disclaimer: string | undefined;
 
-    if (this.ocrWorkerClient) {
+    if (this.geminiOcrClient && this.geminiOcrClient.isConfigured()) {
+      try {
+        let imageBuffer: Buffer;
+        let mimeType = file?.mimetype || 'image/jpeg';
+
+        if (file?.buffer) {
+          imageBuffer = file.buffer;
+        } else if (targetPath && fs.existsSync(targetPath)) {
+          imageBuffer = fs.readFileSync(targetPath);
+        } else if (dto?.imageUrl) {
+          try {
+            const resp = await fetch(dto.imageUrl);
+            if (!resp.ok) {
+              throw new BadRequestException(`Could not download image from remote URL: status ${resp.status}`);
+            }
+            const arr = await resp.arrayBuffer();
+            imageBuffer = Buffer.from(arr);
+            mimeType = resp.headers.get('content-type') || 'image/jpeg';
+          } catch (fetchErr: any) {
+            if (fetchErr instanceof BadRequestException) throw fetchErr;
+            throw new BadRequestException(`Failed to retrieve image from provided imageUrl: ${fetchErr.message}`);
+          }
+        } else {
+          throw new BadRequestException('No source document file available for OCR processing');
+        }
+
+        const geminiResult = await this.geminiOcrClient.extractInsuranceCard(imageBuffer, mimeType);
+        extractedData = {
+          providerName: geminiResult.providerName || '',
+          policyNumber: geminiResult.policyNumber || '',
+          coverageDetails: geminiResult.copayDetails || '',
+          ...(geminiResult.memberName ? { memberName: geminiResult.memberName } : {}),
+          ...(geminiResult.insuranceType ? { insuranceType: geminiResult.insuranceType } : {}),
+          ...(geminiResult.validUpTo ? { validUpTo: geminiResult.validUpTo } : {}),
+          ...(geminiResult.groupNumber ? { groupNumber: geminiResult.groupNumber } : {}),
+          ...(geminiResult.planName ? { planName: geminiResult.planName } : {}),
+          ...(geminiResult.effectiveDate ? { effectiveDate: geminiResult.effectiveDate } : {}),
+        };
+        confidence = geminiResult.confidence ?? 0;
+        isSimulated = false;
+        engine = `Google-Gemini-AI (${this.geminiOcrClient.getModelName()})`;
+        disclaimer = undefined;
+      } catch (geminiErr: any) {
+        if (targetPath && fs.existsSync(targetPath)) {
+          try { fs.unlinkSync(targetPath); } catch {}
+        }
+        if (this.b2StorageService?.isConfigured() && safeFilename) {
+          await this.b2StorageService.deleteFile(`cards/${safeFilename}`).catch(() => {});
+        }
+        throw geminiErr;
+      }
+    } else if (this.ocrWorkerClient) {
       let workerResult: OcrWorkerResponse;
       try {
         if (typeof this.ocrWorkerClient.isReady === 'function') {
@@ -914,6 +979,7 @@ export class InsuranceService {
         dto.confirmedData.providerName,
         dto.confirmedData.policyNumber,
         dto.confirmedData.coverageDetails,
+        dto.confirmedData.memberName,
       );
     } else {
       policy = await this.repository.createPolicy(
@@ -921,6 +987,7 @@ export class InsuranceService {
         dto.confirmedData.providerName,
         dto.confirmedData.policyNumber,
         dto.confirmedData.coverageDetails,
+        dto.confirmedData.memberName,
       );
     }
 

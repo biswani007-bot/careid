@@ -29,6 +29,11 @@ class PetService {
     return _parseListResponse(response);
   }
 
+  Future<ApiResponse<List<Map<String, dynamic>>>> getPetRecords(String petId) async {
+    final response = await _client.get('/records?recipientType=PET&petId=${Uri.encodeQueryComponent(petId)}');
+    return _parseListResponse(response);
+  }
+
   Future<ApiResponse<List<Map<String, dynamic>>>> getActiveSpecies() async {
     final response = await _client.get('/pets/species');
     return _parseListResponse(response);

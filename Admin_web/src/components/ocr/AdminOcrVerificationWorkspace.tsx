@@ -19,15 +19,19 @@ import {
   X,
   RefreshCw,
   ShieldCheck,
+  Download,
+  Maximize2,
 } from 'lucide-react';
 
 import AdminSidebar from '../common/AdminSidebar';
 import AdminHeader from '../common/AdminHeader';
+import { getApiBaseUrl, getStoredAccessToken, refreshAccessToken } from '../../services/apiClient';
 import {
   useOcrQueueQuery,
   useOcrItemQuery,
   useApproveOcrMutation,
   useRejectOcrMutation,
+  useRequestCorrectionOcrMutation,
   useSaveOcrDraftMutation,
 } from '../../services/ocrService';
 import './AdminOcrVerificationWorkspace.css';
@@ -87,12 +91,18 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
   const [rotation, setRotation] = useState<number>(0);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [docViewMode, setDocViewMode] = useState<'image' | 'text'>('image');
-  const totalPages = 1;
+  const [fitToScreen, setFitToScreen] = useState<boolean>(true);
+  const [imageRetryCounter, setImageRetryCounter] = useState<number>(0);
+  const [imageErrorMessage, setImageErrorMessage] = useState<string | null>(null);
+  const [identityOverrideConfirmed, setIdentityOverrideConfirmed] = useState<boolean>(false);
 
-  // Rejection Dialog State
+  // Rejection / Correction Dialog State
   const [isRejectDialogOpen, setIsRejectDialogOpen] = useState(false);
   const [rejectionReason, setRejectionReason] = useState('');
   const [rejectionError, setRejectionError] = useState<string | null>(null);
+  const [isCorrectionDialogOpen, setIsCorrectionDialogOpen] = useState(false);
+  const [correctionNotes, setCorrectionNotes] = useState('');
+  const [correctionError, setCorrectionError] = useState<string | null>(null);
   const [authenticatedBlobUrl, setAuthenticatedBlobUrl] = useState<string | null>(null);
   const [originalMime, setOriginalMime] = useState('');
   const [isImageLoading, setIsImageLoading] = useState<boolean>(false);
@@ -110,7 +120,7 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
     isError: isRecordError,
   } = useOcrItemQuery(activeRecordId);
 
-  // Load authenticated image blob for <img src>
+  // Load authenticated image/PDF blob for original source document preview
   useEffect(() => {
     let active = true;
     let objectUrlToRevoke: string | null = null;
@@ -118,36 +128,68 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
     async function loadAuthImage() {
       setAuthenticatedBlobUrl(null);
       setOriginalMime('');
-      if (!ocrRecord?.documentUrl) {
-        setAuthenticatedBlobUrl(null);
+      setImageErrorMessage(null);
+
+      const pagePath = ocrRecord?.rawJson?.pages?.[currentPage - 1]?.imagePath;
+      const baseApi = getApiBaseUrl().replace(/\/$/, '');
+      const targetDocUrl = pagePath
+        ? (String(pagePath).startsWith('/') ? `${baseApi}${pagePath}` : String(pagePath))
+        : ocrRecord?.documentUrl;
+
+      if (!targetDocUrl) {
         return;
       }
 
       try {
         setIsImageLoading(true);
-        const token = localStorage.getItem('careid_access_token');
-        const headers: Record<string, string> = {};
-        if (token) {
-          headers['Authorization'] = `Bearer ${token}`;
+        const token = getStoredAccessToken();
+        const url = new URL(targetDocUrl, baseApi);
+        const isSameApiOrigin = url.origin === new URL(baseApi).origin;
+
+        const doFetch = async (bearerToken: string | null) => {
+          const headers: Record<string, string> = {};
+          if (isSameApiOrigin && bearerToken) {
+            headers['Authorization'] = `Bearer ${bearerToken}`;
+          }
+          return fetch(url.toString(), {
+            headers,
+            redirect: 'follow',
+            cache: 'no-store',
+          });
+        };
+
+        let res = await doFetch(token);
+        if (res.status === 401 && isSameApiOrigin) {
+          const refreshed = await refreshAccessToken();
+          if (refreshed) {
+            res = await doFetch(refreshed);
+          }
         }
-        const base = import.meta.env.VITE_API_BASE_URL;
-        if (!base || !token) return;
-        const url = new URL(ocrRecord.documentUrl, base);
-        if (url.origin !== new URL(base).origin || !url.pathname.startsWith('/api/v1/attachments/file/') || url.search) return;
-        const res = await fetch(url, { headers, redirect: 'error', cache: 'no-store' });
+
         if (res.ok) {
           const blob = await res.blob();
+          const detectedMime =
+            (blob.type || ocrRecord?.attachmentMimeType || '').split(';')[0].trim().toLowerCase();
           if (active) {
             objectUrlToRevoke = URL.createObjectURL(blob);
             setAuthenticatedBlobUrl(objectUrlToRevoke);
-            setOriginalMime(blob.type);
+            setOriginalMime(detectedMime);
           }
-        } else {
-          // If direct fetch fails, fallback to documentUrl
-          if (active) setAuthenticatedBlobUrl(null);
+        } else if (active) {
+          if (res.status === 403) {
+            setImageErrorMessage('Original unavailable: security scanning incomplete or access denied.');
+          } else if (res.status === 404) {
+            setImageErrorMessage('Original document file could not be found.');
+          } else if (res.status === 401) {
+            setImageErrorMessage('Session expired while loading document. Please retry or sign in again.');
+          } else {
+            setImageErrorMessage(`Unable to load original document (HTTP ${res.status}).`);
+          }
         }
-      } catch (err) {
-        if (active) setAuthenticatedBlobUrl(null);
+      } catch {
+        if (active) {
+          setImageErrorMessage('Network error while loading original document.');
+        }
       } finally {
         if (active) setIsImageLoading(false);
       }
@@ -161,11 +203,12 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
         URL.revokeObjectURL(objectUrlToRevoke);
       }
     };
-  }, [ocrRecord?.documentUrl]);
+  }, [ocrRecord?.documentUrl, ocrRecord?.attachmentMimeType, ocrRecord?.rawJson, currentPage, imageRetryCounter]);
 
   // Mutations
   const approveMutation = useApproveOcrMutation();
   const rejectMutation = useRejectOcrMutation();
+  const requestCorrectionMutation = useRequestCorrectionOcrMutation();
   const saveDraftMutation = useSaveOcrDraftMutation();
 
   // Setup React Hook Form
@@ -241,13 +284,22 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
   }, [ocrRecord, reset]);
 
   // Zoom handlers
-  const handleZoomIn = () => setZoomLevel((prev) => Math.min(prev + 15, 200));
-  const handleZoomOut = () => setZoomLevel((prev) => Math.max(prev - 15, 60));
+  const handleZoomIn = () => {
+    setFitToScreen(false);
+    setZoomLevel((prev) => Math.min(prev + 15, 200));
+  };
+  const handleZoomOut = () => {
+    setFitToScreen(false);
+    setZoomLevel((prev) => Math.max(prev - 15, 60));
+  };
   const handleResetZoom = () => {
+    setFitToScreen(true);
     setZoomLevel(100);
     setRotation(0);
   };
   const handleRotate = () => setRotation((prev) => (prev + 90) % 360);
+
+  const totalPages = Math.max(1, ocrRecord?.rawJson?.pages?.length || 1);
 
   // Pagination handlers
   const handlePrevPage = () => setCurrentPage((p) => Math.max(1, p - 1));
@@ -312,7 +364,10 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
     approveMutation.mutate(
       {
         ocrId: activeRecordId,
-        reviewNotes: 'Verified and approved by administrator in CareID Admin Portal.',
+        confirmIdentityOverride: ocrRecord?.isIdentityMismatch ? identityOverrideConfirmed : undefined,
+        reviewNotes: ocrRecord?.isIdentityMismatch
+          ? `Identity mismatch audited and verified by administrator (${ocrRecord.documentSubjectName || 'Unknown'} -> ${ocrRecord.targetPatientName || ocrRecord.patientName}).`
+          : 'Verified and approved by administrator in CareID Admin Portal.',
         corrections,
       },
       {
@@ -452,7 +507,13 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
 
   const taskId = ocrRecord.ocrId;
   const taskStatus = ocrRecord.status;
-  const canReview = taskStatus === 'Under Review';
+  const isTerminal = taskStatus === 'Approved' || taskStatus === 'Rejected';
+  const canReview =
+    !isTerminal &&
+    (taskStatus === 'Under Review' || taskStatus === 'Pending' || taskStatus === 'Needs Correction');
+  const isSecurityScanBlocked = Boolean(ocrRecord.virusScanStatus && ocrRecord.virusScanStatus !== 'CLEAN');
+  const isIdentityGateBlocked = Boolean(ocrRecord.isIdentityMismatch && !identityOverrideConfirmed);
+  const canApproveSafely = canReview && !isSecurityScanBlocked && !isIdentityGateBlocked;
   const documentTitle = ocrRecord.documentType;
 
   return (
@@ -510,27 +571,29 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
               <h1 className="ocr-workspace-title">{documentTitle}</h1>
 
               {/* Patient Identity Breakdown & Mismatch Banner */}
-              <div className="mt-2.5 p-3 rounded-lg border bg-white flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-4 flex-wrap">
-                  <div>
-                    <span className="text-gray-500 font-medium">Account / Uploader:</span>{' '}
-                    <span className="font-semibold text-gray-800">{ocrRecord?.uploaderName || 'CareID Patient'}</span>
+              <div className="mt-2.5 p-3 rounded-xl border border-[#e2e8f0] bg-white grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                <div className="min-w-0">
+                  <div className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold">Account / Uploader</div>
+                  <div className="font-semibold text-gray-800 truncate" title={ocrRecord?.uploaderName || 'CareID Patient'}>
+                    {ocrRecord?.uploaderName || 'CareID Patient'}
                   </div>
-                  <div className="h-4 w-px bg-gray-200" />
-                  <div>
-                    <span className="text-gray-500 font-medium">Document Patient:</span>{' '}
-                    <span className="font-semibold text-indigo-900">{ocrRecord?.documentSubjectName || 'Not specified on document'}</span>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold">Document Patient</div>
+                  <div className="font-semibold text-indigo-900 truncate" title={ocrRecord?.documentSubjectName || 'Not specified on document'}>
+                    {ocrRecord?.documentSubjectName || 'Not specified on document'}
                   </div>
-                  <div className="h-4 w-px bg-gray-200" />
-                  <div>
-                    <span className="text-gray-500 font-medium">Record Destination:</span>{' '}
-                    <span className="font-semibold text-purple-900">{ocrRecord?.targetPatientName || ocrRecord?.patientName || 'Primary Vault'}</span>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold">Record Destination</div>
+                  <div className="font-semibold text-purple-900 truncate" title={ocrRecord?.targetPatientName || ocrRecord?.patientName || 'Primary Vault'}>
+                    {ocrRecord?.targetPatientName || ocrRecord?.patientName || 'Primary Vault'}
                   </div>
                 </div>
 
                 {ocrRecord?.isIdentityMismatch && (
-                  <div className="px-2.5 py-1 bg-amber-50 border border-amber-300 rounded text-amber-800 font-semibold flex items-center gap-1.5 animate-pulse">
-                    <AlertTriangle size={14} className="text-amber-600" />
+                  <div className="md:col-span-3 px-2.5 py-1.5 bg-amber-50 border border-amber-300 rounded-lg text-amber-800 font-semibold flex items-center gap-1.5">
+                    <AlertTriangle size={14} className="text-amber-600 shrink-0" />
                     <span>Patient Identity Mismatch — Review Required</span>
                   </div>
                 )}
@@ -555,11 +618,25 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
               <button
                 type="button"
                 onClick={() => {
+                  setCorrectionNotes('');
+                  setCorrectionError(null);
+                  setIsCorrectionDialogOpen(true);
+                }}
+                className={`ocr-btn-save-draft ${!canReview ? 'opacity-45 cursor-not-allowed' : ''}`}
+                disabled={!canReview || requestCorrectionMutation.isPending}
+                id="ocr-needs-correction-btn"
+              >
+                <span>{t('ocrWorkspace.actions.needsCorrection', 'Needs Correction')}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   setRejectionReason('');
                   setRejectionError(null);
                   setIsRejectDialogOpen(true);
                 }}
-                className="ocr-btn-reject"
+                className={`ocr-btn-reject ${!canReview ? 'opacity-45 cursor-not-allowed' : ''}`}
                 disabled={!canReview || rejectMutation.isPending}
                 id="ocr-reject-btn"
               >
@@ -569,9 +646,16 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
               <button
                 type="button"
                 onClick={handleSubmit(handleApproveAndFile, onFormError)}
-                disabled={!canReview || approveMutation.isPending}
-                className="ocr-btn-approve"
+                disabled={!canApproveSafely || approveMutation.isPending}
+                className={`ocr-btn-approve ${!canApproveSafely ? 'opacity-45 cursor-not-allowed' : ''}`}
                 id="ocr-approve-btn"
+                title={
+                  isSecurityScanBlocked
+                    ? `Blocked: Security scan status is ${ocrRecord.virusScanStatus}`
+                    : isIdentityGateBlocked
+                      ? 'Blocked: Confirm patient identity mismatch resolution first'
+                      : 'Approve and file to patient vault'
+                }
               >
                 <span>
                   {approveMutation.isPending
@@ -582,7 +666,58 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
             </div>
           </section>
 
+          {/* Safety & Identity Gate Banners */}
+          {isSecurityScanBlocked && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-red-50 border border-red-300 text-red-900 text-sm font-semibold flex items-center gap-2">
+              <AlertCircle size={18} className="text-red-600 shrink-0" />
+              <span>
+                Security Gate Active: Original document scan status is {ocrRecord.virusScanStatus}. Approval is disabled until security scanning completes cleanly.
+              </span>
+            </div>
+          )}
+
+          {!ocrRecord.isIdentityMismatch && !isSecurityScanBlocked && canReview && ocrRecord.reviewReasonDescription && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-sm flex items-start gap-2">
+              <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold">{ocrRecord.reviewReasonLabel || 'Manual Review Required'}</p>
+                <p className="text-xs mt-0.5">{ocrRecord.reviewReasonDescription}</p>
+              </div>
+            </div>
+          )}
+
+          {ocrRecord.isIdentityMismatch && canReview && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <p className="font-bold flex items-center gap-2">
+                  <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                  <span>Patient Identity Mismatch — Audit Required Before Approval</span>
+                </p>
+                <p className="text-xs mt-1">
+                  The name extracted from the scanned document differs from the selected patient&apos;s registered name. Manual identity review is required.
+                </p>
+                <p className="text-xs mt-1">
+                  Document Subject: <strong>{ocrRecord.documentSubjectName || 'Unknown'}</strong> | Record Destination: <strong>{ocrRecord.targetPatientName || ocrRecord.patientName}</strong>
+                </p>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer bg-white px-3 py-2 rounded-lg border border-amber-300 shrink-0">
+                <input
+                  type="checkbox"
+                  id="ocr-identity-override-checkbox"
+                  checked={identityOverrideConfirmed}
+                  onChange={(e) => setIdentityOverrideConfirmed(e.target.checked)}
+                />
+                <span>Confirm audited identity match</span>
+              </label>
+            </div>
+          )}
+
           {/* Three-Panel Workspace Layout */}
+          {taskStatus === 'Approved' && ocrRecord.isIdentityMismatch && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-sm font-semibold">
+              Identity Mismatch Flagged: This approved OCR record has a subject name mismatch ({ocrRecord.documentSubjectName || 'Unknown'} vs {ocrRecord.targetPatientName || ocrRecord.patientName}) and requires authorized review.
+            </div>
+          )}
           <div className="ocr-workspace-panels-grid">
             {/* ----------------------------------------------------------- */}
             {/* LEFT PANEL: Source Document Preview */}
@@ -642,6 +777,20 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
 
                   <button
                     type="button"
+                    onClick={() => {
+                      setFitToScreen((f) => !f);
+                      setZoomLevel(100);
+                    }}
+                    className={`ocr-doc-toolbar-btn ${fitToScreen ? 'bg-indigo-100 text-[#28006d]' : ''}`}
+                    title="Fit to Screen"
+                    aria-label="Fit to Screen"
+                    id="ocr-fit-screen-btn"
+                  >
+                    <Maximize2 size={14} />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleRotate}
                     className="ocr-doc-toolbar-btn"
                     title="Rotate 90°"
@@ -651,13 +800,39 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                     <RefreshCw size={14} />
                   </button>
 
+                  {authenticatedBlobUrl && (
+                    <a
+                      href={authenticatedBlobUrl}
+                      download={ocrRecord.attachmentFileName || `ocr-${ocrRecord.id}`}
+                      className="ocr-doc-toolbar-btn inline-flex items-center justify-center"
+                      title="Download Original"
+                      aria-label="Download Original"
+                      id="ocr-download-original-btn"
+                    >
+                      <Download size={14} />
+                    </a>
+                  )}
+
+                  {totalPages > 1 && (
+                    <>
+                      <div className="ocr-doc-toolbar-divider" />
+                      <button type="button" onClick={handlePrevPage} disabled={currentPage <= 1} className="ocr-doc-toolbar-btn px-1.5 text-[11px]">
+                        Prev
+                      </button>
+                      <span className="text-[11px] font-mono px-1">{currentPage}/{totalPages}</span>
+                      <button type="button" onClick={handleNextPage} disabled={currentPage >= totalPages} className="ocr-doc-toolbar-btn px-1.5 text-[11px]">
+                        Next
+                      </button>
+                    </>
+                  )}
+
                   <div className="ocr-doc-toolbar-divider" />
 
                   {/* Toggle between original scan view and raw extracted text */}
                   <button
                     type="button"
                     onClick={() => setDocViewMode(docViewMode === 'image' ? 'text' : 'image')}
-                    className={`ocr-doc-toolbar-btn px-2 text-[11px] font-bold ${docViewMode === 'image' ? 'bg-[#28006d] text-white hover:bg-[#1f0055]' : 'bg-slate-100 text-[#494552]'}`}
+                    className={`ocr-doc-toolbar-btn px-2.5 text-[11px] font-bold whitespace-nowrap ${docViewMode === 'image' ? 'bg-[#28006d] text-white hover:bg-[#1f0055]' : 'bg-slate-100 text-[#494552]'}`}
                     title="Toggle between original scanned document and extracted text"
                     id="ocr-toggle-view-mode-btn"
                   >
@@ -695,17 +870,30 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                           <span className="text-xs font-medium">Loading document image...</span>
                         </div>
                       ) : !authenticatedBlobUrl ? (
-                        <p role="alert">Original unavailable or security scanning incomplete.</p>
+                        <div className="flex flex-col items-center justify-center p-6 text-center space-y-3">
+                          <AlertCircle className="w-7 h-7 text-amber-600" />
+                          <p role="alert" className="text-xs font-medium text-slate-700">
+                            {imageErrorMessage || 'Original unavailable or security scanning incomplete.'}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setImageRetryCounter((c) => c + 1)}
+                            className="px-3 py-1.5 rounded-full bg-[#28006d] text-white text-xs font-semibold hover:bg-[#1f0055] inline-flex items-center gap-1.5"
+                            id="ocr-retry-image-btn"
+                          >
+                            <RefreshCw size={12} />
+                            <span>Retry</span>
+                          </button>
+                        </div>
                       ) : originalMime === 'application/pdf' ? (
                         <iframe src={authenticatedBlobUrl} title="Original PDF" className="w-full h-[720px] border-0" />
-                      ) : ['image/png', 'image/jpeg', 'image/webp'].includes(originalMime) ? (
+                      ) : ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'].includes(originalMime) || originalMime.startsWith('image/') ? (
                         <img
                           src={authenticatedBlobUrl}
                           alt={`Scanned document for ${ocrRecord.ocrId}`}
-                          className="max-w-full h-auto rounded shadow-md object-contain border border-slate-200"
-                          style={{ maxHeight: '720px' }}
+                          className={`${fitToScreen ? 'max-w-full max-h-[720px]' : ''} h-auto rounded shadow-md object-contain border border-slate-200`}
                         />
-                      ) : <p>Original preview unavailable for this file format.</p>}
+                      ) : <p>Original preview unavailable for this file format ({originalMime || 'unknown'}).</p>}
                     </div>
                   ) : ocrRecord.extractedText ? (
                     /* Raw Extracted Text Output from Gemini OCR */
@@ -1114,7 +1302,9 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                       {ocrRecord.scoringMethod && (
                         <div>
                           <span className="font-semibold text-[#191c1e]">Scoring:</span>{' '}
-                          {ocrRecord.scoringMethod}
+                          {ocrRecord.scoringMethod === 'non_empty_fields_ratio_v1'
+                            ? 'Field Completeness Ratio'
+                            : ocrRecord.scoringMethod}
                         </div>
                       )}
                     </div>
@@ -1130,15 +1320,27 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                   </div>
 
                   <div className="space-y-3">
-                    {recordConfidence >= 85 ? (
+                    {recordConfidence >= 85 && !ocrRecord.isIdentityMismatch && taskStatus === 'Approved' ? (
                       <div className="ocr-alert-card bg-emerald-50 border border-emerald-200">
                         <CheckCircle2 size={18} className="text-[#006a60] shrink-0 mt-0.5" />
                         <div>
                           <h4 className="ocr-alert-title text-[#006a60]">
-                            High Confidence Verified
+                            Verified &amp; Approved
                           </h4>
                           <p className="ocr-alert-desc text-[#006a60]">
-                            All detected clinical entities meet required quality thresholds.
+                            Extracted fields and patient identity were verified and filed.
+                          </p>
+                        </div>
+                      </div>
+                    ) : recordConfidence >= 85 ? (
+                      <div className="ocr-alert-card bg-amber-50 border border-amber-200">
+                        <AlertTriangle size={18} className="text-amber-700 shrink-0 mt-0.5" />
+                        <div>
+                          <h4 className="ocr-alert-title text-amber-800">
+                            High OCR Confidence (Pending Verification)
+                          </h4>
+                          <p className="ocr-alert-desc text-amber-800">
+                            OCR confidence is not clinical or identity verification. Authorized review is required.
                           </p>
                         </div>
                       </div>
@@ -1240,6 +1442,71 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                       <span>{t('ocrWorkspace.rejectDialog.confirm', 'Confirm Rejection')}</span>
                     </>
                   )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Needs Correction Modal Dialog */}
+      {isCorrectionDialogOpen && (
+        <div
+          className="ocr-dialog-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="correction-dialog-title"
+        >
+          <div className="ocr-dialog-card">
+            <div className="p-6">
+              <h3 id="correction-dialog-title" className="text-lg font-bold text-[#191c1e] mb-1">
+                Request Correction from Patient
+              </h3>
+              <p className="text-xs text-[#494552] mb-4">
+                Specify what is unclear or needs correction on this uploaded document.
+              </p>
+              <textarea
+                id="correction-notes-input"
+                rows={3}
+                value={correctionNotes}
+                onChange={(e) => {
+                  setCorrectionNotes(e.target.value);
+                  if (correctionError) setCorrectionError(null);
+                }}
+                placeholder="e.g., Please re-scan page 1 clearly or upload a document matching the patient profile."
+                className="w-full border border-[#cbc4d4] rounded-lg p-3 text-sm text-[#191c1e] outline-none focus:border-[#28006d] resize-none"
+              />
+              {correctionError && <p className="text-xs text-red-600 mt-1 font-medium">{correctionError}</p>}
+              <div className="flex items-center justify-end gap-3 mt-5">
+                <button
+                  type="button"
+                  onClick={() => setIsCorrectionDialogOpen(false)}
+                  className="px-4 py-2 border border-[#cbc4d4] rounded-full text-xs font-semibold text-[#494552]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={requestCorrectionMutation.isPending}
+                  onClick={() => {
+                    if (!correctionNotes.trim()) {
+                      setCorrectionError('Please enter correction instructions.');
+                      return;
+                    }
+                    requestCorrectionMutation.mutate(
+                      { ocrId: activeRecordId, reason: correctionNotes.trim() },
+                      {
+                        onSuccess: () => {
+                          setIsCorrectionDialogOpen(false);
+                          showToast(`Requested correction for ${taskId}.`);
+                        },
+                        onError: (err: any) => setCorrectionError(err?.message || 'Failed to request correction.'),
+                      }
+                    );
+                  }}
+                  className="px-5 py-2 bg-[#28006d] text-white rounded-full text-xs font-semibold"
+                >
+                  {requestCorrectionMutation.isPending ? 'Sending...' : 'Send Correction Request'}
                 </button>
               </div>
             </div>

@@ -1,5 +1,5 @@
 import {
-  Controller, Get, Post, Put, Delete, Body, Param, UseGuards, Req, HttpCode, HttpStatus,
+  Controller, Get, Post, Put, Patch, Delete, Body, Param, UseGuards, Req, HttpCode, HttpStatus,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
@@ -152,12 +152,16 @@ export class MessagingController {
   }
 
   @Put(':id/read')
+  @Patch(':id/read')
   @Post(':id/read')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark all unread incoming messages in conversation as read' })
   @ApiParam({ name: 'id', description: 'Conversation UUID' })
   @SwaggerResponse({ status: 200, description: 'Read state updated' })
-  async markAsRead(@Req() req: any, @Param('id') id: string): Promise<{ success: boolean }> {
+  async markAsRead(
+    @Req() req: any,
+    @Param('id') id: string,
+  ): Promise<{ success: boolean; unreadCount?: number; updatedCount?: number; readAt?: string }> {
     const userId = req.user?.userId || req.user?.id;
     return this.service.markAsRead(id, userId);
   }

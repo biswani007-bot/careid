@@ -1,6 +1,7 @@
 import React from 'react';
 import { MedicalRecord, PatientProfileDetail, MedicalAttachment } from '@/services/patientService';
 import { DoctorProfile } from '@/services/dashboardService';
+import { formatClinicalNotesAsText } from '@/utils/clinicalNotesFormatter';
 
 export interface ClinicalRecordPrintViewProps {
   record: MedicalRecord;
@@ -204,7 +205,8 @@ export const ClinicalRecordPrintView: React.FC<ClinicalRecordPrintViewProps> = (
               Clinical Notes:
             </div>
             <div className="text-slate-900 leading-relaxed whitespace-pre-wrap font-medium">
-              {clinicalNotes || 'Patient evaluated. Objective clinical findings documented in electronic health records.'}
+              {formatClinicalNotesAsText(clinicalNotes) ||
+                'Patient evaluated. Objective clinical findings documented in electronic health records.'}
             </div>
           </div>
 

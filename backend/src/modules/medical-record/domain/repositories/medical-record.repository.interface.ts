@@ -7,14 +7,29 @@ import {
 
 export interface IMedicalRecordRepository {
   // ─── Profile Lookup ───────────────────────────────────────────────────────
-  findProfileByUserId(userId: string): Promise<{ id: string } | null>;
+  findProfileByUserId(userId: string): Promise<{
+    id: string;
+    userId?: string;
+    patientNumber?: string | null;
+    firstName?: string | null;
+    lastName?: string | null;
+    dateOfBirth?: Date | string | null;
+    gender?: string | null;
+    user?: { id?: string; phone?: string | null; email?: string | null } | null;
+  } | null>;
   findPatientProfileById(idOrUserId: string): Promise<{ id: string; userId: string } | null>;
   verifyDoctorAccessToPatient(doctorUserId: string, patientProfileId: string): Promise<boolean>;
 
   // ─── Medical Records ──────────────────────────────────────────────────────
   createRecord(patientProfileId: string, data: any): Promise<MedicalRecordEntity>;
   findRecordById(id: string, includeDeleted?: boolean): Promise<MedicalRecordEntity | null>;
-  findRecordsByProfile(patientProfileId: string, includeArchived?: boolean, familyMemberId?: string | null): Promise<MedicalRecordEntity[]>;
+  findRecordsByProfile(
+    patientProfileId: string,
+    includeArchived?: boolean,
+    familyMemberId?: string | null,
+    petId?: string | null,
+  ): Promise<MedicalRecordEntity[]>;
+  findPetById?(petId: string): Promise<{ id: string; ownerUserId: string; name: string; species: string } | null>;
   updateRecord(id: string, data: any): Promise<MedicalRecordEntity>;
   softDeleteRecord(id: string): Promise<void>;
   hardDeleteRecord?(id: string): Promise<void>;

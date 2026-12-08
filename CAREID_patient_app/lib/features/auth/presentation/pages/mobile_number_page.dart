@@ -4,6 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/utils/country_code_helper.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
@@ -356,13 +357,9 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
             ),
           ),
 
-          // Dead Center: CareID Logo (CareIDlogo 1, node 20:30894)
-          Center(
-            child: Image.asset(
-              'assets/images/card_id_badge.png',
-              height: 24,
-              fit: BoxFit.contain,
-            ),
+          // Dead Center: CareID Logo
+          const Center(
+            child: CareIdBrandLogo.compact(height: 28),
           ),
 
           // Language Selector Pill (Right aligned)

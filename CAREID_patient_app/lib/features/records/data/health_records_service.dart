@@ -62,17 +62,72 @@ class HealthRecordsService {
     );
   }
 
-  /// Downloads binary bytes for an attachment by filename or relative path
-  Future<ApiResponse<List<int>>> downloadAttachmentBytes(String filenameOrPath) async {
-    final cleanPath = filenameOrPath.startsWith('/api/v1/')
-        ? filenameOrPath.substring(7)
-        : (filenameOrPath.startsWith('/')
-            ? filenameOrPath
-            : '/attachments/file/$filenameOrPath');
-    if (!RegExp(r'^/attachments/file/att-[a-zA-Z0-9_.-]+$').hasMatch(cleanPath) || cleanPath.contains('..')) {
-      return ApiResponse.error(400, 'Original attachment reference is unavailable or invalid.');
+  /// Downloads binary bytes for an attachment by filename, relative path, or attachmentId
+  Future<ApiResponse<List<int>>> downloadAttachmentBytes(
+    String filenameOrPath, {
+    String? attachmentId,
+  }) async {
+    final trimmed = filenameOrPath.trim();
+    if (trimmed.isNotEmpty) {
+      final cleanPath = trimmed.startsWith('/api/v1/')
+          ? trimmed.substring(7)
+          : (trimmed.startsWith('http://') || trimmed.startsWith('https://'))
+              ? (() {
+                  final uri = Uri.tryParse(trimmed);
+                  if (uri == null) return trimmed;
+                  return uri.path.startsWith('/api/v1/')
+                      ? uri.path.substring(7)
+                      : uri.path;
+                })()
+              : (trimmed.startsWith('/') ? trimmed : '/attachments/file/$trimmed');
+      if (!cleanPath.contains('..') &&
+          (RegExp(r'^/attachments/file/[a-zA-Z0-9_.-]+$').hasMatch(cleanPath) ||
+              RegExp(r'^/prescriptions/[a-zA-Z0-9-]+/(export\?format=PDF|pdf)$').hasMatch(cleanPath))) {
+        final directRes = await _client.downloadBytes(cleanPath);
+        if (directRes.isSuccess && directRes.data != null && directRes.data!.isNotEmpty) {
+          return directRes;
+        }
+        if (attachmentId == null || attachmentId.trim().isEmpty) {
+          return directRes;
+        }
+      }
     }
-    return await _client.downloadBytes(cleanPath);
+
+    if (attachmentId != null && attachmentId.trim().isNotEmpty) {
+      final urlRes = await getAttachmentPresignedUrl(attachmentId.trim());
+      if (urlRes.isSuccess && urlRes.data != null && urlRes.data!.isNotEmpty) {
+        final dlUrl = urlRes.data!;
+        final cleanDl = dlUrl.startsWith('/api/v1/') ? dlUrl.substring(7) : dlUrl;
+        return await _client.downloadBytes(cleanDl);
+      }
+      return ApiResponse.error(urlRes.statusCode, urlRes.errorMessage ?? 'Attachment download unavailable.');
+    }
+
+    return ApiResponse.error(400, 'Original attachment reference is unavailable or invalid.');
+  }
+
+  /// Fetches the current patient's OCR uploads and their backend processing/review status
+  Future<ApiResponse<List<Map<String, dynamic>>>> getMyOcrUploads({int limit = 30}) async {
+    if (isTestMode) {
+      return ApiResponse.success(200, const []);
+    }
+    final response = await _client.get('/ocr/jobs?limit=$limit');
+    if (response.isSuccess) {
+      final raw = response.data;
+      final List<dynamic> list = raw is List
+          ? raw
+          : (raw is Map && raw['data'] is List ? raw['data'] as List : const []);
+      final items = list
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      return ApiResponse.success(response.statusCode, items);
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to load uploads',
+      const [],
+    );
   }
 
   /// Fetches single record by ID
@@ -263,8 +318,21 @@ class HealthRecordsService {
 
   /// Exports clinical records as PDF
   Future<ApiResponse<List<int>>> exportRecordsPdf({String? recordId}) async {
-    final path = recordId != null ? '/records/$recordId/export' : '/records/export?format=PDF';
-    return await _client.downloadBytes(path);
+    return await _client.downloadBytes(
+      '/records/export',
+      queryParams: {
+        'format': 'PDF',
+        if (recordId != null && recordId.isNotEmpty) 'recordId': recordId,
+      },
+    );
+  }
+
+  /// Exports a single clinical prescription as PDF
+  Future<ApiResponse<List<int>>> exportPrescriptionPdf(String prescriptionId) async {
+    return await _client.downloadBytes(
+      '/prescriptions/$prescriptionId/export',
+      queryParams: {'format': 'PDF'},
+    );
   }
 
   /// Creates a new medical record via POST /records
@@ -279,7 +347,10 @@ class HealthRecordsService {
     String? facilityName,
     String? date,
     String? familyMemberId,
+    String? petId,
   }) async {
+    final hasPet = petId != null && petId.isNotEmpty;
+    final hasFamily = !hasPet && familyMemberId != null && familyMemberId.isNotEmpty;
     final body = <String, dynamic>{
       'title': title,
       if (category != null) 'category': category,
@@ -287,8 +358,9 @@ class HealthRecordsService {
       if (chiefComplaint != null) 'chiefComplaint': chiefComplaint,
       if (clinicalNotes != null) 'clinicalNotes': clinicalNotes,
       if (treatmentPlan != null) 'treatmentPlan': treatmentPlan,
-      if (familyMemberId != null && familyMemberId.isNotEmpty) 'familyMemberId': familyMemberId,
-      'recipientType': (familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF',
+      if (hasFamily) 'familyMemberId': familyMemberId,
+      if (hasPet) 'petId': petId,
+      'recipientType': hasPet ? 'PET' : (hasFamily ? 'FAMILY_MEMBER' : 'SELF'),
       if (attendingDoctor != null || facilityName != null || date != null)
         'encounter': {
           if (attendingDoctor != null) 'providerName': attendingDoctor,
@@ -444,12 +516,16 @@ class HealthRecordsService {
     String? serviceDate,
     String? mimeType,
     String? familyMemberId,
+    String? petId,
   }) async {
     final cleanMime = mimeType ?? (fileName.toLowerCase().endsWith('.pdf')
         ? 'application/pdf'
         : (fileName.toLowerCase().endsWith('.png')
             ? 'image/png'
             : (fileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
+
+    final hasPet = petId != null && petId.isNotEmpty;
+    final hasFamily = !hasPet && familyMemberId != null && familyMemberId.isNotEmpty;
 
     final response = await _client.uploadMultipart(
       '/records/upload',
@@ -462,8 +538,9 @@ class HealthRecordsService {
         if (notes != null) 'notes': notes,
         if (chiefComplaint != null && chiefComplaint.trim().isNotEmpty) 'chiefComplaint': chiefComplaint,
         if (serviceDate != null && DateTime.tryParse(serviceDate) != null) 'serviceDate': serviceDate,
-        if (familyMemberId != null && familyMemberId.isNotEmpty) 'familyMemberId': familyMemberId,
-        'recipientType': (familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF',
+        if (hasFamily) 'familyMemberId': familyMemberId,
+        if (hasPet) 'petId': petId,
+        'recipientType': hasPet ? 'PET' : (hasFamily ? 'FAMILY_MEMBER' : 'SELF'),
       },
       fileBytes: fileBytes,
       fileField: 'file',

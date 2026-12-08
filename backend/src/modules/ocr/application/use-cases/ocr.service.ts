@@ -308,9 +308,9 @@ export class OCRJobService {
     const userId = typeof caller === 'string' ? caller : caller.userId;
     const roles = typeof caller === 'object' && caller?.roles ? caller.roles : [];
 
-    const validStatuses = ['APPROVED', 'REJECTED', 'CORRECTED'];
+    const validStatuses = ['APPROVED', 'REJECTED', 'CORRECTED', 'NEEDS_CORRECTION'];
     if (!validStatuses.includes(dto.reviewStatus)) {
-      throw new BadRequestException(`Invalid review status: ${dto.reviewStatus}. Must be APPROVED, REJECTED, or CORRECTED.`);
+      throw new BadRequestException(`Invalid review status: ${dto.reviewStatus}. Must be APPROVED, REJECTED, CORRECTED, or NEEDS_CORRECTION.`);
     }
 
     if (dto.reviewStatus === 'CORRECTED') {
@@ -348,6 +348,7 @@ export class OCRJobService {
     const ver = await this.ocrRepository.submitVerificationTransaction(jobId, userId, {
       reviewStatus: dto.reviewStatus,
       reviewNotes: dto.reviewNotes,
+      confirmIdentityOverride: dto.confirmIdentityOverride,
       corrections: dto.corrections,
     });
 
@@ -609,6 +610,7 @@ export class OCRJobService {
     let targetPatientName: string | undefined;
     let documentSubjectName: string | undefined;
     let isIdentityMismatch: boolean | undefined;
+    let autoApprovalBlockedReason: string | undefined;
 
     if (Array.isArray(j.pages)) {
       for (const p of j.pages) {
@@ -621,6 +623,7 @@ export class OCRJobService {
             if (meta.targetPatientName) targetPatientName = meta.targetPatientName;
             if (meta.documentSubjectName) documentSubjectName = meta.documentSubjectName;
             if (typeof meta.isIdentityMismatch === 'boolean') isIdentityMismatch = meta.isIdentityMismatch;
+            if (meta.autoApprovalBlockedReason) autoApprovalBlockedReason = String(meta.autoApprovalBlockedReason);
           }
         }
       }
@@ -632,6 +635,43 @@ export class OCRJobService {
       );
       if (pField && pField.fieldValue) {
         documentSubjectName = pField.fieldValue;
+      }
+    }
+
+    const verifications = Array.isArray(j.verifications) ? j.verifications : [];
+    const latestVer = verifications.length > 0
+      ? [...verifications].sort((a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())[0]
+      : null;
+    const latestReviewStatus = latestVer?.reviewStatus ? String(latestVer.reviewStatus).toUpperCase() : undefined;
+
+    let patientUploadStatus = 'PROCESSING';
+    if (j.status === 'FAILED' || latestReviewStatus === 'REJECTED') {
+      patientUploadStatus = 'REJECTED';
+    } else if (j.status === 'COMPLETED' || latestReviewStatus === 'APPROVED' || latestReviewStatus === 'CORRECTED') {
+      patientUploadStatus = 'APPROVED';
+    } else if (j.status === 'REVIEW_REQUIRED' && latestReviewStatus === 'NEEDS_CORRECTION') {
+      patientUploadStatus = 'NEEDS_CORRECTION';
+    } else if (j.status === 'REVIEW_REQUIRED') {
+      patientUploadStatus = 'AWAITING_REVIEW';
+    } else if (j.status === 'QUEUED') {
+      patientUploadStatus = 'UPLOADED';
+    }
+
+    const attachment = (j as any).attachment || null;
+    const liveProfile = (j as any).patientProfile || attachment?.patientProfile || null;
+    const livePatientName = liveProfile
+      ? [liveProfile.firstName, liveProfile.lastName].filter(Boolean).join(' ').trim()
+      : '';
+    const resolvedPatientId = liveProfile?.id || attachment?.patientProfileId || targetProfileId;
+    const resolvedPatientNumber = liveProfile?.patientNumber || undefined;
+    const resolvedPatientName = livePatientName || targetPatientName;
+
+    if (attachment?.virusScanStatus && attachment.virusScanStatus !== 'CLEAN') {
+      const scanBlocker = attachment.virusScanStatus === 'PENDING' ? 'SECURITY_SCAN_PENDING' : 'SECURITY_SCAN_FAILED';
+      if (!autoApprovalBlockedReason) {
+        autoApprovalBlockedReason = scanBlocker;
+      } else if (!autoApprovalBlockedReason.includes(scanBlocker)) {
+        autoApprovalBlockedReason = `${autoApprovalBlockedReason}, ${scanBlocker}`;
       }
     }
 
@@ -649,10 +689,20 @@ export class OCRJobService {
       failureReason: j.failureReason || undefined,
       isSimulated: false,
       extractionEngine: 'PP-OCRv4-Mobile-CPU',
-      targetProfileId,
-      targetPatientName,
+      patientId: resolvedPatientId,
+      patientNumber: resolvedPatientNumber,
+      patientName: resolvedPatientName,
+      targetProfileId: resolvedPatientId,
+      targetPatientName: resolvedPatientName,
       documentSubjectName,
       isIdentityMismatch,
+      autoApprovalBlockedReason,
+      virusScanStatus: attachment?.virusScanStatus || undefined,
+      attachmentMimeType: attachment?.mimeType || undefined,
+      attachmentFileName: attachment?.fileName || undefined,
+      publishedMedicalRecordId: attachment?.medicalRecordId || undefined,
+      patientUploadStatus,
+      reviewNotes: latestVer?.reviewNotes || j.failureReason || undefined,
       pages: j.pages?.map((p: any) => ({
         id: p.id,
         ocrJobId: p.ocrJobId,
@@ -818,6 +868,9 @@ export class OCRJobService {
           }
           const diskPath = path.join(uploadDir, fileName);
           fs.writeFileSync(diskPath, params.fileBuffer);
+          if (!fs.existsSync(diskPath) || fs.statSync(diskPath).size !== params.fileBuffer.length) {
+            throw new ServiceUnavailableException('OCR original attachment persistence verification failed');
+          }
 
           const storageKey = `attachments/${fileName}`;
           documentUrl = `/api/v1/attachments/file/${fileName}`;
@@ -836,9 +889,12 @@ export class OCRJobService {
 
           if (attachment?.id) {
             attachmentId = attachment.id;
-            // Scan the originally persisted bytes using the same scanner as medical records.
-            // If absent or unavailable, the attachment remains inaccessible.
-            this.antivirusScanner?.scanAttachment(attachmentId).catch(() => {});
+            // Scan the originally persisted bytes synchronously so virusScanStatus is known immediately.
+            try {
+              await this.antivirusScanner?.scanAttachment(attachmentId);
+            } catch {
+              // Fail closed: attachment remains non-CLEAN and blocked until scan succeeds
+            }
           }
         }
       } catch {
@@ -855,6 +911,35 @@ export class OCRJobService {
         isIdentityMismatch = true;
       }
     }
+
+    const hasValidAttachment =
+      attachmentId !== '00000000-0000-0000-0000-000000000000' &&
+      Boolean(params.fileBuffer && params.fileBuffer.length > 0);
+    const hasVerifiedSubjectOwnership = Boolean(targetProfileId);
+    const hasQualityConfidence =
+      finalConfidence >= 0.80 &&
+      (confidenceSource as string) !== 'NO_DATA' &&
+      params.fields.length >= 2;
+    const hasVerifiedIdentity = Boolean(
+      documentSubjectName && targetPatientName && !isIdentityMismatch,
+    );
+    const hasNoSuspiciousData = !params.fields.some((f) =>
+      String(f.value || '').includes('?'),
+    );
+
+    const autoApprovalBlockers: string[] = [];
+    if (!hasValidAttachment) autoApprovalBlockers.push('MISSING_VALID_ATTACHMENT');
+    if (!hasVerifiedSubjectOwnership) autoApprovalBlockers.push('UNVERIFIED_SUBJECT_OWNERSHIP');
+    if (!hasQualityConfidence) autoApprovalBlockers.push('INSUFFICIENT_OCR_QUALITY');
+    if (isIdentityMismatch) autoApprovalBlockers.push('IDENTITY_MISMATCH');
+    else if (!hasVerifiedIdentity) autoApprovalBlockers.push('UNVERIFIED_CLINICAL_IDENTITY');
+    if (!hasNoSuspiciousData) autoApprovalBlockers.push('SUSPICIOUS_EXTRACTED_DATA');
+
+    const shouldAutoApprove = autoApprovalBlockers.length === 0;
+    const approvedAtIso = shouldAutoApprove ? new Date().toISOString() : null;
+    const approvalReason = shouldAutoApprove
+      ? 'Automatically approved: valid document, OCR quality >= 0.80, clinical subject ownership verified, and identity matched.'
+      : null;
 
     // 1. Create durable OCR Job with real attachment reference
     const job = await this.ocrRepository.createJob({
@@ -892,6 +977,10 @@ export class OCRJobService {
         targetPatientName: targetPatientName || null,
         documentSubjectName: documentSubjectName || null,
         isIdentityMismatch,
+        approvalSource: shouldAutoApprove ? 'AUTO_APPROVAL' : null,
+        approvedAt: approvedAtIso,
+        approvalReason,
+        autoApprovalBlockedReason: autoApprovalBlockers.length > 0 ? autoApprovalBlockers.join(', ') : null,
       },
     });
 
@@ -903,19 +992,32 @@ export class OCRJobService {
           fieldName: f.label,
           fieldValue: f.isSensitive ? f.value.replace(/\d(?=\d{4})/g, 'X') : f.value,
           confidence: f.confidence || finalConfidence,
-          validationStatus: 'VALID',
-          requiresReview: false,
+          validationStatus: shouldAutoApprove ? 'VALID' : 'PENDING',
+          requiresReview: !shouldAutoApprove,
         });
       }
     }
 
-    // 5. Create Audit Log
+    // 5. Create Audit Log & Auto-Approve atomically if eligible
     await this.ocrRepository.createAuditLog({
       ocrJobId: job.id,
       action: 'AI_OCR_PROCESSED',
       performedBy: params.userId,
-      details: `${params.engineModel || 'Gemini AI'} extracted ${params.fields.length} fields for ${params.documentType} (Status: REVIEW_REQUIRED, Attachment: ${attachmentId})`,
+      details: `${params.engineModel || 'Gemini AI'} extracted ${params.fields.length} fields for ${params.documentType} (Status: ${shouldAutoApprove ? 'AUTO_APPROVED' : 'REVIEW_REQUIRED'}, Blockers: ${autoApprovalBlockers.join(',') || 'NONE'}, Attachment: ${attachmentId})`,
     });
+
+    if (shouldAutoApprove) {
+      await this.ocrRepository.submitVerificationTransaction(job.id, 'SYSTEM_AUTO_APPROVAL', {
+        reviewStatus: 'APPROVED',
+        reviewNotes: approvalReason!,
+      });
+      await this.ocrRepository.createAuditLog({
+        ocrJobId: job.id,
+        action: 'OCR_AUTO_APPROVED',
+        performedBy: 'SYSTEM_AUTO_APPROVAL',
+        details: `${approvalReason} (approvedAt=${approvedAtIso})`,
+      });
+    }
 
     const refreshed = await this.ocrRepository.findJobById(job.id);
     return this.mapJob(refreshed || job);

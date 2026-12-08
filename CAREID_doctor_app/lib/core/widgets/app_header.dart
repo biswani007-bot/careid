@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../data/services/careid_api_services.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
 import '../routes/app_routes.dart';
@@ -141,39 +142,48 @@ class AppHeader extends StatelessWidget implements PreferredSizeWidget {
               ],
             ),
 
-          // Right: Notification Bell with Red Badge OR Action Slot
+          // Right: Notification Bell with Live Unread Badge OR Action Slot
           if (showNotifications)
-            Stack(
-              alignment: Alignment.center,
-              children: [
-                IconButton(
-                  icon: const Icon(
-                    Icons.notifications_outlined,
-                    size: 24,
-                    color: AppColors.textPrimary,
-                  ),
-                  onPressed: () => Navigator.pushNamed(
-                    context,
-                    AppRoutes.notificationCenter,
-                  ),
-                ),
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child: Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      color: AppColors.criticalRed,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: AppColors.surfaceMuted,
-                        width: 1.5,
+            ValueListenableBuilder<int>(
+              valueListenable: NotificationService.unreadCountNotifier,
+              builder: (context, unreadCount, _) {
+                return Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    IconButton(
+                      icon: const Icon(
+                        Icons.notifications_outlined,
+                        size: 24,
+                        color: AppColors.textPrimary,
                       ),
+                      onPressed: () async {
+                        await Navigator.pushNamed(
+                          context,
+                          AppRoutes.notificationCenter,
+                        );
+                        NotificationService().getUnreadCount();
+                      },
                     ),
-                  ),
-                ),
-              ],
+                    if (unreadCount > 0)
+                      Positioned(
+                        top: 10,
+                        right: 10,
+                        child: Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: AppColors.criticalRed,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: AppColors.surfaceMuted,
+                              width: 1.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
             )
           else
             const SizedBox(width: 40),

@@ -174,6 +174,7 @@ export class TreatmentOfferService {
     const gross = this.toNumber(o.grossEstimate);
     const discount = this.toNumber(o.discountAmount);
     const discountPercent = gross > 0 ? Math.round((discount / gross) * 100 * 10) / 10 : 0;
+    const primaryProc = o.procedures?.[0];
 
     return {
       id: o.id,
@@ -184,6 +185,10 @@ export class TreatmentOfferService {
       patientName: o.patient ? `${o.patient.firstName || ''} ${o.patient.lastName || ''}`.trim() : undefined,
       facilityId: o.facilityId,
       facilityName: o.facility?.name,
+      procedureCode: primaryProc?.procedureCode,
+      procedureName: primaryProc?.procedureName,
+      procedureCategory: primaryProc?.category,
+      clinicalNotes: o.clinicalNotes || undefined,
       clinicalIndication: ClinicalDataSanitizer.parseClinicalIndication(
         o.clinicalIndication,
         o.procedures?.[0]?.procedureName,
@@ -1065,8 +1070,11 @@ export class TreatmentOfferService {
       throw new NotFoundException(`Treatment offer '${offerId}' not found`);
     }
 
-    // Must be in ACCEPTED status
-    if (offer.status !== 'ACCEPTED') {
+    // Must be in RATIFIED_ACCEPTED (or legacy ACCEPTED) status
+    if (
+      offer.status !== TreatmentOfferStatus.RATIFIED_ACCEPTED &&
+      offer.status !== ('ACCEPTED' as any)
+    ) {
       throw new BadRequestException(
         `Acceptance certificate is only available for accepted treatment offers. Current status: ${offer.status}`,
       );
@@ -1129,6 +1137,161 @@ export class TreatmentOfferService {
     };
   }
 
+  // ─── 14b. Post-Acceptance Clinical Handoff & Linked Appointments ─────────
+  private async authorizeDoctorOrStaffForOffer(userId: string, offer: any, roles: string[] = []) {
+    if (this.isAdmin(roles)) return;
+    if (this.isStaff(roles)) {
+      const staffFacilities = await this.resolveStaffFacilities(userId);
+      if (!staffFacilities.includes(offer.facilityId)) {
+        throw new ForbiddenException('Access denied: You are not authorized for this facility');
+      }
+      return;
+    }
+    const doctorProfileId = await this.resolveDoctorProfile(userId);
+    if (offer.doctorProfileId !== doctorProfileId) {
+      throw new ForbiddenException('Access denied: You are not the issuing clinician for this treatment offer');
+    }
+  }
+
+  async getClinicalHandoff(
+    userId: string,
+    offerId: string,
+    roles: string[] = [],
+  ): Promise<any> {
+    const offer = await this.repo.findOfferById(offerId);
+    if (!offer) {
+      throw new NotFoundException(`Treatment offer '${offerId}' not found`);
+    }
+    await this.authorizeDoctorOrStaffForOffer(userId, offer, roles);
+
+    const isAccepted = ['RATIFIED_ACCEPTED', 'ACCEPTED'].includes(offer.status as string);
+    const latestHandoff = (offer.history || []).find(
+      (h: any) => h.action === 'CLINICAL_HANDOFF_RECORDED',
+    );
+    const meta = (latestHandoff?.metadata as any) || {};
+
+    return {
+      offerId: offer.id,
+      offerNumber: offer.offerNumber,
+      offerStatus: offer.status,
+      isAccepted,
+      handoffStatus: latestHandoff ? 'RECORDED' : 'PENDING',
+      handoffRecorded: Boolean(latestHandoff),
+      recordedAt: latestHandoff?.createdAt ? new Date(latestHandoff.createdAt).toISOString() : null,
+      recordedBy: meta.recordedByName || null,
+      clinicalSummary: meta.clinicalSummary || offer.clinicalIndication || null,
+      handoffNotes: meta.handoffNotes || null,
+      careTeam: Array.isArray(meta.careTeam) ? meta.careTeam : [],
+      procedurePriority: meta.procedurePriority || 'ELECTIVE',
+      preOpInstructions: meta.preOpInstructions || null,
+      allergyAlerts: meta.allergyAlerts || null,
+    };
+  }
+
+  async recordClinicalHandoff(
+    userId: string,
+    offerId: string,
+    dto: any,
+    roles: string[] = [],
+  ): Promise<any> {
+    const offer = await this.repo.findOfferById(offerId);
+    if (!offer) {
+      throw new NotFoundException(`Treatment offer '${offerId}' not found`);
+    }
+    await this.authorizeDoctorOrStaffForOffer(userId, offer, roles);
+
+    if (!['RATIFIED_ACCEPTED', 'ACCEPTED'].includes(offer.status as string)) {
+      throw new BadRequestException(
+        `Clinical handoff is locked until the patient accepts the treatment offer (current status: ${offer.status}).`,
+      );
+    }
+    if (offer.validUntil && new Date(offer.validUntil) < new Date()) {
+      throw new BadRequestException('Cannot record clinical handoff: Treatment offer has expired.');
+    }
+
+    let recordedByName = 'Attending Clinician';
+    const doctor = await this.db.doctorProfile.findUnique({
+      where: { userId },
+      select: { fullName: true },
+    });
+    if (doctor?.fullName) {
+      recordedByName = doctor.fullName;
+    }
+
+    const metadata = {
+      clinicalSummary: dto?.clinicalSummary || offer.clinicalIndication || null,
+      handoffNotes: dto?.handoffNotes || '',
+      careTeam: Array.isArray(dto?.careTeam) ? dto.careTeam : [],
+      procedurePriority: dto?.procedurePriority || 'ELECTIVE',
+      preOpInstructions: dto?.preOpInstructions || null,
+      allergyAlerts: dto?.allergyAlerts || null,
+      recordedByUserId: userId,
+      recordedByName,
+    };
+
+    await this.db.treatmentOfferHistory.create({
+      data: {
+        treatmentOfferId: offer.id,
+        action: 'CLINICAL_HANDOFF_RECORDED',
+        performedBy: userId,
+        performerRole: roles[0] || 'DOCTOR',
+        previousStatus: offer.status,
+        newStatus: offer.status,
+        notes: dto?.handoffNotes || 'Clinical handoff recorded after patient acceptance.',
+        metadata,
+      },
+    });
+
+    return this.getClinicalHandoff(userId, offerId, roles);
+  }
+
+  async getOfferAppointments(
+    userId: string,
+    offerId: string,
+    roles: string[] = [],
+  ): Promise<any[]> {
+    const offer = await this.repo.findOfferById(offerId);
+    if (!offer) {
+      throw new NotFoundException(`Treatment offer '${offerId}' not found`);
+    }
+    await this.authorizeDoctorOrStaffForOffer(userId, offer, roles);
+
+    const appointments = await this.db.appointment.findMany({
+      where: {
+        isDeleted: false,
+        OR: [
+          { procedureLinks: { some: { treatmentOfferId: offer.id } } },
+          { notes: { contains: offer.id } },
+        ],
+      },
+      include: {
+        facility: { select: { id: true, name: true } },
+        doctorProfile: { select: { id: true, fullName: true, primarySpecialization: true } },
+        patientProfile: { select: { id: true, firstName: true, lastName: true } },
+      },
+      orderBy: [{ appointmentDate: 'desc' }, { startTime: 'desc' }],
+    });
+
+    return appointments.map((a: any) => ({
+      id: a.id,
+      appointmentNumber: a.appointmentNumber,
+      status: a.status,
+      appointmentDate: a.appointmentDate instanceof Date ? a.appointmentDate.toISOString().split('T')[0] : a.appointmentDate,
+      startTime: a.startTime,
+      endTime: a.endTime,
+      durationMinutes: a.durationMinutes,
+      timezone: a.timezone,
+      type: a.type,
+      facilityId: a.facilityId,
+      facilityName: a.facility?.name || null,
+      doctorProfileId: a.doctorProfileId,
+      doctorName: a.doctorProfile?.fullName || null,
+      patientProfileId: a.patientProfileId,
+      patientName: [a.patientProfile?.firstName, a.patientProfile?.lastName].filter(Boolean).join(' ') || null,
+      createdAt: a.createdAt instanceof Date ? a.createdAt.toISOString() : a.createdAt,
+    }));
+  }
+
   // ─── 15. Multidisciplinary Clearance (Stage 9) ──────────────────────────
   async getClearance(
     userId: string,
@@ -1179,6 +1342,11 @@ export class TreatmentOfferService {
     const offer = await this.repo.findOfferById(offerId);
     if (!offer) {
       throw new NotFoundException(`Treatment offer '${offerId}' not found`);
+    }
+    if (!['RATIFIED_ACCEPTED', 'ACCEPTED'].includes(offer.status as string)) {
+      throw new BadRequestException(
+        `Cannot update clinical clearance: Treatment offer is currently ${offer.status}. Patient acceptance is required.`,
+      );
     }
 
     const current = await this.getClearance(userId, offerId, roles);
@@ -2006,18 +2174,42 @@ export class TreatmentOfferService {
     userId: string,
     offerId: string,
     roles: string[] = [],
-  ): Promise<FinancingOfferResponseDto> {
+  ): Promise<any> {
     const offer = await this.repo.findOfferById(offerId);
     if (!offer) {
       throw new NotFoundException(`Treatment offer '${offerId}' not found`);
     }
 
+    const latestApp = await this.db.financingApplication?.findFirst({
+      where: { treatmentOfferId: offerId },
+      orderBy: { createdAt: 'desc' },
+    });
+
     const financing = await this.repo.findFinancingOfferByTreatmentOfferId(offerId);
-    if (!financing) {
-      throw new NotFoundException(`No bound financing package found for treatment offer '${offerId}'`);
+    if (!financing && !latestApp) {
+      throw new NotFoundException(`No bound financing package or application found for treatment offer '${offerId}'`);
     }
 
-    return this.mapFinancingOffer(financing);
+    if (latestApp) {
+      const appStatus = String(latestApp.status || 'PENDING').toUpperCase();
+      return {
+        ...(financing ? this.mapFinancingOffer(financing) : {}),
+        id: latestApp.id,
+        treatmentOfferId: offerId,
+        applicationNumber: latestApp.applicationNumber,
+        partnerName: latestApp.partnerName || financing?.partnerName || 'Financing Partner',
+        tenureMonths: latestApp.tenureMonths || financing?.tenureMonths || offer.recommendedTenureMonths,
+        requestedAmount: Number(latestApp.requestedAmount ?? offer.netPayable),
+        status: appStatus,
+        isPartnerApproved: ['APPROVED', 'DISBURSED'].includes(appStatus),
+        reviewedAt: latestApp.reviewedAt ? new Date(latestApp.reviewedAt).toISOString() : null,
+      };
+    }
+
+    return {
+      ...this.mapFinancingOffer(financing),
+      isPartnerApproved: false,
+    };
   }
 
   // ─── 21. Facility Pricing Rules ───────────────────────────────────────────

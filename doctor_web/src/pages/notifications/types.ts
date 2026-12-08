@@ -23,6 +23,9 @@ export interface NotificationItem {
   secondaryActionLabel?: string;
   isRead: boolean;
   isStarred?: boolean;
+  metadata?: Record<string, unknown> | null;
+  treatmentOfferId?: string;
+  treatmentOfferStatus?: string;
 }
 
 export const INITIAL_NOTIFICATIONS: NotificationItem[] = [

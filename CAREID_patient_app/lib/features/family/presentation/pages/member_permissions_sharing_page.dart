@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../data/family_service.dart';
 
 /// Page 45: Member Permissions & Sharing (Figma node 20:22307)
 /// Exact implementation matching Figma node 20:22307
@@ -23,8 +24,41 @@ class _MemberPermissionsSharingPageState
   bool _emergencyContact = true;
   bool _temporaryAccess = false;
   bool _isSaving = false;
+  bool _initializedConsents = false;
+  List<Map<String, dynamic>> _existingConsents = const [];
   String? _memberId;
   String _memberName = 'Family Member';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_initializedConsents) return;
+    _initializedConsents = true;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    final data = args is Map<String, dynamic> ? args : <String, dynamic>{};
+    _memberId = (data['id'] ?? data['familyMemberId'])?.toString();
+    _loadExistingConsents();
+  }
+
+  Future<void> _loadExistingConsents() async {
+    if (_memberId == null || _memberId!.isEmpty) return;
+    final res = await FamilyService.instance.getConsents();
+    if (!mounted || !res.isSuccess || res.data == null) return;
+    final memberConsents = res.data!
+        .where((c) => c['familyMemberId']?.toString() == _memberId && c['isActive'] == true)
+        .toList();
+    setState(() {
+      _existingConsents = memberConsents;
+      if (memberConsents.isNotEmpty) {
+        final cats = memberConsents.map((c) => c['category']?.toString() ?? '').toSet();
+        _medicalRecords = cats.contains('MEDICAL_RECORDS');
+        _dentalRecords = cats.contains('DENTAL_RECORDS');
+        _visionRecords = cats.contains('VISION_RECORDS');
+        _emergencyContact = cats.contains('EMERGENCY_ACCESS');
+        _temporaryAccess = memberConsents.any((c) => c['expiresAt'] != null);
+      }
+    });
+  }
 
   Future<void> _onSave() async {
     if (_memberId == null || _memberId!.isEmpty) {
@@ -35,14 +69,40 @@ class _MemberPermissionsSharingPageState
     }
     setState(() => _isSaving = true);
     try {
-      await ApiClient().post('/family/consents', body: {
-        'familyMemberId': _memberId,
-        'medicalRecords': _medicalRecords,
-        'dentalRecords': _dentalRecords,
-        'visionRecords': _visionRecords,
-        'emergencyContact': _emergencyContact,
-        'temporaryAccess': _temporaryAccess,
-      });
+      final expiresAt = _temporaryAccess
+          ? DateTime.now().add(const Duration(days: 365)).toIso8601String().split('T').first
+          : null;
+
+      final desired = <String, bool>{
+        'MEDICAL_RECORDS': _medicalRecords,
+        'DENTAL_RECORDS': _dentalRecords,
+        'VISION_RECORDS': _visionRecords,
+        'EMERGENCY_ACCESS': _emergencyContact,
+      };
+
+      for (final entry in desired.entries) {
+        final existing = _existingConsents
+            .where((c) => c['category']?.toString() == entry.key && c['isActive'] == true)
+            .toList();
+        if (entry.value) {
+          if (existing.isEmpty) {
+            await FamilyService.instance.grantConsent(
+              familyMemberId: _memberId!,
+              category: entry.key,
+              expiresAt: expiresAt,
+              notes: 'Updated member permissions',
+            );
+          }
+        } else {
+          for (final c in existing) {
+            final cid = c['id']?.toString();
+            if (cid != null && cid.isNotEmpty) {
+              await FamilyService.instance.revokeConsent(cid);
+            }
+          }
+        }
+      }
+      await _loadExistingConsents();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(

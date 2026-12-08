@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../../../main.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/network/api_client.dart';
 import '../../data/auth_service.dart';
@@ -33,7 +35,9 @@ class _SplashPageState extends State<SplashPage> {
     // 1. Immediately check for pending camera capture session or Android lost data
     // BEFORE starting any artificial splash delay, preventing visible flash of splash
     try {
-      final pendingSession = await DocumentCaptureSessionManager.instance.checkAndRestoreSession();
+      final pendingSession = await DocumentCaptureSessionManager.instance
+          .checkAndRestoreSession()
+          .timeout(const Duration(seconds: 2));
       if (mounted && pendingSession != null && pendingSession['imageBytes'] != null) {
         Navigator.of(context).pushReplacementNamed(
           AppRoutes.capturedDocumentPreview,
@@ -42,7 +46,9 @@ class _SplashPageState extends State<SplashPage> {
         return;
       }
 
-      final lostData = await DocumentPickerHelper.instance.retrieveLostData();
+      final lostData = await DocumentPickerHelper.instance
+          .retrieveLostData()
+          .timeout(const Duration(seconds: 2));
       if (mounted && lostData != null && lostData.document != null) {
         final doc = lostData.document!;
         final recordedCategory = await DocumentCaptureSessionManager.instance.getPendingCategory() ?? 'GENERAL_MEDICAL';
@@ -61,18 +67,15 @@ class _SplashPageState extends State<SplashPage> {
       // Continue to normal initialization if session check fails
     }
 
-    // Branded splash display minimum timer (1500ms) only for normal app cold-starts
-    final minSplashDuration = Future.delayed(const Duration(milliseconds: 1500));
-
     try {
-      await SessionManager.instance.init();
+      await SessionManager.instance.init().timeout(const Duration(seconds: 3));
 
       if (SessionManager.instance.isAuthenticated) {
         // Check if access token is expired
         if (SessionManager.instance.isAccessTokenExpired()) {
           if (!SessionManager.instance.isRefreshTokenExpired()) {
             // Attempt auto-refresh with existing valid refresh token
-            await ApiClient.instance.refreshToken();
+            await ApiClient.instance.refreshToken().timeout(const Duration(seconds: 4));
           } else {
             // Both access and refresh tokens expired -> clear invalid session
             await SessionManager.instance.clearSession();
@@ -80,11 +83,13 @@ class _SplashPageState extends State<SplashPage> {
         }
 
         if (SessionManager.instance.isAuthenticated) {
-          // Preload authoritative patient profile from local backend
+          // Preload authoritative patient profile in background/short timeout so splash never stalls
           try {
-            await DemoPatientProfileStore.instance.loadFromBackend();
+            await DemoPatientProfileStore.instance
+                .loadFromBackend()
+                .timeout(const Duration(seconds: 3));
           } catch (_) {
-            // Network failure: preserve session for offline home entry
+            // Network failure or slow response: preserve session for home entry
           }
         }
       }
@@ -92,40 +97,12 @@ class _SplashPageState extends State<SplashPage> {
       // Offline fallback: keep session state
     }
 
-    await minSplashDuration;
     _canNavigate = true;
     _navigateToNext();
   }
 
   void _navigateToNext() async {
     if (!mounted || !_canNavigate) return;
-
-    // Check if an in-flight camera capture session exists before navigating to normal startup
-    final pendingSession = await DocumentCaptureSessionManager.instance.checkAndRestoreSession();
-    if (mounted && pendingSession != null && pendingSession['imageBytes'] != null) {
-      Navigator.of(context).pushReplacementNamed(
-        AppRoutes.capturedDocumentPreview,
-        arguments: pendingSession,
-      );
-      return;
-    }
-
-    // Also check native image_picker lost data response if Android killed MainActivity
-    final lostData = await DocumentPickerHelper.instance.retrieveLostData();
-    if (mounted && lostData != null && lostData.document != null) {
-      final doc = lostData.document!;
-      final recordedCategory = await DocumentCaptureSessionManager.instance.getPendingCategory() ?? 'GENERAL_MEDICAL';
-      Navigator.of(context).pushReplacementNamed(
-        AppRoutes.capturedDocumentPreview,
-        arguments: {
-          'imageBytes': doc.bytes,
-          'filename': doc.name,
-          'mimeType': doc.mimeType,
-          'category': recordedCategory,
-        },
-      );
-      return;
-    }
 
     if (SessionManager.instance.isAuthenticated) {
       const String customRoute = String.fromEnvironment('INITIAL_ROUTE');
@@ -142,6 +119,9 @@ class _SplashPageState extends State<SplashPage> {
         return;
       }
       Navigator.of(context).pushReplacementNamed(AppRoutes.home);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        CareIDPatientApp.handlePendingNotificationNavigation();
+      });
     } else {
       Navigator.of(context).pushReplacementNamed(AppRoutes.welcome);
     }
@@ -155,55 +135,65 @@ class _SplashPageState extends State<SplashPage> {
   @override
   Widget build(BuildContext context) {
     final screenSize = MediaQuery.of(context).size;
-    final scale = screenSize.width / 390.0;
+    final logoWidth = (screenSize.width * 0.62).clamp(180.0, 260.0);
 
     return Scaffold(
       backgroundColor: Colors.white,
       body: GestureDetector(
         onTap: _navigateToNext,
         behavior: HitTestBehavior.opaque,
-        child: Container(
-          width: double.infinity,
-          height: double.infinity,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(
-              color: AppColors.primary,
-              width: 5.0,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Healthcare team & family hero background
+            Image.asset(
+              CareIdBrandLogo.splashHeroAsset,
+              fit: BoxFit.cover,
+              alignment: const Alignment(0.0, -0.25),
             ),
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Background Doctor Image with 25% opacity
-              Opacity(
-                opacity: 0.25,
-                child: Image.asset(
-                  'assets/images/splash_bg.png',
-                  fit: BoxFit.cover,
-                  alignment: const Alignment(0.0, -0.2),
-                ),
-              ),
 
-              // CareID Brand Graphic Lockup & Domain Pill Badges
-              // Figma position: width 427, height 284, top 453 on 884h frame (~51.2% top offset)
-              Positioned(
-                top: (453.0 / 884.0) * screenSize.height,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: SizedBox(
-                    width: 427.0 * scale.clamp(0.85, 1.15),
-                    height: 284.0 * scale.clamp(0.85, 1.15),
-                    child: Image.asset(
-                      'assets/images/care_id_splash_emblem.png',
-                      fit: BoxFit.contain,
-                    ),
-                  ),
+            // Subtle bottom gradient only where needed for logo readability
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0.0, 0.50, 0.78, 1.0],
+                  colors: [
+                    Colors.transparent,
+                    Colors.transparent,
+                    Colors.white.withValues(alpha: 0.72),
+                    Colors.white.withValues(alpha: 0.94),
+                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+
+            // Bottom Safe-Area Transparent Branded Lockup + Loading Indicator
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    CareIdBrandLogo(
+                      width: logoWidth,
+                      height: logoWidth * 0.50,
+                    ),
+                    const SizedBox(height: 14),
+                    const SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.6,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

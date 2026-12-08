@@ -18,6 +18,7 @@ import '../../../../core/session/session_manager.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 import '../models/record_detail_data.dart';
+import '../widgets/authenticated_attachment_preview.dart';
 import '../widgets/structured_clinical_notes_view.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
 
@@ -87,6 +88,8 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
           'attachmentId': attOrTitle.id,
           'fileUrl': attOrTitle.fileUrl,
           'mimeType': attOrTitle.mimeType,
+          'recordId': _data.id,
+          'category': _data.category,
         },
       );
     } else {
@@ -108,6 +111,8 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
             'filename': nameStr,
             'fileUrl': _data.attachments.isNotEmpty ? _data.attachments.first.fileUrl : null,
             'mimeType': _data.attachments.isNotEmpty ? _data.attachments.first.mimeType : null,
+            'recordId': _data.id,
+            'category': _data.category,
           },
         );
       }
@@ -115,12 +120,20 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
   }
 
   Future<List<int>?> _resolveDocumentBytes() async {
+    if (_data.category == 'Prescription' && _data.id.isNotEmpty && _data.id.length > 5) {
+      final rxRes = await HealthRecordsService.instance.exportPrescriptionPdf(_data.id);
+      if (rxRes.isSuccess && rxRes.data != null && rxRes.data!.isNotEmpty) {
+        return rxRes.data;
+      }
+    }
     if (_data.attachments.isNotEmpty) {
       final att = _data.attachments.first;
       final pathOrName = att.fileUrl ?? att.filename ?? att.name;
-      final res = await HealthRecordsService.instance.downloadAttachmentBytes(pathOrName);
-      if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
-        return res.data;
+      if (pathOrName.isNotEmpty) {
+        final res = await HealthRecordsService.instance.downloadAttachmentBytes(pathOrName);
+        if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
+          return res.data;
+        }
       }
     }
     if (_data.id.isNotEmpty && _data.id.length > 5) {
@@ -323,6 +336,14 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
 
                   const SizedBox(height: 16),
 
+                  if (_data.category == 'Prescription') ...[
+                    _buildDigitalPrescriptionCard(),
+                    const SizedBox(height: 16),
+                  ] else if (_data.isConsultationRecord) ...[
+                    _buildConsultationReportCard(),
+                    const SizedBox(height: 16),
+                  ],
+
                   // Clinical Details Section (Figma node 20:25755)
                   _buildClinicalDetailsSection(),
 
@@ -518,35 +539,30 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
   }
 
   Widget _buildHeroImagePreview() {
-    if (_data.previewImage.isNotEmpty) {
-      if (_data.previewImage.startsWith('http') || _data.previewImage.startsWith('/')) {
-        final token = SessionManager.instance.accessToken ?? '';
-        String rawPath = _data.previewImage;
-        String base = ApiConstants.baseUrl;
-        if (base.endsWith('/api/v1') && rawPath.startsWith('/api/v1/')) {
-          base = base.substring(0, base.length - '/api/v1'.length);
-        }
-        final fullUrl = rawPath.startsWith('http')
-            ? rawPath
-            : '$base${rawPath.startsWith('/') ? rawPath : '/$rawPath'}';
-        final authUrl = token.isNotEmpty ? '$fullUrl${fullUrl.contains('?') ? '&' : '?'}token=$token' : fullUrl;
-        return Image.network(
-          authUrl,
-          fit: BoxFit.cover,
-          headers: token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null,
-          errorBuilder: (context, error, stackTrace) => const Center(
-            child: Icon(Icons.broken_image, color: Colors.white54, size: 48),
-          ),
-        );
-      } else {
-        return Image.asset(
-          _data.previewImage,
-          fit: BoxFit.cover,
-          errorBuilder: (context, error, stackTrace) => const Center(
-            child: Icon(Icons.broken_image, color: Colors.white54, size: 48),
-          ),
-        );
-      }
+    final firstAtt = _data.attachments.isNotEmpty ? _data.attachments.first : null;
+    if (firstAtt != null &&
+        ((firstAtt.fileUrl != null && firstAtt.fileUrl!.isNotEmpty) ||
+            (firstAtt.filename != null && firstAtt.filename!.isNotEmpty) ||
+            _data.id.isNotEmpty)) {
+      return AuthenticatedAttachmentPreview(
+        fileUrl: firstAtt.fileUrl,
+        filename: firstAtt.filename,
+        recordId: _data.id.isNotEmpty ? _data.id : null,
+        mimeType: firstAtt.mimeType,
+        isPdf: firstAtt.isPdf,
+        onTap: () => _openDocument(firstAtt),
+      );
+    }
+    if (_data.previewImage.isNotEmpty &&
+        !_data.previewImage.startsWith('http') &&
+        !_data.previewImage.startsWith('/')) {
+      return Image.asset(
+        _data.previewImage,
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => const Center(
+          child: Icon(Icons.broken_image, color: Colors.white54, size: 48),
+        ),
+      );
     }
 
     final isPdf = _data.attachments.isNotEmpty && _data.attachments.first.isPdf;
@@ -788,20 +804,26 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF56F5F8),
+                          color: _data.isVerified
+                              ? const Color(0xFF56F5F8)
+                              : const Color(0xFFEDE7F6),
                           borderRadius: BorderRadius.circular(9999),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.verified_rounded, size: 13, color: Color(0xFF006E70)),
-                            const SizedBox(width: 4),
+                            if (_data.isVerified) ...[
+                              const Icon(Icons.verified_rounded, size: 13, color: Color(0xFF006E70)),
+                              const SizedBox(width: 4),
+                            ],
                             Text(
-                              'Care ID',
+                              _data.ocrUploadStatus ?? _data.verificationBadgeLabel,
                               style: GoogleFonts.plusJakartaSans(
-                                fontSize: 13,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w600,
-                                color: const Color(0xFF006E70),
+                                color: _data.isVerified
+                                    ? const Color(0xFF006E70)
+                                    : const Color(0xFF4F319C),
                               ),
                             ),
                           ],
@@ -1037,16 +1059,20 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                   children: [
                     Row(
                       children: [
-                        Text(
-                          _data.providerName,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF0B1C30),
+                        Flexible(
+                          child: Text(
+                            _data.providerName,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0B1C30),
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        const Icon(Icons.verified_rounded, size: 16, color: Color(0xFF00696B)),
+                        if (_data.isVerified) ...[
+                          const SizedBox(width: 6),
+                          const Icon(Icons.verified_rounded, size: 16, color: Color(0xFF00696B)),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 2),
@@ -1227,15 +1253,21 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0xFF00696B),
+                  color: _data.isVerified ? const Color(0xFF00696B) : const Color(0xFF4F319C),
                   borderRadius: BorderRadius.circular(9999),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.verified_user_rounded, color: Colors.white, size: 12),
+                    Icon(
+                      _data.isVerified ? Icons.verified_user_rounded : Icons.description_outlined,
+                      color: Colors.white,
+                      size: 12,
+                    ),
                     const SizedBox(width: 4),
                     Text(
-                      'Care ID Authenticated',
+                      _data.isVerified
+                          ? 'Clinician Verified'
+                          : (_data.ocrUploadStatus ?? _data.verificationBadgeLabel),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -1435,6 +1467,338 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildDigitalPrescriptionCard() {
+    final meds = _data.prescribedMedications;
+    final statusText = _data.prescriptionStatus ?? _data.verificationBadgeLabel;
+    final refillsText = _data.maxRefills != null
+        ? '${_data.refillsCompleted ?? 0} of ${_data.maxRefills} refills used'
+        : '${_data.refillsCompleted ?? 0} refills completed';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFD6C9F8), width: 1.2),
+        boxShadow: const [
+          BoxShadow(color: Color(0x0D000000), blurRadius: 4, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEDE7F6),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.medication_rounded, color: Color(0xFF28006D), size: 20),
+                  ),
+                  const SizedBox(width: 10),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Digital Prescription',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF0B1C30),
+                        ),
+                      ),
+                      Text(
+                        '${_data.previewCode} • ${_data.serviceDate}',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF6B7280),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE6F4EA),
+                  borderRadius: BorderRadius.circular(9999),
+                ),
+                child: Text(
+                  statusText,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF006E70),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          const Divider(height: 1, color: Color(0xFFE7ECF6)),
+          const SizedBox(height: 12),
+          Text(
+            'MEDICATION REGIMEN (${meds.isEmpty ? 1 : meds.length})',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.6,
+              color: const Color(0xFF4F319C),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (meds.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8F9FF),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE7ECF6)),
+              ),
+              child: Text(
+                _data.title,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF0B1C30),
+                ),
+              ),
+            )
+          else
+            ...meds.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final med = entry.value;
+              final drug = med['drugName']?.toString() ?? med['name']?.toString() ?? 'Medication';
+              final strength = med['strength']?.toString() ?? '';
+              final dosage = med['dosage']?.toString() ?? '';
+              final form = med['formulation']?.toString() ?? med['form']?.toString() ?? '';
+              final route = med['route']?.toString() ?? '';
+              final freq = med['frequency']?.toString() ?? '';
+              final duration = med['durationDays'] != null
+                  ? '${med['durationDays']} days'
+                  : (med['duration']?.toString() ?? '');
+              final qty = med['quantity']?.toString() ?? '';
+              final instructions = med['instructions']?.toString() ?? '';
+
+              return Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8F9FF),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE7ECF6)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${idx + 1}. $drug${strength.isNotEmpty ? ' ($strength)' : ''}${dosage.isNotEmpty && dosage != strength ? ' • $dosage' : ''}',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF0B1C30),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 4,
+                      children: [
+                        if (form.isNotEmpty) _rxMetaChip('Form', form),
+                        if (route.isNotEmpty) _rxMetaChip('Route', route),
+                        if (freq.isNotEmpty) _rxMetaChip('Frequency', freq),
+                        if (duration.isNotEmpty) _rxMetaChip('Duration', duration),
+                        if (qty.isNotEmpty) _rxMetaChip('Qty', qty),
+                      ],
+                    ),
+                    if (instructions.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Instructions: $instructions',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12.5,
+                          color: const Color(0xFF494552),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Refills: $refillsText',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF494552),
+                ),
+              ),
+              Text(
+                _data.providerSubSpecialty,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF00696B),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rxMetaChip(String label, String value) {
+    return Text(
+      '$label: $value',
+      style: GoogleFonts.plusJakartaSans(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        color: const Color(0xFF494552),
+      ),
+    );
+  }
+
+  Widget _buildConsultationReportCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFD6E4FF), width: 1.2),
+        boxShadow: const [
+          BoxShadow(color: Color(0x0D000000), blurRadius: 4, offset: Offset(0, 2)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF4FF),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.assignment_ind_rounded, color: Color(0xFF28006D), size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Consultation Report',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF0B1C30),
+                      ),
+                    ),
+                    Text(
+                      '${_data.encounterType ?? 'Consultation'} • ${_data.serviceDate}',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF6B7280),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Divider(height: 1, color: Color(0xFFE7ECF6)),
+          const SizedBox(height: 10),
+          _consultationField('Chief Complaint', _data.primaryDiagnosis),
+          if (_data.vitalSigns.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Vital Signs',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF4F319C),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: _data.vitalSigns.map((v) {
+                final name = v['type']?.toString() ?? v['name']?.toString() ?? 'Vital';
+                final val = v['value']?.toString() ?? 'Not recorded';
+                final unit = v['unit']?.toString() ?? '';
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8F9FF),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFE7ECF6)),
+                  ),
+                  child: Text(
+                    '$name: $val${unit.isNotEmpty ? ' $unit' : ''}',
+                    style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+          if (_data.treatmentPlan != null && _data.treatmentPlan!.trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _consultationField('Treatment Plan', _data.treatmentPlan!.trim()),
+          ],
+          if (_data.followUpInstructions != null && _data.followUpInstructions!.trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _consultationField('Follow-Up Instructions', _data.followUpInstructions!.trim()),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _consultationField(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFF4F319C),
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          value.isNotEmpty ? value : 'Not recorded',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 13.5,
+            color: const Color(0xFF191C1E),
+            height: 1.4,
+          ),
+        ),
+      ],
     );
   }
 

@@ -346,6 +346,18 @@ export class TreatmentOfferSummaryDto {
   @ApiPropertyOptional({ example: 'Metro General Hospital' })
   facilityName?: string;
 
+  @ApiPropertyOptional({ example: 'CPT-99213' })
+  procedureCode?: string;
+
+  @ApiPropertyOptional({ example: 'Cardiac Consultation' })
+  procedureName?: string;
+
+  @ApiPropertyOptional({ example: 'DIAGNOSTIC' })
+  procedureCategory?: string;
+
+  @ApiPropertyOptional({ example: 'Fasting 8 hours prior to procedure.' })
+  clinicalNotes?: string;
+
   @ApiProperty({ example: 'Severe coronary artery disease requiring PCI stenting' })
   clinicalIndication!: string;
 

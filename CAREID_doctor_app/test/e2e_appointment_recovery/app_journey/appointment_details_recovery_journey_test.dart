@@ -125,7 +125,9 @@ void main() {
   setUp(() async {
     await E2eSessionHelper.seedDoctorSession();
     mockRouter = E2eAppJourneyMockRouter(
-      initialAppointments: [E2eContractFixtures.directAppointmentPayload()],
+      initialAppointments: [
+        E2eContractFixtures.directAppointmentPayload(id: 'appt-e2e-app-001'),
+      ],
     );
     mockClient = mockRouter.createClient();
     ApiClient.testHttpClient = mockClient;
@@ -170,7 +172,7 @@ void main() {
     expect(find.textContaining('Elena Vance'), findsWidgets);
     expect(find.textContaining('Latex'), findsWidgets);
     expect(find.text('Cancel Visit'), findsOneWidget);
-    expect(find.text('Reschedule'), findsOneWidget);
+    expect(find.text('Reschedule Appointment'), findsOneWidget);
     E2eForbiddenValues.expectZeroForbiddenStringsAndAssets(tester);
 
     // Interactive multi-screen navigation: Details -> CancelAppointmentScreen
@@ -182,10 +184,10 @@ void main() {
     E2eForbiddenValues.expectZeroForbiddenStringsAndAssets(tester);
 
     // Navigate back to Details -> RescheduleAppointmentScreen
-    await tester.pageBack();
+    await tester.tap(find.byIcon(Icons.arrow_back_ios_new_rounded));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Reschedule'));
-    await tester.tap(find.text('Reschedule'));
+    await tester.ensureVisible(find.text('Reschedule Appointment'));
+    await tester.tap(find.text('Reschedule Appointment'));
     await tester.pumpAndSettle();
     expect(find.byType(RescheduleAppointmentScreen), findsOneWidget);
     E2eForbiddenValues.expectZeroForbiddenStringsAndAssets(tester);

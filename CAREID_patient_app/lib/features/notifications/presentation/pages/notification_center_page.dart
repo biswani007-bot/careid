@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -10,6 +11,7 @@ import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import 'package:care_id_patient_app/features/notifications/data/notifications_service.dart';
 import 'package:care_id_patient_app/features/profile/data/demo_patient_profile_store.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
+import '../../../appointments/data/appointments_service.dart';
 
 /// Page 21: Notification Center (Figma node 20:23812)
 ///
@@ -57,7 +59,9 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
     super.dispose();
   }
 
-  void _fetchLiveNotifications() async {
+  Future<void> _loadNotifications() => _fetchLiveNotifications();
+
+  Future<void> _fetchLiveNotifications() async {
     if (DemoPatientProfileStore.instance.isTestMode) return;
     if (mounted) {
       setState(() {
@@ -101,6 +105,85 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
     if (notif['readAt'] != null) return false;
     final status = notif['status']?.toString().toUpperCase() ?? 'UNREAD';
     return status == 'UNREAD' || status == 'NEW' || status == 'SENT';
+  }
+
+  String? _extractTreatmentOfferId(Map<String, dynamic> notif) {
+    final direct = notif['treatmentOfferId']?.toString().trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+
+    dynamic metadata = notif['metadata'] ?? notif['data'];
+    if (metadata is String && metadata.trim().isNotEmpty) {
+      try {
+        metadata = jsonDecode(metadata);
+      } catch (_) {}
+    }
+    if (metadata is Map) {
+      final fromMeta = metadata['treatmentOfferId']?.toString().trim() ??
+          metadata['offerId']?.toString().trim();
+      if (fromMeta != null && fromMeta.isNotEmpty) return fromMeta;
+    }
+    return null;
+  }
+
+  String? _extractAppointmentId(Map<String, dynamic> notif) {
+    final direct = notif['appointmentId']?.toString().trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+
+    dynamic metadata = notif['metadata'] ?? notif['data'];
+    if (metadata is String && metadata.trim().isNotEmpty) {
+      try {
+        metadata = jsonDecode(metadata);
+      } catch (_) {}
+    }
+    if (metadata is Map) {
+      final fromMeta = metadata['appointmentId']?.toString().trim();
+      if (fromMeta != null && fromMeta.isNotEmpty) return fromMeta;
+    }
+    return null;
+  }
+
+  Future<void> _handleLiveNotificationTap(Map<String, dynamic> notif) async {
+    await _handleMarkOneAsRead(notif);
+    if (!mounted) return;
+
+    final appointmentId = _extractAppointmentId(notif);
+    if (appointmentId != null && appointmentId.isNotEmpty) {
+      try {
+        final apt =
+            await AppointmentsService.instance.getAppointmentById(appointmentId);
+        if (!mounted) return;
+        Navigator.of(context).pushNamed(
+          AppRoutes.appointmentDetails,
+          arguments: apt,
+        );
+        return;
+      } catch (_) {
+        if (!mounted) return;
+        Navigator.of(context).pushNamed(AppRoutes.myAppointments);
+        return;
+      }
+    }
+
+    final offerId = _extractTreatmentOfferId(notif);
+    if (offerId != null && offerId.isNotEmpty) {
+      Navigator.of(context).pushNamed(
+        AppRoutes.treatmentOfferDetails,
+        arguments: {'offerId': offerId},
+      );
+      return;
+    }
+
+    final type = (notif['notificationType'] ?? notif['type'] ?? '')
+        .toString()
+        .toUpperCase();
+    final title = (notif['title'] ?? '').toString().toUpperCase();
+    if (title.contains('APPOINTMENT') || type == 'APPOINTMENT') {
+      Navigator.of(context).pushNamed(AppRoutes.myAppointments);
+      return;
+    }
+    if (type == 'PATIENT' || type == 'OFFER') {
+      Navigator.of(context).pushNamed(AppRoutes.treatmentOffers);
+    }
   }
 
   Future<void> _handleMarkOneAsRead(Map<String, dynamic> notif) async {
@@ -149,8 +232,9 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
   }
 
   void _handleMarkAllAsRead() async {
-    await NotificationsService.instance.markAllAsRead();
-    if (mounted) {
+    final res = await NotificationsService.instance.markAllAsRead();
+    if (!mounted) return;
+    if (res.isSuccess) {
       setState(() {
         _unreadCount = 0;
         for (final n in _liveNotifications) {
@@ -158,19 +242,29 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
           n['status'] = 'READ';
         }
       });
-    }
-    AppDataSyncManager.instance.notifyNotificationsUpdated();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'All notifications marked as read',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
+      AppDataSyncManager.instance.notifyNotificationsUpdated();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'All notifications marked as read',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: const Color(0xFF006971),
+          behavior: SnackBarBehavior.floating,
         ),
-        backgroundColor: const Color(0xFF006971),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res.errorMessage ?? 'Failed to mark notifications as read',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   final List<String> _filters = [
@@ -377,59 +471,140 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
           // 1. Main Scrollable Content
           SafeArea(
             bottom: true,
-            child: SingleChildScrollView(
-              key: const Key('notification_scroll_view'),
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.only(top: 72, bottom: 24),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 448),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 12),
+            child: RefreshIndicator(
+              onRefresh: _loadNotifications,
+              color: const Color(0xFF28006D),
+              child: SingleChildScrollView(
+                key: const Key('notification_scroll_view'),
+                physics: const AlwaysScrollableScrollPhysics(
+                  parent: BouncingScrollPhysics(),
+                ),
+                padding: const EdgeInsets.only(top: 72, bottom: 24),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 448),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 12),
 
-                        // Section 1: Horizontal Category Filters (Figma node 20:23814)
-                        _buildCategoryFilters(),
+                          // Section 1: Horizontal Category Filters (Figma node 20:23814)
+                          _buildCategoryFilters(),
 
-                        const SizedBox(height: 24),
+                          const SizedBox(height: 24),
 
-                        // Section 2: Live Notifications from Backend API
-                        if (!DemoPatientProfileStore.instance.isTestMode) ...[
-                          if (_isLoading && _liveNotifications.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 32),
-                              child: Center(
-                                child: CircularProgressIndicator(color: Color(0xFF28006D)),
-                              ),
-                            )
-                          else if (_loadError != null && _liveNotifications.isEmpty)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 24),
-                              child: Center(
-                                child: Text(
-                                  'Unable to load notifications: $_loadError',
-                                  textAlign: TextAlign.center,
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 14,
-                                    color: const Color(0xFFBA1A1A),
+                          // Section 2: Live Notifications from Backend API
+                          if (!DemoPatientProfileStore.instance.isTestMode) ...[
+                            if (_isLoading && _liveNotifications.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 32),
+                                child: Center(
+                                  child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                                ),
+                              )
+                            else if (_loadError != null && _liveNotifications.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 24),
+                                child: Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Unable to load notifications: $_loadError',
+                                        textAlign: TextAlign.center,
+                                        style: GoogleFonts.plusJakartaSans(
+                                          fontSize: 14,
+                                          color: const Color(0xFFBA1A1A),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      ElevatedButton.icon(
+                                        onPressed: _loadNotifications,
+                                        icon: const Icon(Icons.refresh, size: 16, color: Colors.white),
+                                        label: Text(
+                                          'Retry',
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: const Color(0xFF28006D),
+                                          elevation: 0,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(9999),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                            )
-                          else if (_filteredLiveNotifications.isEmpty)
-                            _buildEmptyFilterState()
-                          else ...[
-                            _buildTodaySectionHeader(),
-                            const SizedBox(height: 16),
-                            ..._filteredLiveNotifications.map((notif) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 16),
-                                  child: _buildLiveNotificationCard(notif),
-                                )),
-                          ],
-                        ] else ...[
+                              )
+                            else ...[
+                              if (_loadError != null) ...[
+                                Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.only(bottom: 16),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFFF5F5),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(color: const Color(0xFFFECACA)),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(Icons.error_outline, color: Color(0xFFBA1A1A), size: 18),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          _loadError!,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 12,
+                                            color: const Color(0xFF7F1D1D),
+                                          ),
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: _loadNotifications,
+                                        style: TextButton.styleFrom(
+                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                          minimumSize: Size.zero,
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                        ),
+                                        child: Text(
+                                          'Retry',
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: const Color(0xFF28006D),
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        icon: const Icon(Icons.close, size: 16, color: Color(0xFF7F1D1D)),
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                        onPressed: () => setState(() => _loadError = null),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              if (_filteredLiveNotifications.isEmpty)
+                                _buildEmptyFilterState()
+                              else ...[
+                                _buildTodaySectionHeader(),
+                                const SizedBox(height: 16),
+                                ..._filteredLiveNotifications.map((notif) => Padding(
+                                      padding: const EdgeInsets.only(bottom: 16),
+                                      child: _buildLiveNotificationCard(notif),
+                                    )),
+                              ],
+                            ],
+                          ] else ...[
                           // Section 2: "Today" Priority Alerts (Figma node 20:23830)
                           if (_hasTodayItems) ...[
                             _buildTodaySectionHeader(),
@@ -472,6 +647,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                   ),
                 ),
               ),
+            ),
             ),
           ),
 
@@ -1267,7 +1443,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
     }
 
     return GestureDetector(
-      onTap: () => _handleMarkOneAsRead(notif),
+      onTap: () => _handleLiveNotificationTap(notif),
       behavior: HitTestBehavior.opaque,
       child: Container(
       width: double.infinity,

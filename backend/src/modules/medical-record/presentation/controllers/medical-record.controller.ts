@@ -57,28 +57,31 @@ export class MedicalRecordController {
   @ApiOperation({ summary: 'Get all medical records for the authenticated patient' })
   @ApiQuery({
     name: 'category',
-    enum: ['ALL', 'GENERAL_MEDICAL', 'MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'LAB_REPORT'],
+    enum: ['ALL', 'GENERAL_MEDICAL', 'MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'CLINICAL_REPORT', 'LAB_REPORT', 'IMAGING_RECORD'],
     required: false,
     description: 'Filter records by category',
   })
   @ApiQuery({ name: 'familyMemberId', required: false, description: 'Scope records to specific family member UUID (or omit for SELF)' })
-  @ApiQuery({ name: 'recipientType', required: false, enum: ['SELF', 'FAMILY_MEMBER'], description: 'Clinical subject scope' })
+  @ApiQuery({ name: 'petId', required: false, description: 'Scope records to specific pet UUID' })
+  @ApiQuery({ name: 'recipientType', required: false, enum: ['SELF', 'FAMILY_MEMBER', 'PET'], description: 'Clinical subject scope' })
   @SwaggerResponse({ status: 200, type: [MedicalRecordResponseDto] })
   async getRecords(
     @Req() req: any,
     @Query('category') category?: string,
     @Query('familyMemberId') familyMemberId?: string,
+    @Query('petId') petId?: string,
     @Query('recipientType') recipientType?: string,
   ): Promise<MedicalRecordResponseDto[]> {
     const userId = req.user?.id || req.user?.userId;
-    return this.service.getRecords(userId, category, false, { familyMemberId, recipientType });
+    return this.service.getRecords(userId, category, false, { familyMemberId, petId, recipientType });
   }
 
   @Get('export')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Export patient medical records as unified PDF' })
+  @ApiOperation({ summary: 'Export patient medical records as unified PDF or single-record report PDF' })
   @ApiQuery({ name: 'format', required: false, enum: ['PDF', 'JSON'], example: 'PDF' })
   @ApiQuery({ name: 'recordIds', required: false, type: String, description: 'Optional comma-separated record IDs to include' })
+  @ApiQuery({ name: 'recordId', required: false, type: String, description: 'Optional single record ID to export' })
   @ApiQuery({ name: 'familyMemberId', required: false })
   @ApiQuery({ name: 'recipientType', required: false })
   async exportRecords(
@@ -86,11 +89,13 @@ export class MedicalRecordController {
     @Res() res: any,
     @Query('format') format = 'PDF',
     @Query('recordIds') recordIds?: string,
+    @Query('recordId') recordId?: string,
     @Query('familyMemberId') familyMemberId?: string,
     @Query('recipientType') recipientType?: string,
   ): Promise<void> {
     const userId = req.user?.id || req.user?.userId;
-    const ids = recordIds ? recordIds.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+    const rawIds = [recordIds, recordId].filter(Boolean).join(',');
+    const ids = rawIds ? rawIds.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
     const subject = { familyMemberId, recipientType };
 
     if (format.toUpperCase() === 'PDF') {

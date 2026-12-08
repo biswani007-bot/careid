@@ -813,7 +813,7 @@ class PatientAppointment {
       case 'CONFIRMED':
         return 'Confirmed';
       case 'IN_PROGRESS':
-        return 'Checked In';
+        return 'In Progress';
       case 'COMPLETED':
         return 'Completed';
       case 'CANCELLED':

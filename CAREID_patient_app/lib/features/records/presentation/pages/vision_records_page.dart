@@ -37,37 +37,119 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
     'All Records',
     'Lab Reports',
     'Prescriptions',
-    'Vision',
-    'Vaccinations',
+    'Immunizations',
   ];
+
+  List<RecordDetailData> get _domainRecords => _backendRecords.where((rec) {
+        if (rec.effectiveIsFamilySupportingDocument) return false;
+        final catUpper = rec.category.toUpperCase();
+        if (catUpper == 'PET' || catUpper.startsWith('PET_') || catUpper.contains('VETERINAR')) {
+          return false;
+        }
+        return catUpper.contains('VIS') ||
+            catUpper.contains('OPT') ||
+            catUpper.contains('EYE') ||
+            rec.attachments.any((a) {
+              final ac = (a.category ?? '').toUpperCase();
+              return ac.startsWith('VISION') ||
+                  ac.startsWith('EYE') ||
+                  ac.startsWith('RETINAL') ||
+                  ac.startsWith('OPTICAL') ||
+                  ac.startsWith('CONTACT_LENS');
+            });
+      }).toList();
+
+  List<RecordDetailData> get _filteredRecords {
+    final selectedCat = _categories[_selectedCategoryIndex];
+    final q = _searchController.text.trim().toLowerCase();
+    return _domainRecords.where((rec) {
+      if (!rec.matchesSubcategoryFilter(selectedCat)) return false;
+      if (q.isEmpty) return true;
+      return rec.title.toLowerCase().contains(q) ||
+          rec.providerName.toLowerCase().contains(q) ||
+          rec.providerClinic.toLowerCase().contains(q) ||
+          rec.primaryDiagnosis.toLowerCase().contains(q);
+    }).toList();
+  }
 
   final TextEditingController _searchController = TextEditingController();
   List<RecordDetailData> _backendRecords = [];
+  bool _isLoading = false;
+  String? _loadError;
 
   @override
   void initState() {
     super.initState();
-    _fetchLiveRecords();
+    _loadRecords();
     AppDataSyncManager.instance.recordsTick.addListener(_onRecordsTick);
   }
 
   void _onRecordsTick() {
     if (mounted) {
-      _fetchLiveRecords();
+      _loadRecords();
     }
   }
 
-  void _fetchLiveRecords() async {
+  Future<void> _loadRecords() async {
+    if (HealthRecordsService.isTestMode) return;
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _loadError = null;
+      });
+    }
     try {
-      final res = await HealthRecordsService.instance.getVisionRecords();
-      if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
-        if (mounted) {
-          setState(() {
-            _backendRecords = res.data!;
-          });
+      final resFuture = HealthRecordsService.instance.getVisionRecords();
+      final uploadsFuture = HealthRecordsService.instance.getMyOcrUploads();
+      final res = await resFuture;
+      final uploadsRes = await uploadsFuture;
+      if (!mounted) return;
+      if (res.isSuccess) {
+        final combined = <RecordDetailData>[...(res.data ?? [])];
+        if (uploadsRes.isSuccess && uploadsRes.data != null) {
+          final existingRecordIds = combined.map((r) => r.id).where((id) => id.isNotEmpty).toSet();
+          final existingAttachmentIds = combined
+              .expand((r) => r.attachments)
+              .map((a) => a.id ?? '')
+              .where((id) => id.isNotEmpty)
+              .toSet();
+          for (final job in uploadsRes.data!) {
+            final pubId = job['publishedMedicalRecordId']?.toString() ?? '';
+            final attId = job['medicalAttachmentId']?.toString() ?? '';
+            if ((pubId.isNotEmpty && existingRecordIds.contains(pubId)) ||
+                (attId.isNotEmpty && existingAttachmentIds.contains(attId))) {
+              continue;
+            }
+            final mapped = RecordDetailData.fromOcrJobJson(job);
+            if (mapped != null && mapped.category.toUpperCase() == 'VISION') {
+              combined.add(mapped);
+            }
+          }
         }
+        combined.sort((a, b) {
+          final da = a.sortTimestamp ?? DateTime.tryParse(a.recordDate) ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final db = b.sortTimestamp ?? DateTime.tryParse(b.recordDate) ?? DateTime.fromMillisecondsSinceEpoch(0);
+          return db.compareTo(da);
+        });
+        setState(() {
+          _backendRecords = combined;
+          _isLoading = false;
+        });
+      } else {
+        setState(() {
+          _loadError = res.errorMessage ?? 'Unable to load vision records. Please tap Retry.';
+          _isLoading = false;
+        });
       }
-    } catch (_) {}
+    } catch (e) {
+      debugPrint('[VisionRecordsPage] Failed to load records: $e');
+      if (mounted) {
+        setState(() {
+          _loadError = 'Unable to load vision records right now. Please tap Retry.';
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   @override
@@ -209,39 +291,105 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
         children: [
           // Scrollable Content
           SafeArea(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(
-                top: 72,
-                bottom: 24,
-                left: 16,
-                right: 16,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Care ID Vault Encrypted Status Banner (Figma node 20:21303)
-                  _buildVaultStatusBanner(),
+            child: RefreshIndicator(
+              onRefresh: _loadRecords,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(
+                  top: 72,
+                  bottom: 24,
+                  left: 16,
+                  right: 16,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Care ID Vault Encrypted Status Banner (Figma node 20:21303)
+                    _buildVaultStatusBanner(),
 
-                  const SizedBox(height: 20),
+                    const SizedBox(height: 20),
 
-                  // Search and Filter Bar (Figma node 20:21332)
-                  _buildSearchAndFilterBar(),
+                    // Search and Filter Bar (Figma node 20:21332)
+                    _buildSearchAndFilterBar(),
 
-                  const SizedBox(height: 20),
+                    const SizedBox(height: 20),
 
-                  // Category Filter Chips (Figma node 20:21342)
-                  _buildCategoryChips(),
+                    // Category Filter Chips (Figma node 20:21342)
+                    _buildCategoryChips(),
 
-                  const SizedBox(height: 24),
+                    const SizedBox(height: 24),
 
-                  // Health Timeline Section: Recent History (Figma node 20:21355)
-                  _buildRecentHistoryHeader(),
+                    // Health Timeline Section: Recent History (Figma node 20:21355)
+                    _buildRecentHistoryHeader(),
 
-                  const SizedBox(height: 14),
+                    const SizedBox(height: 14),
 
-                  // Live Backend Records
-                  if (_backendRecords.isNotEmpty) ...[
-                    ..._backendRecords.map((rec) => Padding(
+                    if (_loadError != null && _backendRecords.isNotEmpty && !_isLoading) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 14),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFEDED),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFF5C2C2)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.error_outline, color: Color(0xFFBA1A1A), size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _loadError!,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  color: const Color(0xFFBA1A1A),
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _loadRecords,
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    if (_isLoading)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 20),
+                        child: Center(
+                          child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                        ),
+                      )
+                    else if (_loadError != null && _backendRecords.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _loadError!,
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14,
+                                  color: const Color(0xFFBA1A1A),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              ElevatedButton.icon(
+                                onPressed: _loadRecords,
+                                icon: const Icon(Icons.refresh, size: 18),
+                                label: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    // Live Backend Records
+                    else if (_filteredRecords.isNotEmpty) ...[
+                    ..._filteredRecords.map((rec) => Padding(
                       padding: const EdgeInsets.only(bottom: 14),
                       child: _buildRecordArticle(
                         tag: rec.category.toUpperCase(),
@@ -251,8 +399,22 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                         title: rec.title,
                         clinic: rec.hospital,
                         doctor: rec.doctorName,
-                        actionLabel: 'View Details',
+                        statusBadgeLabel: rec.ocrUploadStatus ?? rec.verificationBadgeLabel,
+                        actionLabel: rec.isOcrPendingItem ? 'View Scan' : 'View Details',
                         onTap: () {
+                          if (rec.isOcrPendingItem && rec.id.isEmpty && rec.attachments.isNotEmpty) {
+                            final att = rec.attachments.first;
+                            Navigator.of(context).pushNamed(
+                              AppRoutes.documentViewer,
+                              arguments: {
+                                'title': rec.title,
+                                'fileUrl': att.fileUrl,
+                                'attachmentId': att.id,
+                                'mimeType': att.mimeType,
+                              },
+                            );
+                            return;
+                          }
                           Navigator.of(context).pushNamed(
                             AppRoutes.visionRecordDetail,
                             arguments: rec,
@@ -260,6 +422,19 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                         },
                       ),
                     )),
+                  ] else if (_domainRecords.isNotEmpty) ...[
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      child: Center(
+                        child: Text(
+                          'No matching vision records for the selected filter.',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            color: const Color(0xFF5D576B),
+                          ),
+                        ),
+                      ),
+                    ),
                   ] else if (HealthRecordsService.isTestMode) ...[
                     // Record 1: Retinal Fundus OCT Scan (Test mode only)
                     _buildRecordArticle(
@@ -310,6 +485,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                 ],
               ),
             ),
+          ),
           ),
 
           // Floating Action Button (+ FAB, Figma node 20:21402)
@@ -592,7 +768,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          _backendRecords.length.toString(),
+                          _domainRecords.length.toString(),
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 20,
                             fontWeight: FontWeight.w700,
@@ -722,6 +898,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                 Expanded(
                   child: TextField(
                     controller: _searchController,
+                    onChanged: (_) => setState(() {}),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 15,
                       color: const Color(0xFF0B1C30),
@@ -864,16 +1041,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
         ),
         GestureDetector(
           onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Calendar timeline filter opening...',
-                  style: GoogleFonts.plusJakartaSans(fontSize: 13),
-                ),
-                behavior: SnackBarBehavior.floating,
-                duration: const Duration(seconds: 1),
-              ),
-            );
+            Navigator.pushNamed(context, AppRoutes.myAppointments);
           },
           child: Text(
             'View Calendar',
@@ -897,6 +1065,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
     required String title,
     required String clinic,
     required String doctor,
+    String? statusBadgeLabel,
     required String actionLabel,
     required VoidCallback onTap,
   }) {
@@ -974,24 +1143,55 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
-                              color: const Color(0xFF56F5F8),
+                              color: (statusBadgeLabel == null ||
+                                      statusBadgeLabel == 'Clinician Verified' ||
+                                      statusBadgeLabel == 'Finalized' ||
+                                      statusBadgeLabel == 'Active Prescription')
+                                  ? const Color(0xFF56F5F8)
+                                  : (statusBadgeLabel == 'Rejected'
+                                      ? const Color(0xFFFCE8E6)
+                                      : statusBadgeLabel == 'Needs Correction'
+                                          ? const Color(0xFFFFF4E5)
+                                          : statusBadgeLabel == 'Approved'
+                                              ? const Color(0xFFE6F4EA)
+                                              : statusBadgeLabel == 'Patient Uploaded'
+                                                  ? const Color(0xFFF1F5F9)
+                                                  : const Color(0xFFEDE7F6)),
                               borderRadius: BorderRadius.circular(9999),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                SvgPicture.asset(
-                                  'assets/icons/record_verified_shield.svg',
-                                  width: 11,
-                                  height: 11,
-                                ),
-                                const SizedBox(width: 4),
+                                if (statusBadgeLabel == null ||
+                                    statusBadgeLabel == 'Clinician Verified' ||
+                                    statusBadgeLabel == 'Finalized' ||
+                                    statusBadgeLabel == 'Active Prescription') ...[
+                                  SvgPicture.asset(
+                                    'assets/icons/record_verified_shield.svg',
+                                    width: 11,
+                                    height: 11,
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
                                 Text(
-                                  'Verified',
+                                  statusBadgeLabel ?? 'Clinician Verified',
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
-                                    color: const Color(0xFF006E70),
+                                    color: (statusBadgeLabel == null ||
+                                            statusBadgeLabel == 'Clinician Verified' ||
+                                            statusBadgeLabel == 'Finalized' ||
+                                            statusBadgeLabel == 'Active Prescription')
+                                        ? const Color(0xFF006E70)
+                                        : (statusBadgeLabel == 'Rejected'
+                                            ? const Color(0xFFBA1A1A)
+                                            : statusBadgeLabel == 'Needs Correction'
+                                                ? const Color(0xFFB45309)
+                                                : statusBadgeLabel == 'Approved'
+                                                    ? const Color(0xFF0F6D3F)
+                                                    : statusBadgeLabel == 'Patient Uploaded'
+                                                        ? const Color(0xFF475569)
+                                                        : const Color(0xFF4F319C)),
                                   ),
                                 ),
                               ],

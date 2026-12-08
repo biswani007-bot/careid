@@ -92,6 +92,9 @@ class _ChooseFamilyMemberPageState extends State<ChooseFamilyMemberPage> {
     final mimeType = _data['mimeType']?.toString() ?? 'image/jpeg';
     final recordType = _data['documentType']?.toString() ?? 'Family Medical Record';
 
+    final preservedCategory = _data['category']?.toString().trim().isNotEmpty == true
+        ? _data['category'].toString().trim()
+        : 'GENERAL_MEDICAL';
     try {
       dynamic response;
       if (fileBytes != null && fileBytes.isNotEmpty) {
@@ -99,7 +102,7 @@ class _ChooseFamilyMemberPageState extends State<ChooseFamilyMemberPage> {
           title: title,
           fileBytes: fileBytes,
           fileName: filename,
-          category: 'GENERAL_MEDICAL',
+          category: preservedCategory,
           recordType: recordType,
           doctorName: doctor,
           facilityName: facility,
@@ -112,7 +115,7 @@ class _ChooseFamilyMemberPageState extends State<ChooseFamilyMemberPage> {
       } else {
         response = await HealthRecordsService.instance.createRecord(
           title: title,
-          category: 'GENERAL_MEDICAL',
+          category: preservedCategory,
           recordType: recordType,
           chiefComplaint: _data['documentedDiagnosis']?.toString() ?? '',
           clinicalNotes: notes,

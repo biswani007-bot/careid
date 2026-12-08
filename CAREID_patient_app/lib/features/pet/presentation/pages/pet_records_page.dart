@@ -121,6 +121,66 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
               _buildDetailRow('Microchip ID', microchip.toString()),
               _buildDetailRow('Vaccinations', '$vaccinations documented in vault'),
               _buildDetailRow('Clinical Notes', notes.toString()),
+              if ((pet['id']?.toString() ?? '').isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Uploaded Pet Records',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                FutureBuilder(
+                  future: PetService.instance.getPetRecords(pet['id'].toString()),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: LinearProgressIndicator(minHeight: 2),
+                      );
+                    }
+                    final items = snapshot.data?.data ?? const [];
+                    if (items.isEmpty) {
+                      return Text(
+                        'No uploaded pet records yet',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          color: const Color(0xFF494552),
+                        ),
+                      );
+                    }
+                    return Column(
+                      children: items.take(5).map((r) {
+                        final rTitle = r['title']?.toString() ?? 'Pet Record';
+                        final rCat = r['category']?.toString() ?? '';
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.description_outlined, size: 15, color: Color(0xFF00696B)),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  rCat.isNotEmpty ? '$rTitle ($rCat)' : rTitle,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xFF0B1C30),
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 20),
               SizedBox(
                 width: double.infinity,

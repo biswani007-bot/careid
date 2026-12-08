@@ -4,9 +4,9 @@ import '../../core/widgets/doctor_avatar_widget.dart';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/patient_avatar_helper.dart';
-import '../../data/mock_data.dart';
 import '../../core/services/session_service.dart';
 import '../../data/services/careid_api_services.dart';
+import '../../data/models/api_models.dart';
 import '../../data/models/clinical_models.dart';
 
 class DoctorDashboardScreen extends StatefulWidget {
@@ -25,8 +25,8 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   int _referralsCount = 0;
   int _todayPatientsCount = 0;
   int _criticalCount = 0;
-  int _pendingLabReportsCount = 0;
-  int _pendingPrescriptionsCount = 0;
+  final int _pendingLabReportsCount = 0;
+  final int _pendingPrescriptionsCount = 0;
   List<Patient> _livePatients = [];
   List<Patient> _recentPatients = [];
   bool _isLoading = true;
@@ -38,256 +38,289 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
     _loadLiveDashboardData();
   }
 
+  bool _isLoadingDashboard = false;
+
   Future<void> _loadLiveDashboardData() async {
+    if (_isLoadingDashboard) return;
+    _isLoadingDashboard = true;
     if (mounted) {
       setState(() {
         _isLoading = true;
         _dashboardError = null;
       });
     }
-    final session = SessionService();
-    final name = await session.getDoctorName();
-    final title = await session.getDoctorSpecialization();
-    final hosp = await session.getDoctorFacility();
-    if (mounted) {
-      setState(() {
-        if (name.isNotEmpty) {
-          _doctorName = name.startsWith('Dr. ') ? name.substring(4) : name;
-        }
-        if (title.isNotEmpty) _doctorTitle = title;
-        if (hosp.isNotEmpty) _doctorHospital = hosp;
-      });
-    }
-
-    String practiceType = await session.getDoctorPracticeType();
 
     try {
-      final prof = await DoctorService().getMyProfile();
-      practiceType = prof.clinicalPracticeType ?? practiceType;
-      if (mounted) {
+      final session = SessionService();
+      final sessionMeta = await Future.wait<dynamic>([
+        session.getDoctorName(),
+        session.getDoctorSpecialization(),
+        session.getDoctorFacility(),
+        session.getDoctorPracticeType(),
+        session.getRecentPatientIds(),
+      ]);
+
+      final cachedName = sessionMeta[0] as String;
+      final cachedTitle = sessionMeta[1] as String;
+      final cachedHosp = sessionMeta[2] as String;
+      String practiceType = sessionMeta[3] as String;
+      final recentIds = sessionMeta[4] as List<String>;
+
+      if (mounted &&
+          (cachedName.isNotEmpty ||
+              cachedTitle.isNotEmpty ||
+              cachedHosp.isNotEmpty)) {
         setState(() {
-          _doctorName = prof.fullName.startsWith('Dr. ') ? prof.fullName.substring(4) : prof.fullName;
-          _doctorTitle = prof.primarySpecialization;
+          if (cachedName.isNotEmpty) {
+            _doctorName = cachedName.startsWith('Dr. ')
+                ? cachedName.substring(4)
+                : cachedName;
+          }
+          if (cachedTitle.isNotEmpty) _doctorTitle = cachedTitle;
+          if (cachedHosp.isNotEmpty) _doctorHospital = cachedHosp;
         });
       }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
+
+      DoctorProfile? profileRes;
+      List<dynamic>? outgoingRes;
+      List<dynamic>? incomingRes;
+      List<dynamic>? notifsRes;
+      List<AppointmentModel>? appointmentsRes;
+      String? loadErr;
+
+      await Future.wait([
+        DoctorService().getMyProfile().then((v) {
+          profileRes = v;
+        }).catchError((e) {
           if (e is ApiException && e.statusCode == 401) {
-            _dashboardError ??= 'Session expired. Please sign in again.';
+            loadErr ??= 'Session expired. Please sign in again.';
           } else if (e is ApiException && e.statusCode == 403) {
-            _dashboardError ??=
+            loadErr ??=
                 'Account access restricted (${e.message}). Please check approval status.';
           } else if (e is ApiException) {
-            _dashboardError ??= 'Server error (${e.statusCode}): ${e.message}';
+            loadErr ??= 'Server error (${e.statusCode}): ${e.message}';
           } else {
-            _dashboardError ??=
+            loadErr ??=
                 'Unable to connect to CareID server. Check connection and retry.';
           }
-        });
-      }
-    }
-
-    try {
-      final outgoing = await ReferralService().getOutgoingReferrals();
-      final incoming = await ReferralService().getIncomingReferrals();
-      final uniqueIds = <String>{};
-      for (final r in outgoing) {
-        uniqueIds.add(r.id);
-      }
-      for (final r in incoming) {
-        uniqueIds.add(r.id);
-      }
-      if (mounted) {
-        setState(() {
-          _referralsCount = uniqueIds.length;
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
+        }),
+        ReferralService().getOutgoingReferrals().then((v) {
+          outgoingRes = v;
+        }).catchError((e) {
           if (e is ApiException && e.statusCode == 401) {
-            _dashboardError ??= 'Session expired. Please sign in again.';
-          } else {
-            _dashboardError ??= 'Unable to load referrals from server.';
+            loadErr ??= 'Session expired. Please sign in again.';
           }
-        });
-      }
-    }
+        }),
+        ReferralService().getIncomingReferrals().then((v) {
+          incomingRes = v;
+        }).catchError((_) {}),
+        NotificationService().getNotifications(limit: 20).then((v) {
+          notifsRes = v;
+        }).catchError((_) {}),
+        AppointmentService().getMyAppointments().then((v) {
+          appointmentsRes = v;
+        }).catchError((_) {}),
+      ]);
 
-    try {
-      final notifs = await NotificationService().getNotifications(limit: 20);
-      if (mounted) {
-        final unread = notifs.where((n) => n.status != 'READ').length;
-        final criticalNotifs = notifs.where((n) => (n.notificationType ?? '').toUpperCase() == 'CRITICAL' || (n.notificationType ?? '').toUpperCase() == 'ALERT').length;
-        setState(() {
-          _unreadNotifications = unread;
-          _criticalCount = criticalNotifs;
-        });
-      }
-    } catch (_) {}
-
-    // Load OCR pending review / labs count
-    try {
-      final ocrRes = await OcrService().getDashboard();
-      if (mounted && ocrRes != null) {
-        setState(() {
-          _pendingLabReportsCount = ocrRes.reviewRequiredJobs;
-        });
-      }
-    } catch (_) {}
-
-    // Load Prescriptions pending count
-    try {
-      final rxs = await PrescriptionService().getPrescriptions(status: 'PENDING');
-      if (mounted) {
-        setState(() {
-          _pendingPrescriptionsCount = rxs.length;
-        });
-      }
-    } catch (_) {}
-
-    // Load Live Appointments and Map to Queue Patients
-    try {
       final now = DateTime.now();
-      final todayStr = '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-      final appointments = await AppointmentService().getMyAppointments();
-      if (mounted) {
-        // Filter to today's appointments strictly matching the current local calendar date
-        final todayAppointments = appointments.where((apt) {
-          final aptDate = apt.appointmentDate;
-          if (aptDate.isEmpty) return false;
-          return aptDate.startsWith(todayStr);
-        }).toList();
+      final todayStr =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
 
-        setState(() {
-          _todayPatientsCount = todayAppointments.length;
-        });
+      if (profileRes != null) {
+        practiceType = profileRes!.clinicalPracticeType ?? practiceType;
+      }
 
-        // Use today's appointments for the live queue; if none today, show empty rather than historical days
-        final queueSource = todayAppointments;
-
-        if (queueSource.isNotEmpty) {
-          final mappedQueue = queueSource.map((apt) {
-            final isVet = practiceType.toUpperCase().contains('VET') || apt.pet != null;
-            final String name;
-            final int age;
-            final String gender;
-            final String bloodGroup;
-            final String careId;
-            final String? photoUrl;
-            final String complaint = apt.reason?.isNotEmpty == true
-                ? apt.reason!
-                : (apt.bookedServiceName?.isNotEmpty == true ? apt.bookedServiceName! : 'Consultation');
-
-            if (isVet && apt.pet != null) {
-              final petName = apt.pet!['name']?.toString() ?? 'Pet';
-              final species = apt.pet!['species']?.toString() ?? 'Animal';
-              final petId = apt.pet!['id']?.toString() ?? '';
-              name = '$petName ($species)';
-              age = 3;
-              gender = apt.pet!['gender']?.toString() ?? 'Unknown';
-              bloodGroup = apt.pet!['breed']?.toString() ?? 'Mixed';
-              careId = 'PET-${petId.length >= 4 ? petId.substring(0, 4).toUpperCase() : '0000'}';
-              photoUrl = null;
-            } else if (apt.patient != null) {
-              final fn = apt.patient!['firstName']?.toString() ?? '';
-              final ln = apt.patient!['lastName']?.toString() ?? '';
-              final pid = apt.patient!['id']?.toString() ?? '';
-              final mrn = apt.patient!['mrn']?.toString();
-              final dobStr = apt.patient!['dateOfBirth']?.toString();
-              final fallbackName = '$fn $ln'.trim().isNotEmpty ? '$fn $ln'.trim() : 'Patient';
-              name = apt.displayPatientName.isNotEmpty ? apt.displayPatientName : fallbackName;
-              age = PatientAvatarHelper.calculateAge(null, dobStr);
-              gender = PatientAvatarHelper.formatGender(apt.patient!['gender']?.toString());
-              bloodGroup = PatientAvatarHelper.formatBloodGroup(apt.patient!['bloodGroup']?.toString());
-              careId = mrn?.isNotEmpty == true
-                  ? mrn!
-                  : 'CID-${pid.length >= 4 ? pid.substring(0, 4).toUpperCase() : '0000'}';
-              photoUrl = apt.patient!['photoUrl']?.toString() ?? apt.patient!['avatarUrl']?.toString();
-            } else {
-              name = 'Patient ${apt.appointmentNumber ?? ''}';
-              age = 35;
-              gender = 'Unknown';
-              bloodGroup = 'O+';
-              careId = apt.appointmentNumber ?? '';
-              photoUrl = null;
-            }
-
-            final queueStatus = (apt.status == 'COMPLETED' || apt.status == 'DONE')
-                ? 'done'
-                : (apt.status == 'IN_PROGRESS' ? 'in_progress' : 'waiting');
-
-            final profileId = apt.patientProfileId ?? apt.id;
-            return Patient(
-              id: profileId,
-              name: name,
-              age: age,
-              gender: gender,
-              bloodGroup: bloodGroup,
-              careId: careId,
-              queueStatus: queueStatus,
-              scheduledTime: apt.startTime.isNotEmpty ? apt.startTime : '10:00 AM',
-              primaryComplaint: complaint,
-              isCritical: apt.status == 'EMERGENCY' || complaint.toLowerCase().contains('critical') || complaint.toLowerCase().contains('tachycardia'),
-              avatarUrl: photoUrl,
-            );
-          }).toList();
-
-          setState(() {
-            _livePatients = mappedQueue;
-          });
-        } else {
-          setState(() {
-            _livePatients = [];
-          });
+      final uniqueRefIds = <String>{};
+      if (outgoingRes != null) {
+        for (final r in outgoingRes!) {
+          uniqueRefIds.add(r.id.toString());
         }
       }
-    } catch (_) {}
+      if (incomingRes != null) {
+        for (final r in incomingRes!) {
+          uniqueRefIds.add(r.id.toString());
+        }
+      }
 
-    // Load Recently Viewed Patients
-    try {
-      final recentIds = await session.getRecentPatientIds();
-      if (recentIds.isNotEmpty) {
-        final List<Patient> recents = [];
-        for (final id in recentIds.take(5)) {
-          final foundInLive = _livePatients.where((p) => p.id == id).firstOrNull;
-          if (foundInLive != null) {
-            recents.add(foundInLive);
+      int unread = _unreadNotifications;
+      int critical = _criticalCount;
+      if (notifsRes != null) {
+        unread = notifsRes!.where((n) => n.status != 'READ').length;
+        critical = notifsRes!
+            .where((n) =>
+                (n.notificationType ?? '').toUpperCase() == 'CRITICAL' ||
+                (n.notificationType ?? '').toUpperCase() == 'ALERT')
+            .length;
+      }
+
+      List<Patient> mappedQueue = const [];
+      int todayCount = _todayPatientsCount;
+      if (appointmentsRes != null) {
+        final todayAppointments = appointmentsRes!
+            .where((apt) =>
+                apt.appointmentDate.isNotEmpty &&
+                apt.appointmentDate.startsWith(todayStr))
+            .toList();
+        todayCount = todayAppointments.length;
+        mappedQueue = todayAppointments.map((apt) {
+          final isVet =
+              practiceType.toUpperCase().contains('VET') || apt.pet != null;
+          final String name;
+          final int age;
+          final String gender;
+          final String bloodGroup;
+          final String careId;
+          final String? photoUrl;
+          final String complaint = apt.reason?.isNotEmpty == true
+              ? apt.reason!
+              : (apt.bookedServiceName?.isNotEmpty == true
+                  ? apt.bookedServiceName!
+                  : 'Consultation');
+
+          if (isVet && apt.pet != null) {
+            final petName = apt.pet!['name']?.toString() ?? 'Pet';
+            final species = apt.pet!['species']?.toString() ?? 'Animal';
+            final petId = apt.pet!['id']?.toString() ?? '';
+            name = '$petName ($species)';
+            age = 3;
+            gender = apt.pet!['gender']?.toString() ?? 'Unknown';
+            bloodGroup = apt.pet!['breed']?.toString() ?? 'Mixed';
+            careId =
+                'PET-${petId.length >= 4 ? petId.substring(0, 4).toUpperCase() : '0000'}';
+            photoUrl = null;
+          } else if (apt.patient != null) {
+            final fn = apt.patient!['firstName']?.toString() ?? '';
+            final ln = apt.patient!['lastName']?.toString() ?? '';
+            final pid = apt.patient!['id']?.toString() ?? '';
+            final mrn = apt.patient!['mrn']?.toString();
+            final dobStr = apt.patient!['dateOfBirth']?.toString();
+            final fallbackName =
+                '$fn $ln'.trim().isNotEmpty ? '$fn $ln'.trim() : 'Patient';
+            name = apt.displayPatientName.isNotEmpty
+                ? apt.displayPatientName
+                : fallbackName;
+            age = PatientAvatarHelper.calculateAge(null, dobStr);
+            gender = PatientAvatarHelper.formatGender(
+                apt.patient!['gender']?.toString());
+            bloodGroup = PatientAvatarHelper.formatBloodGroup(
+                apt.patient!['bloodGroup']?.toString());
+            careId = mrn?.isNotEmpty == true
+                ? mrn!
+                : 'CID-${pid.length >= 4 ? pid.substring(0, 4).toUpperCase() : '0000'}';
+            photoUrl = apt.patient!['photoUrl']?.toString() ??
+                apt.patient!['avatarUrl']?.toString();
           } else {
-            try {
-              final raw = await DoctorService().getPatientById(id);
-              if (raw.isNotEmpty) {
-                final fn = raw['firstName']?.toString() ?? '';
-                final ln = raw['lastName']?.toString() ?? '';
-                final fullName = '$fn $ln'.trim().isNotEmpty ? '$fn $ln'.trim() : 'Patient';
-                recents.add(Patient(
-                  id: id,
-                  name: fullName,
-                  age: 35,
-                  gender: raw['gender']?.toString() ?? 'Unknown',
-                  bloodGroup: raw['bloodGroup']?.toString() ?? 'O+',
-                  careId: raw['mrn']?.toString() ?? 'CID-${id.substring(0, 4).toUpperCase()}',
-                  queueStatus: 'done',
-                  scheduledTime: 'Recent',
-                  primaryComplaint: 'Clinical Visit',
-                ));
-              }
-            } catch (_) {}
+            name = 'Patient ${apt.appointmentNumber ?? ''}';
+            age = 35;
+            gender = 'Unknown';
+            bloodGroup = 'O+';
+            careId = apt.appointmentNumber ?? '';
+            photoUrl = null;
+          }
+
+          final queueStatus =
+              (apt.status == 'COMPLETED' || apt.status == 'DONE')
+                  ? 'done'
+                  : (apt.status == 'IN_PROGRESS' ? 'in_progress' : 'waiting');
+
+          final profileId = apt.patientProfileId ?? apt.id;
+          return Patient(
+            id: profileId,
+            name: name,
+            age: age,
+            gender: gender,
+            bloodGroup: bloodGroup,
+            careId: careId,
+            queueStatus: queueStatus,
+            scheduledTime:
+                apt.startTime.isNotEmpty ? apt.startTime : '10:00 AM',
+            primaryComplaint: complaint,
+            isCritical: apt.status == 'EMERGENCY' ||
+                complaint.toLowerCase().contains('critical') ||
+                complaint.toLowerCase().contains('tachycardia'),
+            avatarUrl: photoUrl,
+          );
+        }).toList();
+      }
+
+      List<Patient> recents = const [];
+      if (recentIds.isNotEmpty) {
+        final missingIds = <String>[];
+        final resolvedMap = <String, Patient>{};
+        for (final id in recentIds.take(5)) {
+          final found = mappedQueue.where((p) => p.id == id).firstOrNull;
+          if (found != null) {
+            resolvedMap[id] = found;
+          } else {
+            missingIds.add(id);
           }
         }
-        if (mounted && recents.isNotEmpty) {
-          setState(() {
-            _recentPatients = recents;
-          });
+        if (missingIds.isNotEmpty) {
+          await Future.wait(
+            missingIds.map((id) async {
+              try {
+                final raw = await DoctorService().getPatientById(id);
+                if (raw.isNotEmpty) {
+                  final fn = raw['firstName']?.toString() ?? '';
+                  final ln = raw['lastName']?.toString() ?? '';
+                  final fullName = '$fn $ln'.trim().isNotEmpty
+                      ? '$fn $ln'.trim()
+                      : 'Patient';
+                  resolvedMap[id] = Patient(
+                    id: id,
+                    name: fullName,
+                    age: 35,
+                    gender: raw['gender']?.toString() ?? 'Unknown',
+                    bloodGroup: raw['bloodGroup']?.toString() ?? 'O+',
+                    careId: raw['mrn']?.toString() ??
+                        'CID-${id.substring(0, 4).toUpperCase()}',
+                    queueStatus: 'done',
+                    scheduledTime: 'Recent',
+                    primaryComplaint: 'Clinical Visit',
+                  );
+                }
+              } catch (_) {}
+            }),
+          );
         }
+        recents = recentIds
+            .take(5)
+            .map((id) => resolvedMap[id])
+            .whereType<Patient>()
+            .toList();
       }
-    } catch (_) {}
 
-    if (mounted) {
-      setState(() {
-        _isLoading = false;
-      });
+      if (mounted) {
+        setState(() {
+          if (profileRes != null) {
+            _doctorName = profileRes!.fullName.startsWith('Dr. ')
+                ? profileRes!.fullName.substring(4)
+                : profileRes!.fullName;
+            _doctorTitle = profileRes!.primarySpecialization;
+          }
+          if (outgoingRes != null || incomingRes != null) {
+            _referralsCount = uniqueRefIds.length;
+          }
+          _unreadNotifications = unread;
+          _criticalCount = critical;
+          _todayPatientsCount = todayCount;
+          if (appointmentsRes != null) {
+            _livePatients = mappedQueue;
+          }
+          if (recents.isNotEmpty) {
+            _recentPatients = recents;
+          }
+          if (loadErr != null) {
+            _dashboardError ??= loadErr;
+          }
+          _isLoading = false;
+        });
+      }
+    } finally {
+      _isLoadingDashboard = false;
+      if (mounted && _isLoading) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -900,6 +933,146 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                     ),
                   ],
                 ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        // Button 3: Patient Messages (Clinical Two-Way Chat)
+        Container(
+          height: 61,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(9999),
+            border: Border.all(color: const Color(0xFF0066CC), width: 1.5),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0D000000),
+                blurRadius: 10,
+                offset: Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(9999),
+              onTap: () => Navigator.pushNamed(context, AppRoutes.patientMessages),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 22),
+                child: Row(
+                  children: const [
+                    Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      color: Color(0xFF0066CC),
+                      size: 22,
+                    ),
+                    SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Patient Messages',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          Text(
+                            'Open two-way clinical chat',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w400,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: Color(0xFF0066CC),
+                      size: 22,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => Navigator.pushNamed(
+                  context,
+                  AppRoutes.treatmentOfferCreate,
+                ),
+                icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                label: const Text(
+                  'Create Treatment Offer',
+                  overflow: TextOverflow.ellipsis,
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF5B14B8),
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFF5B14B8), width: 1.2),
+                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => Navigator.pushNamed(
+                  context,
+                  AppRoutes.treatmentOffers,
+                ),
+                icon: const Icon(Icons.assignment_outlined, size: 18),
+                label: const Text(
+                  'Treatment Offers',
+                  overflow: TextOverflow.ellipsis,
+                ),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF006971),
+                  backgroundColor: Colors.white,
+                  side: const BorderSide(color: Color(0xFF006971), width: 1.2),
+                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: () => Navigator.pushNamed(
+              context,
+              AppRoutes.acceptedTreatmentOffers,
+            ),
+            icon: const Icon(Icons.verified_outlined, size: 18),
+            label: const Text('Accepted Treatment Offers Queue'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF10B981),
+              backgroundColor: Colors.white,
+              side: const BorderSide(color: Color(0xFF10B981), width: 1.2),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9999),
               ),
             ),
           ),

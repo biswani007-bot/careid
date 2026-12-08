@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Check,
   Contrast,
@@ -21,10 +22,12 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { ApiError } from '@/services/apiClient';
 import { patientService, MedicalRecord, PatientProfileDetail, MedicalAttachment } from '@/services/patientService';
 import { reportService } from '@/services/reportService';
 import { authService } from '@/services/authService';
 import { usePatientList } from '@/hooks/usePatients';
+import { getSafeReturnTo } from '@/utils/clinicalSubject';
 import { ImagingRecordPrintView } from './ImagingRecordPrintView';
 
 /**
@@ -177,6 +180,7 @@ export const RadiologyViewerPage: React.FC = () => {
   const patientIdParam = searchParams.get('patientId') || searchParams.get('id');
   const familyMemberIdParam = searchParams.get('familyMemberId')?.trim() || undefined;
   const activePatientId = patientIdParam ? patientIdParam.trim() : undefined;
+  const returnTo = getSafeReturnTo(searchParams);
 
   // Search state for patient directory selector
   const [patientSearchTerm, setPatientSearchTerm] = useState('');
@@ -202,6 +206,7 @@ export const RadiologyViewerPage: React.FC = () => {
   const [patient, setPatient] = useState<PatientProfileDetail | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatusCode, setErrorStatusCode] = useState<number | null>(null);
 
   // Authenticated file streaming state
   const [loadedBlobUrl, setLoadedBlobUrl] = useState<string | null>(null);
@@ -257,6 +262,7 @@ export const RadiologyViewerPage: React.FC = () => {
     const currentRequestId = ++activeRequestIdRef.current;
     setIsLoading(true);
     setError(null);
+    setErrorStatusCode(null);
     cleanUpBlobUrl();
 
     try {
@@ -287,18 +293,21 @@ export const RadiologyViewerPage: React.FC = () => {
         return;
       }
 
-      // 4. Select active study: prefer requested id, then study with attachments, then first study
+      // 4. Select active study: if explicit ID was requested, require exact match
       let targetRecord: MedicalRecord | undefined;
       if (id) {
         targetRecord = imagingStudies.find((r) => r.id === id);
-      }
-      if (!targetRecord) {
+        if (!targetRecord) {
+          throw new Error(`Imaging study #${id} could not be located for this patient.`);
+        }
+      } else {
         targetRecord = imagingStudies.find((r) => r.attachments && r.attachments.length > 0) || imagingStudies[0];
       }
 
       setRecord(targetRecord || null);
     } catch (err: unknown) {
       if (currentRequestId !== activeRequestIdRef.current) return;
+      setErrorStatusCode(err instanceof ApiError ? err.statusCode : null);
       setError(err instanceof Error ? err.message : 'Failed to retrieve patient imaging studies.');
     } finally {
       if (currentRequestId === activeRequestIdRef.current) {
@@ -625,11 +634,30 @@ export const RadiologyViewerPage: React.FC = () => {
         <div className="size-16 rounded-full bg-rose-50 text-[#ba1a1a] mx-auto flex items-center justify-center">
           <AlertCircle className="size-8" />
         </div>
-        <h2 className="text-xl font-bold text-slate-900">Patient Imaging Unavailable</h2>
+        <h2 className="text-xl font-bold text-slate-900">
+          {errorStatusCode === 401 ||
+          errorStatusCode === 403 ||
+          (error &&
+            /401|403|unauthorized|forbidden|permission|consent|access denied|required to access|not authorized/i.test(
+              error
+            ))
+            ? 'Access Denied — Authorization Required'
+            : 'Patient Imaging Unavailable'}
+        </h2>
         <div className="p-3.5 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
           {error}
         </div>
         <div className="flex items-center justify-center gap-3 pt-2">
+          {returnTo && (
+            <button
+              type="button"
+              onClick={() => navigate(returnTo)}
+              className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span>Back to Clearance</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleChangePatient}
@@ -752,8 +780,18 @@ export const RadiologyViewerPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Action Buttons: Change Patient, Print, Download, Mark Reviewed */}
+        {/* Action Buttons: Back, Change Patient, Print, Download, Mark Reviewed */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap self-start md:self-center">
+          {returnTo && (
+            <button
+              type="button"
+              onClick={() => navigate(returnTo)}
+              className="h-9 px-3 rounded-lg bg-slate-50 hover:bg-slate-100 border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] transition-colors flex items-center gap-1.5 focus:outline-none cursor-pointer"
+            >
+              <ArrowLeft className="size-3.5" />
+              <span>Back to Clearance</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleChangePatient}

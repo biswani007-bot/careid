@@ -77,6 +77,18 @@ class AppRoutes {
   static const String notificationCenter = '/notifications';
   static const String patientMessages = '/patient-messages';
 
+  // Treatment Offers
+  static const String treatmentOffers = '/treatment-offers';
+  static const String acceptedTreatmentOffers = '/treatment-offers/accepted';
+  static const String treatmentOfferCreate = '/treatment-offers/create';
+  static const String treatmentOfferDetail = '/treatment-offers/detail';
+  static const String offerClinicalHandoff = '/treatment-offers/handoff';
+  static const String offerClearance = '/treatment-offers/clearance';
+  static const String offerProcedureAvailability = '/treatment-offers/availability';
+  static const String offerBookingConfirm = '/treatment-offers/booking-confirm';
+  static const String offerStatusHistory = '/treatment-offers/status-history';
+  static const String cashDiscountRequests = '/cash-discount-requests';
+
   // Doctor Profile & Settings
   static const String doctorProfile = '/doctor-profile';
   static const String settingsHub = '/settings-hub';

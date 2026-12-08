@@ -142,6 +142,7 @@ export interface CreateAppointmentPayload {
   notes?: string;
   scheduleId?: string;
   slotId?: string;
+  holdId?: string;
   treatmentOfferId?: string;
 }
 
@@ -175,6 +176,21 @@ export interface ScheduleSlotDTO {
   durationMinutes: number;
   status: string;
   statusReason?: string | null;
+}
+
+export interface DoctorAvailabilitySlotDTO extends ScheduleSlotDTO {
+  timezone?: string;
+  facilityId?: string;
+  consultationServiceId?: string | null;
+}
+
+export interface DoctorAvailabilityResponseDTO {
+  doctorProfileId: string;
+  timezone: string;
+  serviceId: string | null;
+  requiredDurationMinutes: number | null;
+  availableDates: string[];
+  slots: DoctorAvailabilitySlotDTO[];
 }
 
 export interface AppointmentHoldDTO {
@@ -458,6 +474,35 @@ export const appointmentService = {
       return (payload as { data: ScheduleSlotDTO[] }).data;
     }
     return [];
+  },
+
+  /**
+   * 9b. Get real bookable availability dates and slots for a doctor
+   * Endpoint: GET /api/v1/schedules/doctor/:doctorProfileId/availability
+   */
+  async getDoctorAvailability(
+    doctorProfileId: string,
+    params: {
+      fromDate: string;
+      toDate: string;
+      serviceId?: string;
+      facilityId?: string;
+    }
+  ): Promise<DoctorAvailabilityResponseDTO> {
+    const query = new URLSearchParams({
+      fromDate: params.fromDate,
+      toDate: params.toDate,
+    });
+    if (params.serviceId) query.append('serviceId', params.serviceId);
+    if (params.facilityId) query.append('facilityId', params.facilityId);
+    const res = await apiClient.get<DoctorAvailabilityResponseDTO | { data: DoctorAvailabilityResponseDTO }>(
+      `/api/v1/schedules/doctor/${encodeURIComponent(doctorProfileId)}/availability?${query.toString()}`
+    );
+    const payload = res.data;
+    if (payload && typeof payload === 'object' && 'data' in payload && (payload as { data: DoctorAvailabilityResponseDTO }).data) {
+      return (payload as { data: DoctorAvailabilityResponseDTO }).data;
+    }
+    return payload as DoctorAvailabilityResponseDTO;
   },
 
   /**

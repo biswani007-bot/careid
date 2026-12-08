@@ -12,6 +12,11 @@ export class OnboardInsuranceDto {
   @IsString()
   policyNumber!: string;
 
+  @ApiProperty({ example: 'Jane Doe', description: 'Insured member name on the card', required: false })
+  @IsOptional()
+  @IsString()
+  memberName?: string;
+
   @ApiProperty({ example: 'Co-pay $20, Deductible $500', description: 'Coverage details', required: false })
   @IsOptional()
   @IsString()

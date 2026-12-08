@@ -15,6 +15,77 @@ import {
 export class PrismaOcrRepository implements IOcrRepository {
   constructor(private readonly db: DatabaseService) {}
 
+  private async attachAttachmentMetadata<T extends { medicalAttachmentId?: string; submittedBy?: string | null }>(jobs: T[]): Promise<T[]> {
+    if (!jobs || jobs.length === 0 || typeof this.db.medicalAttachment?.findMany !== 'function') {
+      return jobs;
+    }
+    const attachmentIds = Array.from(
+      new Set(jobs.map((j) => j.medicalAttachmentId).filter((id): id is string => Boolean(id && id !== '00000000-0000-0000-0000-000000000000'))),
+    );
+    const attachments = attachmentIds.length > 0
+      ? await this.db.medicalAttachment.findMany({
+          where: { id: { in: attachmentIds }, isDeleted: false },
+          select: {
+            id: true,
+            fileName: true,
+            originalName: true,
+            mimeType: true,
+            virusScanStatus: true,
+            storageUrl: true,
+            medicalRecordId: true,
+            patientProfileId: true,
+            familyMemberId: true,
+            patientProfile: {
+              select: {
+                id: true,
+                patientNumber: true,
+                firstName: true,
+                lastName: true,
+              },
+            },
+          },
+        })
+      : [];
+    const byId = new Map(attachments.map((a) => [a.id, a]));
+
+    const submitterUserIds = Array.from(
+      new Set(
+        jobs
+          .filter((j) => {
+            const att = j.medicalAttachmentId ? byId.get(j.medicalAttachmentId) : null;
+            return !att?.patientProfile && Boolean(j.submittedBy);
+          })
+          .map((j) => j.submittedBy as string),
+      ),
+    );
+    const profilesByUser = new Map<string, any>();
+    if (submitterUserIds.length > 0 && typeof this.db.patientProfile?.findMany === 'function') {
+      const profiles = await this.db.patientProfile.findMany({
+        where: { userId: { in: submitterUserIds } },
+        select: {
+          id: true,
+          userId: true,
+          patientNumber: true,
+          firstName: true,
+          lastName: true,
+        },
+      });
+      for (const p of profiles) {
+        if (p.userId) profilesByUser.set(p.userId, p);
+      }
+    }
+
+    return jobs.map((j) => {
+      const att = j.medicalAttachmentId ? byId.get(j.medicalAttachmentId) || null : null;
+      const patientProfile = att?.patientProfile || (j.submittedBy ? profilesByUser.get(j.submittedBy) || null : null);
+      return {
+        ...j,
+        attachment: att,
+        patientProfile,
+      };
+    });
+  }
+
   // ─── OCR Jobs ─────────────────────────────────────────────────────────────
 
   async createJob(data: any): Promise<OCRJobEntity> {
@@ -51,7 +122,7 @@ export class PrismaOcrRepository implements IOcrRepository {
     const safePage = Math.max(1, page || 1);
     const skip = (safePage - 1) * safeLimit;
 
-    return (await this.db.oCRJob.findMany({
+    const jobs = await this.db.oCRJob.findMany({
       where: {
         isDeleted: false,
         ...(normalizedStatus ? { status: normalizedStatus as any } : {}),
@@ -61,17 +132,21 @@ export class PrismaOcrRepository implements IOcrRepository {
       orderBy: { createdAt: 'desc' },
       take: safeLimit,
       skip,
-    })) as unknown as OCRJobEntity[];
+    });
+    return (await this.attachAttachmentMetadata(jobs)) as unknown as OCRJobEntity[];
   }
 
   async findJobById(id: string): Promise<OCRJobEntity | null> {
     if (!id || typeof id !== 'string') return null;
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     if (!isUuid) return null;
-    return (await this.db.oCRJob.findFirst({
+    const job = await this.db.oCRJob.findFirst({
       where: { id, isDeleted: false },
       include: { pages: true, extractedFields: true, verifications: true },
-    })) as unknown as OCRJobEntity | null;
+    });
+    if (!job) return null;
+    const enriched = await this.attachAttachmentMetadata([job]);
+    return enriched[0] as unknown as OCRJobEntity | null;
   }
 
   async findAttachmentById(attachmentId: string): Promise<any | null> {
@@ -252,7 +327,7 @@ export class PrismaOcrRepository implements IOcrRepository {
         : [];
       const attachmentIds = attachments.map((a) => a.id);
 
-      return (await this.db.oCRJob.findMany({
+      const jobs = await this.db.oCRJob.findMany({
         where: {
           isDeleted: false,
           ...(normalizedStatus ? { status: normalizedStatus as any } : {}),
@@ -266,7 +341,8 @@ export class PrismaOcrRepository implements IOcrRepository {
         orderBy: { createdAt: 'desc' },
         take: safeLimit,
         skip,
-      })) as unknown as OCRJobEntity[];
+      });
+      return (await this.attachAttachmentMetadata(jobs)) as unknown as OCRJobEntity[];
     }
 
     if (upperRoles.includes('DOCTOR')) {
@@ -793,12 +869,13 @@ export class PrismaOcrRepository implements IOcrRepository {
       where.OR = orClauses;
     }
 
-    return (await this.db.oCRJob.findMany({
+    const jobs = await this.db.oCRJob.findMany({
       where,
       include: { pages: true, extractedFields: true, verifications: true },
       orderBy: { createdAt: 'asc' },
       take: safeLimit,
-    })) as unknown as OCRJobEntity[];
+    });
+    return (await this.attachAttachmentMetadata(jobs)) as unknown as OCRJobEntity[];
   }
 
   async createVerification(data: any): Promise<OCRVerificationEntity> {
@@ -827,6 +904,7 @@ export class PrismaOcrRepository implements IOcrRepository {
     data: {
       reviewStatus: string;
       reviewNotes?: string;
+      confirmIdentityOverride?: boolean;
       corrections?: Array<{
         fieldId?: string;
         fieldName: string;
@@ -839,7 +917,7 @@ export class PrismaOcrRepository implements IOcrRepository {
       // 1. Fetch current job within transaction
       const job = await tx.oCRJob.findFirst({
         where: { id: jobId, isDeleted: false },
-        include: { extractedFields: true },
+        include: { extractedFields: true, pages: true },
       });
 
       if (!job) {
@@ -864,8 +942,90 @@ export class PrismaOcrRepository implements IOcrRepository {
         throw new ConflictException(`OCR job has already been completed with status '${job.status}'. Concurrent review aborted.`);
       }
 
+      if (typeof tx.oCRVerification?.findFirst === 'function') {
+        const existingTerminal = await tx.oCRVerification.findFirst({
+          where: {
+            ocrJobId: jobId,
+            reviewStatus: { in: ['APPROVED', 'REJECTED'] },
+          },
+        });
+        if (existingTerminal) {
+          throw new ConflictException(
+            `OCR job '${jobId}' already has terminal decision '${existingTerminal.reviewStatus}'. Duplicate or conflicting review rejected.`,
+          );
+        }
+      }
+
       if (job.status !== 'REVIEW_REQUIRED') {
         throw new ConflictException(`OCR job is in '${job.status}' status, expected 'REVIEW_REQUIRED'.`);
+      }
+
+      if (data.reviewStatus === 'NEEDS_CORRECTION') {
+        if (!data.reviewNotes?.trim()) {
+          throw new BadRequestException('Correction instructions are required when requesting corrections.');
+        }
+        const ver = await tx.oCRVerification.create({
+          data: {
+            ocrJobId: jobId,
+            reviewedBy: userId,
+            reviewStatus: 'NEEDS_CORRECTION',
+            reviewNotes: data.reviewNotes.trim(),
+            completedAt: null,
+          },
+        });
+        await tx.oCRAuditLog.create({
+          data: {
+            ocrJobId: jobId,
+            action: 'VERIFICATION_NEEDS_CORRECTION',
+            performedBy: userId,
+            details: `OCR job ${jobId} marked NEEDS_CORRECTION: ${data.reviewNotes.trim()}`,
+          },
+        });
+        return ver as unknown as OCRVerificationEntity;
+      }
+
+      const attachment =
+        job.medicalAttachmentId && typeof tx.medicalAttachment?.findFirst === 'function'
+          ? await tx.medicalAttachment.findFirst({
+              where: { id: job.medicalAttachmentId, isDeleted: false },
+            })
+          : null;
+
+      const isApproving = data.reviewStatus === 'APPROVED' || data.reviewStatus === 'CORRECTED';
+      if (isApproving && attachment && attachment.virusScanStatus !== 'CLEAN') {
+        throw new BadRequestException(
+          `Cannot approve OCR job: original document security scan status is '${attachment.virusScanStatus}'.`,
+        );
+      }
+
+      if (isApproving) {
+        let isIdentityMismatch = false;
+        const pages = Array.isArray((job as any).pages) ? (job as any).pages : [];
+        for (const p of pages) {
+          if (p?.processingMetadata) {
+            try {
+              const meta =
+                typeof p.processingMetadata === 'string'
+                  ? JSON.parse(p.processingMetadata)
+                  : p.processingMetadata;
+              if (meta?.isIdentityMismatch === true) {
+                isIdentityMismatch = true;
+              }
+            } catch {
+              // ignore malformed metadata
+            }
+          }
+        }
+        if (isIdentityMismatch && data.confirmIdentityOverride !== true) {
+          throw new BadRequestException(
+            'Patient identity mismatch detected. Explicit identity verification override confirmation is required before approval.',
+          );
+        }
+        if (isIdentityMismatch && data.confirmIdentityOverride === true && !data.reviewNotes?.trim()) {
+          throw new BadRequestException(
+            'Audit review notes are required when overriding a patient identity mismatch.',
+          );
+        }
       }
 
       // Concurrency Guard: Atomic updateMany on REVIEW_REQUIRED status
@@ -993,13 +1153,112 @@ export class PrismaOcrRepository implements IOcrRepository {
         },
       });
 
+      // 3b. Synchronize approved OCR document into the patient's MedicalRecord vault (idempotent)
+      let publishedRecordId: string | null = attachment?.medicalRecordId || null;
+      if (
+        isApproving &&
+        attachment &&
+        !attachment.medicalRecordId &&
+        typeof tx.medicalRecord?.create === 'function'
+      ) {
+        const fieldsAfterReview =
+          typeof tx.extractedField?.findMany === 'function'
+            ? await tx.extractedField.findMany({ where: { ocrJobId: jobId } })
+            : job.extractedFields || [];
+        const fieldMap = new Map<string, string>();
+        for (const f of fieldsAfterReview) {
+          if (f?.fieldName && f?.fieldValue) {
+            fieldMap.set(String(f.fieldName).toLowerCase(), String(f.fieldValue));
+          }
+        }
+
+        const docTypeUpper = String(job.documentType || '').toUpperCase();
+        const extractedDocType = String(fieldMap.get('documenttype') || '').toUpperCase();
+        const rawTitle = fieldMap.get('title') || attachment.originalName || `${docTypeUpper} Scan`;
+        const titleUpper = rawTitle.toUpperCase();
+
+        let encounterType = 'GENERAL_MEDICAL';
+        if (docTypeUpper === 'DENTAL' || extractedDocType.includes('DENTAL')) {
+          encounterType = 'DENTAL';
+        } else if (docTypeUpper === 'VISION' || extractedDocType.includes('VISION') || extractedDocType.includes('OPTOM')) {
+          encounterType = 'VISION';
+        } else if (
+          docTypeUpper === 'LAB_REPORT' ||
+          extractedDocType.includes('LAB') ||
+          titleUpper.includes('LAB')
+        ) {
+          encounterType = 'LAB_REPORT';
+        } else if (
+          docTypeUpper === 'VACCINATION_RECORD' ||
+          extractedDocType.includes('IMMUN') ||
+          extractedDocType.includes('VACCIN')
+        ) {
+          encounterType = 'IMMUNIZATION';
+        } else if (docTypeUpper === 'PRESCRIPTION' || extractedDocType.includes('PRESCRIP')) {
+          encounterType = 'PRESCRIPTION';
+        }
+
+        const providerName =
+          fieldMap.get('prescribingdoctor') ||
+          fieldMap.get('dentistname') ||
+          fieldMap.get('doctorname') ||
+          null;
+        const facilityName =
+          fieldMap.get('providerorfacility') ||
+          fieldMap.get('clinicname') ||
+          fieldMap.get('clinicoroptometrist') ||
+          null;
+        const chiefComplaint = fieldMap.get('documenteddiagnosis') || fieldMap.get('procedureortooth') || null;
+        const summaryLines = fieldsAfterReview
+          .filter((f: any) => f?.fieldName && f?.fieldValue)
+          .map((f: any) => `${f.fieldName}: ${f.fieldValue}`);
+        const clinicalNotes = [
+          fieldMap.get('clinicalnotes') || fieldMap.get('summarytext') || '',
+          summaryLines.length > 0 ? `Extracted Fields:\n${summaryLines.join('\n')}` : '',
+          `[OCR-VERIFIED:${jobId}]`,
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+
+        const createdRecord = await tx.medicalRecord.create({
+          data: {
+            patientProfileId: attachment.patientProfileId,
+            familyMemberId: attachment.familyMemberId ?? null,
+            petId: null,
+            sourceType: 'Uploaded by Patient',
+            isVerified: false,
+            title: rawTitle,
+            chiefComplaint,
+            clinicalNotes,
+            status: 'FINAL',
+            createdById: userId === 'SYSTEM_AUTO_APPROVAL' ? job.submittedBy || userId : userId,
+            encounters: {
+              create: {
+                providerName,
+                facilityName,
+                encounterType,
+                encounterDate: new Date(),
+              },
+            },
+          },
+        });
+        publishedRecordId = createdRecord.id;
+
+        if (typeof tx.medicalAttachment?.update === 'function') {
+          await tx.medicalAttachment.update({
+            where: { id: attachment.id },
+            data: { medicalRecordId: createdRecord.id },
+          });
+        }
+      }
+
       // 4. Log completion audit within transaction
       await tx.oCRAuditLog.create({
         data: {
           ocrJobId: jobId,
           action: 'VERIFICATION_SUBMITTED',
           performedBy: userId,
-          details: `Verification completed for job ${jobId} with status ${data.reviewStatus}. Corrections applied: ${data.corrections?.length || 0}`,
+          details: `Verification completed for job ${jobId} with status ${data.reviewStatus}. Corrections applied: ${data.corrections?.length || 0}${publishedRecordId ? `. Published MedicalRecord: ${publishedRecordId}` : ''}`,
         },
       });
 

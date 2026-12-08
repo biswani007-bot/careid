@@ -176,15 +176,20 @@ export class CreateMedicalRecordDto {
   @IsString()
   patientId?: string;
 
-  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'], required: false, description: 'Clinical subject scope (SELF or FAMILY_MEMBER)' })
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER', 'PET'], required: false, description: 'Clinical subject scope (SELF, FAMILY_MEMBER, or PET)' })
   @IsOptional()
   @IsString()
-  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  recipientType?: 'SELF' | 'FAMILY_MEMBER' | 'PET';
 
   @ApiProperty({ description: 'Target family member UUID when recipientType is FAMILY_MEMBER', required: false })
   @IsOptional()
   @IsString()
   familyMemberId?: string;
+
+  @ApiProperty({ description: 'Target pet UUID when recipientType is PET', required: false })
+  @IsOptional()
+  @IsString()
+  petId?: string;
 
   @ApiProperty({ description: 'Associated appointment UUID for clinical subject consistency', required: false })
   @IsOptional()
@@ -229,7 +234,7 @@ export class CreateMedicalRecordDto {
 
   @ApiProperty({
     example: 'GENERAL_MEDICAL',
-    enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'LAB_REPORT'],
+    enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'CLINICAL_REPORT', 'LAB_REPORT', 'IMAGING_RECORD'],
     required: false,
   })
   @IsOptional()
@@ -301,7 +306,7 @@ export class UpdateMedicalRecordDto {
 
   @ApiProperty({
     example: 'GENERAL_MEDICAL',
-    enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'LAB_REPORT'],
+    enum: ['GENERAL_MEDICAL', 'DENTAL', 'VISION', 'PET', 'CLINICAL_NOTE', 'CLINICAL_REPORT', 'LAB_REPORT', 'IMAGING_RECORD'],
     required: false,
   })
   @IsOptional()

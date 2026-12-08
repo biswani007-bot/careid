@@ -963,7 +963,7 @@ export class DoctorService {
     }));
 
     const nonPetPairs = !isVet
-      ? mappedPairs.filter((p) => p.mapped.category !== 'PET')
+      ? mappedPairs.filter((p) => !p.raw?.petId && p.mapped.category !== 'PET')
       : mappedPairs;
 
     if (normalizedCategory) {
@@ -1243,6 +1243,9 @@ export class DoctorService {
   }
 
   private deriveCategory(r: any): string {
+    if (r?.petId) {
+      return 'PET';
+    }
     if (r.category) {
       const explicit = this.normalizeCategoryQuery(String(r.category));
       if (

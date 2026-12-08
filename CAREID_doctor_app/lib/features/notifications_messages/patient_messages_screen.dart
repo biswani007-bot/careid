@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/services/careid_api_services.dart';
+import '../chat/data/chat_service.dart';
+import 'doctor_chat_thread_screen.dart';
 
 /// Patient Messages Screen
 ///
@@ -18,6 +21,7 @@ class _ConversationItemData {
   final String specialtyAndClinic;
   final String lastMessage;
   final String timestamp;
+  final DateTime? lastMessageAt;
   final String avatarAsset;
   final bool isOnline;
   bool isUnread;
@@ -31,6 +35,7 @@ class _ConversationItemData {
     required this.specialtyAndClinic,
     required this.lastMessage,
     required this.timestamp,
+    this.lastMessageAt,
     required this.avatarAsset,
     this.isOnline = false,
     this.isUnread = false,
@@ -42,109 +47,95 @@ class _ConversationItemData {
 
 class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
   final TextEditingController _searchController = TextEditingController();
-  int _selectedTabIndex =
-      0; // 0: All Messages, 1: Unread, 2: Recent, 3: Empty View
-  late List<_ConversationItemData> _conversations;
+  final ChatService _chatService = ChatService();
+  int _selectedTabIndex = 0; // 0: All Messages, 1: Unread, 2: Recent
+  List<_ConversationItemData> _conversations = [];
+  bool _isLoading = true;
+  String? _loadError;
+  StreamSubscription<ChatMessageEvent>? _msgSub;
+  StreamSubscription<Map<String, dynamic>>? _unreadSub;
 
   @override
   void initState() {
     super.initState();
-    _initializeConversations();
     _loadLiveConversations();
+    _initRealtime();
   }
 
-  Future<void> _loadLiveConversations() async {
+  Future<void> _initRealtime() async {
+    try {
+      await _chatService.connect();
+      _msgSub = _chatService.messageStream.listen((_) {
+        if (mounted) _loadLiveConversations(silent: true);
+      });
+      _unreadSub = _chatService.unreadCountStream.listen((_) {
+        if (mounted) _loadLiveConversations(silent: true);
+      });
+    } catch (_) {}
+  }
+
+  String _formatConversationTime(String iso) {
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return iso;
+    final now = DateTime.now();
+    if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+      final h = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+      final m = dt.minute.toString().padLeft(2, '0');
+      return '$h:$m ${dt.hour >= 12 ? 'PM' : 'AM'}';
+    }
+    return '${dt.month}/${dt.day}';
+  }
+
+  Future<void> _loadLiveConversations({bool silent = false}) async {
+    if (mounted && !silent) {
+      setState(() {
+        _isLoading = true;
+        _loadError = null;
+      });
+    }
     try {
       final live = await MessagingService().getConversations();
-      if (live.isNotEmpty && mounted) {
-        final mapped = live.map((c) {
-          return _ConversationItemData(
-            id: c.id,
-            name: c.patientName,
-            specialtyAndClinic: 'CareID Connected Patient',
-            lastMessage: c.lastMessage,
-            timestamp: c.lastMessageTime,
-            avatarAsset: 'assets/images/patient_aditi_sharma.png',
-            isOnline: true,
-            isUnread: c.unreadCount > 0,
-            unreadCount: c.unreadCount,
-            isVerified: true,
-          );
-        }).toList();
+      if (!mounted) return;
+      final mapped = live.map((c) {
+        return _ConversationItemData(
+          id: c.id,
+          name: c.patientName.isNotEmpty ? c.patientName : 'Patient',
+          specialtyAndClinic: (c.subject != null && c.subject!.isNotEmpty)
+              ? c.subject!
+              : 'CareID Connected Patient',
+          lastMessage: c.lastMessage.isNotEmpty
+              ? c.lastMessage
+              : 'Tap to view conversation',
+          timestamp: _formatConversationTime(c.lastMessageTime),
+          lastMessageAt: DateTime.tryParse(c.lastMessageTime),
+          avatarAsset: 'assets/images/patient_aditi_sharma.png',
+          isOnline: true,
+          isUnread: c.unreadCount > 0,
+          unreadCount: c.unreadCount,
+          isVerified: true,
+        );
+      }).toList();
 
-        setState(() {
-          _conversations = mapped;
-        });
-      }
-    } catch (_) {}
+      setState(() {
+        _conversations = mapped;
+        _isLoading = false;
+      });
+    } catch (e) {
+      debugPrint('[PatientMessagesScreen] Failed to load conversations: $e');
+      if (!mounted) return;
+      setState(() {
+        _loadError = 'Unable to load messages right now. Please tap Retry.';
+        _isLoading = false;
+      });
+    }
   }
 
   @override
   void dispose() {
+    _msgSub?.cancel();
+    _unreadSub?.cancel();
     _searchController.dispose();
     super.dispose();
-  }
-
-  void _initializeConversations() {
-    _conversations = [
-      // 1. Dr. Sarah Jenkins (Unread, Online, 10:42 AM, 1 unread)
-      _ConversationItemData(
-        id: 'conv-1',
-        name: 'Dr. Sarah Jenkins',
-        specialtyAndClinic: 'Cardiology Specialist • Mount Sinai Hospital',
-        lastMessage: 'Your pre-consultation health…',
-        timestamp: '10:42 AM',
-        avatarAsset: 'assets/images/doctor_sarah_jenkins.png',
-        isOnline: true,
-        isUnread: true,
-        unreadCount: 1,
-        isVerified: true,
-      ),
-
-      // 2. Dr. Michael Chen (Unread, Online, Yesterday, 1 unread)
-      _ConversationItemData(
-        id: 'conv-2',
-        name: 'Dr. Michael Chen',
-        specialtyAndClinic: 'DDS, Oral Radiologist • Apex Dental Care Center',
-        lastMessage: 'Regarding your dental OPG scan:…',
-        timestamp: 'Yesterday',
-        avatarAsset: 'assets/images/patient_marcus_chen.png',
-        isOnline: true,
-        isUnread: true,
-        unreadCount: 1,
-        isVerified: true,
-      ),
-
-      // 3. Dr. Elena Rostova (Read, Oct 18, double checkmark)
-      _ConversationItemData(
-        id: 'conv-3',
-        name: 'Dr. Elena Rostova',
-        specialtyAndClinic: 'Ophthalmology Specialist • Horizon Vision Clinic',
-        lastMessage: 'Your vision prescription update has…',
-        timestamp: 'Oct 18',
-        avatarAsset: 'assets/images/patient_elena_rodriguez.png',
-        isOnline: false,
-        isUnread: false,
-        unreadCount: 0,
-        isVerified: true,
-        isDoubleCheck: true,
-      ),
-
-      // 4. Dr. Julian Vance (Read, Oct 12, single checkmark)
-      _ConversationItemData(
-        id: 'conv-4',
-        name: 'Dr. Julian Vance',
-        specialtyAndClinic: 'Internal Medicine • Metro Hospital',
-        lastMessage: 'Follow-up lab orders are scheduled',
-        timestamp: 'Oct 12',
-        avatarAsset: 'assets/images/doctor_vance_avatar.png',
-        isOnline: false,
-        isUnread: false,
-        unreadCount: 0,
-        isVerified: true,
-        isDoubleCheck: false,
-      ),
-    ];
   }
 
   int get _totalUnreadCount => _conversations
@@ -152,19 +143,18 @@ class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
       .fold(0, (sum, c) => sum + c.unreadCount);
 
   List<_ConversationItemData> get _filteredConversations {
-    if (_selectedTabIndex == 3) {
-      // Empty View tab explicitly provided in Figma Node 10:7244
-      return [];
-    }
-
-    List<_ConversationItemData> list = _conversations;
+    List<_ConversationItemData> list = List<_ConversationItemData>.from(_conversations);
 
     if (_selectedTabIndex == 1) {
       // Unread only
-      list = list.where((c) => c.isUnread).toList();
+      list = list.where((c) => c.isUnread && c.unreadCount > 0).toList();
     } else if (_selectedTabIndex == 2) {
-      // Recent only (top 2 conversations)
-      list = list.take(2).toList();
+      // Recent: sorted by most recent message activity
+      list.sort((a, b) {
+        final ta = a.lastMessageAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        final tb = b.lastMessageAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+        return tb.compareTo(ta);
+      });
     }
 
     final query = _searchController.text.trim().toLowerCase();
@@ -182,7 +172,7 @@ class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
     return list;
   }
 
-  void _handleConversationTap(_ConversationItemData conversation) {
+  Future<void> _handleConversationTap(_ConversationItemData conversation) async {
     if (conversation.isUnread) {
       setState(() {
         conversation.isUnread = false;
@@ -190,14 +180,17 @@ class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
       });
     }
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Opening secure clinical thread with ${conversation.name}',
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => DoctorChatThreadScreen(
+          conversationId: conversation.id,
+          patientName: conversation.name,
+          subject: conversation.specialtyAndClinic,
         ),
-        duration: const Duration(seconds: 2),
       ),
     );
+    _loadLiveConversations();
   }
 
   @override
@@ -245,7 +238,32 @@ class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
                             const SizedBox(height: 12),
 
                             // Conversation Cards List (Figma Node 10:7249)
-                            if (filtered.isEmpty)
+                            if (_isLoading)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 40),
+                                child: Center(child: CircularProgressIndicator()),
+                              )
+                            else if (_loadError != null && _conversations.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Center(
+                                  child: Column(
+                                    children: [
+                                      Text(
+                                        _loadError!,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(color: Color(0xFFB91C1C)),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      ElevatedButton(
+                                        onPressed: _loadLiveConversations,
+                                        child: const Text('Retry'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            else if (filtered.isEmpty)
                               _buildEmptyState()
                             else
                               ListView.separated(
@@ -638,16 +656,6 @@ class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
             title: 'Recent',
             isSelected: _selectedTabIndex == 2,
             onTap: () => setState(() => _selectedTabIndex = 2),
-          ),
-          const SizedBox(width: 8),
-
-          // 4. Empty View (Node 10:7244)
-          _buildFilterChip(
-            title: 'Empty View',
-            icon: Icons.visibility_outlined,
-            isSpecialEmpty: true,
-            isSelected: _selectedTabIndex == 3,
-            onTap: () => setState(() => _selectedTabIndex = 3),
           ),
         ],
       ),

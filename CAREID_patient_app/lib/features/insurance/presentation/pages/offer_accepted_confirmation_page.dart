@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -5,14 +6,87 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../data/financing_api_service.dart';
 import '../widgets/insurance_assets.dart';
 
 /// Screen 75: Offer Accepted Confirmation (Figma Node 20:27176)
-class OfferAcceptedConfirmationPage extends StatelessWidget {
-  const OfferAcceptedConfirmationPage({super.key});
+class OfferAcceptedConfirmationPage extends StatefulWidget {
+  final FinancingAgreementSnapshot? agreement;
+
+  const OfferAcceptedConfirmationPage({super.key, this.agreement});
+
+  @override
+  State<OfferAcceptedConfirmationPage> createState() =>
+      _OfferAcceptedConfirmationPageState();
+}
+
+class _OfferAcceptedConfirmationPageState
+    extends State<OfferAcceptedConfirmationPage> {
+  bool _isDownloadingPdf = false;
+  File? _downloadedPdf;
+
+  FinancingAgreementSnapshot? get _agreement {
+    if (widget.agreement != null) return widget.agreement;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    return args is FinancingAgreementSnapshot ? args : null;
+  }
+
+  Future<void> _downloadAndOpenPdf(FinancingAgreementSnapshot agr) async {
+    if (_isDownloadingPdf) return;
+    setState(() => _isDownloadingPdf = true);
+    try {
+      final file = await FinancingApiService.instance.downloadConfirmationPdf(
+        agreementId: agr.id,
+        confirmationReference: agr.confirmationReference,
+      );
+      if (!mounted) return;
+      setState(() {
+        _downloadedPdf = file;
+        _isDownloadingPdf = false;
+      });
+      await FinancingApiService.instance.openPdf(file);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isDownloadingPdf = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: const Color(0xFFB91C1C),
+        ),
+      );
+    }
+  }
+
+  Future<void> _sharePdf(FinancingAgreementSnapshot agr) async {
+    try {
+      final file = _downloadedPdf ??
+          await FinancingApiService.instance.downloadConfirmationPdf(
+            agreementId: agr.id,
+            confirmationReference: agr.confirmationReference,
+          );
+      if (!mounted) return;
+      setState(() => _downloadedPdf = file);
+      await FinancingApiService.instance.sharePdf(
+        file,
+        agr.confirmationReference,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: const Color(0xFFB91C1C),
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final agreement = _agreement;
+    if (agreement != null) {
+      return _buildDynamicConfirmation(context, agreement);
+    }
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
       body: SafeArea(
@@ -46,6 +120,217 @@ class OfferAcceptedConfirmationPage extends StatelessWidget {
         ),
       ),
       bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 1),
+    );
+  }
+
+  Widget _buildDynamicConfirmation(
+      BuildContext context, FinancingAgreementSnapshot agr) {
+    final cur = agr.currency;
+    String fmt(double v) => '$cur ${v.toStringAsFixed(2)}';
+    return Scaffold(
+      backgroundColor: const Color(0xFFF8F9FF),
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildTopAppBar(context),
+            Expanded(
+              child: SingleChildScrollView(
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+                child: Column(
+                  children: [
+                    Container(
+                      width: 68,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF00696B).withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(Icons.verified_rounded,
+                          size: 38, color: Color(0xFF00696B)),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Financing Acceptance Recorded',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF28006D),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFDCE9FF),
+                        borderRadius: BorderRadius.circular(9999),
+                      ),
+                      child: Text(
+                        'Ref: ${agr.confirmationReference}',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF28006D),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _snapRow('Status', agr.status),
+                          _snapRow('Procedure',
+                              '${agr.procedureName} (${agr.procedureCode})'),
+                          _snapRow('Facility', agr.facilityName),
+                          _snapRow('Provider & Package',
+                              '${agr.financingProvider} • ${agr.packageName}'),
+                          _snapRow('APR & Tenure',
+                              '${agr.apr.toStringAsFixed(2)}% • ${agr.tenureMonths} mo'),
+                          _snapRow('Down Payment', fmt(agr.downPaymentAmount)),
+                          _snapRow('Est. Monthly Installment',
+                              fmt(agr.estimatedMonthlyInstallment)),
+                          _snapRow('Total Patient Payable',
+                              fmt(agr.totalPatientPayable)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF4FF),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        'Note: This confirmation records your patient acceptance of estimated financing terms. It does not constitute lender approval, funds disbursement, or payment settlement.',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11.5,
+                          color: const Color(0xFF494552),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton.icon(
+                        onPressed: _isDownloadingPdf
+                            ? null
+                            : () => _downloadAndOpenPdf(agr),
+                        icon: _isDownloadingPdf
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.picture_as_pdf_rounded),
+                        label: Text(
+                          _isDownloadingPdf
+                              ? 'Generating PDF...'
+                              : 'Download Confirmation Pass (PDF)',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF28006D),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _sharePdf(agr),
+                            icon: const Icon(Icons.share_outlined, size: 18),
+                            label: const Text('Share PDF'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF28006D),
+                              side: const BorderSide(color: Color(0xFF28006D)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => Navigator.of(context)
+                                .pushNamed(AppRoutes.offerStatusHistory),
+                            icon: const Icon(Icons.history, size: 18),
+                            label: const Text('Offer History'),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF00696B),
+                              side: const BorderSide(color: Color(0xFF00696B)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 1),
+    );
+  }
+
+  Widget _snapRow(String k, String v) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 4,
+            child: Text(
+              k,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                color: const Color(0xFF494552),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 5,
+            child: Text(
+              v,
+              textAlign: TextAlign.right,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF0B1C30),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

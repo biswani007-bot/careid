@@ -25,6 +25,60 @@ export class MessagingRepository {
     });
   }
 
+  async findExistingConversation(patientProfileId: string, doctorId: string) {
+    return this.db.conversation.findFirst({
+      where: { patientProfileId, doctorId },
+      orderBy: { lastMessageAt: 'desc' },
+      include: {
+        patientProfile: true,
+        doctorProfile: { include: { user: true } },
+        messages: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+        },
+      },
+    });
+  }
+
+  async verifyClinicalChatAccess(
+    patientProfileId: string,
+    doctorId: string,
+  ): Promise<boolean> {
+    const now = new Date();
+    const [activeConsent, activeAppointment, activeReferral] = await Promise.all([
+      this.db.securityConsentRecord.findFirst({
+        where: {
+          patientId: patientProfileId,
+          authorizedDoctorId: doctorId,
+          status: 'GRANTED',
+          isDeleted: false,
+          withdrawnAt: null,
+          OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        select: { id: true },
+      }),
+      this.db.appointment.findFirst({
+        where: {
+          patientProfileId,
+          doctorProfileId: doctorId,
+          status: { not: 'CANCELLED' },
+        },
+        select: { id: true },
+      }),
+      this.db.patientReferral.findFirst({
+        where: {
+          patientId: patientProfileId,
+          receivingDoctorId: doctorId,
+          familyMemberId: null,
+          status: { in: ['SUBMITTED', 'ACCEPTED', 'IN_PROGRESS', 'COMPLETED'] },
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    return Boolean(activeConsent || activeAppointment || activeReferral);
+  }
+
   async findConversationById(id: string) {
     return this.db.conversation.findUnique({
       where: { id },
@@ -88,6 +142,17 @@ export class MessagingRepository {
     return msg;
   }
 
+  async findConversationIdsByPair(
+    patientProfileId: string,
+    doctorId: string,
+  ): Promise<string[]> {
+    const rows = await this.db.conversation.findMany({
+      where: { patientProfileId, doctorId },
+      select: { id: true },
+    });
+    return rows.map((r) => r.id);
+  }
+
   async findMessagesByConversation(conversationId: string, limit = 50) {
     return this.db.directMessage.findMany({
       where: { conversationId },
@@ -96,10 +161,82 @@ export class MessagingRepository {
     });
   }
 
+  async findMessagesByConversations(conversationIds: string[], limit = 200) {
+    if (conversationIds.length === 0) return [];
+    const recentDesc = await this.db.directMessage.findMany({
+      where: { conversationId: { in: conversationIds } },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+    return recentDesc.reverse();
+  }
+
+  async findMessageById(id: string) {
+    return this.db.directMessage.findUnique({ where: { id } });
+  }
+
+  async findRecentIdenticalMessage(
+    conversationId: string,
+    senderUserId: string,
+    content: string,
+    windowMs = 15000,
+  ) {
+    const cutoff = new Date(Date.now() - windowMs);
+    return this.db.directMessage.findFirst({
+      where: {
+        conversationId,
+        senderUserId,
+        content,
+        createdAt: { gte: cutoff },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async getUnreadCountsByConversation(
+    conversationIds: string[],
+    currentUserId: string,
+  ): Promise<Record<string, number>> {
+    if (conversationIds.length === 0) return {};
+    const grouped = await this.db.directMessage.groupBy({
+      by: ['conversationId'],
+      where: {
+        conversationId: { in: conversationIds },
+        senderUserId: { not: currentUserId },
+        isRead: false,
+      },
+      _count: { _all: true },
+    });
+
+    const result: Record<string, number> = {};
+    for (const row of grouped) {
+      result[row.conversationId] = row._count?._all ?? 0;
+    }
+    return result;
+  }
+
   async markMessagesRead(conversationId: string, currentUserId: string) {
     return this.db.directMessage.updateMany({
       where: {
         conversationId,
+        senderUserId: { not: currentUserId },
+        isRead: false,
+      },
+      data: {
+        isRead: true,
+        readAt: new Date(),
+      },
+    });
+  }
+
+  async markMessagesReadForConversations(
+    conversationIds: string[],
+    currentUserId: string,
+  ) {
+    if (conversationIds.length === 0) return { count: 0 };
+    return this.db.directMessage.updateMany({
+      where: {
+        conversationId: { in: conversationIds },
         senderUserId: { not: currentUserId },
         isRead: false,
       },

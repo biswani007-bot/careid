@@ -16,18 +16,20 @@ export interface FinancingOption {
 export interface FinancingApplication {
   id: string;
   patientId: string;
-  patientName?: string;
+  patientName?: string | null;
   patientEmail?: string;
   patientPhone?: string;
+  treatmentOfferId?: string | null;
+  offerNumber?: string | null;
   partnerName: string;
   requestedAmount: number;
   approvedAmount?: number;
   tenureMonths: number;
   monthlyEmi?: number;
-  status: 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'DISBURSED' | 'CANCELLED';
+  status: 'PENDING' | 'UNDER_REVIEW' | 'APPROVED' | 'REJECTED' | 'DISBURSED';
   reviewNotes?: string;
   facilityId?: string;
-  facilityName?: string;
+  facilityName?: string | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -60,8 +62,10 @@ export const financingService = {
       id: a.applicationNumber || a.id,
       backendId: a.id,
       patientName: a.patientName || a.userName || `Patient (${(a.userId || 'USR').slice(0, 8)})`,
+      treatmentOfferId: a.treatmentOfferId ?? null,
+      offerNumber: a.offerNumber ?? null,
       monthlyEmi: a.monthlyEmi || a.monthlyEstimatedEmi,
-      facilityName: a.facilityName || 'Mount Sinai Main Hospital',
+      facilityName: a.facilityName ?? null,
     }));
     return {
       ...res,
@@ -82,6 +86,18 @@ export const financingService = {
       status,
       notes: reviewNotes,
     });
+  },
+
+  listCashDiscountRequests: async (status?: string): Promise<ApiResponse<any[]>> => {
+    const query = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';
+    return apiClient.get<any[]>(`/api/v1/admin/cash-discount-requests${query}`);
+  },
+
+  supervisorDecisionCashDiscount: async (
+    id: string,
+    payload: { decision: 'APPROVE' | 'REJECT'; supervisorNotes?: string; rejectionReason?: string }
+  ): Promise<ApiResponse<any>> => {
+    return apiClient.post<any>(`/api/v1/admin/cash-discount-requests/${id}/supervisor-decision`, payload);
   },
 };
 

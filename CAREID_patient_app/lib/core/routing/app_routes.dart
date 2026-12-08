@@ -78,8 +78,14 @@ import '../../features/insurance/presentation/pages/insurance_card_details_page.
 import '../../features/insurance/presentation/pages/insurance_financing_hub_page.dart';
 import '../../features/insurance/presentation/pages/uninsured_status_page.dart';
 import '../../features/insurance/presentation/pages/treatment_offers_page.dart';
+import '../../features/insurance/data/financing_api_service.dart';
+import '../../features/insurance/data/treatment_offer_api_service.dart';
 import '../../features/insurance/presentation/pages/offer_details_page.dart';
+import '../../features/insurance/presentation/pages/offer_financing_apply_page.dart';
 import '../../features/insurance/presentation/pages/financing_option_details_page.dart';
+import '../../features/insurance/presentation/pages/financing_select_facility_page.dart';
+import '../../features/insurance/presentation/pages/financing_select_package_page.dart';
+import '../../features/insurance/presentation/pages/financing_review_page.dart';
 import '../../features/insurance/presentation/pages/cash_discount_options_page.dart';
 import '../../features/insurance/presentation/pages/payment_options_page.dart';
 import '../../features/insurance/presentation/pages/offer_accepted_confirmation_page.dart';
@@ -172,7 +178,11 @@ class AppRoutes {
   static const String uninsuredStatus = '/insurance-uninsured-status';
   static const String treatmentOffers = '/insurance-treatment-offers';
   static const String treatmentOfferDetails = '/insurance-offer-details';
+  static const String offerFinancingApply = '/insurance-offer-financing-apply';
   static const String financingOptionDetails = '/insurance-financing-details';
+  static const String financingSelectFacility = '/insurance-financing-facility';
+  static const String financingSelectPackage = '/insurance-financing-package';
+  static const String financingReview = '/insurance-financing-review';
   static const String cashDiscountOptions = '/insurance-cash-discounts';
   static const String paymentOptions = '/insurance-payment-options';
   static const String offerAcceptedConfirmation = '/insurance-offer-accepted';
@@ -427,7 +437,32 @@ class AppRoutes {
         uninsuredStatus: (context) => const UninsuredStatusPage(),
         treatmentOffers: (context) => const TreatmentOffersPage(),
         treatmentOfferDetails: (context) => const OfferDetailsPage(),
+        offerFinancingApply: (context) {
+          final args = ModalRoute.of(context)?.settings.arguments;
+          PatientTreatmentOffer? offer;
+          FinancingApplicationItem? existingApplication;
+          if (args is PatientTreatmentOffer) {
+            offer = args;
+          } else if (args is Map) {
+            if (args['offer'] is PatientTreatmentOffer) {
+              offer = args['offer'] as PatientTreatmentOffer;
+            }
+            if (args['existingApplication'] is FinancingApplicationItem) {
+              existingApplication =
+                  args['existingApplication'] as FinancingApplicationItem;
+            }
+          }
+          return OfferFinancingApplyPage(
+            offer: offer,
+            existingApplication: existingApplication,
+          );
+        },
         financingOptionDetails: (context) => const FinancingOptionDetailsPage(),
+        financingSelectFacility: (context) =>
+            const FinancingSelectFacilityPage(),
+        financingSelectPackage: (context) =>
+            const FinancingSelectPackagePage(),
+        financingReview: (context) => const FinancingReviewPage(),
         cashDiscountOptions: (context) => const CashDiscountOptionsPage(),
         paymentOptions: (context) => const PaymentOptionsPage(),
         offerAcceptedConfirmation: (context) => const OfferAcceptedConfirmationPage(),

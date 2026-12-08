@@ -30,12 +30,16 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
   bool _isLoadingMembers = false;
   List<RecordDetailData> _memberRecords = [];
   bool _isLoadingRecords = false;
+  String? _recordsError;
   final _recordRequest = MemberRecordRequest();
   int _memberRequest = 0;
 
   @override
   void initState() {
     super.initState();
+    _searchController.addListener(() {
+      if (mounted) setState(() {});
+    });
     _loadMembers();
     AppDataSyncManager.instance.familyTick.addListener(_onFamilyTick);
   }
@@ -97,6 +101,7 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
     final request = _recordRequest.begin();
     setState(() {
       _memberRecords = [];
+      _recordsError = null;
       _isLoadingRecords = true;
     });
 
@@ -124,18 +129,30 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
       final rxRes = results[1];
 
       final combined = <RecordDetailData>[
-        if (recRes.isSuccess && recRes.data != null) ...recRes.data!,
-        if (rxRes.isSuccess && rxRes.data != null) ...rxRes.data!,
+        if (recRes.isSuccess && recRes.data != null)
+          ...recRes.data!.where((r) => r.familyMemberId == null || r.familyMemberId == memberId),
+        if (rxRes.isSuccess && rxRes.data != null)
+          ...rxRes.data!.where((r) => r.familyMemberId == null || r.familyMemberId == memberId),
       ];
+
+      final errorMsg = (!recRes.isSuccess && !rxRes.isSuccess)
+          ? (recRes.errorMessage ?? rxRes.errorMessage ?? 'Unable to load shared records')
+          : null;
 
       if (mounted && _recordRequest.isCurrent(request) && _members.isNotEmpty && _members[_selectedMemberIndex]['id'] == memberId) {
         setState(() {
           _memberRecords = combined;
+          _recordsError = errorMsg;
           _isLoadingRecords = false;
         });
       }
     } catch (_) {
-      if (mounted && _recordRequest.isCurrent(request)) setState(() => _isLoadingRecords = false);
+      if (mounted && _recordRequest.isCurrent(request)) {
+        setState(() {
+          _recordsError = 'Unable to load shared records. Please try again.';
+          _isLoadingRecords = false;
+        });
+      }
     }
   }
 
@@ -144,7 +161,41 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
     'Lab Reports',
     'Prescriptions',
     'Imaging (MRI/X-Ray)',
+    'Clinical Reports',
   ];
+
+  bool _matchesCategoryFilter(RecordDetailData r) {
+    final cat = r.category.trim().toLowerCase();
+    final type = r.recordType.trim().toUpperCase();
+    switch (_selectedFilterIndex) {
+      case 0:
+        return true;
+      case 1:
+        return cat == 'lab report' || type == 'LAB_REPORT';
+      case 2:
+        return cat == 'prescription' || type == 'PRESCRIPTION';
+      case 3:
+        return cat == 'imaging' || type == 'IMAGING_RECORD' || type == 'RADIOLOGY';
+      case 4:
+        return cat == 'clinical report' || type == 'CLINICAL_REPORT';
+      default:
+        return true;
+    }
+  }
+
+  List<RecordDetailData> get _filteredMemberRecords {
+    final query = _searchController.text.trim().toLowerCase();
+    return _memberRecords.where((r) {
+      if (!_matchesCategoryFilter(r)) return false;
+      if (query.isEmpty) return true;
+      return r.title.toLowerCase().contains(query) ||
+          r.providerName.toLowerCase().contains(query) ||
+          r.providerClinic.toLowerCase().contains(query) ||
+          r.primaryDiagnosis.toLowerCase().contains(query) ||
+          r.category.toLowerCase().contains(query) ||
+          r.recordType.toLowerCase().contains(query);
+    }).toList();
+  }
 
   void _onRequestAccess() {
     showDialog(
@@ -706,7 +757,42 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
       );
     }
 
-    if (_memberRecords.isEmpty) {
+    if (_recordsError != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
+        child: Center(
+          child: Column(
+            children: [
+              const Icon(Icons.error_outline_rounded, size: 48, color: Color(0xFFBA1A1A)),
+              const SizedBox(height: 12),
+              Text(
+                _recordsError!,
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF494552),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton(
+                onPressed: _fetchRecordsForSelectedMember,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF28006D),
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Retry'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final filtered = _filteredMemberRecords;
+
+    if (filtered.isEmpty) {
+      final isFilteredEmpty = _memberRecords.isNotEmpty;
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
         child: Center(
@@ -715,7 +801,9 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
               const Icon(Icons.folder_open_outlined, size: 48, color: Color(0xFF94A3B8)),
               const SizedBox(height: 12),
               Text(
-                'No health records found for this family member.',
+                isFilteredEmpty
+                    ? 'No matching records for ${_filters[_selectedFilterIndex]}.'
+                    : 'No health records found for this family member.',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 15,
@@ -725,7 +813,9 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
               ),
               const SizedBox(height: 6),
               Text(
-                'Scanned prescriptions and medical files will appear here.',
+                isFilteredEmpty
+                    ? 'Try selecting another category or clearing your search.'
+                    : 'Scanned prescriptions and medical files will appear here.',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 13,
@@ -740,7 +830,7 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
 
     return Column(
       children: [
-        for (final r in _memberRecords) ...[
+        for (final r in filtered) ...[
           Container(
             margin: const EdgeInsets.only(bottom: 16),
             padding: const EdgeInsets.all(16),

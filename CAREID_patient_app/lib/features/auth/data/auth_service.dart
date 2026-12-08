@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_constants.dart';
+import '../../../core/services/fcm_service.dart';
 import '../../../core/session/session_cleanup.dart';
 import '../../../core/session/session_manager.dart';
 
@@ -81,6 +84,7 @@ class AuthService {
           userId: userId,
           patientId: patientId,
         );
+        unawaited(FcmService.instance.registerDeviceToken());
         return ApiResponse.success(response.statusCode, inner);
       }
     }

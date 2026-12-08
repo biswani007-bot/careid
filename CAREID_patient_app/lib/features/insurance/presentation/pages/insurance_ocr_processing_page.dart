@@ -45,7 +45,7 @@ class _InsuranceOcrProcessingPageState extends State<InsuranceOcrProcessingPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final args = ModalRoute.of(context)?.settings.arguments;
-    if (!_isProcessing) {
+    if (!_isProcessing && !_hasNoDocument) {
       _isProcessing = true;
       if (args is Map<String, dynamic> && args['fileBytes'] is List<int>) {
         _startDirectOcrScan(
@@ -57,6 +57,7 @@ class _InsuranceOcrProcessingPageState extends State<InsuranceOcrProcessingPage>
         _startRealJobPolling(_jobId!);
       } else {
         setState(() {
+          _isProcessing = false;
           _hasNoDocument = true;
           _pollErrorMessage = 'No document selected. Please capture or select an image.';
         });

@@ -21,6 +21,11 @@ export class CreateConversationDto {
   @IsOptional()
   @IsString()
   initialMessage?: string;
+
+  @ApiPropertyOptional({ description: 'Optional client-generated idempotency key for initialMessage' })
+  @IsOptional()
+  @IsString()
+  clientMessageId?: string;
 }
 
 export class SendMessageDto {
@@ -33,6 +38,11 @@ export class SendMessageDto {
   @IsOptional()
   @IsString()
   attachmentId?: string;
+
+  @ApiPropertyOptional({ description: 'Optional client-generated idempotency key to prevent duplicate messages on retry' })
+  @IsOptional()
+  @IsString()
+  clientMessageId?: string;
 }
 
 export class DirectMessageResponseDto {

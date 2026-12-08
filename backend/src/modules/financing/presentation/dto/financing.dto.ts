@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, IsNumber, Min, IsBoolean } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, IsNumber, Min, IsBoolean, IsUUID } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class FinancingOptionResponseDto {
@@ -33,11 +33,21 @@ export class ApplyFinancingDto {
   @IsString()
   treatmentName?: string;
 
+  @ApiPropertyOptional({ example: 'a689df60-58c1-4213-bbd6-5421f9cc49ef' })
+  @IsOptional()
+  @IsUUID()
+  treatmentOfferId?: string;
+
+  @ApiPropertyOptional({ example: 'b689df60-58c1-4213-bbd6-5421f9cc49ef' })
+  @IsOptional()
+  @IsUUID()
+  financingOfferId?: string;
+
   @ApiProperty({ example: 50000 })
   @IsNotEmpty()
   @Type(() => Number)
   @IsNumber()
-  @Min(1000)
+  @Min(1)
   requestedAmount!: number;
 
   @ApiProperty({ example: 6, description: 'Tenure in months' })
@@ -125,6 +135,12 @@ export class FinancingApplicationResponseDto {
   @ApiProperty() optionId!: string;
   @ApiProperty() partnerName!: string;
   @ApiProperty({ nullable: true }) treatmentName?: string;
+  @ApiPropertyOptional({ nullable: true }) treatmentOfferId?: string | null;
+  @ApiPropertyOptional({ nullable: true }) offerNumber?: string | null;
+  @ApiPropertyOptional({ nullable: true }) financingOfferId?: string | null;
+  @ApiPropertyOptional({ nullable: true }) facilityId?: string | null;
+  @ApiPropertyOptional({ nullable: true }) facilityName?: string | null;
+  @ApiPropertyOptional({ nullable: true }) patientName?: string | null;
   @ApiProperty() requestedAmount!: number;
   @ApiProperty() tenureMonths!: number;
   @ApiProperty() monthlyEstimatedEmi!: number;
@@ -134,5 +150,45 @@ export class FinancingApplicationResponseDto {
   @ApiProperty() updatedAt!: string;
   @ApiPropertyOptional() isDemonstrationStorage?: boolean;
   @ApiPropertyOptional() storageNotice?: string;
+}
+
+export class CalculateFinancingPlanDto {
+  @ApiProperty({ example: '99213' })
+  @IsNotEmpty()
+  @IsString()
+  procedureCode!: string;
+
+  @ApiProperty({ example: 'a689df60-58c1-4213-bbd6-5421f9cc49ef' })
+  @IsNotEmpty()
+  @IsString()
+  facilityId!: string;
+
+  @ApiProperty({ example: 'pkg-uuid' })
+  @IsNotEmpty()
+  @IsString()
+  packageId!: string;
+
+  @ApiProperty({ example: 12 })
+  @IsNotEmpty()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(1)
+  tenureMonths!: number;
+
+  @ApiPropertyOptional({ example: 'offer-uuid' })
+  @IsOptional()
+  @IsString()
+  offerId?: string;
+}
+
+export class AcceptFinancingAgreementDto extends CalculateFinancingPlanDto {
+  @ApiProperty({ example: 'fin-accept-1733512345-abc' })
+  @IsNotEmpty()
+  @IsString()
+  idempotencyKey!: string;
+
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  patientConfirmed!: boolean;
 }
 

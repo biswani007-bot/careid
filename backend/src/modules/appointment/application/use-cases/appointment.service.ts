@@ -384,44 +384,54 @@ export class AppointmentService {
         ['DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(r),
       );
 
-    for (let i = 0; i < entities.length; i++) {
-      const raw = entities[i] as any;
-      const dto = dtos[i];
+    const vaultRecordsCache = new Map<string, Promise<any>>();
 
-      if (dto.bookingSource === 'REFERRAL' && dto.referral && raw.referral && !raw.referral.isDeleted) {
-        if (raw.referral.referringDoctorId) {
-          dto.referral.referringDoctor = doctorByIdentifier.get(raw.referral.referringDoctorId) ?? null;
-        }
-        if (Array.isArray(raw.referral.attachments)) {
-          dto.referral.attachments = raw.referral.attachments
-            .map((link: any) => attachmentById.get(link.attachmentId))
-            .filter(Boolean);
-        }
-      } else {
-        dto.referral = null;
-      }
+    await Promise.all(
+      entities.map(async (rawEntity, i) => {
+        const raw = rawEntity as any;
+        const dto = dtos[i];
 
-      if (dto.status === AppointmentStatus.CANCELLED || dto.status === AppointmentStatus.NO_SHOW) {
-        dto.preAuthorizedVaultRecords = {
-          authorized: false,
-          sharedCount: 0,
-          records: [],
-        };
-      } else if (shouldCheckVault && this.doctorAccessService && callerUserId) {
-        dto.preAuthorizedVaultRecords = await this.doctorAccessService.getAuthorizedVaultRecordsForAppointment(
-          callerUserId,
-          raw.patientProfileId,
-          callerRoles,
-          { appointmentStatus: dto.status, familyMemberId: raw.familyMemberId ?? null },
-        );
-      } else {
-        dto.preAuthorizedVaultRecords = {
-          authorized: false,
-          sharedCount: 0,
-          records: [],
-        };
-      }
-    }
+        if (dto.bookingSource === 'REFERRAL' && dto.referral && raw.referral && !raw.referral.isDeleted) {
+          if (raw.referral.referringDoctorId) {
+            dto.referral.referringDoctor = doctorByIdentifier.get(raw.referral.referringDoctorId) ?? null;
+          }
+          if (Array.isArray(raw.referral.attachments)) {
+            dto.referral.attachments = raw.referral.attachments
+              .map((link: any) => attachmentById.get(link.attachmentId))
+              .filter(Boolean);
+          }
+        } else {
+          dto.referral = null;
+        }
+
+        if (dto.status === AppointmentStatus.CANCELLED || dto.status === AppointmentStatus.NO_SHOW) {
+          dto.preAuthorizedVaultRecords = {
+            authorized: false,
+            sharedCount: 0,
+            records: [],
+          };
+        } else if (shouldCheckVault && this.doctorAccessService && callerUserId) {
+          const cacheKey = `${raw.patientProfileId}:${raw.familyMemberId ?? 'SELF'}:${dto.status}`;
+          let promise = vaultRecordsCache.get(cacheKey);
+          if (!promise) {
+            promise = this.doctorAccessService.getAuthorizedVaultRecordsForAppointment(
+              callerUserId,
+              raw.patientProfileId,
+              callerRoles,
+              { appointmentStatus: dto.status, familyMemberId: raw.familyMemberId ?? null },
+            );
+            vaultRecordsCache.set(cacheKey, promise);
+          }
+          dto.preAuthorizedVaultRecords = await promise;
+        } else {
+          dto.preAuthorizedVaultRecords = {
+            authorized: false,
+            sharedCount: 0,
+            records: [],
+          };
+        }
+      }),
+    );
 
     return dtos;
   }
@@ -617,9 +627,39 @@ export class AppointmentService {
       resolvedFacilityRoomId = room.id;
     }
 
-    // Clearance and Readiness Gatekeeper Check
-    if (dto.treatmentOfferId && this.clearanceService) {
-      await this.clearanceService.validateOfferReadinessForBooking(dto.treatmentOfferId);
+    // Patient Acceptance & Clearance Gatekeeper Check for Treatment Offers
+    let linkedTreatmentOffer: any = null;
+    if (dto.treatmentOfferId) {
+      if (this.db && (this.db as any).treatmentOffer?.findUnique) {
+        linkedTreatmentOffer = await (this.db as any).treatmentOffer.findUnique({
+          where: { id: dto.treatmentOfferId },
+          include: { procedures: true },
+        });
+        if (!linkedTreatmentOffer) {
+          throw new NotFoundException(`Treatment offer '${dto.treatmentOfferId}' not found`);
+        }
+        if (!['RATIFIED_ACCEPTED', 'ACCEPTED'].includes(linkedTreatmentOffer.status as string)) {
+          throw new BadRequestException(
+            `Cannot book procedure: Treatment offer is currently ${linkedTreatmentOffer.status}. Patient acceptance is required.`,
+          );
+        }
+        if (linkedTreatmentOffer.validUntil && new Date(linkedTreatmentOffer.validUntil) < new Date()) {
+          throw new BadRequestException('Cannot book procedure: Treatment offer has expired.');
+        }
+        if (linkedTreatmentOffer.patientProfileId !== resolvedPatientProfileId) {
+          throw new ForbiddenException('Treatment offer does not belong to the selected patient.');
+        }
+        if (linkedTreatmentOffer.doctorProfileId !== dto.doctorProfileId) {
+          throw new BadRequestException('Treatment offer must be booked with the issuing doctor.');
+        }
+        if (!resolvedFacilityId && linkedTreatmentOffer.facilityId) {
+          resolvedFacilityId = linkedTreatmentOffer.facilityId;
+          resolvedFacility = await this.repository.findFacilityById(linkedTreatmentOffer.facilityId);
+        }
+      }
+      if (this.clearanceService) {
+        await this.clearanceService.validateOfferReadinessForBooking(dto.treatmentOfferId);
+      }
     }
 
     let duration = dto.durationMinutes || 15;
@@ -628,6 +668,15 @@ export class AppointmentService {
     let bookedCurrency: string | undefined;
     let bookedServiceName: string | undefined;
     let bookedServiceDescription: string | undefined;
+
+    if (linkedTreatmentOffer && !dto.consultationServiceId) {
+      bookedServiceName =
+        linkedTreatmentOffer.procedures?.[0]?.procedureName ||
+        linkedTreatmentOffer.offerTitle ||
+        dto.reason ||
+        undefined;
+      bookedServiceDescription = linkedTreatmentOffer.clinicalNotes || undefined;
+    }
 
     if (dto.consultationServiceId) {
       if (!this.db) {
@@ -832,28 +881,6 @@ export class AppointmentService {
     }
 
     try {
-      // Verify no doctor schedule collision
-      const doctorConflict = await this.repository.checkDoctorConflict(
-        dto.doctorProfileId,
-        appointmentDate,
-        startTime,
-        endTime,
-      );
-      if (doctorConflict) {
-        throw new ConflictException('Doctor is already booked for this time window');
-      }
-
-      // Verify no patient collision
-      const patientConflict = await this.repository.checkPatientConflict(
-        resolvedPatientProfileId,
-        appointmentDate,
-        startTime,
-        endTime,
-      );
-      if (patientConflict) {
-        throw new ConflictException('Patient already has an active appointment in this time window');
-      }
-
       const appointmentNumber = await this.repository.generateNextAppointmentNumber();
 
       let finalNotes = dto.notes || null;
@@ -863,7 +890,7 @@ export class AppointmentService {
           : `[Treatment Offer: ${dto.treatmentOfferId}]`;
       }
 
-      const created = await this.repository.create({
+      const appointmentPayload = {
         appointmentNumber,
         patientProfileId: resolvedPatientProfileId,
         doctorProfileId: dto.doctorProfileId,
@@ -891,13 +918,180 @@ export class AppointmentService {
         petId: dto.petId || null,
         recipientType: dto.recipientType || (dto.familyMemberId ? 'FAMILY_MEMBER' : 'SELF'),
         familyMemberId: dto.familyMemberId || null,
-      } as any);
+      };
 
-      if (dto.slotId) {
-        await this.repository.updateSlotStatus(dto.slotId, 'BOOKED');
+      let created: any;
+      if (this.db && typeof (this.db as any).$transaction === 'function') {
+        const startOfDay = new Date(appointmentDate);
+        startOfDay.setUTCHours(0, 0, 0, 0);
+        const endOfDay = new Date(appointmentDate);
+        endOfDay.setUTCHours(23, 59, 59, 999);
+
+        created = await (this.db as any).$transaction(async (tx: any) => {
+          // Serialize concurrent bookings for the same doctor to prevent double-booking races
+          await tx.$executeRaw`SELECT id FROM doctor_profiles WHERE id = ${dto.doctorProfileId} FOR UPDATE`;
+
+          const doctorConflict = await tx.appointment.findFirst({
+            where: {
+              doctorProfileId: dto.doctorProfileId,
+              appointmentDate: { gte: startOfDay, lte: endOfDay },
+              status: { notIn: ['CANCELLED', 'NO_SHOW'] },
+              isDeleted: false,
+              startTime: { lt: endTime },
+              endTime: { gt: startTime },
+            },
+          });
+          if (doctorConflict) {
+            throw new ConflictException('Doctor is already booked for this time window');
+          }
+
+          const patientConflict = await tx.appointment.findFirst({
+            where: {
+              patientProfileId: resolvedPatientProfileId,
+              appointmentDate: { gte: startOfDay, lte: endOfDay },
+              status: { notIn: ['CANCELLED', 'NO_SHOW'] },
+              isDeleted: false,
+              startTime: { lt: endTime },
+              endTime: { gt: startTime },
+            },
+          });
+          if (patientConflict) {
+            throw new ConflictException('Patient already has an active appointment in this time window');
+          }
+
+          if (linkedTreatmentOffer?.id && tx.appointmentProcedureLink) {
+            const existingOfferBooking = await tx.appointmentProcedureLink.findFirst({
+              where: {
+                treatmentOfferId: linkedTreatmentOffer.id,
+                appointment: {
+                  status: { notIn: ['CANCELLED', 'NO_SHOW', 'COMPLETED'] },
+                  isDeleted: false,
+                },
+              },
+              select: { appointmentId: true },
+            });
+            if (existingOfferBooking) {
+              throw new ConflictException(
+                'A scheduled procedure appointment already exists for this treatment offer.',
+              );
+            }
+          }
+
+          const appt = await tx.appointment.create({
+            data: appointmentPayload,
+            include: {
+              patientProfile: { include: { user: true } },
+              doctorProfile: { include: { user: true } },
+              facility: true,
+              facilityRoom: true,
+              consultationService: true,
+            },
+          });
+
+          if (dto.slotId) {
+            await tx.generatedSlot.updateMany({
+              where: { id: dto.slotId },
+              data: { status: 'BOOKED', statusReason: null },
+            });
+          }
+
+          if (linkedTreatmentOffer?.procedures?.length && tx.appointmentProcedureLink) {
+            for (const proc of linkedTreatmentOffer.procedures) {
+              await tx.appointmentProcedureLink.create({
+                data: {
+                  appointmentId: appt.id,
+                  treatmentOfferId: linkedTreatmentOffer.id,
+                  treatmentOfferProcedureId: proc.id,
+                  treatmentOfferVersion: linkedTreatmentOffer.version || 1,
+                  patientProfileId: resolvedPatientProfileId,
+                  familyMemberId: dto.familyMemberId || linkedTreatmentOffer.familyMemberId || null,
+                  linkedByUserId: callerUserId,
+                },
+              });
+            }
+          }
+
+          return appt;
+        });
+      } else {
+        // Fallback path for isolated unit-test mocks without $transaction
+        const doctorConflict = await this.repository.checkDoctorConflict(
+          dto.doctorProfileId,
+          appointmentDate,
+          startTime,
+          endTime,
+        );
+        if (doctorConflict) {
+          throw new ConflictException('Doctor is already booked for this time window');
+        }
+
+        const patientConflict = await this.repository.checkPatientConflict(
+          resolvedPatientProfileId,
+          appointmentDate,
+          startTime,
+          endTime,
+        );
+        if (patientConflict) {
+          throw new ConflictException('Patient already has an active appointment in this time window');
+        }
+
+        created = await this.repository.create(appointmentPayload as any);
+
+        if (dto.slotId) {
+          await this.repository.updateSlotStatus(dto.slotId, 'BOOKED');
+        }
       }
 
       this.logger.log(`[Appointment] Booked ${appointmentNumber} for patient ${resolvedPatientProfileId} with doctor ${dto.doctorProfileId}`);
+
+      const recipientUserId = (created as any)?.patientProfile?.userId || (patient as any)?.userId;
+      if (this.notificationService && recipientUserId) {
+        try {
+          const doctorDisplayName =
+            (created as any)?.doctorProfile?.fullName ||
+            (doctor as any)?.fullName ||
+            'Your Attending Physician';
+          const facilityDisplayName =
+            (created as any)?.facility?.name ||
+            resolvedFacility?.name ||
+            'CareID Partner Facility';
+          const formattedDate = this.formatLongNotificationDate(appointmentDate);
+          const formattedTime = this.formatTime12h(startTime);
+          const isProcedureOfferBooking = Boolean(linkedTreatmentOffer || dto.treatmentOfferId);
+          const notifTitle = isProcedureOfferBooking
+            ? 'Your Procedure Appointment Is Confirmed'
+            : 'Your Appointment Is Confirmed';
+          const notifBody = isProcedureOfferBooking
+            ? `Your procedure appointment with ${doctorDisplayName} at ${facilityDisplayName} is scheduled for ${formattedDate} at ${formattedTime}. Tap to view your appointment details.`
+            : `Your appointment with ${doctorDisplayName} at ${facilityDisplayName} is scheduled for ${formattedDate} at ${formattedTime}. Tap to view your appointment details.`;
+
+          await this.notificationService.createNotification(callerUserId, {
+            recipientUserId,
+            title: notifTitle,
+            message: notifBody,
+            notificationType: 'PATIENT',
+            priority: 'HIGH',
+            channel: 'IN_APP',
+            metadata: {
+              eventType: 'APPOINTMENT_CONFIRMED',
+              appointmentId: created.id,
+              appointmentNumber: created.appointmentNumber,
+              treatmentOfferId: dto.treatmentOfferId || null,
+              doctorName: doctorDisplayName,
+              facilityName: facilityDisplayName,
+              appointmentDate: appointmentDate.toISOString().split('T')[0],
+              startTime,
+              endTime,
+              nonPhiPushBody: `Your appointment at ${facilityDisplayName} on ${formattedDate} at ${formattedTime} is confirmed. Open CareID to view details.`,
+            },
+          });
+        } catch (notifyErr: any) {
+          this.logger.warn(
+            `Failed to emit booking confirmation notification for ${created?.id}: ${notifyErr?.message}`,
+          );
+        }
+      }
+
       return this.enrichAppointmentResponse(created, callerUserId, callerRoles);
     } catch (err) {
       if (slotReserved && dto.slotId) {
@@ -1085,7 +1279,10 @@ export class AppointmentService {
     callerRoles: string[] = [],
     id: string,
   ): Promise<AppointmentResponseDto> {
-    const appt = await this.repository.findById(id);
+    let appt = await this.repository.findById(id);
+    if (!appt) {
+      appt = await this.repository.findByAppointmentNumber(id);
+    }
     if (!appt) {
       throw new NotFoundException(`Appointment '${id}' not found`);
     }
@@ -1216,18 +1413,25 @@ export class AppointmentService {
     const recipientUserId = (appt as any).patientProfile?.userId;
     if (this.notificationService && recipientUserId) {
       try {
+        const resDateStr = newDate.toISOString().split('T')[0];
+        const formattedResDate = this.formatLongNotificationDate(newDate);
+        const formattedResTime = this.formatTime12h(newStartTime);
+        const facilityDisplayName = (appt as any).facility?.name || 'CareID Partner Facility';
         await this.notificationService.createNotification(callerUserId, {
           recipientUserId,
           title: 'Appointment Rescheduled',
-          message: `Your appointment ${appt.appointmentNumber} has been rescheduled to ${newDate.toISOString().split('T')[0]} at ${newStartTime}.`,
+          message: `Your appointment ${appt.appointmentNumber} at ${facilityDisplayName} has been rescheduled to ${formattedResDate} at ${formattedResTime}.`,
           notificationType: 'PATIENT',
           priority: 'HIGH',
           channel: 'IN_APP',
           metadata: {
+            eventType: `APPOINTMENT_RESCHEDULED_${resDateStr}_${newStartTime}`,
             appointmentId: appt.id,
             appointmentNumber: appt.appointmentNumber,
-            newDate: newDate.toISOString().split('T')[0],
+            newDate: resDateStr,
             newStartTime,
+            facilityName: facilityDisplayName,
+            nonPhiPushBody: `Your CareID appointment has been rescheduled to ${formattedResDate} at ${formattedResTime}. Open CareID to view details.`,
           },
         });
       } catch (notifyErr: any) {
@@ -1417,9 +1621,11 @@ export class AppointmentService {
           priority: 'HIGH',
           channel: 'IN_APP',
           metadata: {
+            eventType: 'APPOINTMENT_CANCELLED',
             appointmentId: appt.id,
             appointmentNumber: appt.appointmentNumber,
             cancellationReason: reasonTrimmed,
+            nonPhiPushBody: 'Your CareID appointment has been cancelled. Open CareID to view details.',
           },
         });
         patientNotified = true;
@@ -2550,5 +2756,25 @@ export class AppointmentService {
       familyMemberId,
       status,
     };
+  }
+
+  private formatLongNotificationDate(date: Date): string {
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    const d = date instanceof Date ? date : new Date(date);
+    if (isNaN(d.getTime())) return String(date);
+    return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
+  }
+
+  private formatTime12h(hhmm: string): string {
+    const parts = String(hhmm || '').trim().split(':');
+    const h = Number(parts[0]);
+    const m = Number(parts[1] ?? 0);
+    if (isNaN(h) || isNaN(m)) return hhmm;
+    const period = h >= 12 ? 'PM' : 'AM';
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    return `${h12}:${String(m).padStart(2, '0')} ${period}`;
   }
 }

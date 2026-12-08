@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "217745332083",
+    "project_id": "careid-6bee5",
+    "storage_bucket": "careid-6bee5.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:217745332083:android:a109b89b98dc1a18dbd706",
+        "android_client_info": {
+          "package_name": "com.careid.doctor"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB-RLcH6ztM9t22EBQhMmP-BZSJVafV0lw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:217745332083:android:59225b028a4e2772dbd706",
+        "android_client_info": {
+          "package_name": "com.example.care_id_doctor_app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB-RLcH6ztM9t22EBQhMmP-BZSJVafV0lw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

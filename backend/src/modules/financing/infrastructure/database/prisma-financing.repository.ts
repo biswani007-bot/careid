@@ -154,13 +154,22 @@ export class PrismaFinancingRepository implements IFinancingRepository {
       }
     }
 
+    const patientName = r.patientProfile
+      ? `${r.patientProfile.firstName || ''} ${r.patientProfile.lastName || ''}`.trim() || null
+      : null;
+
     return {
       id: r.id,
       applicationNumber: r.applicationNumber,
       userId: r.userId,
       optionId: r.optionId,
       partnerName: r.partnerName,
-      facilityId: r.facilityId || null,
+      facilityId: r.facilityId || r.facility?.id || null,
+      facilityName: r.facility?.name || null,
+      treatmentOfferId: r.treatmentOfferId || r.treatmentOffer?.id || null,
+      offerNumber: r.treatmentOffer?.offerNumber || null,
+      financingOfferId: r.financingOfferId || null,
+      patientName,
       treatmentName: r.treatmentName || null,
       requestedAmount: Number(r.requestedAmount),
       tenureMonths: r.tenureMonths,
@@ -218,8 +227,8 @@ export class PrismaFinancingRepository implements IFinancingRepository {
           userId: data.userId,
           patientProfileId,
           facilityId: data.facilityId || null,
-          treatmentOfferId: null,
-          financingOfferId: null,
+          treatmentOfferId: data.treatmentOfferId || null,
+          financingOfferId: data.financingOfferId || null,
           optionId: data.optionId,
           partnerName: data.partnerName,
           treatmentName: data.treatmentName || null,
@@ -233,6 +242,11 @@ export class PrismaFinancingRepository implements IFinancingRepository {
           status: 'PENDING',
           adminNotes: data.adminNotes || null,
           version: 1,
+        },
+        include: {
+          treatmentOffer: { select: { id: true, offerNumber: true } },
+          facility: { select: { id: true, name: true } },
+          patientProfile: { select: { id: true, firstName: true, lastName: true } },
         },
       });
 
@@ -290,6 +304,11 @@ export class PrismaFinancingRepository implements IFinancingRepository {
         skip,
         take: limit,
         orderBy: { createdAt: 'desc' },
+        include: {
+          treatmentOffer: { select: { id: true, offerNumber: true } },
+          facility: { select: { id: true, name: true } },
+          patientProfile: { select: { id: true, firstName: true, lastName: true } },
+        },
       }),
       this.db.financingApplication.count({ where }),
     ]);
@@ -305,6 +324,11 @@ export class PrismaFinancingRepository implements IFinancingRepository {
   async findApplicationById(id: string): Promise<FinancingApplication | null> {
     const r = await this.db.financingApplication.findUnique({
       where: { id },
+      include: {
+        treatmentOffer: { select: { id: true, offerNumber: true } },
+        facility: { select: { id: true, name: true } },
+        patientProfile: { select: { id: true, firstName: true, lastName: true } },
+      },
     });
     return r ? this.mapToDomain(r) : null;
   }
@@ -313,6 +337,8 @@ export class PrismaFinancingRepository implements IFinancingRepository {
     id: string,
     status: FinancingApplication['status'],
     adminNotes?: string,
+    performedBy?: string,
+    performerRole?: string,
   ): Promise<FinancingApplication | null> {
     return await this.db.$transaction(async (tx) => {
       const existing = await tx.financingApplication.findUnique({
@@ -331,6 +357,11 @@ export class PrismaFinancingRepository implements IFinancingRepository {
           reviewedAt: ['UNDER_REVIEW', 'APPROVED', 'REJECTED'].includes(status) ? new Date() : existing.reviewedAt,
           disbursedAt: status === 'DISBURSED' ? new Date() : existing.disbursedAt,
         },
+        include: {
+          treatmentOffer: { select: { id: true, offerNumber: true } },
+          facility: { select: { id: true, name: true } },
+          patientProfile: { select: { id: true, firstName: true, lastName: true } },
+        },
       });
 
       await tx.financingApplicationHistory.create({
@@ -339,8 +370,8 @@ export class PrismaFinancingRepository implements IFinancingRepository {
           previousStatus: previousStatus as any,
           newStatus: status as any,
           action: `STATUS_UPDATED_TO_${status}`,
-          performedBy: 'ADMIN_OR_STAFF',
-          performerRole: 'ADMIN',
+          performedBy: performedBy || 'ADMIN_OR_STAFF',
+          performerRole: performerRole || 'ADMIN',
           notes: adminNotes || `Status updated to ${status}`,
         },
       });

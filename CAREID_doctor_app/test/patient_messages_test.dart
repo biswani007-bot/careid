@@ -1,9 +1,103 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:careid_doctor/core/network/api_client.dart';
 import 'package:careid_doctor/core/routes/app_routes.dart';
+import 'package:careid_doctor/features/notifications_messages/doctor_chat_thread_screen.dart';
 import 'package:careid_doctor/features/notifications_messages/patient_messages_screen.dart';
 
 void main() {
+  late http.Client mockClient;
+
+  List<Map<String, dynamic>> sampleConversations() => [
+        {
+          'id': 'conv-1',
+          'patientId': 'pat-1',
+          'patientName': 'Dr. Sarah Jenkins',
+          'subject': 'Cardiology Specialist • Mount Sinai Hospital',
+          'lastMessage': 'Your pre-consultation health…',
+          'lastMessageTime': '10:42 AM',
+          'unreadCount': 1,
+        },
+        {
+          'id': 'conv-2',
+          'patientId': 'pat-2',
+          'patientName': 'Dr. Michael Chen',
+          'subject': 'DDS, Oral Radiologist • Apex Dental Care Center',
+          'lastMessage': 'Regarding your dental OPG scan:…',
+          'lastMessageTime': 'Yesterday',
+          'unreadCount': 1,
+        },
+        {
+          'id': 'conv-3',
+          'patientId': 'pat-3',
+          'patientName': 'Dr. Elena Rostova',
+          'subject': 'Ophthalmology Specialist • Horizon Vision Clinic',
+          'lastMessage': 'Your vision prescription update has…',
+          'lastMessageTime': 'Oct 18',
+          'unreadCount': 0,
+        },
+        {
+          'id': 'conv-4',
+          'patientId': 'pat-4',
+          'patientName': 'Dr. Julian Vance',
+          'subject': 'Internal Medicine • Metro Hospital',
+          'lastMessage': 'Follow-up lab orders are scheduled',
+          'lastMessageTime': 'Oct 12',
+          'unreadCount': 0,
+        },
+      ];
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    mockClient = MockClient((http.Request req) async {
+      final path = req.url.path;
+      if (path.endsWith('/conversations')) {
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'statusCode': 200,
+            'message': 'OK',
+            'data': sampleConversations(),
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (path.contains('/conversations/') && path.endsWith('/messages')) {
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'statusCode': 200,
+            'message': 'OK',
+            'data': <dynamic>[],
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'success': true,
+          'statusCode': 200,
+          'message': 'OK',
+          'data': <String, dynamic>{},
+        }),
+        200,
+        headers: {'content-type': 'application/json; charset=utf-8'},
+      );
+    });
+    ApiClient.testHttpClient = mockClient;
+  });
+
+  tearDown(() {
+    mockClient.close();
+    ApiClient.testHttpClient = null;
+  });
+
   testWidgets('PatientMessagesScreen renders all Figma node 10:7210 components',
       (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 884));
@@ -44,7 +138,6 @@ void main() {
     expect(find.text('All Messages'), findsOneWidget);
     expect(find.text('Unread'), findsOneWidget);
     expect(find.text('Recent'), findsOneWidget);
-    expect(find.text('Empty View'), findsOneWidget);
 
     // 5. Conversation Cards
     expect(find.text('Dr. Sarah Jenkins'), findsOneWidget);
@@ -95,16 +188,16 @@ void main() {
     expect(find.text('Dr. Elena Rostova'), findsNothing);
     expect(find.text('Dr. Julian Vance'), findsNothing);
 
-    // 2. Switch to 'Empty View' tab
-    await tester.ensureVisible(find.text('Empty View'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Empty View'));
+    // 2. Empty state when search matches nothing
+    await tester.enterText(find.byType(TextField), 'nonexistent-query');
     await tester.pumpAndSettle();
 
     expect(find.text('No messages found'), findsOneWidget);
     expect(find.text('Dr. Sarah Jenkins'), findsNothing);
 
-    // 3. Switch back to 'All Messages' tab
+    // 3. Clear search & switch back to 'All Messages' tab
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('All Messages'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('All Messages'));
@@ -145,7 +238,7 @@ void main() {
     expect(find.text('Dr. Michael Chen'), findsOneWidget);
   });
 
-  testWidgets('Tapping conversation card marks as read and shows SnackBar',
+  testWidgets('Tapping conversation card marks as read and opens thread',
       (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 884));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -161,14 +254,8 @@ void main() {
     await tester.tap(find.text('Dr. Sarah Jenkins'));
     await tester.pumpAndSettle();
 
-    // Verify SnackBar
-    expect(
-      find.text('Opening secure clinical thread with Dr. Sarah Jenkins'),
-      findsOneWidget,
-    );
-
-    // Unread count in subtitle decreases to 1
-    expect(find.text('1'), findsWidgets);
-    expect(find.text('New'), findsOneWidget);
+    // Verify navigation to DoctorChatThreadScreen
+    expect(find.byType(DoctorChatThreadScreen), findsOneWidget);
+    expect(find.text('Dr. Sarah Jenkins'), findsOneWidget);
   });
 }

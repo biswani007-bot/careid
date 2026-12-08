@@ -267,8 +267,11 @@ class _QrDashboardPageState extends State<QrDashboardPage> {
     }
 
     final prevViewState = _viewState;
+    final shouldRotate = prevViewState == QrDashboardViewState.active && _qrData != null;
     setState(() => _isBusy = true);
-    final res = await QrService.instance.ensureMyQr();
+    final res = shouldRotate
+        ? await QrService.instance.replaceMyQr()
+        : await QrService.instance.ensureMyQr();
     if (!mounted) return;
     setState(() => _isBusy = false);
 
@@ -290,11 +293,13 @@ class _QrDashboardPageState extends State<QrDashboardPage> {
 
       if (nextViewState == QrDashboardViewState.active &&
           _activeQrUrl.isNotEmpty) {
-        final regenerated = data.regenerated == true;
+        final regenerated = shouldRotate || data.regenerated == true;
         final String msg;
         final Color bgColor;
         if (regenerated) {
-          msg = 'New 24-hour CareID QR code generated.';
+          msg = shouldRotate
+              ? 'New 24-hour CareID QR code generated. Previous QR codes are now inactive.'
+              : 'New 24-hour CareID QR code generated.';
           bgColor = const Color(0xFF5B14B8);
         } else if (prevViewState == QrDashboardViewState.active) {
           msg = 'Active QR code is already up to date.';
@@ -553,8 +558,140 @@ class _QrDashboardPageState extends State<QrDashboardPage> {
     }
   }
 
+  Future<void> _onTogglePublicSharing(bool nextEnabled) async {
+    if (_isBusy) return;
+
+    if (nextEnabled) {
+      final f = _draftPrefs.fields;
+      final selectedLabels = <String>[
+        if (f.fullName) 'Full name',
+        if (f.careIdNumber) 'CareID number',
+        if (f.dateOfBirth) 'Date of birth',
+        if (f.bloodGroup) 'Blood group',
+        if (f.gender) 'Gender',
+        if (f.profilePhoto) 'Profile photo',
+        if (f.mobileNumber) 'Mobile number',
+        if (f.emailAddress) 'Email address',
+        if (f.residentialAddress) 'Residential address',
+      ];
+      final summary = selectedLabels.isEmpty
+          ? 'No fields are currently selected.'
+          : 'Selected fields: ${selectedLabels.join(', ')}.';
+
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(
+            'Enable Public QR Sharing?',
+            style: GoogleFonts.plusJakartaSans(
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF0B1C30),
+            ),
+          ),
+          content: Text(
+            'This will activate your CareID QR code using your selected preferences.\n\n$summary',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 14,
+              color: const Color(0xFF494552),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(
+                'Cancel',
+                style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF494552),
+                ),
+              ),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF5B14B8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: Text(
+                'Enable',
+                style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+
+      if (confirmed != true || !mounted) return;
+    }
+
+    final nextPrefs = _draftPrefs.copyWith(qrSharingEnabled: nextEnabled);
+    setState(() => _isBusy = true);
+
+    final prefRes = await QrService.instance.updatePreferences(nextPrefs);
+    if (!mounted) return;
+
+    if (!prefRes.isSuccess) {
+      setState(() => _isBusy = false);
+      _showSnack(
+        prefRes.errorMessage ?? 'Failed to update QR sharing setting.',
+        backgroundColor: const Color(0xFFBA1A1A),
+      );
+      return;
+    }
+
+    final saved = prefRes.data ?? nextPrefs;
+    var updatedQr = _qrData;
+
+    if (nextEnabled) {
+      final qrRes = await QrService.instance.ensureMyQr();
+      if (!mounted) return;
+      if (qrRes.isSuccess && qrRes.data != null) {
+        updatedQr = qrRes.data;
+      }
+    } else if (_viewState == QrDashboardViewState.active ||
+        _qrData?.status == QrStatus.active) {
+      final revokeRes = await QrService.instance.revokeMyQr();
+      if (!mounted) return;
+      if (revokeRes.isSuccess && revokeRes.data != null) {
+        updatedQr = revokeRes.data;
+      }
+    }
+
+    setState(() {
+      _isBusy = false;
+      _savedPrefs = saved;
+      _draftPrefs = saved;
+      _qrData = updatedQr;
+      _lastDownloadedPdf = null;
+      _viewState = updatedQr != null
+          ? _resolveViewState(updatedQr, saved)
+          : (saved.qrSharingEnabled
+              ? QrDashboardViewState.none
+              : QrDashboardViewState.disabled);
+    });
+    _scheduleExpiryTimer();
+
+    _showSnack(
+      nextEnabled
+          ? 'Public QR sharing enabled and QR code activated.'
+          : 'Public QR sharing disabled and active QR code revoked.',
+      backgroundColor: nextEnabled ? const Color(0xFF006971) : const Color(0xFF494552),
+    );
+  }
+
   Future<void> _onShareQr() async {
     if (_isSharing) return;
+    if (!_savedPrefs.qrSharingEnabled || _viewState == QrDashboardViewState.disabled) {
+      _showSnack(
+        'Enable Public QR Sharing before sharing your QR code.',
+        backgroundColor: const Color(0xFF92400E),
+      );
+      return;
+    }
     final qrUrl = _activeQrUrl;
     if (qrUrl.isEmpty) {
       _showSnack(
@@ -1872,11 +2009,7 @@ class _QrDashboardPageState extends State<QrDashboardPage> {
                   activeTrackColor: const Color(0xFF28006D),
                   inactiveThumbColor: Colors.white,
                   inactiveTrackColor: const Color(0xFFCBC4D4),
-                  onChanged: (val) {
-                    setState(() {
-                      _draftPrefs = _draftPrefs.copyWith(qrSharingEnabled: val);
-                    });
-                  },
+                  onChanged: (val) => _onTogglePublicSharing(val),
                 ),
               ],
             ),

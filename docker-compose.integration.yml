@@ -53,6 +53,9 @@ services:
       CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174,http://localhost:3001,http://127.0.0.1:3001,http://localhost:3000,http://127.0.0.1:3000"
       STRICT_PET_PERSISTENCE: "true"
       LOG_LEVEL: debug
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      ALLOW_MOCK_VIRUS_SCAN: "false"
       FINANCING_ENCRYPTION_KEY: ${FINANCING_ENCRYPTION_KEY}
       QR_DEPLOYMENT_MODE: ${QR_DEPLOYMENT_MODE:-LOCAL}
       QR_PUBLIC_BASE_URL: ${QR_PUBLIC_BASE_URL:-http://192.168.10.110:3001}
@@ -120,11 +123,22 @@ services:
     networks:
       - careid-integration-net
 
+  clamav:
+    image: clamav/clamav:stable@sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56
+    container_name: careid-integration-clamav
+    restart: unless-stopped
+    networks:
+      - careid-integration-net
+    volumes:
+      - careid_integration_clamav_signatures:/var/lib/clamav
+
 volumes:
   careid_integration_postgres_data:
     name: careid_integration_postgres_data
   careid_integration_uploads:
     name: careid_integration_uploads
+  careid_integration_clamav_signatures:
+    name: careid_integration_clamav_signatures
 
 networks:
   careid-integration-net:

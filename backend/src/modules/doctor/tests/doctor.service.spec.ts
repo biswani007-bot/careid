@@ -770,6 +770,54 @@ describe('DoctorService', () => {
       expect(petRes.data).toEqual([]);
       expect(petRes.meta.totalItems).toBe(0);
     });
+
+    it('should exclude medical records with petId set from non-vet human clinical records even when attachment category is RADIOLOGY', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({
+        id: mockProfileId,
+        userId: mockUserId,
+        fullName: 'Dr. Evelyn Reed',
+        specialty: 'Cardiology',
+        verificationStatus: 'VERIFIED',
+        isDeleted: false,
+      });
+      mockRepo.getDoctorActiveFacilityIds.mockResolvedValue(['facility-1']);
+      mockRepo.findPatientProfileById.mockResolvedValue(mockPatient);
+      mockRepo.verifyDoctorPatientAccess.mockResolvedValue({
+        isAuthorized: true,
+        source: 'CONSULTATION',
+      });
+      mockRepo.findPatientMedicalRecords.mockResolvedValue({
+        items: [
+          {
+            id: 'rec-human',
+            patientProfileId: 'patient-uuid-1',
+            petId: null,
+            title: 'Human Chest X-Ray',
+            category: 'GENERAL_MEDICAL',
+            status: 'FINAL',
+            isDeleted: false,
+            encounters: [{ encounterType: 'IMAGING_RECORD' }],
+            attachments: [{ category: 'RADIOLOGY' }],
+          },
+          {
+            id: 'rec-pet-leaked',
+            patientProfileId: 'patient-uuid-1',
+            petId: 'pet-uuid-1',
+            title: 'Phase9 Pet Imaging Record',
+            category: 'GENERAL_MEDICAL',
+            status: 'FINAL',
+            isDeleted: false,
+            encounters: [{ encounterType: 'IMAGING_RECORD' }],
+            attachments: [{ category: 'RADIOLOGY' }],
+          },
+        ],
+        total: 2,
+      });
+
+      const res = await service.getPatientMedicalRecords(mockUserId, 'patient-uuid-1', {});
+      expect(res.data.map((d) => d.id)).toEqual(['rec-human']);
+      expect(res.meta.totalItems).toBe(1);
+    });
   });
 
   describe('Doctor Patient Timeline (GET /doctors/patients/:patientProfileId/medical-records/timeline)', () => {

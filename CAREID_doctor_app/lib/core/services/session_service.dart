@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SessionService {
@@ -20,9 +21,25 @@ class SessionService {
   static const String _keyRecentPatientIds = 'careid_recent_patient_ids';
 
   SharedPreferences? _prefs;
+  Completer<void>? _initCompleter;
+  String? _cachedAccessToken;
+
+  String? get cachedAccessToken => _cachedAccessToken;
 
   Future<void> init() async {
-    _prefs ??= await SharedPreferences.getInstance();
+    if (_prefs != null) return;
+    if (_initCompleter != null) return _initCompleter!.future;
+    _initCompleter = Completer<void>();
+    try {
+      _prefs = await SharedPreferences.getInstance();
+      _cachedAccessToken = _prefs?.getString(_keyAccessToken);
+      _initCompleter!.complete();
+    } catch (e) {
+      _initCompleter!.completeError(e);
+      rethrow;
+    } finally {
+      _initCompleter = null;
+    }
   }
 
   Future<void> saveAuthTokens({
@@ -30,13 +47,18 @@ class SessionService {
     required String refreshToken,
   }) async {
     await init();
-    await _prefs?.setString(_keyAccessToken, accessToken);
-    await _prefs?.setString(_keyRefreshToken, refreshToken);
+    _cachedAccessToken = accessToken;
+    await Future.wait([
+      if (_prefs != null) _prefs!.setString(_keyAccessToken, accessToken),
+      if (_prefs != null) _prefs!.setString(_keyRefreshToken, refreshToken),
+    ]);
   }
 
   Future<String?> getAccessToken() async {
+    if (_cachedAccessToken != null) return _cachedAccessToken;
     await init();
-    return _prefs?.getString(_keyAccessToken);
+    _cachedAccessToken = _prefs?.getString(_keyAccessToken);
+    return _cachedAccessToken;
   }
 
   Future<String?> getRefreshToken() async {
@@ -51,14 +73,13 @@ class SessionService {
     List<String>? permissions,
   }) async {
     await init();
-    await _prefs?.setString(_keyUserId, userId);
-    await _prefs?.setString(_keyPhone, phone);
-    if (roles != null) {
-      await _prefs?.setStringList(_keyRoles, roles);
-    }
-    if (permissions != null) {
-      await _prefs?.setStringList(_keyPermissions, permissions);
-    }
+    if (_prefs == null) return;
+    await Future.wait([
+      _prefs!.setString(_keyUserId, userId),
+      _prefs!.setString(_keyPhone, phone),
+      if (roles != null) _prefs!.setStringList(_keyRoles, roles),
+      if (permissions != null) _prefs!.setStringList(_keyPermissions, permissions),
+    ]);
   }
 
   Future<void> saveDoctorProfile({
@@ -70,20 +91,17 @@ class SessionService {
     String? practiceType,
   }) async {
     await init();
-    await _prefs?.setString(_keyDoctorId, doctorId);
-    await _prefs?.setString(_keyDoctorName, fullName);
-    if (specialization != null) {
-      await _prefs?.setString(_keyDoctorSpecialization, specialization);
-    }
-    if (facility != null) {
-      await _prefs?.setString(_keyDoctorFacility, facility);
-    }
-    if (licenseNumber != null) {
-      await _prefs?.setString(_keyDoctorLicense, licenseNumber);
-    }
-    if (practiceType != null) {
-      await _prefs?.setString(_keyPracticeType, practiceType);
-    }
+    if (_prefs == null) return;
+    await Future.wait([
+      _prefs!.setString(_keyDoctorId, doctorId),
+      _prefs!.setString(_keyDoctorName, fullName),
+      if (specialization != null)
+        _prefs!.setString(_keyDoctorSpecialization, specialization),
+      if (facility != null) _prefs!.setString(_keyDoctorFacility, facility),
+      if (licenseNumber != null)
+        _prefs!.setString(_keyDoctorLicense, licenseNumber),
+      if (practiceType != null) _prefs!.setString(_keyPracticeType, practiceType),
+    ]);
   }
 
   Future<String> getDoctorPracticeType() async {
@@ -159,19 +177,23 @@ class SessionService {
   }
 
   Future<void> clearSession() async {
+    _cachedAccessToken = null;
     await init();
-    await _prefs?.remove(_keyAccessToken);
-    await _prefs?.remove(_keyRefreshToken);
-    await _prefs?.remove(_keyUserId);
-    await _prefs?.remove(_keyDoctorId);
-    await _prefs?.remove(_keyDoctorName);
-    await _prefs?.remove(_keyDoctorSpecialization);
-    await _prefs?.remove(_keyDoctorFacility);
-    await _prefs?.remove(_keyDoctorLicense);
-    await _prefs?.remove(_keyPhone);
-    await _prefs?.remove(_keyRoles);
-    await _prefs?.remove(_keyPermissions);
-    await _prefs?.remove(_keyPracticeType);
-    await _prefs?.remove(_keyRecentPatientIds);
+    if (_prefs == null) return;
+    await Future.wait([
+      _prefs!.remove(_keyAccessToken),
+      _prefs!.remove(_keyRefreshToken),
+      _prefs!.remove(_keyUserId),
+      _prefs!.remove(_keyDoctorId),
+      _prefs!.remove(_keyDoctorName),
+      _prefs!.remove(_keyDoctorSpecialization),
+      _prefs!.remove(_keyDoctorFacility),
+      _prefs!.remove(_keyDoctorLicense),
+      _prefs!.remove(_keyPhone),
+      _prefs!.remove(_keyRoles),
+      _prefs!.remove(_keyPermissions),
+      _prefs!.remove(_keyPracticeType),
+      _prefs!.remove(_keyRecentPatientIds),
+    ]);
   }
 }

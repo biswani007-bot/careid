@@ -101,6 +101,7 @@ export interface ConsultationItem {
   id: string;
   appointmentId?: string;
   offerId?: string;
+  offerNumber?: string;
   patientProfileId: string;
   patientName: string;
   patientMrn: string;
@@ -122,6 +123,7 @@ export interface ConsultationItem {
   procedureName?: string;
   totalCost?: number;
   netPayable?: number;
+  currency?: string;
   createdAt?: string;
 }
 
@@ -138,35 +140,38 @@ export const consultationService = {
    * Merges live appointments (`GET /api/v1/appointments/doctor/me`) with live
    * authored treatment proposals (`GET /api/v1/doctors/treatment-offers`).
    */
-  async listConsultations(): Promise<ConsultationItem[]> {
+  async listConsultations(options?: { includeMedicalRecords?: boolean }): Promise<ConsultationItem[]> {
     const consultations: ConsultationItem[] = [];
 
-    // 1. Fetch live appointments from backend
+    // 1 & 2. Fetch live appointments and authored treatment offers in parallel
     let rawAppts: Record<string, unknown>[] = [];
-    try {
-      const apptRes = await apiClient.get<unknown>('/api/v1/appointments/doctor/me?limit=100');
+    let rawOffers: TreatmentOfferDTO[] = [];
+
+    const [apptResult, offersResult] = await Promise.allSettled([
+      apiClient.get<unknown>('/api/v1/appointments/doctor/me?limit=100'),
+      treatmentOfferService.listTreatmentOffers({ page: 1, limit: 100 }),
+    ]);
+
+    if (apptResult.status === 'fulfilled') {
+      const apptRes = apptResult.value;
       if (Array.isArray(apptRes.data)) {
         rawAppts = apptRes.data as Record<string, unknown>[];
       } else if (apptRes.data && typeof apptRes.data === 'object' && Array.isArray((apptRes.data as { data: unknown[] }).data)) {
         rawAppts = (apptRes.data as { data: Record<string, unknown>[] }).data;
       }
-    } catch {
-      // Continue even if appointments call fails
     }
 
-    // 2. Fetch live treatment offers authored by current doctor
-    let rawOffers: TreatmentOfferDTO[] = [];
-    try {
-      const offersRes = await treatmentOfferService.listTreatmentOffers();
+    if (offersResult.status === 'fulfilled') {
+      const offersRes = offersResult.value;
       if (Array.isArray(offersRes)) {
         rawOffers = offersRes;
       } else if (offersRes && typeof offersRes === 'object' && Array.isArray((offersRes as { data?: TreatmentOfferDTO[] }).data)) {
         rawOffers = (offersRes as { data: TreatmentOfferDTO[] }).data;
       }
-    } catch {
+    } else {
       // Inline fallback directly via apiClient if treatmentOfferService encounters issues
       try {
-        const toRes = await apiClient.get<unknown>('/api/v1/doctors/treatment-offers');
+        const toRes = await apiClient.get<unknown>('/api/v1/doctors/treatment-offers?limit=100');
         if (Array.isArray(toRes.data)) {
           rawOffers = toRes.data as TreatmentOfferDTO[];
         } else if (toRes.data && typeof toRes.data === 'object' && Array.isArray((toRes.data as { data?: TreatmentOfferDTO[] }).data)) {
@@ -268,14 +273,16 @@ export const consultationService = {
 
       const existing = consultations.find(
         (c) =>
-          (offer.encounterId && c.appointmentId === offer.encounterId) ||
-          c.patientProfileId === offer.patientProfileId ||
-          c.offerId === offer.id
+          c.offerId === offer.id ||
+          (!c.offerId && offer.encounterId && c.appointmentId === offer.encounterId) ||
+          (!c.offerId && c.patientProfileId === offer.patientProfileId)
       );
 
       if (existing) {
         existing.offerId = offer.id;
+        existing.offerNumber = offer.offerNumber;
         existing.offerStatus = normalizedOfferStatus;
+        existing.currency = offer.currency;
         if (!existing.cptCode && procCode) existing.cptCode = procCode;
         if (!existing.procedureName && procName) existing.procedureName = procName;
         if (!existing.facilityName && offer.facilityName) existing.facilityName = offer.facilityName;
@@ -285,11 +292,14 @@ export const consultationService = {
         if (offer.grossEstimate !== undefined) existing.totalCost = offer.grossEstimate;
         if (offer.netPayable !== undefined) existing.netPayable = offer.netPayable;
       } else {
-        const patientName = offer.patientName || 'Patient Record';
-        const patientMrn = (offer as { patientMrn?: string; patient?: { mrn?: string } }).patientMrn ||
-          (offer as { patient?: { mrn?: string } }).patient?.mrn || '';
-        const patientGender = (offer as { patientGender?: string; patient?: { gender?: string } }).patientGender ||
-          (offer as { patient?: { gender?: string } }).patient?.gender || undefined;
+        const nestedPatient = (offer as { patient?: { fullName?: string; firstName?: string; lastName?: string; mrn?: string; gender?: string } }).patient;
+        const patientName =
+          offer.patientName ||
+          nestedPatient?.fullName ||
+          `${nestedPatient?.firstName || ''} ${nestedPatient?.lastName || ''}`.trim() ||
+          'Patient Record';
+        const patientMrn = (offer as { patientMrn?: string }).patientMrn || nestedPatient?.mrn || '';
+        const patientGender = (offer as { patientGender?: string }).patientGender || nestedPatient?.gender || undefined;
         const dateStr = offer.createdAt ? String(offer.createdAt).split('T')[0] : '';
         const timeStr = offer.createdAt
           ? new Date(offer.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -309,6 +319,7 @@ export const consultationService = {
         consultations.unshift({
           id: offer.id,
           offerId: offer.id,
+          offerNumber: offer.offerNumber,
           patientProfileId: offer.patientProfileId,
           patientName,
           patientMrn,
@@ -328,39 +339,45 @@ export const consultationService = {
           offerStatus: normalizedOfferStatus,
           totalCost: offer.grossEstimate,
           netPayable: offer.netPayable,
+          currency: offer.currency,
           createdAt: String(offer.createdAt || new Date().toISOString()),
         });
       }
     }
 
-    // 5. Fetch medical records concurrently for assigned patients
-    if (consultations.length > 0) {
+    // 5. Optionally enrich with medical records only when explicitly requested
+    // (avoid flooding 72+ concurrent /medical-records calls on dashboard load)
+    if (options?.includeMedicalRecords && consultations.length > 0) {
       const uniquePatientIds = Array.from(new Set(consultations.map((c) => c.patientProfileId)));
-      await Promise.allSettled(
-        uniquePatientIds.map(async (pId) => {
-          try {
-            const recRes = await apiClient.get<Array<Record<string, unknown>>>(
-              `/api/v1/doctors/patients/${encodeURIComponent(pId)}/medical-records`
-            );
-            const records = Array.isArray(recRes.data)
-              ? recRes.data
-              : recRes.data && typeof recRes.data === 'object' && Array.isArray((recRes.data as { data?: unknown[] }).data)
-              ? (recRes.data as { data: Record<string, unknown>[] }).data
-              : [];
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < uniquePatientIds.length; i += BATCH_SIZE) {
+        const batch = uniquePatientIds.slice(i, i + BATCH_SIZE);
+        await Promise.allSettled(
+          batch.map(async (pId) => {
+            try {
+              const recRes = await apiClient.get<Array<Record<string, unknown>>>(
+                `/api/v1/doctors/patients/${encodeURIComponent(pId)}/medical-records`
+              );
+              const records = Array.isArray(recRes.data)
+                ? recRes.data
+                : recRes.data && typeof recRes.data === 'object' && Array.isArray((recRes.data as { data?: unknown[] }).data)
+                ? (recRes.data as { data: Record<string, unknown>[] }).data
+                : [];
 
-            for (const rec of records) {
-              const match = consultations.find((c) => c.patientProfileId === pId);
-              if (match) {
-                if (rec.clinicalNotes && !match.clinicalNotes) match.clinicalNotes = String(rec.clinicalNotes);
-                if (rec.treatmentPlan && !match.treatmentPlan) match.treatmentPlan = String(rec.treatmentPlan);
-                if (rec.title && match.title === 'Clinical Consultation') match.title = String(rec.title);
+              for (const rec of records) {
+                const match = consultations.find((c) => c.patientProfileId === pId);
+                if (match) {
+                  if (rec.clinicalNotes && !match.clinicalNotes) match.clinicalNotes = String(rec.clinicalNotes);
+                  if (rec.treatmentPlan && !match.treatmentPlan) match.treatmentPlan = String(rec.treatmentPlan);
+                  if (rec.title && match.title === 'Clinical Consultation') match.title = String(rec.title);
+                }
               }
+            } catch {
+              // Ignore individual patient record errors
             }
-          } catch {
-            // Ignore individual patient record errors
-          }
-        })
-      );
+          })
+        );
+      }
     }
 
     return consultations;

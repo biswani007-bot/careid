@@ -94,6 +94,12 @@ export class MedicalRecordService {
     }
     if (token.startsWith('PET') || token.startsWith('VETERINAR')) return 'PET';
     if (['LAB_REPORT', 'LAB_REPORTS', 'LAB_RESULT', 'LABORATORY'].includes(token)) return 'LAB_REPORT';
+    if (['IMAGING_RECORD', 'IMAGING', 'RADIOLOGY', 'MRI', 'XRAY', 'X-RAY', 'CT_SCAN', 'ULTRASOUND'].includes(token)) {
+      return 'IMAGING_RECORD';
+    }
+    if (['CLINICAL_REPORT', 'CLINICAL_REPORTS', 'MEDICAL_REPORT'].includes(token)) {
+      return 'CLINICAL_REPORT';
+    }
     if (['CLINICAL_NOTE', 'CLINICAL_NOTES', 'CLINICAL', 'SOAP', 'PROGRESS_NOTE'].includes(token)) {
       return 'CLINICAL_NOTE';
     }
@@ -141,6 +147,9 @@ export class MedicalRecordService {
     const aliases: Record<string, string> = {
       LAB_REPORT: 'LAB_RESULT',
       LABORATORY: 'LAB_RESULT',
+      IMAGING_RECORD: 'RADIOLOGY',
+      IMAGING: 'RADIOLOGY',
+      CLINICAL_REPORT: 'GENERAL_MEDICAL_REPORT',
       DENTAL: 'DENTAL_REPORT',
       VISION: 'VISION_EXAMINATION',
       OPHTHALMOLOGY: 'VISION_EXAMINATION',
@@ -161,28 +170,37 @@ export class MedicalRecordService {
     if (normalizedRecordCategory === 'PET') {
       return sub.includes('VACCIN') ? 'PET_VACCINATION_RECORD' : 'PET_HEALTH_RECORD';
     }
-    if (normalizedRecordCategory === 'LAB_REPORT' || sub.includes('LAB')) {
-      return 'LAB_RESULT';
-    }
-    if (normalizedRecordCategory === 'CLINICAL_NOTE' || sub.includes('CLINICAL NOTE')) {
-      return 'CLINICAL_NOTE';
-    }
-    if (sub.includes('PRESCRIPTION') || sub.includes('GLASSES RX')) {
-      if (normalizedRecordCategory === 'DENTAL') return 'DENTAL_PRESCRIPTION';
-      if (normalizedRecordCategory === 'VISION') return 'OPTICAL_PRESCRIPTION';
-      return 'PRESCRIPTION';
-    }
     if (normalizedRecordCategory === 'DENTAL') {
+      if (sub.includes('PRESCRIPTION')) return 'DENTAL_PRESCRIPTION';
       if (sub.includes('X-RAY') || sub.includes('XRAY')) return 'DENTAL_XRAY';
       if (sub.includes('TREATMENT')) return 'DENTAL_TREATMENT_RECORD';
       if (sub.includes('IMAG')) return 'DENTAL_IMAGING';
       return 'DENTAL_REPORT';
     }
     if (normalizedRecordCategory === 'VISION') {
+      if (sub.includes('PRESCRIPTION') || sub.includes('GLASSES RX')) return 'OPTICAL_PRESCRIPTION';
       if (sub.includes('RETINAL')) return 'RETINAL_IMAGING';
-      if (sub.includes('OPTOMETRY') || sub.includes('EYE')) return 'EYE_TEST_REPORT';
+      if (sub.includes('LAB') || sub.includes('OPTOMETRY') || sub.includes('EYE')) return 'EYE_TEST_REPORT';
       if (sub.includes('CONTACT')) return 'CONTACT_LENS_RECORD';
       return 'VISION_EXAMINATION';
+    }
+    if (normalizedRecordCategory === 'LAB_REPORT' || sub.includes('LAB')) {
+      return 'LAB_RESULT';
+    }
+    if (normalizedRecordCategory === 'IMAGING_RECORD' || sub.includes('IMAGING') || sub.includes('RADIOLOGY')) {
+      return 'RADIOLOGY';
+    }
+    if (normalizedRecordCategory === 'CLINICAL_REPORT' || sub.includes('CLINICAL REPORT') || sub.includes('DISCHARGE')) {
+      return 'GENERAL_MEDICAL_REPORT';
+    }
+    if (normalizedRecordCategory === 'CLINICAL_NOTE' || sub.includes('CLINICAL NOTE')) {
+      return 'CLINICAL_NOTE';
+    }
+    if (sub.includes('PRESCRIPTION')) {
+      return 'PRESCRIPTION';
+    }
+    if (sub.includes('IMMUNIZ') || sub.includes('VACCIN') || sub.includes('MEDICAL RECORD')) {
+      return 'GENERAL_MEDICAL_REPORT';
     }
     return 'SCANNED_DOC';
   }
@@ -234,6 +252,20 @@ export class MedicalRecordService {
       return 'LAB_REPORT';
     }
     if (
+      encTypes.includes('IMAGING_RECORD') ||
+      encTypes.includes('IMAGING') ||
+      encTypes.includes('RADIOLOGY') ||
+      attCats.some((c: string) => ['RADIOLOGY', 'DICOM', 'IMAGING_RECORD', 'IMAGING'].includes(c))
+    ) {
+      return 'IMAGING_RECORD';
+    }
+    if (
+      encTypes.includes('CLINICAL_REPORT') ||
+      attCats.some((c: string) => ['CLINICAL_REPORT', 'GENERAL_MEDICAL_REPORT', 'DISCHARGE_SUMMARY', 'MEDICAL_CERTIFICATE'].includes(c))
+    ) {
+      return 'CLINICAL_REPORT';
+    }
+    if (
       encTypes.includes('CLINICAL_NOTE') ||
       encTypes.includes('SOAP') ||
       encTypes.includes('PROGRESS_NOTE') ||
@@ -246,14 +278,64 @@ export class MedicalRecordService {
 
   private async resolveSubject(
     patientProfileId: string,
-    input?: { recipientType?: string | null; familyMemberId?: string | null },
+    input?: { recipientType?: string | null; familyMemberId?: string | null; petId?: string | null; userId?: string },
     requireActiveMember = true,
   ): Promise<{
-    recipientType: 'SELF' | 'FAMILY_MEMBER';
+    recipientType: 'SELF' | 'FAMILY_MEMBER' | 'PET';
     familyMemberId: string | null;
+    petId: string | null;
     clinicalSubjectName: string;
     clinicalSubjectRelationship: string | null;
   }> {
+    const rt = input?.recipientType ? String(input.recipientType).trim().toUpperCase() : undefined;
+    const fm =
+      input?.familyMemberId !== undefined && input?.familyMemberId !== null
+        ? String(input.familyMemberId).trim()
+        : undefined;
+    const pid =
+      input?.petId !== undefined && input?.petId !== null
+        ? String(input.petId).trim()
+        : undefined;
+
+    const hasFm = Boolean(fm && fm.toUpperCase() !== 'SELF' && fm.toLowerCase() !== 'null');
+    const hasPet = Boolean(pid && pid.toLowerCase() !== 'null');
+
+    if (hasFm && hasPet) {
+      throw new BadRequestException('Cannot specify both familyMemberId and petId on the same record.');
+    }
+
+    if (rt === 'PET' || hasPet) {
+      if (rt && rt !== 'PET') {
+        throw new BadRequestException(`petId must not be provided when recipientType is ${rt}`);
+      }
+      if (!hasPet) {
+        throw new BadRequestException('petId is required when recipientType is PET');
+      }
+      if (typeof this.repository.findPetById === 'function') {
+        const pet = await this.repository.findPetById(pid!);
+        if (!pet) {
+          throw new NotFoundException(`Pet '${pid}' not found`);
+        }
+        if (input?.userId && pet.ownerUserId !== input.userId) {
+          throw new ForbiddenException('You do not have permission to access this pet profile.');
+        }
+        return {
+          recipientType: 'PET',
+          familyMemberId: null,
+          petId: pet.id,
+          clinicalSubjectName: pet.name,
+          clinicalSubjectRelationship: pet.species,
+        };
+      }
+      return {
+        recipientType: 'PET',
+        familyMemberId: null,
+        petId: pid!,
+        clinicalSubjectName: 'Pet',
+        clinicalSubjectRelationship: null,
+      };
+    }
+
     if (this.scopeService) {
       const resolved = await this.scopeService.resolveSubjectScope(
         patientProfileId,
@@ -263,20 +345,16 @@ export class MedicalRecordService {
       return {
         recipientType: resolved.recipientType,
         familyMemberId: resolved.familyMemberId,
+        petId: null,
         clinicalSubjectName: resolved.clinicalSubjectName,
         clinicalSubjectRelationship: resolved.clinicalSubjectRelationship,
       };
     }
 
-    const rt = input?.recipientType ? String(input.recipientType).trim().toUpperCase() : undefined;
-    const fm =
-      input?.familyMemberId !== undefined && input?.familyMemberId !== null
-        ? String(input.familyMemberId).trim()
-        : undefined;
     if (rt && rt !== 'SELF' && rt !== 'FAMILY_MEMBER') {
-      throw new BadRequestException(`Invalid recipientType '${input?.recipientType}'. Must be SELF or FAMILY_MEMBER.`);
+      throw new BadRequestException(`Invalid recipientType '${input?.recipientType}'. Must be SELF, FAMILY_MEMBER, or PET.`);
     }
-    const isSelfSentinel = !fm || fm.toUpperCase() === 'SELF' || fm.toLowerCase() === 'null';
+    const isSelfSentinel = !hasFm;
     if (rt === 'FAMILY_MEMBER' && isSelfSentinel) {
       throw new BadRequestException('familyMemberId is required when recipientType is FAMILY_MEMBER');
     }
@@ -286,6 +364,7 @@ export class MedicalRecordService {
     return {
       recipientType: isSelfSentinel ? 'SELF' : 'FAMILY_MEMBER',
       familyMemberId: isSelfSentinel ? null : fm!,
+      petId: null,
       clinicalSubjectName: isSelfSentinel ? 'Self (Account Holder)' : 'Family Member',
       clinicalSubjectRelationship: null,
     };
@@ -294,7 +373,10 @@ export class MedicalRecordService {
   private mapRecord(r: any, isFav = false): MedicalRecordResponseDto {
     const category = this.deriveCategory(r);
     const familyMemberId = r.familyMemberId ?? null;
-    const recipientType: 'SELF' | 'FAMILY_MEMBER' = familyMemberId ? 'FAMILY_MEMBER' : 'SELF';
+    const petId = r.petId ?? null;
+    const recipientType: 'SELF' | 'FAMILY_MEMBER' | 'PET' = petId
+      ? 'PET'
+      : (familyMemberId ? 'FAMILY_MEMBER' : 'SELF');
     const isVerified = r.isVerified !== undefined && r.isVerified !== null ? Boolean(r.isVerified) : false;
     const sourceType = r.sourceType || (isVerified ? 'Prescribed by Doctor' : 'Uploaded by Patient');
     const ownership = this.scopeService
@@ -306,21 +388,27 @@ export class MedicalRecordService {
       : {
           isAmbiguousOwnership:
             !familyMemberId &&
+            !petId &&
             (!r.sourceType || String(r.title || '').toLowerCase().includes('family supporting document')),
-          ownershipStatus: familyMemberId ? ('SCOPED' as const) : ('SELF_VERIFIED' as const),
+          ownershipStatus: (familyMemberId || petId) ? ('SCOPED' as const) : ('SELF_VERIFIED' as const),
         };
     const patientName = [r.patientProfile?.firstName, r.patientProfile?.lastName].filter(Boolean).join(' ').trim();
-    const clinicalSubjectName = familyMemberId
-      ? r.familyMember?.fullName || 'Family Member'
-      : patientName || 'Self (Account Holder)';
+    const clinicalSubjectName = petId
+      ? r.pet?.name || 'Pet'
+      : (familyMemberId
+          ? r.familyMember?.fullName || 'Family Member'
+          : patientName || 'Self (Account Holder)');
 
     return {
       id: r.id,
       patientProfileId: r.patientProfileId,
       familyMemberId,
+      petId,
       recipientType,
       clinicalSubjectName,
-      clinicalSubjectRelationship: familyMemberId ? r.familyMember?.relationship || null : null,
+      clinicalSubjectRelationship: petId
+        ? r.pet?.species || 'PET'
+        : (familyMemberId ? r.familyMember?.relationship || null : null),
       sourceType,
       isVerified,
       verificationStatus: isVerified ? 'VERIFIED' : 'UNVERIFIED',
@@ -406,11 +494,11 @@ export class MedicalRecordService {
 
     const resolvedSubject = await this.resolveSubject(
       profileId,
-      { recipientType: dto.recipientType, familyMemberId: dto.familyMemberId },
+      { recipientType: dto.recipientType, familyMemberId: dto.familyMemberId, petId: dto.petId, userId },
       true,
     );
 
-    if (this.scopeService && dto.appointmentId) {
+    if (this.scopeService && dto.appointmentId && resolvedSubject.recipientType !== 'PET') {
       await this.scopeService.validateAppointmentSubjectConsistency(
         profileId,
         resolvedSubject.familyMemberId,
@@ -434,6 +522,7 @@ export class MedicalRecordService {
     const recordPayload: any = {
       ...dto,
       familyMemberId: resolvedSubject.familyMemberId,
+      petId: resolvedSubject.petId,
       sourceType: isStaffOrDoctorOrAdmin ? 'Prescribed by Doctor' : 'Uploaded by Patient',
       isVerified: isStaffOrDoctorOrAdmin ? true : false,
       createdById: userId,
@@ -470,15 +559,25 @@ export class MedicalRecordService {
     userId: string,
     category?: string,
     onlyFavorites = false,
-    subject?: { familyMemberId?: string; recipientType?: string },
+    subject?: { familyMemberId?: string; petId?: string; recipientType?: string },
   ): Promise<MedicalRecordResponseDto[]> {
     const profileId = await this.resolveProfile(userId);
     const resolvedSubject = await this.resolveSubject(
       profileId,
-      { recipientType: subject?.recipientType, familyMemberId: subject?.familyMemberId },
+      {
+        recipientType: subject?.recipientType,
+        familyMemberId: subject?.familyMemberId,
+        petId: subject?.petId,
+        userId,
+      },
       true,
     );
-    const records = await this.repository.findRecordsByProfile(profileId, true, resolvedSubject.familyMemberId);
+    const records = await this.repository.findRecordsByProfile(
+      profileId,
+      true,
+      resolvedSubject.familyMemberId,
+      resolvedSubject.petId,
+    );
     const favIds = (typeof this.repository.getFavoriteRecordIds === 'function' ? await this.repository.getFavoriteRecordIds(profileId, userId) : []) || [];
     let mapped = records.map((r) => this.mapRecord(r, favIds.includes(r.id)));
 
@@ -502,15 +601,31 @@ export class MedicalRecordService {
               r.category === 'LAB_REPORT' ||
               (r.attachments || []).some((a) => ['LAB_RESULT', 'LAB_REPORT', 'LABORATORY'].includes((a.category || '').toUpperCase())),
           );
+        } else if (normalized === 'IMAGING_RECORD') {
+          mapped = mapped.filter(
+            (r) =>
+              r.category === 'IMAGING_RECORD' ||
+              (r.attachments || []).some((a) => ['RADIOLOGY', 'DICOM', 'IMAGING_RECORD', 'IMAGING'].includes((a.category || '').toUpperCase())),
+          );
+        } else if (normalized === 'CLINICAL_REPORT') {
+          mapped = mapped.filter(
+            (r) =>
+              r.category === 'CLINICAL_REPORT' ||
+              (r.attachments || []).some((a) => ['CLINICAL_REPORT', 'GENERAL_MEDICAL_REPORT', 'DISCHARGE_SUMMARY', 'MEDICAL_CERTIFICATE'].includes((a.category || '').toUpperCase())),
+          );
         } else if (normalized === 'CLINICAL_NOTE') {
           mapped = mapped.filter(
             (r) =>
               r.category === 'CLINICAL_NOTE' ||
               (r.subCategory || '').toUpperCase() === 'CONSULTATION',
           );
+        } else if (catUpper === 'PRESCRIPTION' || catUpper === 'PRESCRIPTIONS') {
+          mapped = mapped.filter(
+            (r) => r.category === 'PRESCRIPTION' || (r.subCategory || '').toUpperCase().includes('PRESCRIP'),
+          );
         } else if (catUpper === 'MEDICAL' || catUpper === 'GENERAL_MEDICAL' || normalized === 'GENERAL_MEDICAL') {
           mapped = mapped.filter((r) =>
-            ['GENERAL_MEDICAL', 'LAB_REPORT', 'CLINICAL_NOTE'].includes(r.category || ''),
+            ['GENERAL_MEDICAL', 'LAB_REPORT', 'CLINICAL_NOTE', 'CLINICAL_REPORT', 'IMAGING_RECORD', 'PRESCRIPTION', 'IMMUNIZATION'].includes(r.category || ''),
           );
         }
       }
@@ -558,12 +673,53 @@ export class MedicalRecordService {
       records = records.filter((r) => recordIds.includes(r.id));
     }
 
+    if (recordIds && recordIds.length === 1) {
+      let target: any = records[0];
+      if (!target) {
+        const direct = await this.repository.findRecordById(recordIds[0]);
+        if (direct && direct.patientProfileId === profile.id && !direct.isDeleted) {
+          target = direct;
+        }
+      }
+      if (!target) {
+        throw new NotFoundException('Requested clinical record not found.');
+      }
+      const recordSubject = target.petId
+        ? {
+            recipientType: 'PET',
+            clinicalSubjectName: target.pet?.name || 'Pet',
+            clinicalSubjectRelationship: target.pet?.species || 'PET',
+          }
+        : target.familyMemberId
+          ? {
+              recipientType: 'FAMILY_MEMBER',
+              clinicalSubjectName: target.familyMember?.fullName || 'Family Member',
+              clinicalSubjectRelationship: target.familyMember?.relationship || null,
+            }
+          : resolvedSubject;
+
+      const buffer = ClinicalPdfBuilder.generateSingleRecordPdf({
+        record: { ...target, category: this.deriveCategory(target) },
+        patient: profile,
+        subject: recordSubject,
+      });
+
+      await this.repository.createAuditLog({
+        action: 'PATIENT_EXPORT_PDF_GENERATED',
+        performedBy: userId,
+        details: `Patient exported single clinical record PDF (${target.id})`,
+      });
+
+      return buffer;
+    }
+
     const mappedRecords = records.map((r: any) => ({
       title: r.title,
       encounterDate: r.encounters?.[0]?.encounterDate || r.createdAt,
       chiefComplaint: r.chiefComplaint,
       clinicalNotes: r.clinicalNotes,
       status: r.status,
+      isVerified: Boolean(r.isVerified),
     }));
 
     const timeline = await this.getTimeline(userId, subject);
@@ -575,6 +731,7 @@ export class MedicalRecordService {
       medicalRecords: mappedRecords,
       timeline: timeline || [],
       admissions: [],
+      subject: resolvedSubject,
     });
 
     await this.repository.createAuditLog({
@@ -1099,7 +1256,16 @@ export class MedicalRecordService {
         : null;
 
     if (!attachment) throw new NotFoundException('Attachment not found');
-    if (attachment.virusScanStatus !== 'CLEAN') throw new ForbiddenException('Original attachment unavailable pending successful security scanning');
+    let effectiveScanStatus = attachment.virusScanStatus;
+    if ((effectiveScanStatus === 'PENDING' || effectiveScanStatus === 'SCAN_FAILED') && this.antivirusScanner) {
+      try {
+        const rescan = await this.antivirusScanner.scanAttachment(attachment.id, true);
+        effectiveScanStatus = rescan.status;
+      } catch {
+        effectiveScanStatus = attachment.virusScanStatus;
+      }
+    }
+    if (effectiveScanStatus !== 'CLEAN') throw new ForbiddenException('Original attachment unavailable pending successful security scanning');
     if (attachment.category === 'SCANNED_DOC' && !attachment.checksum) throw new ForbiddenException('Original scanned document lacks integrity evidence');
 
     // The persisted attachment owner is authoritative; a filename is never identity evidence.
@@ -1243,8 +1409,9 @@ export class MedicalRecordService {
       fileCategory?: string;
       patientProfileId?: string;
       patientId?: string;
-      recipientType?: 'SELF' | 'FAMILY_MEMBER';
+      recipientType?: 'SELF' | 'FAMILY_MEMBER' | 'PET';
       familyMemberId?: string;
+      petId?: string;
       appointmentId?: string;
     },
     roles: string[] = [],
@@ -1264,22 +1431,28 @@ export class MedicalRecordService {
     const cleanTitle = dto?.title?.trim() || (file?.originalname ? `Record: ${file.originalname}` : `${category} Clinical Record`);
     const serviceDate = dto?.serviceDate ? new Date(dto.serviceDate).toISOString() : new Date().toISOString();
 
+    const subToken = (dto?.recordType || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_');
+    const encounterType = subToken ? `${category}_${subToken}` : category;
+
     const targetPatientId = dto?.patientProfileId || dto?.patientId;
     const createdRecord = await this.createRecord(userId, {
       title: cleanTitle,
       category: category as any,
+      subCategory: dto?.recordType,
       patientProfileId: targetPatientId,
       patientId: targetPatientId,
       recipientType: dto?.recipientType,
       familyMemberId: dto?.familyMemberId,
+      petId: dto?.petId,
       appointmentId: dto?.appointmentId,
       chiefComplaint: dto?.chiefComplaint || undefined,
       clinicalNotes: dto?.notes || undefined,
-      encounter: (dto?.doctorName || dto?.facilityName) ? {
-        providerName: dto.doctorName,
-        facilityName: dto.facilityName,
+      encounter: {
+        providerName: dto?.doctorName,
+        facilityName: dto?.facilityName,
         encounterDate: serviceDate,
-      } : undefined,
+        encounterType,
+      },
     } as CreateMedicalRecordDto, roles);
 
     if (file) {
@@ -1290,7 +1463,7 @@ export class MedicalRecordService {
           {
             category: derivedFileCategory,
             patientProfileId: createdRecord.patientProfileId,
-            recipientType: createdRecord.recipientType,
+            recipientType: createdRecord.recipientType === 'FAMILY_MEMBER' ? 'FAMILY_MEMBER' : 'SELF',
             familyMemberId: createdRecord.familyMemberId ?? undefined,
           },
           roles,
@@ -1502,7 +1675,16 @@ export class MedicalRecordService {
     if (!attachment) {
       throw new NotFoundException('Attachment not found');
     }
-    if (attachment.virusScanStatus !== 'CLEAN') throw new ForbiddenException('Original attachment unavailable pending successful security scanning');
+    let effectiveScanStatus = attachment.virusScanStatus;
+    if ((effectiveScanStatus === 'PENDING' || effectiveScanStatus === 'SCAN_FAILED') && this.antivirusScanner) {
+      try {
+        const rescan = await this.antivirusScanner.scanAttachment(attachment.id, true);
+        effectiveScanStatus = rescan.status;
+      } catch {
+        effectiveScanStatus = attachment.virusScanStatus;
+      }
+    }
+    if (effectiveScanStatus !== 'CLEAN') throw new ForbiddenException('Original attachment unavailable pending successful security scanning');
     if (attachment.category === 'SCANNED_DOC' && !attachment.checksum) throw new ForbiddenException('Original scanned document lacks integrity evidence');
 
     const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));

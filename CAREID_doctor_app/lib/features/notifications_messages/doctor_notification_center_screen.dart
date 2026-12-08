@@ -14,7 +14,7 @@ class DoctorNotificationCenterScreen extends StatefulWidget {
       _DoctorNotificationCenterScreenState();
 }
 
-enum _NotificationCategory { clinical, referrals, prescriptions, system }
+enum _NotificationCategory { clinical, referrals, prescriptions, offers, system }
 
 enum _NotificationDateGroup { today, yesterday, earlier }
 
@@ -38,6 +38,8 @@ class _NotificationItemData {
   final Color iconBgColor;
   final Color iconColor;
   final Color unreadDotColor;
+  final String? notificationType;
+  final Map<String, dynamic>? metadata;
   bool isRead;
 
   _NotificationItemData({
@@ -60,6 +62,8 @@ class _NotificationItemData {
     required this.iconBgColor,
     required this.iconColor,
     required this.unreadDotColor,
+    this.notificationType,
+    this.metadata,
     this.isRead = false,
   });
 }
@@ -90,13 +94,19 @@ class _DoctorNotificationCenterScreenState
       if (!mounted) return;
       final liveItems = notifs.map((n) {
         final typeStr = (n.notificationType ?? '').toLowerCase();
-        final cat = typeStr.contains('referral')
-            ? _NotificationCategory.referrals
-            : (typeStr.contains('rx') || typeStr.contains('prescrip')
-                ? _NotificationCategory.prescriptions
-                : (typeStr.contains('system')
-                    ? _NotificationCategory.system
-                    : _NotificationCategory.clinical));
+        final hasOfferId = n.metadata?['treatmentOfferId'] != null ||
+            n.metadata?['offerId'] != null;
+        final cat = (typeStr.contains('treatment_offer') ||
+                typeStr.contains('offer') ||
+                hasOfferId)
+            ? _NotificationCategory.offers
+            : (typeStr.contains('referral')
+                ? _NotificationCategory.referrals
+                : (typeStr.contains('rx') || typeStr.contains('prescrip')
+                    ? _NotificationCategory.prescriptions
+                    : (typeStr.contains('system')
+                        ? _NotificationCategory.system
+                        : _NotificationCategory.clinical)));
         final isCritical = typeStr.contains('critical') ||
             typeStr.contains('emergency') ||
             typeStr.contains('urgent') ||
@@ -125,14 +135,18 @@ class _DoctorNotificationCenterScreenState
           category: cat,
           dateGroup: _NotificationDateGroup.today,
           isCritical: isCritical,
-          icon: isCritical
-              ? Icons.monitor_heart_outlined
-              : Icons.notifications_none_rounded,
+          icon: cat == _NotificationCategory.offers
+              ? Icons.assignment_outlined
+              : (isCritical
+                  ? Icons.monitor_heart_outlined
+                  : Icons.notifications_none_rounded),
           iconBgColor:
               isCritical ? const Color(0xFFFFDAD6) : const Color(0xFFEDEEEF),
           iconColor:
               isCritical ? const Color(0xFFBA1A1A) : const Color(0xFF28006D),
           unreadDotColor: const Color(0xFF28006D),
+          notificationType: n.notificationType,
+          metadata: n.metadata,
           isRead: isRead,
         );
       }).toList();
@@ -169,7 +183,11 @@ class _DoctorNotificationCenterScreenState
         return _items
             .where((i) => i.category == _NotificationCategory.prescriptions)
             .toList();
-      case 5: // System
+      case 5: // Offers
+        return _items
+            .where((i) => i.category == _NotificationCategory.offers)
+            .toList();
+      case 6: // System
         return _items
             .where((i) => i.category == _NotificationCategory.system)
             .toList();
@@ -184,11 +202,52 @@ class _DoctorNotificationCenterScreenState
       setState(() {
         item.isRead = true;
       });
+      NotificationService().markAsRead(item.id).catchError((_) => false);
     }
+  }
+
+  Future<void> _markAllAsRead() async {
+    if (_unreadCount == 0) return;
+    setState(() {
+      for (final item in _items) {
+        item.isRead = true;
+      }
+    });
+    try {
+      await NotificationService().markAllAsRead();
+    } catch (_) {}
   }
 
   void _handleCardTap(_NotificationItemData item) {
     _markAsRead(item);
+    final cashDiscountId =
+        item.metadata?['cashDiscountRequestId']?.toString() ??
+        item.metadata?['requestId']?.toString();
+    if (cashDiscountId != null && cashDiscountId.isNotEmpty) {
+      Navigator.pushNamed(
+        context,
+        AppRoutes.cashDiscountRequests,
+        arguments: {'requestId': cashDiscountId},
+      );
+      return;
+    }
+    final offerId = item.metadata?['treatmentOfferId']?.toString() ??
+        item.metadata?['offerId']?.toString();
+    final isOfferNotif =
+        (item.notificationType ?? '').toUpperCase().contains('TREATMENT_OFFER') ||
+            item.category == _NotificationCategory.offers;
+    if (isOfferNotif && offerId != null && offerId.isNotEmpty) {
+      Navigator.pushNamed(
+        context,
+        AppRoutes.treatmentOfferDetail,
+        arguments: {'offerId': offerId},
+      );
+      return;
+    }
+    if (isOfferNotif) {
+      Navigator.pushNamed(context, AppRoutes.treatmentOffers);
+      return;
+    }
     if (item.isCritical) {
       Navigator.pushNamed(context, AppRoutes.labSummary);
     } else if (item.category == _NotificationCategory.referrals) {
@@ -490,17 +549,36 @@ class _DoctorNotificationCenterScreenState
           ),
         ),
         const SizedBox(height: 8),
-        Text(
-          _unreadCount > 0
-              ? 'You have $_unreadCount unread ${_unreadCount == 1 ? 'message' : 'messages'}.'
-              : 'You are all caught up.',
-          style: const TextStyle(
-            fontFamily: 'Plus Jakarta Sans',
-            fontSize: 16,
-            fontWeight: FontWeight.w400,
-            color: Color(0xFF494552),
-            height: 1.5,
-          ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _unreadCount > 0
+                    ? 'You have $_unreadCount unread ${_unreadCount == 1 ? 'message' : 'messages'}.'
+                    : 'You are all caught up.',
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w400,
+                  color: Color(0xFF494552),
+                  height: 1.5,
+                ),
+              ),
+            ),
+            if (_unreadCount > 0)
+              TextButton(
+                onPressed: _markAllAsRead,
+                child: const Text(
+                  'Mark all read',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF5B14B8),
+                  ),
+                ),
+              ),
+          ],
         ),
       ],
     );
@@ -519,6 +597,7 @@ class _DoctorNotificationCenterScreenState
       'Clinical',
       'Referrals',
       'Prescriptions',
+      'Offers',
       'System',
     ];
 

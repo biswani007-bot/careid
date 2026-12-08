@@ -1,5 +1,6 @@
-import { Injectable, ConflictException, NotFoundException, InternalServerErrorException, OnModuleInit, Logger } from '@nestjs/common';
+import { Injectable, ConflictException, NotFoundException, InternalServerErrorException, OnModuleInit, Logger, Optional } from '@nestjs/common';
 import { DatabaseService } from '@database/database.service';
+import { FcmService } from '@modules/notifications/infrastructure/fcm.service';
 import {
   ITreatmentOfferRepository,
   CreateTreatmentOfferData,
@@ -11,7 +12,10 @@ import { TreatmentOfferStatus } from '@prisma/client';
 export class TreatmentOfferRepository implements ITreatmentOfferRepository, OnModuleInit {
   private readonly logger = new Logger(TreatmentOfferRepository.name);
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly fcmService?: FcmService,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     try {
@@ -442,7 +446,7 @@ export class TreatmentOfferRepository implements ITreatmentOfferRepository, OnMo
       return updated;
     });
 
-    // Patient Notification Outbox Dispatch (post-commit, truly non-blocking)
+    // Patient Notification Outbox Dispatch (post-commit, idempotent, non-blocking)
     try {
       const patientUser = await this.db.patientProfile.findUnique({
         where: { id: dispatched.patientProfileId },
@@ -450,22 +454,54 @@ export class TreatmentOfferRepository implements ITreatmentOfferRepository, OnMo
       });
       if (patientUser && patientUser.userId) {
         const targetUserId: string = patientUser.userId;
-        await this.db.notification.create({
-          data: {
+        const existingNotif = await this.db.notification.findFirst({
+          where: {
             recipientUserId: targetUserId,
-            title: 'New Treatment Proposal Ready for Review',
-            message: `Your physician has prepared a formal treatment proposal (${offerNumber}). Please review and ratify before ${new Date(dispatched.validUntil).toLocaleDateString()}.`,
-            notificationType: 'PATIENT' as any,
-            priority: 'HIGH' as any,
-            channel: 'IN_APP' as any,
-            status: 'PENDING' as any,
-            metadata: JSON.stringify({
-              treatmentOfferId: dispatched.id,
-              offerNumber,
-              facilityId: dispatched.facilityId,
-            }),
+            isDeleted: false,
+            AND: [
+              { metadata: { contains: dispatched.id } },
+              { metadata: { contains: 'TREATMENT_OFFER_DISPATCHED' } },
+            ],
           },
+          select: { id: true },
         });
+        if (!existingNotif) {
+          const doctorName = dispatched.doctor?.fullName || '';
+          const facilityName = dispatched.facility?.name || '';
+          const senderLabel = [doctorName, facilityName].filter(Boolean).join(' • ');
+          const title = 'New Treatment Proposal Ready for Review';
+          const message = senderLabel
+            ? `${senderLabel} sent a treatment proposal (${offerNumber}). Review the details in CareID.`
+            : `Your doctor has sent a treatment proposal (${offerNumber}). Review the details in CareID.`;
+          await this.db.notification.create({
+            data: {
+              recipientUserId: targetUserId,
+              title,
+              message,
+              notificationType: 'PATIENT' as any,
+              priority: 'HIGH' as any,
+              channel: 'IN_APP' as any,
+              status: 'PENDING' as any,
+              metadata: JSON.stringify({
+                event: 'TREATMENT_OFFER_DISPATCHED',
+                entityType: 'TREATMENT_OFFER',
+                treatmentOfferId: dispatched.id,
+                offerNumber,
+                facilityId: dispatched.facilityId,
+                facilityName: facilityName || undefined,
+                doctorName: doctorName || undefined,
+                route: '/insurance-offer-details',
+              }),
+            },
+          });
+          await this.fcmService?.sendPushNotification(targetUserId, title, message, {
+            type: 'TREATMENT_OFFER',
+            event: 'TREATMENT_OFFER_DISPATCHED',
+            treatmentOfferId: dispatched.id,
+            offerNumber,
+            route: '/insurance-offer-details',
+          });
+        }
       }
     } catch {
       // Non-blocking notification dispatch
@@ -562,7 +598,7 @@ export class TreatmentOfferRepository implements ITreatmentOfferRepository, OnMo
     userId: string,
     expectedVersion?: number,
   ): Promise<any> {
-    return this.db.$transaction(async (tx) => {
+    const ratified = await this.db.$transaction(async (tx) => {
       const existing = await tx.treatmentOffer.findUnique({
         where: { id },
         select: { status: true, validUntil: true, version: true },
@@ -609,6 +645,60 @@ export class TreatmentOfferRepository implements ITreatmentOfferRepository, OnMo
         include: this.offerInclude(),
       });
     });
+
+    // Originating Doctor Notification Dispatch (post-commit, idempotent, non-blocking, PHI-safe)
+    try {
+      const doctorUserId: string | undefined = ratified?.doctor?.userId;
+      if (doctorUserId) {
+        const existingNotif = await this.db.notification.findFirst({
+          where: {
+            recipientUserId: doctorUserId,
+            isDeleted: false,
+            AND: [
+              { metadata: { contains: ratified.id } },
+              { metadata: { contains: 'TREATMENT_OFFER_ACCEPTED' } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (!existingNotif) {
+          const title = 'Treatment Offer Accepted';
+          const message = `Your patient has accepted treatment proposal ${ratified.offerNumber}. Open the offer to review its updated status.`;
+          await this.db.notification.create({
+            data: {
+              recipientUserId: doctorUserId,
+              title,
+              message,
+              notificationType: 'DOCTOR' as any,
+              priority: 'HIGH' as any,
+              channel: 'IN_APP' as any,
+              status: 'PENDING' as any,
+              metadata: JSON.stringify({
+                event: 'TREATMENT_OFFER_ACCEPTED',
+                entityType: 'TREATMENT_OFFER',
+                treatmentOfferId: ratified.id,
+                offerNumber: ratified.offerNumber,
+                status: TreatmentOfferStatus.RATIFIED_ACCEPTED,
+                patientProfileId: ratified.patientProfileId,
+                route: `/treatment-offers/${ratified.id}/status`,
+              }),
+            },
+          });
+          await this.fcmService?.sendPushNotification(doctorUserId, title, message, {
+            type: 'TREATMENT_OFFER',
+            event: 'TREATMENT_OFFER_ACCEPTED',
+            treatmentOfferId: ratified.id,
+            offerNumber: ratified.offerNumber,
+            status: TreatmentOfferStatus.RATIFIED_ACCEPTED,
+            route: `/treatment-offers/${ratified.id}/status`,
+          });
+        }
+      }
+    } catch {
+      // Non-blocking notification dispatch
+    }
+
+    return ratified;
   }
 
   async declineOffer(

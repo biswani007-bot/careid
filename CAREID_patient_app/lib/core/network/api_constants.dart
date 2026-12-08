@@ -4,6 +4,11 @@ class ApiConstants {
   ApiConstants._();
 
   static const String localBackendUrl = 'http://127.0.0.1:3001/api/v1';
+  static const String lanBackendUrl = String.fromEnvironment(
+    'LAN_BACKEND_URL',
+    defaultValue: 'http://10.209.119.109:3001/api/v1',
+  );
+  static const String emulatorBackendUrl = 'http://10.0.2.2:3001/api/v1';
   static const String hostedBackendUrl = 'https://360api.vnvision.in/api/v1';
 
   /// Compile-time flags to explicitly control target environment:
@@ -12,17 +17,55 @@ class ApiConstants {
   static const bool _explicitLocal = bool.fromEnvironment('USE_LOCAL_BACKEND', defaultValue: true);
   static const bool _explicitHosted = bool.fromEnvironment('USE_HOSTED_BACKEND', defaultValue: false);
 
+  static String _activeLocalUrl = localBackendUrl;
+
+  static bool get isUsingLocalBackend {
+    const String custom = String.fromEnvironment('API_BASE_URL');
+    if (custom.isNotEmpty) return false;
+    if (_explicitHosted) return false;
+    return _explicitLocal || kDebugMode;
+  }
+
   static String get baseUrl {
     const String custom = String.fromEnvironment('API_BASE_URL');
     if (custom.isNotEmpty) return custom;
     if (_explicitHosted) return hostedBackendUrl;
-    if (_explicitLocal || kDebugMode) return localBackendUrl;
+    if (_explicitLocal || kDebugMode) return _activeLocalUrl;
     return hostedBackendUrl;
   }
 
+  /// Rotates between USB adb-reverse localhost and Wi-Fi LAN IP when a local
+  /// transport fails with SocketException (compare-and-swap avoids parallel
+  /// requests double-rotating past the working fallback).
+  static bool switchToNextLocalFallback([String? failedBaseUrl]) {
+    if (!isUsingLocalBackend) return false;
+    if (failedBaseUrl != null && _activeLocalUrl != failedBaseUrl) {
+      // Another parallel request already switched away from failedBaseUrl.
+      return true;
+    }
+    final candidates = <String>[
+      localBackendUrl,
+      if (lanBackendUrl.isNotEmpty) lanBackendUrl,
+    ];
+    if (candidates.length < 2) return false;
+    final idx = candidates.indexOf(_activeLocalUrl);
+    final nextIdx = (idx + 1) % candidates.length;
+    _activeLocalUrl = candidates[nextIdx];
+    debugPrint('[ApiConstants] Switched local backend URL to $_activeLocalUrl');
+    return true;
+  }
+
+  /// Resets local backend routing back to the primary USB adb-reverse URL.
+  static void resetToPrimaryLocal() {
+    if (_activeLocalUrl != localBackendUrl) {
+      _activeLocalUrl = localBackendUrl;
+      debugPrint('[ApiConstants] Reset local backend URL to $_activeLocalUrl');
+    }
+  }
+
   // API Call Timeouts (Strict compliance with guidelines)
-  static const Duration connectTimeout = Duration(seconds: 10);
-  static const Duration receiveTimeout = Duration(seconds: 15);
+  static const Duration connectTimeout = Duration(seconds: 6);
+  static const Duration receiveTimeout = Duration(seconds: 12);
   static const Duration fileDownloadTimeout = Duration(seconds: 15);
 
   // Staging Test Defaults

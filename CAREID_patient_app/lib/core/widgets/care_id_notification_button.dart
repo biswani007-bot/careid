@@ -26,7 +26,7 @@ class _CareIDNotificationButtonState extends State<CareIDNotificationButton> {
   @override
   void initState() {
     super.initState();
-    _hasUnread = widget.hasUnread ?? true;
+    _hasUnread = widget.hasUnread ?? false;
     _checkUnread();
     AppDataSyncManager.instance.notificationsTick.addListener(_onNotificationsTick);
   }

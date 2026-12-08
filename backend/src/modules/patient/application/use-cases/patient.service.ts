@@ -396,6 +396,13 @@ export class PatientService {
       address: dto.address,
     });
 
+    await this.patientRepository.createProfileAuditLog(
+      profile.id,
+      'PROFILE_UPDATED',
+      `Updated profile fields: ${Object.keys(dto).filter((k) => (dto as any)[k] !== undefined).join(', ') || 'none'}`,
+      userId,
+    );
+
     return {
       id: updated.id,
       firstName: updated.firstName || undefined,

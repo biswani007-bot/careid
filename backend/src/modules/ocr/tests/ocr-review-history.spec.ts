@@ -5,6 +5,7 @@ import { NotFoundException, ConflictException, BadRequestException, ForbiddenExc
 import { Logger } from 'nestjs-pino';
 import { Reflector } from '@nestjs/core';
 import { OcrWorkerClient } from '../infrastructure/clients/ocr-worker.client';
+import { GeminiOcrClient } from '../infrastructure/clients/gemini-ocr.client';
 
 describe('OCR Review History, Authorization & Transaction Atomicity (Phase 3.1 Tasks 1 & 2)', () => {
   let ocrService: OCRJobService;
@@ -47,6 +48,12 @@ describe('OCR Review History, Authorization & Transaction Atomicity (Phase 3.1 T
             isReady: jest.fn().mockResolvedValue(true),
             processFile: jest.fn(),
             processBuffer: jest.fn(),
+          },
+        },
+        {
+          provide: GeminiOcrClient,
+          useValue: {
+            getModelName: jest.fn().mockReturnValue('gemini-test'),
           },
         },
         { provide: Logger, useValue: mockLogger },

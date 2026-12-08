@@ -8,6 +8,7 @@ import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import 'package:care_id_patient_app/features/home/data/health_card_service.dart';
 import 'package:care_id_patient_app/features/profile/data/demo_patient_profile_store.dart';
@@ -264,13 +265,9 @@ class _HomePageState extends State<HomePage> {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              // Dead Center Logo: Exact same logo wordmark
-              Center(
-                child: Image.asset(
-                  'assets/images/care_id_logo_wordmark.png',
-                  height: 18,
-                  fit: BoxFit.contain,
-                ),
+              // Dead Center Logo
+              const Center(
+                child: CareIdBrandLogo.compact(height: 28),
               ),
 
               // Right End: Notification Bell + Avatar

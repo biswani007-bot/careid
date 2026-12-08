@@ -277,7 +277,7 @@ const MessageBubble: React.FC<{ msg: DirectMessage; isOwn: boolean }> = ({ msg, 
         {isOwn && (
           <span className="text-[10px] text-slate-400">
             {msg.isRead ? (
-              <CheckCheck size={12} className="text-[#006666]" />
+              <CheckCheck size={12} className="text-sky-500" />
             ) : (
               <Check size={12} className="text-slate-400" />
             )}
@@ -642,12 +642,27 @@ export const OfficeChatConsolePage: React.FC = () => {
         const msgs = await chatService.getMessages(selected.id);
         if (!active) return;
         msgs.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        const hasUnreadIncoming = msgs.some(
+          (m) => m.senderUserId !== user?.id && !m.isRead
+        );
+        if (hasUnreadIncoming) {
+          chatService.markAsRead(selected.id).catch(() => {});
+          setConversations((prev) =>
+            prev.map((c) => (c.id === selected.id ? { ...c, unreadCount: 0 } : c))
+          );
+        }
         setMessages((prev) => {
-          if (
-            prev.length !== msgs.length ||
-            (msgs.length > 0 && prev[prev.length - 1]?.id !== msgs[msgs.length - 1]?.id)
-          ) {
+          const lengthChanged = prev.length !== msgs.length;
+          const lastChanged =
+            msgs.length > 0 && prev[prev.length - 1]?.id !== msgs[msgs.length - 1]?.id;
+          const readChanged =
+            !lengthChanged &&
+            prev.some((m, idx) => m.isRead !== msgs[idx]?.isRead);
+          if (lengthChanged || lastChanged) {
             setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
+            return msgs;
+          }
+          if (readChanged) {
             return msgs;
           }
           return prev;

@@ -43,6 +43,7 @@ export class InsurancePolicyResponseDto {
   @ApiProperty({ nullable: true }) planId?: string;
   @ApiProperty() providerName!: string;
   @ApiProperty() policyNumber!: string;
+  @ApiProperty({ nullable: true, required: false }) memberName?: string;
   @ApiProperty({ nullable: true }) groupNumber?: string;
   @ApiProperty({ nullable: true, required: false }) insuranceType?: string;
   @ApiProperty({ nullable: true, required: false }) isPrimary?: boolean | null;

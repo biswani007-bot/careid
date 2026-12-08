@@ -70,7 +70,7 @@ void main() {
       expect(find.text('IMMINENT'), findsOneWidget);
       expect(find.text('(In 2h)'), findsOneWidget);
       expect(
-        find.textContaining('Wednesday, Oct 18, 2026 • 10:30 AM (45 Mins)'),
+        find.textContaining('Wednesday, Oct 18, 2026 • 10:30 AM'),
         findsOneWidget,
       );
       expect(

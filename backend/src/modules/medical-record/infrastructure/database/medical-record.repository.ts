@@ -12,10 +12,29 @@ import {
 export class MedicalRecordRepository implements IMedicalRecordRepository {
   constructor(private readonly db: DatabaseService) {}
 
-  async findProfileByUserId(userId: string): Promise<{ id: string } | null> {
-    const byUser = await this.db.patientProfile.findUnique({ where: { userId }, select: { id: true } });
+  async findProfileByUserId(userId: string): Promise<{
+    id: string;
+    userId: string;
+    patientNumber: string | null;
+    firstName: string | null;
+    lastName: string | null;
+    dateOfBirth: Date | null;
+    gender: string | null;
+    user: { id: string; phone: string | null; email: string | null } | null;
+  } | null> {
+    const profileSelect = {
+      id: true,
+      userId: true,
+      patientNumber: true,
+      firstName: true,
+      lastName: true,
+      dateOfBirth: true,
+      gender: true,
+      user: { select: { id: true, phone: true, email: true } },
+    };
+    const byUser = await this.db.patientProfile.findUnique({ where: { userId }, select: profileSelect });
     if (byUser) return byUser;
-    return this.db.patientProfile.findUnique({ where: { id: userId }, select: { id: true } });
+    return this.db.patientProfile.findUnique({ where: { id: userId }, select: profileSelect });
   }
 
   async findPatientProfileById(idOrUserId: string): Promise<{ id: string; userId: string } | null> {
@@ -196,6 +215,7 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
       data: {
         patientProfileId,
         familyMemberId: data.familyMemberId ?? null,
+        petId: data.petId ?? null,
         sourceType: data.sourceType || null,
         isVerified: data.isVerified !== undefined ? Boolean(data.isVerified) : false,
         title: data.title,
@@ -261,6 +281,7 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
       where: { id, ...(includeDeleted ? {} : { isDeleted: false }) },
       include: {
         familyMember: true,
+        pet: true,
         encounters: true,
         diagnoses: true,
         vitalSigns: true,
@@ -271,10 +292,19 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
     })) as unknown as MedicalRecordEntity | null;
   }
 
+  async findPetById(petId: string): Promise<{ id: string; ownerUserId: string; name: string; species: string } | null> {
+    if (!petId || typeof petId !== 'string') return null;
+    return this.db.pet.findUnique({
+      where: { id: petId },
+      select: { id: true, ownerUserId: true, name: true, species: true },
+    });
+  }
+
   async findRecordsByProfile(
     patientProfileId: string,
     includeArchived = true,
     familyMemberId?: string | null,
+    petId?: string | null,
   ): Promise<MedicalRecordEntity[]> {
     return (await this.db.medicalRecord.findMany({
       where: {
@@ -282,9 +312,11 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
         isDeleted: false,
         ...(includeArchived ? {} : { status: { not: 'ARCHIVED' } }),
         ...(familyMemberId !== undefined ? { familyMemberId: familyMemberId || null } : {}),
+        petId: petId || null,
       },
       include: {
         familyMember: true,
+        pet: true,
         encounters: true,
         diagnoses: true,
         vitalSigns: true,

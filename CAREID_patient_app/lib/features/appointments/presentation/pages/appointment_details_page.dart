@@ -248,17 +248,13 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                       const SizedBox(width: 6),
                       Flexible(
                         child: Text(
-                          _appointment.status == AppointmentStatus.cancelled
-                              ? 'Cancelled'
-                              : (_appointment.status == AppointmentStatus.completed
-                                  ? 'Completed'
-                                  : 'Confirmed • Upcoming'),
+                          _appointment.effectiveStatusLabel,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
-                            color: const Color(0xFF006E70),
+                            color: _statusTextColor(),
                           ),
                         ),
                       ),
@@ -307,10 +303,44 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
     );
   }
 
+  Color _statusTextColor() {
+    final raw = (_appointment.rawStatus ?? '').trim().toUpperCase();
+    if (raw == 'CANCELLED' || raw == 'NO_SHOW' || _appointment.status == AppointmentStatus.cancelled) {
+      return const Color(0xFFB42318);
+    }
+    if (raw == 'IN_PROGRESS') return const Color(0xFF5B14B8);
+    if (raw == 'COMPLETED' || _appointment.status == AppointmentStatus.completed) {
+      return const Color(0xFF067647);
+    }
+    return const Color(0xFF006E70);
+  }
+
   /// Countdown / Schedule Highlight Banner
   Widget _buildCountdownBanner() {
-    final relDays = _formatRelativeDays(_appointment.appointmentDate);
+    final raw = (_appointment.rawStatus ?? '').trim().toUpperCase();
     final formattedDate = DateFormat('EEEE, MMM d').format(_appointment.appointmentDate);
+
+    String eyebrow;
+    String subtitle;
+    if (raw == 'IN_PROGRESS') {
+      eyebrow = 'IN PROGRESS';
+      subtitle = '${_appointment.timeSlot} • Session In Progress';
+    } else if (raw == 'COMPLETED' || _appointment.status == AppointmentStatus.completed) {
+      eyebrow = 'COMPLETED';
+      subtitle = '${_appointment.timeSlot} • Visit Completed';
+    } else if (raw == 'CANCELLED' || _appointment.status == AppointmentStatus.cancelled) {
+      eyebrow = 'CANCELLED';
+      subtitle = '${_appointment.timeSlot} • Appointment Cancelled';
+    } else if (raw == 'NO_SHOW') {
+      eyebrow = 'NO SHOW';
+      subtitle = _appointment.timeSlot;
+    } else if (raw == 'RESCHEDULED') {
+      eyebrow = 'RESCHEDULED • ${_formatRelativeDays(_appointment.appointmentDate)}';
+      subtitle = '${_appointment.timeSlot} • Updated Schedule';
+    } else {
+      eyebrow = _formatRelativeDays(_appointment.appointmentDate);
+      subtitle = _appointment.timeSlot;
+    }
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -349,7 +379,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                     const Icon(Icons.access_time_filled, size: 14, color: Color(0xFF5AF8FB)),
                     const SizedBox(width: 4),
                     Text(
-                      relDays,
+                      eyebrow,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -369,7 +399,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${_appointment.timeSlot} • Check-In Recommended 10m Prior',
+                  subtitle,
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 13,
                     fontWeight: FontWeight.w500,

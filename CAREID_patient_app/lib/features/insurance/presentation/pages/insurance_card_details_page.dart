@@ -1076,41 +1076,58 @@ Shared via CareID Mobile
                 ElevatedButton(
                   onPressed: () async {
                     Navigator.of(ctx).pop();
+                    bool dialogOpen = true;
                     showDialog(
                       context: context,
                       barrierDismissible: false,
                       builder: (_) => const Center(
                         child: CircularProgressIndicator(color: Color(0xFFBA1A1A)),
                       ),
-                    );
-                    final res = await MockInsuranceRepository.instance.deletePolicy(policy.id);
-                    if (!context.mounted) return;
-                    Navigator.of(context).pop(); // Close loader
-
-                    if (res.isSuccess) {
-                      await MockInsuranceRepository.instance.syncWithBackend();
+                    ).then((_) {
+                      dialogOpen = false;
+                    });
+                    try {
+                      final res = await MockInsuranceRepository.instance.deletePolicy(policy.id);
                       if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            'Insurance record removed successfully',
-                            style: GoogleFonts.plusJakartaSans(),
+
+                      if (res.isSuccess) {
+                        await MockInsuranceRepository.instance.syncWithBackend();
+                        if (!context.mounted) return;
+                        if (dialogOpen) {
+                          dialogOpen = false;
+                          Navigator.of(context, rootNavigator: true).pop();
+                        }
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Insurance record removed successfully',
+                              style: GoogleFonts.plusJakartaSans(),
+                            ),
+                            backgroundColor: const Color(0xFF006D76),
+                            behavior: SnackBarBehavior.floating,
                           ),
-                          backgroundColor: const Color(0xFF006D76),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
-                      Navigator.of(context).pushReplacementNamed(
-                        AppRoutes.insuranceDashboard,
-                      );
-                    } else {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(res.errorMessage ?? 'Failed to delete insurance policy'),
-                          backgroundColor: const Color(0xFFBA1A1A),
-                          behavior: SnackBarBehavior.floating,
-                        ),
-                      );
+                        );
+                        Navigator.of(context).pushReplacementNamed(
+                          AppRoutes.insuranceDashboard,
+                        );
+                      } else {
+                        if (dialogOpen) {
+                          dialogOpen = false;
+                          Navigator.of(context, rootNavigator: true).pop();
+                        }
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(res.errorMessage ?? 'Failed to delete insurance policy'),
+                            backgroundColor: const Color(0xFFBA1A1A),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      }
+                    } finally {
+                      if (context.mounted && dialogOpen) {
+                        dialogOpen = false;
+                        Navigator.of(context, rootNavigator: true).pop();
+                      }
                     }
                   },
                   style: ElevatedButton.styleFrom(

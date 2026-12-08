@@ -570,9 +570,53 @@ export const MedicalRecordsPage: React.FC = () => {
     defaultFacilityName,
   ]);
 
-  // Format filtered records for view display using authentic backend fields
+  // Format filtered records for view display using authentic backend fields,
+  // collapsing redundant presentations of the exact same underlying scanned document
+  // while keeping all underlying records intact.
   const mappedRecords = useMemo(() => {
-    return filteredRecords.map((r) => {
+    const deduped: typeof filteredRecords = [];
+    const seenDocKeys = new Map<string, number>();
+
+    const getUnderlyingDocKey = (r: (typeof filteredRecords)[number]): string | null => {
+      const att = r.attachments?.[0] as (NonNullable<typeof r.attachments>[number] & { checksum?: string }) | undefined;
+      if (!att) return null;
+      const titleKey = (r.title || '').trim().toLowerCase();
+      const dateKey = r.createdAt ? String(r.createdAt).slice(0, 10) : '';
+      const checksum = att.checksum ? String(att.checksum).trim().toLowerCase() : '';
+      const origName = (att.originalName || '').trim().toLowerCase();
+      const fileSize = att.fileSize ? String(att.fileSize) : '';
+      if (checksum) {
+        return `${r.patientProfileId || ''}|${titleKey}|sha:${checksum}`;
+      }
+      if (origName && fileSize && dateKey) {
+        return `${r.patientProfileId || ''}|${titleKey}|${dateKey}|${origName}|${fileSize}`;
+      }
+      return null;
+    };
+
+    for (const r of filteredRecords) {
+      const key = getUnderlyingDocKey(r);
+      if (!key) {
+        deduped.push(r);
+        continue;
+      }
+      if (!seenDocKeys.has(key)) {
+        seenDocKeys.set(key, deduped.length);
+        deduped.push(r);
+      } else {
+        // Prefer the record that carries richer structured/JSON notes or LAB_RESULT classification
+        const existingIdx = seenDocKeys.get(key)!;
+        const existing = deduped[existingIdx];
+        const rIsRicher =
+          (r.clinicalNotes || '').trim().startsWith('{') &&
+          !(existing.clinicalNotes || '').trim().startsWith('{');
+        if (rIsRicher) {
+          deduped[existingIdx] = r;
+        }
+      }
+    }
+
+    return deduped.map((r) => {
       const cats = classifyRecord(r);
       const isNormal = r.status === 'FINAL' || r.status === 'COMPLETED' || r.status === 'ACTIVE';
       const displayStatus =
@@ -915,9 +959,9 @@ export const MedicalRecordsPage: React.FC = () => {
           {/* Patient Summary Header Bar */}
           <section
             aria-label="Patient Summary"
-            className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4"
+            className="bg-white border border-[#cbc4d4] rounded-2xl p-5 shadow-sm flex flex-col xl:flex-row xl:items-center justify-between gap-4 flex-wrap"
           >
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-4 min-w-0">
               <div className="size-14 rounded-full overflow-hidden shrink-0 border border-slate-200 shadow-sm bg-slate-100">
                 <img
                   src={avatarSrc}
@@ -995,7 +1039,7 @@ export const MedicalRecordsPage: React.FC = () => {
             </div>
 
             {/* Action Controls on Summary Bar */}
-            <div className="flex items-center gap-3 shrink-0 flex-wrap">
+            <div className="flex items-center gap-3 flex-wrap">
               {/* Change Patient Button */}
               <button
                 type="button"

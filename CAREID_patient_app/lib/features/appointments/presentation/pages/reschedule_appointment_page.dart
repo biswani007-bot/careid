@@ -25,6 +25,7 @@ class _RescheduleAppointmentPageState extends State<RescheduleAppointmentPage> {
   late String _selectedTimeSlot;
   bool _isRescheduling = false;
   bool _isLoadingSlots = false;
+  String? _slotsError;
 
   static const List<String> _monthNames = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -105,10 +106,21 @@ class _RescheduleAppointmentPageState extends State<RescheduleAppointmentPage> {
     }
   }
 
+  String _format24To12(String hhmm) {
+    final parts = hhmm.split(':');
+    if (parts.length < 2) return hhmm;
+    final h24 = int.tryParse(parts[0]) ?? 0;
+    final m = parts[1].padLeft(2, '0');
+    final h12 = h24 == 0 ? 12 : (h24 > 12 ? h24 - 12 : h24);
+    final period = h24 >= 12 ? 'PM' : 'AM';
+    return '${h12.toString().padLeft(2, '0')}:$m $period';
+  }
+
   Future<void> _loadRescheduleSlots() async {
     if (AppointmentsRepository.isTestMode || !mounted) return;
     setState(() {
       _isLoadingSlots = true;
+      _slotsError = null;
       _morningSlots = [];
       _afternoonSlots = [];
       _selectedTimeSlot = '';
@@ -116,42 +128,36 @@ class _RescheduleAppointmentPageState extends State<RescheduleAppointmentPage> {
     try {
       final dateStr =
           '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
-      final schedRes = await AppointmentsService.instance.getSchedules(
+      final availRes = await AppointmentsService.instance.getDoctorAvailability(
         doctorProfileId: _appointment.doctor.id,
+        fromDate: dateStr,
+        toDate: dateStr,
+        serviceId: _appointment.consultationType.id.isNotEmpty
+            ? _appointment.consultationType.id
+            : null,
       );
       if (!mounted) return;
+      if (!availRes.isSuccess || availRes.data == null) {
+        setState(() {
+          _isLoadingSlots = false;
+          _slotsError =
+              availRes.errorMessage ?? 'Unable to load available slots from server.';
+        });
+        return;
+      }
+
       final morning = <String>[];
       final afternoon = <String>[];
-      final now = DateTime.now();
-      if (schedRes.isSuccess && schedRes.data != null) {
-        for (final sched in schedRes.data!.take(3)) {
-          final sid = sched['id']?.toString();
-          if (sid == null || sid.isEmpty) continue;
-          // DEF-02: always pass fromDate and toDate
-          final slotsRes = await AppointmentsService.instance.getScheduleSlots(
-            sid,
-            fromDate: dateStr,
-            toDate: dateStr,
-          );
-          if (slotsRes.isSuccess && slotsRes.data != null) {
-            for (final slot in slotsRes.data!) {
-              if (slot['isBooked'] == true) continue;
-              final raw = slot['startTime']?.toString() ?? '';
-              final dt = DateTime.tryParse(raw)?.toLocal();
-              if (dt == null || dt.isBefore(now)) continue;
-              final h12 = dt.hour == 0 ? 12 : (dt.hour > 12 ? dt.hour - 12 : dt.hour);
-              final period = dt.hour >= 12 ? 'PM' : 'AM';
-              final label = '${h12.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')} $period';
-              if (dt.hour < 12) {
-                if (!morning.contains(label)) morning.add(label);
-              } else {
-                if (!afternoon.contains(label)) afternoon.add(label);
-              }
-            }
-          }
+      for (final slot in availRes.data!.slots) {
+        if (slot.slotDate != dateStr) continue;
+        final label = _format24To12(slot.startTime);
+        final hour = int.tryParse(slot.startTime.split(':').first) ?? 0;
+        if (hour < 12) {
+          if (!morning.contains(label)) morning.add(label);
+        } else {
+          if (!afternoon.contains(label)) afternoon.add(label);
         }
       }
-      if (!mounted) return;
       setState(() {
         _morningSlots = morning;
         _afternoonSlots = afternoon;
@@ -161,7 +167,12 @@ class _RescheduleAppointmentPageState extends State<RescheduleAppointmentPage> {
         _isLoadingSlots = false;
       });
     } catch (_) {
-      if (mounted) setState(() => _isLoadingSlots = false);
+      if (mounted) {
+        setState(() {
+          _isLoadingSlots = false;
+          _slotsError = 'Network error while loading available slots. Please retry.';
+        });
+      }
     }
   }
 
@@ -890,6 +901,48 @@ class _RescheduleAppointmentPageState extends State<RescheduleAppointmentPage> {
               child: CircularProgressIndicator(color: Color(0xFF28006D)),
             ),
           )
+        else if (_slotsError != null)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFDAD6).withValues(alpha: 0.4),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              children: [
+                const Icon(
+                  Icons.cloud_off_rounded,
+                  size: 32,
+                  color: Color(0xFFBA1A1A),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Could not load availability',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF93000A),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _slotsError!,
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    color: const Color(0xFF494552),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: _loadRescheduleSlots,
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          )
         else if (_morningSlots.isEmpty && _afternoonSlots.isEmpty)
           Container(
             width: double.infinity,
@@ -1256,60 +1309,63 @@ class _RescheduleAppointmentPageState extends State<RescheduleAppointmentPage> {
                     return;
                   }
                   setState(() => _isRescheduling = true);
+                  try {
+                    final dateStr =
+                        '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
+                    final startTime24 =
+                        AppointmentsService.formatTo24Hour(_selectedTimeSlot);
 
-                  final dateStr =
-                      '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
-                  final startTime24 =
-                      AppointmentsService.formatTo24Hour(_selectedTimeSlot);
-
-                  if (!AppointmentsRepository.isTestMode &&
-                      !_appointment.id.startsWith('#APT-') &&
-                      !_appointment.id.startsWith('app_') &&
-                      !_appointment.id.startsWith('CR-')) {
-                    final res =
-                        await AppointmentsService.instance.rescheduleAppointment(
-                      _appointment.id,
-                      newDate: dateStr,
-                      newStartTime: startTime24,
-                    );
-                    if (!res.isSuccess) {
-                      if (mounted) {
-                        setState(() => _isRescheduling = false);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(res.errorMessage ??
-                                'Failed to reschedule appointment on server'),
-                            backgroundColor: const Color(0xFFBA1A1A),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
+                    if (!AppointmentsRepository.isTestMode &&
+                        !_appointment.id.startsWith('#APT-') &&
+                        !_appointment.id.startsWith('app_') &&
+                        !_appointment.id.startsWith('CR-')) {
+                      final res =
+                          await AppointmentsService.instance.rescheduleAppointment(
+                        _appointment.id,
+                        newDate: dateStr,
+                        newStartTime: startTime24,
+                      );
+                      if (!res.isSuccess) {
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(res.errorMessage ??
+                                  'Failed to reschedule appointment on server'),
+                              backgroundColor: const Color(0xFFBA1A1A),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                        return;
                       }
-                      return;
                     }
-                  }
 
-                  final updatedAppointment = _appointment.copyWith(
-                    appointmentDate: _selectedDate,
-                    timeSlot: _selectedTimeSlot,
-                  );
-                  AppDataSyncManager.instance.notifyAppointmentsUpdated();
+                    final updatedAppointment = _appointment.copyWith(
+                      appointmentDate: _selectedDate,
+                      timeSlot: _selectedTimeSlot,
+                    );
+                    AppDataSyncManager.instance.notifyAppointmentsUpdated();
 
-                  if (mounted) {
-                    setState(() => _isRescheduling = false);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Appointment successfully rescheduled to ${_formatFullDate(_selectedDate)} at $_selectedTimeSlot!',
-                          style: GoogleFonts.plusJakartaSans(fontSize: 13),
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            'Appointment successfully rescheduled to ${_formatFullDate(_selectedDate)} at $_selectedTimeSlot!',
+                            style: GoogleFonts.plusJakartaSans(fontSize: 13),
+                          ),
+                          backgroundColor: const Color(0xFF28006D),
+                          behavior: SnackBarBehavior.floating,
                         ),
-                        backgroundColor: const Color(0xFF28006D),
-                        behavior: SnackBarBehavior.floating,
-                      ),
-                    );
-                    Navigator.of(context).pushReplacementNamed(
-                      AppRoutes.appointmentConfirmation,
-                      arguments: updatedAppointment,
-                    );
+                      );
+                      Navigator.of(context).pushReplacementNamed(
+                        AppRoutes.appointmentConfirmation,
+                        arguments: updatedAppointment,
+                      );
+                    }
+                  } finally {
+                    if (mounted) {
+                      setState(() => _isRescheduling = false);
+                    }
                   }
                 },
           behavior: HitTestBehavior.opaque,

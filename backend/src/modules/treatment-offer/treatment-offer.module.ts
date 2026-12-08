@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from '@database/database.module';
 import { ClearanceModule } from '@modules/clearance/clearance.module';
-import { SmsGatewayService } from '@modules/notifications/infrastructure/sms-gateway.service';
+import { NotificationsModule } from '@modules/notifications/notifications.module';
 import { TreatmentOfferController } from './presentation/controllers/treatment-offer.controller';
 import { DoctorTreatmentOfferController } from './presentation/controllers/doctor-treatment-offer.controller';
 import { PatientTreatmentOfferController } from './presentation/controllers/patient-treatment-offer.controller';
@@ -9,7 +9,7 @@ import { TreatmentOfferService } from './application/use-cases/treatment-offer.s
 import { TreatmentOfferRepository } from './infrastructure/database/treatment-offer.repository';
 
 @Module({
-  imports: [DatabaseModule, ClearanceModule],
+  imports: [DatabaseModule, ClearanceModule, NotificationsModule],
   controllers: [
     TreatmentOfferController,
     DoctorTreatmentOfferController,
@@ -17,7 +17,6 @@ import { TreatmentOfferRepository } from './infrastructure/database/treatment-of
   ],
   providers: [
     TreatmentOfferService,
-    SmsGatewayService,
     {
       provide: 'ITreatmentOfferRepository',
       useClass: TreatmentOfferRepository,
