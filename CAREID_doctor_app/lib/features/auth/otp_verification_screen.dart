@@ -159,6 +159,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
         arguments: {
           'doctorName': resolvedName,
           'title': 'Access Verified',
+          'nextRoute': AppRoutes.dashboard,
         },
       );
     } on ApiException catch (e) {

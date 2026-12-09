@@ -3,6 +3,7 @@ import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
+import '../../core/theme/app_responsive.dart';
 import '../../data/services/careid_api_services.dart';
 
 /// Doctor Profile Screen — Pixel-perfect reproduction of Figma node 10:2982
@@ -115,8 +116,8 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
               Expanded(
                 child: SingleChildScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: AppResponsive.horizontalPadding(context),
                     vertical: 20,
                   ),
                   child: Column(
@@ -157,7 +158,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                       _buildActionButtons(context),
 
                       // Extra spacing for floating bottom navigation shell
-                      const SizedBox(height: 100),
+                      SizedBox(height: AppResponsive.bottomNavClearance(context)),
                     ],
                   ),
                 ),
@@ -369,11 +370,11 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                           child: Text(
                             doctorName,
                             textAlign: TextAlign.center,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 32,
+                              fontSize: AppResponsive.heroFontSize(context),
                               fontWeight: FontWeight.w600,
-                              color: Color(0xFF191C1D),
+                              color: const Color(0xFF191C1D),
                               height: 1.25,
                             ),
                           ),
@@ -420,15 +421,17 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                             color: Color(0xFF494552),
                           ),
                           const SizedBox(width: 6),
-                          Text(
-                            'Reg: $licenseNumber',
-                            style: const TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              letterSpacing: 0.5,
-                              color: Color(0xFF494552),
-                              height: 1.33,
+                          Flexible(
+                            child: Text(
+                              'Reg: $licenseNumber',
+                              style: const TextStyle(
+                                fontFamily: 'Plus Jakarta Sans',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 0.5,
+                                color: Color(0xFF494552),
+                                height: 1.33,
+                              ),
                             ),
                           ),
                         ],
@@ -1190,33 +1193,35 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 6,
                   children: [
-                    Expanded(
-                      child: Row(
-                        children: const [
-                          Icon(
-                            Icons.access_time_rounded,
-                            size: 18,
-                            color: Color(0xFF494552),
-                          ),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Consultation Hours',
-                              style: TextStyle(
-                                fontFamily: 'Plus Jakarta Sans',
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                letterSpacing: 0.1,
-                                color: Color(0xFF494552),
-                                height: 1.42,
-                              ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Icon(
+                          Icons.access_time_rounded,
+                          size: 18,
+                          color: Color(0xFF494552),
+                        ),
+                        SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            'Consultation Hours',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              letterSpacing: 0.1,
+                              color: Color(0xFF494552),
+                              height: 1.42,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                     GestureDetector(
                       onTap: () {

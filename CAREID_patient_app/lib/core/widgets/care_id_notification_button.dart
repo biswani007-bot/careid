@@ -63,8 +63,8 @@ class _CareIDNotificationButtonState extends State<CareIDNotificationButton> {
           },
       behavior: HitTestBehavior.opaque,
       child: Container(
-        width: 40,
-        height: 40,
+        width: 44,
+        height: 44,
         decoration: const BoxDecoration(
           color: Color(0xFFE5EEFF),
           shape: BoxShape.circle,

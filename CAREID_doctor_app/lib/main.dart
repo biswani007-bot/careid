@@ -23,6 +23,7 @@ import 'features/auth/pending_approval_screen.dart';
 
 // Dashboard
 import 'features/dashboard/doctor_dashboard_screen.dart';
+import 'features/veterinary/veterinary_home_screen.dart';
 
 // QR Scanning & Verification
 import 'features/qr_scan/camera_permission_screen.dart';
@@ -256,6 +257,7 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
 
         // Dashboard
         AppRoutes.dashboard: (context) => const DoctorDashboardScreen(),
+        AppRoutes.veterinaryHome: (context) => const VeterinaryHomeScreen(),
 
         // QR Code Scanning & Access Verification
         AppRoutes.cameraPermission: (context) => const CameraPermissionScreen(),

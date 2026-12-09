@@ -75,6 +75,24 @@ export class PetService {
         'Veterinary clinical access denied: Ordinary human healthcare providers are not authorized for veterinary records without veterinary clinical accreditation and care relationship',
       );
     }
+    if (this.db) {
+      const doctorProfile = await (this.db as any).doctorProfile.findFirst({
+        where: { userId, isDeleted: false },
+        select: {
+          verificationStatus: true,
+          user: { select: { status: true } },
+        },
+      });
+      if (
+        doctorProfile &&
+        (doctorProfile.verificationStatus !== 'VERIFIED' ||
+          (doctorProfile.user?.status && doctorProfile.user.status !== 'ACTIVE'))
+      ) {
+        throw new ForbiddenException(
+          'Veterinary clinical access restricted: License verification and active account status are required.',
+        );
+      }
+    }
   }
 
   /**

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'app_colors.dart';
 import 'app_typography.dart';
 
@@ -15,11 +16,24 @@ class AppTheme {
         error: AppColors.criticalRed,
       ),
       fontFamily: AppTypography.bodyMedium.fontFamily,
+      textTheme: TextTheme(
+        displaySmall: AppTypography.heroHeading,
+        headlineMedium: AppTypography.screenTitle,
+        titleLarge: AppTypography.sectionTitle,
+        titleMedium: AppTypography.cardTitle,
+        bodyLarge: AppTypography.bodyLarge,
+        bodyMedium: AppTypography.bodyMedium,
+        bodySmall: AppTypography.bodySmall,
+        labelLarge: AppTypography.button,
+        labelMedium: AppTypography.labelUppercase,
+        labelSmall: AppTypography.badgeSmall,
+      ),
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.surfaceMuted,
         elevation: 0,
         centerTitle: true,
         scrolledUnderElevation: 1,
+        systemOverlayStyle: SystemUiOverlayStyle.dark,
         iconTheme: IconThemeData(color: AppColors.textPrimary),
       ),
       cardTheme: CardThemeData(

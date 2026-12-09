@@ -43,17 +43,52 @@ class AppTypography {
   );
 
   static TextStyle buttonText = GoogleFonts.plusJakartaSans(
-    fontSize: 16,
-    fontWeight: FontWeight.w500,
-    height: 24 / 16,
-    letterSpacing: 0.4,
+    fontSize: 15,
+    fontWeight: FontWeight.w600,
+    height: 20 / 15,
+    letterSpacing: 0.3,
     color: Colors.white,
   );
 
-  static TextStyle badge = GoogleFonts.inter(
-    fontSize: 11,
+  static TextStyle badge = GoogleFonts.plusJakartaSans(
+    fontSize: 12,
     fontWeight: FontWeight.w600,
-    height: 16 / 11,
-    letterSpacing: 0.5,
+    height: 16 / 12,
+    letterSpacing: 0.3,
   );
+
+  static TextStyle sectionHeading = GoogleFonts.plusJakartaSans(
+    fontSize: 19,
+    fontWeight: FontWeight.w700,
+    height: 26 / 19,
+    color: AppColors.textDark,
+  );
+
+  static TextStyle cardTitle = GoogleFonts.plusJakartaSans(
+    fontSize: 16,
+    fontWeight: FontWeight.w700,
+    height: 22 / 16,
+    color: AppColors.textDark,
+  );
+
+  static TextStyle secondaryInfo = GoogleFonts.plusJakartaSans(
+    fontSize: 13,
+    fontWeight: FontWeight.w500,
+    height: 18 / 13,
+    color: AppColors.textSecondary,
+  );
+
+  static TextTheme get textTheme => GoogleFonts.plusJakartaSansTextTheme(
+        TextTheme(
+          displaySmall: heroHeading,
+          headlineMedium: titleLarge,
+          titleLarge: sectionHeading,
+          titleMedium: cardTitle,
+          bodyLarge: bodyMedium,
+          bodyMedium: bodySmall,
+          bodySmall: secondaryInfo,
+          labelLarge: buttonText,
+          labelMedium: badge,
+        ),
+      );
 }

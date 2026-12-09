@@ -31,46 +31,55 @@ class AppButton extends StatelessWidget {
 
     Widget buttonContent = Row(
       mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
       children: [
         if (icon != null) ...[icon!, const SizedBox(width: 12)],
         subtitle == null
-            ? Text(
-                text,
-                style: isSecondary
-                    ? AppTypography.cardTitle.copyWith(
-                        color: AppColors.primaryPurple,
-                      )
-                    : AppTypography.button,
+            ? Flexible(
+                child: Text(
+                  text,
+                  textAlign: TextAlign.center,
+                  style: isSecondary
+                      ? AppTypography.cardTitle.copyWith(
+                          color: AppColors.primaryPurple,
+                        )
+                      : AppTypography.button,
+                ),
               )
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    text,
-                    style: AppTypography.cardTitle.copyWith(
-                      color: Colors.white,
-                      fontSize: 18,
+            : Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      text,
+                      style: AppTypography.cardTitle.copyWith(
+                        color: Colors.white,
+                        fontSize: 17,
+                      ),
                     ),
-                  ),
-                  Text(
-                    subtitle!,
-                    style: AppTypography.bodySmall.copyWith(
-                      color: Colors.white.withAlpha(200),
+                    Text(
+                      subtitle!,
+                      style: AppTypography.bodySmall.copyWith(
+                        color: Colors.white.withAlpha(200),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
       ],
     );
 
     if (isSecondary) {
-      return SizedBox(
-        width: isFullWidth ? double.infinity : null,
-        height: effectiveHeight,
+      return ConstrainedBox(
+        constraints: BoxConstraints(
+          minWidth: isFullWidth ? double.infinity : 48,
+          minHeight: effectiveHeight,
+        ),
         child: OutlinedButton(
           onPressed: onPressed,
           style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             side: const BorderSide(color: AppColors.primaryPurple, width: 1.5),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(9999),

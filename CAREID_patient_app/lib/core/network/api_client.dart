@@ -523,7 +523,7 @@ class ApiClient {
     bool retryOn401 = true,
   }) async {
     final bool canRetry = _canRetryTransient(method, body, headers);
-    const int maxTransientRetries = 2;
+    const int maxTransientRetries = 3;
 
     for (int attempt = 0; attempt <= maxTransientRetries; attempt++) {
       final String attemptBaseUrl = ApiConstants.baseUrl;
@@ -616,7 +616,6 @@ class ApiClient {
         }
         return ApiResponse.error(statusCode, errorMsg, decodedData, decodedData);
       } on SocketException catch (e) {
-        _resetHttpClient();
         debugPrint('[ApiClient] SocketException on $method $path (attempt $attempt): ${e.message}');
         if (attempt < maxTransientRetries) {
           final bool switched =
@@ -641,7 +640,6 @@ class ApiClient {
         debugPrint('[ApiClient] CertificateException on $method $path: ${e.message}');
         return ApiResponse.error(0, 'Security certificate verification failed.');
       } on TimeoutException catch (e) {
-        _resetHttpClient();
         debugPrint('[ApiClient] TimeoutException on $method $path (attempt $attempt): ${e.message}');
         if (attempt < maxTransientRetries) {
           final bool switched =
@@ -660,11 +658,18 @@ class ApiClient {
           'The CareID server is taking longer than expected. Please try again.',
         );
       } on HttpException catch (e) {
-        _resetHttpClient();
         debugPrint('[ApiClient] HttpException on $method $path (attempt $attempt): ${e.message}');
-        if (canRetry && attempt < maxTransientRetries) {
-          await _backoffWithJitter(attempt);
-          continue;
+        if (attempt < maxTransientRetries) {
+          final bool switched =
+              ApiConstants.isUsingLocalBackend &&
+              _baseUrlOverrideForTesting == null &&
+              ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
+          if (canRetry || (switched && !requestSent)) {
+            if (!switched) {
+              await _backoffWithJitter(attempt);
+            }
+            continue;
+          }
         }
         return ApiResponse.error(
           0,

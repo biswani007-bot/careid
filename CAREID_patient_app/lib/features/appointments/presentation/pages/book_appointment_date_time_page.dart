@@ -996,7 +996,7 @@ class _BookAppointmentDateTimePageState
       physics: const NeverScrollableScrollPhysics(),
       mainAxisSpacing: 8,
       crossAxisSpacing: 4,
-      childAspectRatio: 1.0,
+      childAspectRatio: MediaQuery.textScalerOf(context).scale(1.0) >= 1.4 ? 0.82 : 1.0,
       children: dayWidgets,
     );
   }
@@ -1024,8 +1024,8 @@ class _BookAppointmentDateTimePageState
     if (isSelected) {
       return Center(
         child: Container(
-          width: 36,
-          height: 36,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.all(4),
           decoration: const BoxDecoration(
             color: Color(0xFF28006D),
             shape: BoxShape.circle,
@@ -1056,8 +1056,8 @@ class _BookAppointmentDateTimePageState
       behavior: HitTestBehavior.opaque,
       child: Center(
         child: Container(
-          width: 36,
-          height: 36,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          padding: const EdgeInsets.all(4),
           decoration: const BoxDecoration(
             shape: BoxShape.circle,
           ),

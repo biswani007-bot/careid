@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
@@ -229,10 +230,33 @@ class DemoPatientProfileStore extends ChangeNotifier {
   }
 
   /// Pulls live patient profile from backend and updates centralized state
-  Future<bool> loadFromBackend() async {
+  Future<bool>? _inFlightBackendLoad;
+
+  void _safeNotifyListeners() {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        notifyListeners();
+      });
+    } else {
+      notifyListeners();
+    }
+  }
+
+  Future<bool> loadFromBackend() {
+    final existing = _inFlightBackendLoad;
+    if (existing != null) return existing;
+    final future = _executeLoadFromBackend().whenComplete(() {
+      _inFlightBackendLoad = null;
+    });
+    _inFlightBackendLoad = future;
+    return future;
+  }
+
+  Future<bool> _executeLoadFromBackend() async {
     _isLoading = true;
     _lastError = null;
-    notifyListeners();
+    _safeNotifyListeners();
 
     try {
       final res = await PatientProfileService.instance.getFullProfile();
@@ -359,7 +383,7 @@ class DemoPatientProfileStore extends ChangeNotifier {
 
         _lastError = null;
         _isLoading = false;
-        notifyListeners();
+        _safeNotifyListeners();
         AppDataSyncManager.instance.notifyProfileUpdated();
         return true;
       } else {
@@ -372,7 +396,7 @@ class DemoPatientProfileStore extends ChangeNotifier {
     }
 
     _isLoading = false;
-    notifyListeners();
+    _safeNotifyListeners();
     return false;
   }
 

@@ -506,7 +506,7 @@ export class DoctorController {
   }
 
   @Post(':id/photo')
-  @Roles('ADMIN', 'SUPER_ADMIN', 'DOCTOR')
+  @Roles('ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'VETERINARIAN', 'DOCTOR_VET')
   @HttpCode(HttpStatus.OK)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024 } }))
   @ApiConsumes('multipart/form-data')
@@ -535,7 +535,7 @@ export class DoctorController {
   }
 
   @Put(':id')
-  @Roles('ADMIN', 'SUPER_ADMIN', 'DOCTOR')
+  @Roles('ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'VETERINARIAN', 'DOCTOR_VET')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Update doctor profile details' })
   @ApiParam({ name: 'id', description: 'Doctor Profile ID' })
@@ -635,7 +635,7 @@ export class DoctorController {
   }
 
   @Post(':id/documents/upload')
-  @Roles('DOCTOR', 'ADMIN', 'SUPER_ADMIN')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'ADMIN', 'SUPER_ADMIN')
   @UseInterceptors(FileInterceptor('file', {
     limits: { fileSize: 10 * 1024 * 1024 },
   }))
@@ -656,7 +656,7 @@ export class DoctorController {
   }
 
   @Get(':id/documents/:docId/file')
-  @Roles('DOCTOR', 'ADMIN', 'SUPER_ADMIN')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Download/view an uploaded doctor credential document' })
   async getDocumentFile(

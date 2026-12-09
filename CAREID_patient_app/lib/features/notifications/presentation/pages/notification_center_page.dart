@@ -669,9 +669,10 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
         child: Container(
-          height: 64 + MediaQuery.of(context).padding.top,
+          constraints: BoxConstraints(minHeight: 64 + MediaQuery.of(context).padding.top),
           padding: EdgeInsets.only(
-            top: MediaQuery.of(context).padding.top,
+            top: MediaQuery.of(context).padding.top + 8,
+            bottom: 8,
             left: 16,
             right: 16,
           ),
@@ -696,46 +697,54 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               // Left Group: Back Chevron + "Notifications" Title + CareID Emblem
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).pop(),
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      width: 40,
-                      height: 40,
-                      decoration: const BoxDecoration(
-                        color: Colors.transparent,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Center(
-                        child: SvgPicture.asset(
-                          'assets/icons/qr_preview_back.svg',
-                          width: 16,
-                          height: 16,
+              Expanded(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GestureDetector(
+                      onTap: () => Navigator.of(context).pop(),
+                      behavior: HitTestBehavior.opaque,
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: const BoxDecoration(
+                          color: Colors.transparent,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: SvgPicture.asset(
+                            'assets/icons/qr_preview_back.svg',
+                            width: 16,
+                            height: 16,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    context.tr('notifications'),
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF28006D),
-                      letterSpacing: -0.2,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        context.tr('notifications'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF28006D),
+                          letterSpacing: -0.2,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Image.asset(
-                    'assets/images/card_id_badge.png',
-                    height: 20,
-                    fit: BoxFit.contain,
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Image.asset(
+                      'assets/images/card_id_badge.png',
+                      height: 20,
+                      fit: BoxFit.contain,
+                    ),
+                  ],
+                ),
               ),
+
+              const SizedBox(width: 8),
 
               // Right Group: Notification Bell with Badge + Patient Avatar
               Row(
@@ -745,8 +754,8 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                     clipBehavior: Clip.none,
                     children: [
                       Container(
-                        width: 36,
-                        height: 36,
+                        width: 44,
+                        height: 44,
                         decoration: const BoxDecoration(
                           color: Color(0xFFE5EEFF),
                           shape: BoxShape.circle,
@@ -770,7 +779,7 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                                   ? '5'
                                   : (_unreadCount > 99 ? '99+' : '$_unreadCount'),
                               style: GoogleFonts.plusJakartaSans(
-                                fontSize: 10,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w700,
                                 color: Colors.white,
                                 height: 1.0,
@@ -780,15 +789,15 @@ class _NotificationCenterPageState extends State<NotificationCenterPage> {
                         ),
                     ],
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   InkWell(
                     onTap: () {
                       Navigator.of(context).pushNamed(AppRoutes.profileSettingsHub);
                     },
                     borderRadius: BorderRadius.circular(9999),
                     child: Container(
-                      width: 40,
-                      height: 40,
+                      width: 44,
+                      height: 44,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         border: Border.all(

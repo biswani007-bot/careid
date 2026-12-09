@@ -1344,6 +1344,22 @@ class PetService {
     );
     return response.data ?? [];
   }
+
+  Future<List<PetItem>> getVeterinaryPetsDirectory({int page = 1, int limit = 50}) async {
+    final response = await _client.get<List<PetItem>>(
+      ApiConstants.doctorPetsDirectory,
+      queryParameters: {'page': page, 'limit': limit},
+      fromJsonT: (json) {
+        if (json is Map && json['data'] is List) {
+          return (json['data'] as List).map((e) => PetItem.fromJson(e as Map<String, dynamic>)).toList();
+        } else if (json is List) {
+          return json.map((e) => PetItem.fromJson(e as Map<String, dynamic>)).toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
 }
 
 // ==========================================

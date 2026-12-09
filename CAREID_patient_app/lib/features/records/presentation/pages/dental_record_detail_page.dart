@@ -411,46 +411,53 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               // Left: Back button + Title
-              Row(
-                children: [
-                  GestureDetector(
-                    key: const Key('dental_record_detail_back_button'),
-                    onTap: () => Navigator.of(context).pop(),
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: const BoxDecoration(
-                        color: Colors.transparent,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Center(
-                        child: SvgPicture.asset(
-                          'assets/icons/qr_preview_back.svg',
-                          width: 16,
-                          height: 16,
+              Expanded(
+                child: Row(
+                  children: [
+                    GestureDetector(
+                      key: const Key('dental_record_detail_back_button'),
+                      onTap: () => Navigator.of(context).pop(),
+                      behavior: HitTestBehavior.opaque,
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: const BoxDecoration(
+                          color: Colors.transparent,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: SvgPicture.asset(
+                            'assets/icons/qr_preview_back.svg',
+                            width: 16,
+                            height: 16,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Record Details',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF28006D),
-                      letterSpacing: -0.2,
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        'Record Details',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF28006D),
+                          letterSpacing: -0.2,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Image.asset(
-                    'assets/images/card_id_badge.png',
-                    height: 20,
-                    fit: BoxFit.contain,
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Image.asset(
+                      'assets/images/card_id_badge.png',
+                      height: 20,
+                      fit: BoxFit.contain,
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
 
               // Right: Profile Avatar
               GestureDetector(
@@ -497,43 +504,49 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
         color: const Color(0xFFEFF4FF),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.lock_rounded,
-                  size: 15,
-                  color: Color(0xFF00696B),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'End-to-End Encrypted Health Record',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: const Color(0xFF00696B),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.lock_rounded,
+                    size: 15,
+                    color: Color(0xFF00696B),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'End-to-End Encrypted Health Record',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF00696B),
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            _data.verificationId,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: const Color(0xFF494552),
+            Text(
+              _data.verificationId,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF494552),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -733,47 +746,60 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                     left: 12,
                     right: 12,
                     bottom: 12,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF5AF8FB),
-                                shape: BoxShape.circle,
-                              ),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) => Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 8,
+                                  height: 8,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF5AF8FB),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    _data.previewExportTag,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: const Color(0xFFCBDBF5),
+                                      letterSpacing: 0.3,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 6),
-                            Text(
-                              _data.previewExportTag,
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF213145).withValues(alpha: 0.60),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              _data.previewCode,
                               style: GoogleFonts.plusJakartaSans(
-                                fontSize: 13,
+                                fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
-                                color: const Color(0xFFCBDBF5),
-                                letterSpacing: 0.35,
+                                color: const Color(0xFFF8F9FF),
                               ),
                             ),
-                          ],
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF213145).withValues(alpha: 0.60),
-                            borderRadius: BorderRadius.circular(4),
                           ),
-                          child: Text(
-                            _data.previewCode,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFFF8F9FF),
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -787,20 +813,20 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: Text(
-                          _data.title,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 24,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF28006D),
-                          ),
+                      Text(
+                        _data.title,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: MediaQuery.sizeOf(context).width < 360 ? 20 : 24,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF28006D),
                         ),
                       ),
-                      const SizedBox(width: 8),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                         decoration: BoxDecoration(
@@ -816,14 +842,18 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                               const Icon(Icons.verified_rounded, size: 13, color: Color(0xFF006E70)),
                               const SizedBox(width: 4),
                             ],
-                            Text(
-                              _data.ocrUploadStatus ?? _data.verificationBadgeLabel,
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: _data.isVerified
-                                    ? const Color(0xFF006E70)
-                                    : const Color(0xFF4F319C),
+                            Flexible(
+                              child: Text(
+                                _data.ocrUploadStatus ?? _data.verificationBadgeLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: _data.isVerified
+                                      ? const Color(0xFF006E70)
+                                      : const Color(0xFF4F319C),
+                                ),
                               ),
                             ),
                           ],
@@ -928,8 +958,8 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
       child: Container(
-        height: 86,
-        padding: const EdgeInsets.symmetric(vertical: 14),
+        constraints: const BoxConstraints(minHeight: 86),
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
         decoration: BoxDecoration(
           color: isDisabled ? const Color(0xFFE9ECF2) : const Color(0xFFD3E4FE),
           borderRadius: BorderRadius.circular(12),
@@ -998,12 +1028,14 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
             children: [
               const Icon(Icons.medical_services_outlined, color: Color(0xFF28006D), size: 20),
               const SizedBox(width: 8),
-              Text(
-                'Attending Provider',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF0B1C30),
+              Expanded(
+                child: Text(
+                  'Attending Provider',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                  ),
                 ),
               ),
             ],
@@ -1102,47 +1134,54 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
 
           // Facility & Clinic Info bottom strip
           Container(
+            width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               color: const Color(0xFFEFF4FF),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      const Icon(Icons.location_on_outlined, size: 16, color: Color(0xFF28006D)),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _data.providerSuite,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF0B1C30),
+            child: LayoutBuilder(
+              builder: (context, constraints) => Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.location_on_outlined, size: 16, color: Color(0xFF28006D)),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            _data.providerSuite,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF0B1C30),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                GestureDetector(
-                  onTap: () => _showActionFeedback('Clinic Info: Open Mon-Fri 8am-6pm • Tel: (555) 234-8901'),
-                  child: Text(
-                    'Clinic Info',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF00696B),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                  GestureDetector(
+                    onTap: () => _showActionFeedback('Clinic Info: Open Mon-Fri 8am-6pm • Tel: (555) 234-8901'),
+                    child: Text(
+                      'Clinic Info',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF00696B),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -1181,12 +1220,14 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
             children: [
               const Icon(Icons.assignment_outlined, color: Color(0xFF28006D), size: 20),
               const SizedBox(width: 8),
-              Text(
-                'Clinical Details',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF0B1C30),
+              Expanded(
+                child: Text(
+                  'Clinical Details',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                  ),
                 ),
               ),
             ],
@@ -1239,8 +1280,11 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
           const SizedBox(height: 14),
 
           // Security Audit Badge
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
                 'Security Audit',
@@ -1257,6 +1301,7 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                   borderRadius: BorderRadius.circular(9999),
                 ),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
                       _data.isVerified ? Icons.verified_user_rounded : Icons.description_outlined,
@@ -1264,14 +1309,16 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                       size: 12,
                     ),
                     const SizedBox(width: 4),
-                    Text(
-                      _data.isVerified
-                          ? 'Clinician Verified'
-                          : (_data.ocrUploadStatus ?? _data.verificationBadgeLabel),
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
+                    Flexible(
+                      child: Text(
+                        _data.isVerified
+                            ? 'Clinician Verified'
+                            : (_data.ocrUploadStatus ?? _data.verificationBadgeLabel),
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   ],
@@ -1289,21 +1336,28 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: isMultiLine ? CrossAxisAlignment.start : CrossAxisAlignment.center,
       children: [
-        Text(
-          label,
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 15,
-            fontWeight: FontWeight.w400,
-            color: const Color(0xFF494552),
+        Flexible(
+          flex: 2,
+          child: Text(
+            label,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 15,
+              fontWeight: FontWeight.w400,
+              color: const Color(0xFF494552),
+            ),
           ),
         ),
-        Text(
-          value,
-          textAlign: TextAlign.right,
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 15,
-            fontWeight: FontWeight.w600,
-            color: const Color(0xFF0B1C30),
+        const SizedBox(width: 12),
+        Expanded(
+          flex: 3,
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: const Color(0xFF0B1C30),
+            ),
           ),
         ),
       ],
@@ -1337,20 +1391,25 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.attach_file_rounded, color: Color(0xFF28006D), size: 20),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Attachments (${_data.attachments.length})',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF0B1C30),
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.attach_file_rounded, color: Color(0xFF28006D), size: 20),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Attachments (${_data.attachments.length})',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF0B1C30),
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Text(
                 totalSize,
                 style: GoogleFonts.plusJakartaSans(
@@ -1493,53 +1552,62 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEDE7F6),
-                      borderRadius: BorderRadius.circular(10),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEDE7F6),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.medication_rounded, color: Color(0xFF28006D), size: 20),
                     ),
-                    child: const Icon(Icons.medication_rounded, color: Color(0xFF28006D), size: 20),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Digital Prescription',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF0B1C30),
-                        ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Digital Prescription',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0B1C30),
+                            ),
+                          ),
+                          Text(
+                            '${_data.previewCode} • ${_data.serviceDate}',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF6B7280),
+                            ),
+                          ),
+                        ],
                       ),
-                      Text(
-                        '${_data.previewCode} • ${_data.serviceDate}',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF6B7280),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE6F4EA),
-                  borderRadius: BorderRadius.circular(9999),
+                    ),
+                  ],
                 ),
-                child: Text(
-                  statusText,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF006E70),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                flex: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE6F4EA),
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                  child: Text(
+                    statusText,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF006E70),
+                    ),
                   ),
                 ),
               ),
@@ -1639,8 +1707,10 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
               );
             }),
           const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            alignment: WrapAlignment.spaceBetween,
             children: [
               Text(
                 'Refills: $refillsText',
@@ -1828,20 +1898,25 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.comment_outlined, color: Color(0xFF28006D), size: 18),
-                  const SizedBox(width: 8),
-                  Text(
-                    "Doctor's Observations",
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF0B1C30),
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.comment_outlined, color: Color(0xFF28006D), size: 18),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        "Doctor's Observations",
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF0B1C30),
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               const Icon(Icons.lock_outline_rounded, color: Color(0xFF7A7583), size: 18),
             ],
           ),
@@ -1872,12 +1947,14 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
             children: [
               const Icon(Icons.access_time_rounded, size: 14, color: Color(0xFF7A7583)),
               const SizedBox(width: 6),
-              Text(
-                'Last updated: ${_data.observationsDate}',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFF7A7583),
+              Expanded(
+                child: Text(
+                  'Last updated: ${_data.observationsDate}',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF7A7583),
+                  ),
                 ),
               ),
             ],

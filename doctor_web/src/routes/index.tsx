@@ -13,6 +13,7 @@ import { RoleRouteGuard } from '@/components/shared/RoleRouteGuard';
 import { AuthLayout } from '@/components/layout/AuthLayout';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { VeterinaryDashboardPage } from '@/pages/veterinary/VeterinaryDashboardPage';
+import { VeterinaryModuleEmptyPage } from '@/pages/veterinary/VeterinaryModuleEmptyPage';
 import { PatientDirectoryPage } from '@/pages/patients/PatientDirectoryPage';
 import { PatientProfilePage } from '@/pages/patients/PatientProfilePage';
 import { PatientRegistrationPage } from '@/pages/patients/PatientRegistrationPage';
@@ -232,6 +233,14 @@ const router = createBrowserRouter([
       {
         path: 'pets',
         element: <VeterinaryPetPage />,
+      },
+      {
+        path: 'appointments',
+        element: <VeterinaryModuleEmptyPage mode="appointments" />,
+      },
+      {
+        path: 'prescriptions',
+        element: <VeterinaryModuleEmptyPage mode="prescriptions" />,
       },
     ],
   },

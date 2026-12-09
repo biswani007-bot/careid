@@ -1,33 +1,67 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../routes/app_routes.dart';
+import '../services/session_service.dart';
 
 /// AppBottomNav — Centralized, Figma-standardized floating bottom navigation shell
 /// (CAREID-AIO-FIGMA: Node 10:325, 10:1105, 10:1512, 10:3209)
-class AppBottomNav extends StatelessWidget {
+class AppBottomNav extends StatefulWidget {
   final int currentIndex;
   final ValueChanged<int>? onTap;
+  final bool? isVeterinarian;
 
   const AppBottomNav({
     super.key,
     required this.currentIndex,
     this.onTap,
+    this.isVeterinarian,
   });
 
+  @override
+  State<AppBottomNav> createState() => _AppBottomNavState();
+}
+
+class _AppBottomNavState extends State<AppBottomNav> {
+  bool _isVeterinarian = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isVeterinarian != null) {
+      _isVeterinarian = widget.isVeterinarian!;
+    } else {
+      _resolveRole();
+    }
+  }
+
+  Future<void> _resolveRole() async {
+    final isVet = await SessionService().isVeterinarianSession();
+    if (mounted && isVet != _isVeterinarian) {
+      setState(() {
+        _isVeterinarian = isVet;
+      });
+    }
+  }
+
+  bool get _effectiveIsVet => widget.isVeterinarian ?? _isVeterinarian;
+
   void _handleTap(BuildContext context, int index) {
-    if (onTap != null) {
-      onTap!(index);
+    if (widget.onTap != null) {
+      widget.onTap!(index);
       return;
     }
 
-    if (index == currentIndex) return;
+    if (index == widget.currentIndex) return;
 
     switch (index) {
       case 0:
         Navigator.pushReplacementNamed(context, AppRoutes.dashboard);
         break;
       case 1:
-        Navigator.pushReplacementNamed(context, AppRoutes.patientDirectory);
+        Navigator.pushReplacementNamed(
+          context,
+          _effectiveIsVet ? AppRoutes.petRecords : AppRoutes.patientDirectory,
+        );
         break;
       case 2:
         Navigator.pushReplacementNamed(context, AppRoutes.appointmentsOverview);
@@ -40,18 +74,23 @@ class AppBottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final viewBottom = MediaQuery.of(context).viewPadding.bottom;
-    final paddingBottom = MediaQuery.of(context).padding.bottom;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isCompact = screenWidth < 360;
+    final viewBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final paddingBottom = MediaQuery.paddingOf(context).bottom;
     final bottomInset = viewBottom > 0 ? viewBottom : paddingBottom;
-    // Responsive bottom safe-area spacing preventing double-margin or overlap
-    final double bottomSpacing = bottomInset > 0 ? bottomInset + 8 : 24.0;
+    final double bottomSpacing = bottomInset > 0 ? bottomInset + 8 : 20.0;
+    final double navMarginH = isCompact ? 12.0 : 18.0;
+    final double navHeight = isCompact ? 78.0 : 82.0;
+    final double centerButtonSize = isCompact ? 60.0 : 64.0;
+    final double centerSpacer = isCompact ? 62.0 : 70.0;
 
     return Center(
       heightFactor: 1.0,
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 420),
-        margin: EdgeInsets.fromLTRB(20, 0, 20, bottomSpacing),
-        height: 82,
+        constraints: const BoxConstraints(maxWidth: 460),
+        margin: EdgeInsets.fromLTRB(navMarginH, 0, navMarginH, bottomSpacing),
+        height: navHeight,
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(9999),
@@ -82,56 +121,52 @@ class AppBottomNav extends StatelessWidget {
               children: [
                 // 0: Home (Node 10:325)
                 Expanded(
-                  child: Center(
-                    child: _buildNavItem(
-                      context: context,
-                      index: 0,
-                      activeIcon: Icons.grid_view_rounded,
-                      inactiveIcon: Icons.grid_view_rounded,
-                      label: 'Home',
-                    ),
+                  child: _buildNavItem(
+                    context: context,
+                    index: 0,
+                    activeIcon: Icons.grid_view_rounded,
+                    inactiveIcon: Icons.grid_view_rounded,
+                    label: 'Home',
                   ),
                 ),
 
-                // 1: Patients (Node 10:330)
+                // 1: Patients / Pet Patients (Node 10:330)
                 Expanded(
-                  child: Center(
-                    child: _buildNavItem(
-                      context: context,
-                      index: 1,
-                      activeIcon: Icons.people_alt_rounded,
-                      inactiveIcon: Icons.people_outline_rounded,
-                      label: 'Patients',
-                    ),
+                  child: _buildNavItem(
+                    context: context,
+                    index: 1,
+                    activeIcon: _effectiveIsVet
+                        ? Icons.pets_rounded
+                        : Icons.people_alt_rounded,
+                    inactiveIcon: _effectiveIsVet
+                        ? Icons.pets_outlined
+                        : Icons.people_outline_rounded,
+                    label: _effectiveIsVet ? 'Pet Patients' : 'Patients',
                   ),
                 ),
 
                 // Center Spacer for floating elevated Scan QR button
-                const SizedBox(width: 44),
+                SizedBox(width: centerSpacer),
 
-                // 2: Schedule (Node 10:335)
+                // 2: Schedule / Pet Visits (Node 10:335)
                 Expanded(
-                  child: Center(
-                    child: _buildNavItem(
-                      context: context,
-                      index: 2,
-                      activeIcon: Icons.calendar_today_rounded,
-                      inactiveIcon: Icons.calendar_today_outlined,
-                      label: 'Schedule',
-                    ),
+                  child: _buildNavItem(
+                    context: context,
+                    index: 2,
+                    activeIcon: Icons.calendar_today_rounded,
+                    inactiveIcon: Icons.calendar_today_outlined,
+                    label: _effectiveIsVet ? 'Pet Visits' : 'Schedule',
                   ),
                 ),
 
                 // 3: Profile (Node 10:340)
                 Expanded(
-                  child: Center(
-                    child: _buildNavItem(
-                      context: context,
-                      index: 3,
-                      activeIcon: Icons.person_rounded,
-                      inactiveIcon: Icons.person_outline_rounded,
-                      label: 'Profile',
-                    ),
+                  child: _buildNavItem(
+                    context: context,
+                    index: 3,
+                    activeIcon: Icons.person_rounded,
+                    inactiveIcon: Icons.person_outline_rounded,
+                    label: 'Profile',
                   ),
                 ),
               ],
@@ -139,42 +174,46 @@ class AppBottomNav extends StatelessWidget {
 
             // Elevated Center Scan QR Button (Figma Node 10:345)
             Positioned(
-              top: -24,
-              child: GestureDetector(
-                onTap: () async {
-                  const channel = MethodChannel('com.careid.doctor/permissions');
-                  String status = 'denied';
-                  try {
-                    status = await channel.invokeMethod<String>('checkCameraPermission') ?? 'denied';
-                  } catch (_) {}
-                  if (!context.mounted) return;
-                  if (status == 'granted') {
-                    Navigator.pushNamed(context, AppRoutes.liveQrScanner);
-                  } else {
-                    Navigator.pushNamed(context, AppRoutes.cameraPermission);
-                  }
-                },
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF5B14B8),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFF8F9FF), width: 4),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x40000000), // rgba(0,0,0,0.25)
-                        blurRadius: 25,
-                        offset: Offset(0, 12),
+              top: -22,
+              child: Semantics(
+                button: true,
+                label: 'Scan QR Code',
+                child: GestureDetector(
+                  onTap: () async {
+                    const channel = MethodChannel('com.careid.doctor/permissions');
+                    String status = 'denied';
+                    try {
+                      status = await channel.invokeMethod<String>('checkCameraPermission') ?? 'denied';
+                    } catch (_) {}
+                    if (!context.mounted) return;
+                    if (status == 'granted') {
+                      Navigator.pushNamed(context, AppRoutes.liveQrScanner);
+                    } else {
+                      Navigator.pushNamed(context, AppRoutes.cameraPermission);
+                    }
+                  },
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: centerButtonSize,
+                    height: centerButtonSize,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF5B14B8),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: const Color(0xFFF8F9FF), width: 4),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x40000000), // rgba(0,0,0,0.25)
+                          blurRadius: 25,
+                          offset: Offset(0, 12),
+                        ),
+                      ],
+                    ),
+                    child: const Center(
+                      child: Icon(
+                        Icons.qr_code_scanner_rounded,
+                        color: Colors.white,
+                        size: 28,
                       ),
-                    ],
-                  ),
-                  child: const Center(
-                    child: Icon(
-                      Icons.qr_code_scanner_rounded,
-                      color: Colors.white,
-                      size: 26,
                     ),
                   ),
                 ),
@@ -193,67 +232,69 @@ class AppBottomNav extends StatelessWidget {
     required IconData inactiveIcon,
     required String label,
   }) {
-    final bool isSelected = currentIndex == index;
+    final bool isSelected = widget.currentIndex == index;
+    final bool isCompact = MediaQuery.sizeOf(context).width < 360;
+    final double iconSize = isCompact ? 24.0 : 26.0;
+    final double labelFontSize = isCompact ? 11.5 : 12.0;
 
-    if (isSelected) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: const Color(0xFF76F1FF),
-          borderRadius: BorderRadius.circular(9999),
-        ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                activeIcon,
-                size: 18,
-                color: const Color(0xFF006D76),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF006D76),
-                  height: 1.4,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      child: InkWell(
+        onTap: () => _handleTap(context, index),
+        borderRadius: BorderRadius.circular(9999),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: isCompact ? 6 : 10,
+              vertical: 6,
+            ),
+            decoration: isSelected
+                ? BoxDecoration(
+                    color: const Color(0xFF76F1FF),
+                    borderRadius: BorderRadius.circular(9999),
+                  )
+                : null,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  isSelected ? activeIcon : inactiveIcon,
+                  size: iconSize,
+                  color: isSelected
+                      ? const Color(0xFF006D76)
+                      : const Color(0xFF494552),
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                SizedBox(
+                  width: double.infinity,
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    textScaler: MediaQuery.textScalerOf(context).clamp(
+                      minScaleFactor: 1.0,
+                      maxScaleFactor: 1.25,
+                    ),
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: labelFontSize,
+                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                      color: isSelected
+                          ? const Color(0xFF006D76)
+                          : const Color(0xFF494552),
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
-      );
-    }
-
-    return GestureDetector(
-      onTap: () => _handleTap(context, index),
-      behavior: HitTestBehavior.opaque,
-      child: FittedBox(
-        fit: BoxFit.scaleDown,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              inactiveIcon,
-              size: 18,
-              color: const Color(0xFF494552),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: const TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 10,
-                fontWeight: FontWeight.w400,
-                color: Color(0xFF494552),
-                height: 1.4,
-              ),
-            ),
-          ],
         ),
       ),
     );

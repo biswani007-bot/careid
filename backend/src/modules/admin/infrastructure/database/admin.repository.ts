@@ -1261,12 +1261,16 @@ export class AdminRepository implements IAdminRepository {
     limit?: number;
     specialty?: string;
     search?: string;
+    clinicalPracticeType?: string;
   }): Promise<{ items: any[]; total: number }> {
     const page = Math.max(1, options.page || 1);
     const limit = Math.min(Math.max(1, options.limit || 50), 100);
     const skip = (page - 1) * limit;
 
     const where: any = { isDeleted: false };
+    if (options.clinicalPracticeType) {
+      where.clinicalPracticeType = options.clinicalPracticeType;
+    }
     if (options.specialty) {
       where.primarySpecialization = { contains: options.specialty, mode: 'insensitive' };
     }
@@ -1292,6 +1296,7 @@ export class AdminRepository implements IAdminRepository {
               facility: { select: { id: true, name: true, facilityType: true } },
             },
           },
+          qualifications: true,
         },
         orderBy: { createdAt: 'desc' },
         skip,
@@ -1313,11 +1318,13 @@ export class AdminRepository implements IAdminRepository {
       providerIdentifier: doc.providerIdentifier,
       yearsOfExperience: doc.yearsOfExperience,
       department: doc.department,
+      professionalSummary: doc.professionalSummary || null,
       verificationStatus: doc.verificationStatus,
       status: doc.user?.status || 'ACTIVE',
       phone: doc.user?.phone || null,
       email: doc.user?.email || null,
       avatarUrl: doc.profilePhotoUrl || null,
+      qualifications: doc.qualifications || [],
       facilities: doc.facilities?.map((df: any) => ({
         id: df.facilityId,
         name: df.facility?.name,

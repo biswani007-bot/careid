@@ -809,7 +809,7 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 14,
           crossAxisSpacing: 14,
-          childAspectRatio: 1.45,
+          childAspectRatio: MediaQuery.textScalerOf(context).scale(1.0) >= 1.4 ? 1.12 : 1.45,
           children: [
             // 1. Add Insurance (Gradient Primary)
             GestureDetector(

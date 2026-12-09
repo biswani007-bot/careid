@@ -30,6 +30,7 @@ export interface IAdminRepository {
     limit?: number;
     specialty?: string;
     search?: string;
+    clinicalPracticeType?: string;
   }): Promise<{ items: any[]; total: number }>;
 
   // Patient Administration (Workstream B)

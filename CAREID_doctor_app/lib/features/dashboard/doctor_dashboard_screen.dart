@@ -1,7 +1,9 @@
 import '../../core/network/api_client.dart';
+import '../../core/theme/app_responsive.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/widgets/doctor_avatar_widget.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/patient_avatar_helper.dart';
 import '../../core/services/session_service.dart';
@@ -30,11 +32,18 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   List<Patient> _livePatients = [];
   List<Patient> _recentPatients = [];
   bool _isLoading = true;
+  bool _isVeterinarian = false;
   String? _dashboardError;
 
   @override
   void initState() {
     super.initState();
+    SystemChrome.setSystemUIOverlayStyle(
+      SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+      ),
+    );
     _loadLiveDashboardData();
   }
 
@@ -52,6 +61,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
     try {
       final session = SessionService();
+      final isVetSession = await session.isVeterinarianSession();
       final sessionMeta = await Future.wait<dynamic>([
         session.getDoctorName(),
         session.getDoctorSpecialization(),
@@ -66,11 +76,9 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       String practiceType = sessionMeta[3] as String;
       final recentIds = sessionMeta[4] as List<String>;
 
-      if (mounted &&
-          (cachedName.isNotEmpty ||
-              cachedTitle.isNotEmpty ||
-              cachedHosp.isNotEmpty)) {
+      if (mounted) {
         setState(() {
+          _isVeterinarian = isVetSession;
           if (cachedName.isNotEmpty) {
             _doctorName = cachedName.startsWith('Dr. ')
                 ? cachedName.substring(4)
@@ -86,7 +94,89 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       List<dynamic>? incomingRes;
       List<dynamic>? notifsRes;
       List<AppointmentModel>? appointmentsRes;
+      List<PetItem>? vetPetsRes;
       String? loadErr;
+
+      if (isVetSession) {
+        await Future.wait([
+          DoctorService().getMyProfile().then((v) {
+            profileRes = v;
+          }).catchError((e) {
+            if (e is ApiException && e.statusCode == 401) {
+              loadErr ??= 'Session expired. Please sign in again.';
+            } else if (e is ApiException && e.statusCode == 403) {
+              loadErr ??=
+                  'Account access restricted (${e.message}). Please check approval status.';
+            } else if (e is ApiException) {
+              loadErr ??= 'Server error (${e.statusCode}): ${e.message}';
+            } else {
+              loadErr ??=
+                  'Unable to connect to CareID server. Check connection and retry.';
+            }
+          }),
+          NotificationService().getNotifications(limit: 20).then((v) {
+            notifsRes = v;
+          }).catchError((_) {}),
+          PetService().getVeterinaryPetsDirectory(limit: 50).then((v) {
+            vetPetsRes = v;
+          }).catchError((e) {
+            if (e is ApiException && e.statusCode == 403) {
+              loadErr ??=
+                  'Veterinary license verification required before accessing pet records.';
+            }
+          }),
+        ]);
+
+        int unread = _unreadNotifications;
+        int critical = _criticalCount;
+        if (notifsRes != null) {
+          unread = notifsRes!.where((n) => n.status != 'READ').length;
+          critical = notifsRes!
+              .where((n) =>
+                  (n.notificationType ?? '').toUpperCase() == 'CRITICAL' ||
+                  (n.notificationType ?? '').toUpperCase() == 'ALERT')
+              .length;
+        }
+
+        final mappedPets = (vetPetsRes ?? []).map((pet) {
+          final shortId = pet.id.length >= 4
+              ? pet.id.substring(0, 4).toUpperCase()
+              : '0000';
+          return Patient(
+            id: pet.id,
+            name: '${pet.name} (${pet.species})',
+            age: pet.age ?? 0,
+            gender: pet.gender ?? 'Unknown',
+            bloodGroup: pet.breed ?? 'Mixed',
+            careId: 'PET-$shortId',
+            queueStatus: 'done',
+            scheduledTime: 'Pet Registry',
+            primaryComplaint: pet.breed ?? pet.species,
+          );
+        }).toList();
+
+        if (mounted) {
+          setState(() {
+            if (profileRes != null) {
+              _doctorName = profileRes!.fullName.startsWith('Dr. ')
+                  ? profileRes!.fullName.substring(4)
+                  : profileRes!.fullName;
+              _doctorTitle = profileRes!.primarySpecialization;
+            }
+            _unreadNotifications = unread;
+            _criticalCount = critical;
+            _todayPatientsCount = 0;
+            _referralsCount = mappedPets.length;
+            _livePatients = const [];
+            _recentPatients = mappedPets;
+            if (loadErr != null) {
+              _dashboardError ??= loadErr;
+            }
+            _isLoading = false;
+          });
+        }
+        return;
+      }
 
       await Future.wait([
         DoctorService().getMyProfile().then((v) {
@@ -336,9 +426,14 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+      ),
+      child: Scaffold(
       backgroundColor: const Color(0xFFF8F9FA),
-      extendBody: true,
+      extendBody: false,
       appBar: PreferredSize(
         preferredSize: const Size.fromHeight(64),
         child: _buildTopAppBar(context),
@@ -358,7 +453,12 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
         child: SafeArea(
           bottom: false,
           child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 140),
+            padding: EdgeInsets.fromLTRB(
+              AppResponsive.horizontalPadding(context),
+              0,
+              AppResponsive.horizontalPadding(context),
+              AppResponsive.bottomNavClearance(context),
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -438,6 +538,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
         ),
       ),
       bottomNavigationBar: _buildBottomNavShell(context),
+      ),
     );
   }
 
@@ -599,11 +700,14 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   // --- Section 1: Top Greeting (Figma Node 10:360) ---
   Widget _buildGreetingSection() {
     final doctorDisplayName = _doctorName.isNotEmpty ? _doctorName : 'Doctor';
-    final doctorTitleDisplay = _doctorTitle.isNotEmpty ? _doctorTitle : 'Clinical Practitioner';
+    final doctorTitleDisplay = _doctorTitle.isNotEmpty
+        ? _doctorTitle
+        : (_isVeterinarian ? 'Veterinary Practitioner' : 'Clinical Practitioner');
     final doctorHospitalDisplay = _doctorHospital.isNotEmpty ? ' • $_doctorHospital' : '';
+    final heroSize = AppResponsive.heroFontSize(context);
 
     return Padding(
-      padding: const EdgeInsets.only(top: 24, bottom: 8),
+      padding: EdgeInsets.only(top: AppResponsive.isCompact(context) ? 16 : 24, bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -615,11 +719,11 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
             ).createShader(bounds),
             child: Text(
               'Good Morning, Dr.\n$doctorDisplayName',
-              style: const TextStyle(
+              style: TextStyle(
                 fontFamily: 'Plus Jakarta Sans',
-                fontSize: 32,
+                fontSize: heroSize,
                 fontWeight: FontWeight.w600,
-                height: 40 / 32,
+                height: 1.25,
                 color: Colors.white,
               ),
             ),
@@ -650,13 +754,13 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
     return Column(
       children: [
-        // Stat 1: Today's Patients (Figma 10:366)
+        // Stat 1: Today's Patients / Pet Appointments (Figma 10:366)
         _buildStatCard(
           icon: Icons.people_alt_rounded,
           iconBg: const Color(0xFFE8DDFF),
           iconColor: const Color(0xFF28006D),
-          label: "TODAY'S PATIENTS",
-          value: todayCountDisplay,
+          label: _isVeterinarian ? 'PET APPOINTMENTS' : "TODAY'S PATIENTS",
+          value: _isVeterinarian ? '0' : todayCountDisplay,
           valueColor: const Color(0xFF28006D),
           bgColor: Colors.white,
           borderColor: const Color(0xFFCBC4D4),
@@ -664,18 +768,20 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
         ),
         const SizedBox(height: 16),
 
-        // Stat 2: Review Referrals (Figma 10:375)
+        // Stat 2: Review Referrals / Pet Patients (Figma 10:375)
         _buildStatCard(
-          icon: Icons.access_time_rounded,
+          icon: _isVeterinarian ? Icons.pets_rounded : Icons.access_time_rounded,
           iconBg: const Color(0xFF87F3FF),
           iconColor: const Color(0xFF006971),
-          label: 'REVIEW REFERRALS',
+          label: _isVeterinarian ? 'PET PATIENTS' : 'REVIEW REFERRALS',
           value: referralsCountDisplay,
           valueColor: const Color(0xFF006971),
           bgColor: Colors.white,
           borderColor: const Color(0xFFCBC4D4),
-          onTap: () =>
-              Navigator.pushNamed(context, AppRoutes.referralDashboard),
+          onTap: () => Navigator.pushNamed(
+            context,
+            _isVeterinarian ? AppRoutes.petRecords : AppRoutes.referralDashboard,
+          ),
         ),
         const SizedBox(height: 16),
 
@@ -743,31 +849,33 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                   child: Center(child: Icon(icon, color: iconColor, size: 22)),
                 ),
                 const SizedBox(width: 16),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      label,
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.6,
-                        height: 16 / 12,
-                        color: labelColor,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.6,
+                          height: 16 / 12,
+                          color: labelColor,
+                        ),
                       ),
-                    ),
-                    Text(
-                      value,
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 24,
-                        fontWeight: FontWeight.w600,
-                        height: 32 / 24,
-                        color: valueColor,
+                      Text(
+                        value,
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 24,
+                          fontWeight: FontWeight.w600,
+                          height: 32 / 24,
+                          color: valueColor,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -779,11 +887,15 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
   // --- Section 3: Primary Quick Actions (Figma Node 10:393) ---
   Widget _buildQuickActionsSection(BuildContext context) {
+    final isCompact = AppResponsive.isCompact(context);
+    final actionHPad = isCompact ? 18.0 : 24.0;
+    final titleSize = isCompact ? 17.0 : 19.0;
+
     return Column(
       children: [
-        // Button 1: Find Patient (Figma 10:394, Gradient)
+        // Button 1: Find Patient / Find Pet Patient (Figma 10:394, Gradient)
         Container(
-          height: 61,
+          constraints: const BoxConstraints(minHeight: 62),
           width: double.infinity,
           decoration: BoxDecoration(
             gradient: const LinearGradient(
@@ -809,47 +921,53 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
             color: Colors.transparent,
             child: InkWell(
               borderRadius: BorderRadius.circular(9999),
-              onTap: () =>
-                  Navigator.pushNamed(context, AppRoutes.patientSearch),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 24),
+              onTap: () => Navigator.pushNamed(
+                context,
+                _isVeterinarian ? AppRoutes.petRecords : AppRoutes.patientSearch,
+              ),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: actionHPad, vertical: 10),
                 child: Row(
                   children: [
                     Icon(
-                      Icons.person_search_rounded,
+                      _isVeterinarian
+                          ? Icons.pets_rounded
+                          : Icons.person_search_rounded,
                       color: Colors.white,
                       size: 24,
                     ),
-                    SizedBox(width: 16),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Find Patient',
+                            _isVeterinarian ? 'Find Pet Patient' : 'Find Patient',
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 20,
+                              fontSize: titleSize,
                               fontWeight: FontWeight.w600,
-                              height: 28 / 20,
+                              height: 1.35,
                               color: Colors.white,
                             ),
                           ),
                           Text(
-                            'Search by Name or ID',
-                            style: TextStyle(
+                            _isVeterinarian
+                                ? 'Open Pet Medical Records'
+                                : 'Search by Name or ID',
+                            style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 14,
+                              fontSize: 13.5,
                               fontWeight: FontWeight.w400,
-                              height: 20 / 14,
+                              height: 1.35,
                               color: Color(0xCCFFFFFF),
                             ),
                           ),
                         ],
                       ),
                     ),
-                    Icon(
+                    const Icon(
                       Icons.chevron_right_rounded,
                       color: Colors.white,
                       size: 22,
@@ -864,7 +982,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
         // Button 2: Scan QR (Figma 10:403, Solid Teal)
         Container(
-          height: 61,
+          constraints: const BoxConstraints(minHeight: 62),
           width: double.infinity,
           decoration: BoxDecoration(
             color: const Color(0xFF006971),
@@ -888,16 +1006,16 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
               borderRadius: BorderRadius.circular(9999),
               onTap: () =>
                   Navigator.pushNamed(context, AppRoutes.cameraPermission),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 24),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: actionHPad, vertical: 10),
                 child: Row(
                   children: [
-                    Icon(
+                    const Icon(
                       Icons.qr_code_scanner_rounded,
                       color: Colors.white,
                       size: 24,
                     ),
-                    SizedBox(width: 16),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -907,26 +1025,26 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                             'Scan QR',
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 20,
+                              fontSize: titleSize,
                               fontWeight: FontWeight.w600,
-                              height: 28 / 20,
+                              height: 1.35,
                               color: Colors.white,
                             ),
                           ),
-                          Text(
+                          const Text(
                             'Launch visit interface',
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 14,
+                              fontSize: 13.5,
                               fontWeight: FontWeight.w400,
-                              height: 20 / 14,
+                              height: 1.35,
                               color: Color(0xCCFFFFFF),
                             ),
                           ),
                         ],
                       ),
                     ),
-                    Icon(
+                    const Icon(
                       Icons.chevron_right_rounded,
                       color: Colors.white,
                       size: 22,
@@ -940,7 +1058,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
         const SizedBox(height: 12),
         // Button 3: Patient Messages (Clinical Two-Way Chat)
         Container(
-          height: 61,
+          constraints: const BoxConstraints(minHeight: 62),
           width: double.infinity,
           decoration: BoxDecoration(
             color: Colors.white,
@@ -960,30 +1078,32 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
               borderRadius: BorderRadius.circular(9999),
               onTap: () => Navigator.pushNamed(context, AppRoutes.patientMessages),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 22),
+                padding: EdgeInsets.symmetric(horizontal: actionHPad, vertical: 10),
                 child: Row(
-                  children: const [
-                    Icon(
+                  children: [
+                    const Icon(
                       Icons.chat_bubble_outline_rounded,
                       color: Color(0xFF0066CC),
                       size: 22,
                     ),
-                    SizedBox(width: 14),
+                    const SizedBox(width: 14),
                     Expanded(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Patient Messages',
+                            _isVeterinarian
+                                ? 'Pet Owner Messages'
+                                : 'Patient Messages',
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 17,
+                              fontSize: isCompact ? 16.0 : 17.0,
                               fontWeight: FontWeight.w600,
-                              color: Color(0xFF0F172A),
+                              color: const Color(0xFF0F172A),
                             ),
                           ),
-                          Text(
+                          const Text(
                             'Open two-way clinical chat',
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
@@ -995,7 +1115,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                         ],
                       ),
                     ),
-                    Icon(
+                    const Icon(
                       Icons.chevron_right_rounded,
                       color: Color(0xFF0066CC),
                       size: 22,
@@ -1006,11 +1126,13 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
+        if (!_isVeterinarian) ...[
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final stackButtons = constraints.maxWidth < 440 ||
+                  AppResponsive.isHighTextScale(context);
+              final createBtn = OutlinedButton.icon(
                 onPressed: () => Navigator.pushNamed(
                   context,
                   AppRoutes.treatmentOfferCreate,
@@ -1018,7 +1140,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                 icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
                 label: const Text(
                   'Create Treatment Offer',
-                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
                 ),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF5B14B8),
@@ -1029,11 +1151,8 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                     borderRadius: BorderRadius.circular(9999),
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: OutlinedButton.icon(
+              );
+              final listBtn = OutlinedButton.icon(
                 onPressed: () => Navigator.pushNamed(
                   context,
                   AppRoutes.treatmentOffers,
@@ -1041,7 +1160,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                 icon: const Icon(Icons.assignment_outlined, size: 18),
                 label: const Text(
                   'Treatment Offers',
-                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
                 ),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF006971),
@@ -1052,31 +1171,48 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                     borderRadius: BorderRadius.circular(9999),
                   ),
                 ),
+              );
+              if (stackButtons) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    createBtn,
+                    const SizedBox(height: 10),
+                    listBtn,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: createBtn),
+                  const SizedBox(width: 10),
+                  Expanded(child: listBtn),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => Navigator.pushNamed(
+                context,
+                AppRoutes.acceptedTreatmentOffers,
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        SizedBox(
-          width: double.infinity,
-          child: OutlinedButton.icon(
-            onPressed: () => Navigator.pushNamed(
-              context,
-              AppRoutes.acceptedTreatmentOffers,
-            ),
-            icon: const Icon(Icons.verified_outlined, size: 18),
-            label: const Text('Accepted Treatment Offers Queue'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF10B981),
-              backgroundColor: Colors.white,
-              side: const BorderSide(color: Color(0xFF10B981), width: 1.2),
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(9999),
+              icon: const Icon(Icons.verified_outlined, size: 18),
+              label: const Text('Accepted Treatment Offers Queue'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF10B981),
+                backgroundColor: Colors.white,
+                side: const BorderSide(color: Color(0xFF10B981), width: 1.2),
+                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9999),
+                ),
               ),
             ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -1087,17 +1223,21 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         // Live Queue Header & Filter Tabs (Figma 10:414)
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          crossAxisAlignment: CrossAxisAlignment.center,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 12,
           children: [
             // Left: Title "Live Queue" & "View All"
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 4,
               children: [
-                const Text(
-                  'Live\nQueue',
-                  style: TextStyle(
+                Text(
+                  _isVeterinarian ? 'Pet\nQueue' : 'Live\nQueue',
+                  style: const TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 20,
                     fontWeight: FontWeight.w600,
@@ -1105,7 +1245,6 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                     color: Color(0xFF191C1D),
                   ),
                 ),
-                const SizedBox(width: 8),
                 GestureDetector(
                   onTap: () => Navigator.pushNamed(
                     context,
@@ -1126,19 +1265,22 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
             ),
 
             // Right: Filter Tabs (Waiting, In Progress, Done)
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEDEEEF),
-                borderRadius: BorderRadius.circular(9999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _buildQueueTabItem('Waiting', 0),
-                  _buildQueueTabItem('In Progress', 1),
-                  _buildQueueTabItem('Done', 2),
-                ],
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEDEEEF),
+                  borderRadius: BorderRadius.circular(9999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildQueueTabItem('Waiting', 0),
+                    _buildQueueTabItem('In Progress', 1),
+                    _buildQueueTabItem('Done', 2),
+                  ],
+                ),
               ),
             ),
           ],
@@ -1150,9 +1292,11 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           Container(
             padding: const EdgeInsets.symmetric(vertical: 24),
             alignment: Alignment.center,
-            child: const Text(
-              'No patients in this queue',
-              style: TextStyle(
+            child: Text(
+              _isVeterinarian
+                  ? 'No pet appointments in this queue'
+                  : 'No patients in this queue',
+              style: const TextStyle(
                 fontFamily: 'Plus Jakarta Sans',
                 fontSize: 14,
                 color: Color(0xFF494552),
@@ -1575,9 +1719,9 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Recently Viewed',
-            style: TextStyle(
+          Text(
+            _isVeterinarian ? 'Pet Patients' : 'Recently Viewed',
+            style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 16,
               fontWeight: FontWeight.w600,
@@ -1594,9 +1738,11 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
               border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
             ),
             alignment: Alignment.center,
-            child: const Text(
-              'No recently viewed patients in this session',
-              style: TextStyle(
+            child: Text(
+              _isVeterinarian
+                  ? 'No pet patients assigned yet'
+                  : 'No recently viewed patients in this session',
+              style: const TextStyle(
                 fontFamily: 'Plus Jakarta Sans',
                 fontSize: 13,
                 color: Color(0xFF494552),
@@ -1610,11 +1756,11 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Text(
-            'Recently Viewed',
-            style: TextStyle(
+            _isVeterinarian ? 'Pet Patients' : 'Recently Viewed',
+            style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 16,
               fontWeight: FontWeight.w600,
@@ -1642,7 +1788,9 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                 onTap: () {
                   Navigator.pushNamed(
                     context,
-                    AppRoutes.patientProfile,
+                    _isVeterinarian
+                        ? AppRoutes.petRecords
+                        : AppRoutes.patientProfile,
                     arguments: patient,
                   );
                 },
@@ -1716,6 +1864,9 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
   // --- Bottom Navigation Shell (Figma Node 10:323, 10:324) ---
   Widget _buildBottomNavShell(BuildContext context) {
-    return const AppBottomNav(currentIndex: 0);
+    return AppBottomNav(
+      currentIndex: 0,
+      isVeterinarian: _isVeterinarian,
+    );
   }
 }

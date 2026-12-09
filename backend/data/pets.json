@@ -246,6 +246,26 @@
     "id": "17184534-c6d8-4769-8c0b-73582b5def2a",
     "vaccinations": [],
     "createdAt": "2026-12-01T21:27:46.019Z",
-    "updatedAt": "2026-12-01T21:27:46.019Z"
+    "updatedAt": "2026-12-01T21:27:46.019Z",
+    "clinicalRecords": []
+  },
+  {
+    "ownerUserId": "dev-user-1",
+    "name": "Sandbox Dog",
+    "species": "CANINE",
+    "id": "373c98d2-89cb-490a-8df3-ff69a5750601",
+    "vaccinations": [],
+    "createdAt": "2026-12-08T19:05:40.825Z",
+    "updatedAt": "2026-12-08T19:05:40.825Z",
+    "clinicalRecords": []
+  },
+  {
+    "ownerUserId": "dev-user-1",
+    "name": "Sandbox Dog",
+    "species": "CANINE",
+    "id": "892ca327-6230-4f5a-827a-71002d80aae0",
+    "vaccinations": [],
+    "createdAt": "2026-12-08T19:06:41.517Z",
+    "updatedAt": "2026-12-08T19:06:41.517Z"
   }
 ]

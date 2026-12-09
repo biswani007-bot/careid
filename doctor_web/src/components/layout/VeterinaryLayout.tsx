@@ -11,10 +11,12 @@ import {
   Plus,
   Search,
   Settings,
-  ShieldCheck,
   Syringe,
   FileText,
   MessageSquare,
+  Calendar,
+  Menu,
+  X,
 } from 'lucide-react';
 import { Logo } from '@/components/shared/Logo';
 import { Breadcrumbs } from './Breadcrumbs';
@@ -37,8 +39,11 @@ export const VeterinaryLayout: React.FC = () => {
 
   const isDashboardRoute = location.pathname === '/veterinary/dashboard' || location.pathname === '/veterinary';
   const isPetsRoute = location.pathname.startsWith('/veterinary/pets') || location.pathname === '/pets';
+  const isAppointmentsRoute = location.pathname.startsWith('/veterinary/appointments');
+  const isPrescriptionsRoute = location.pathname.startsWith('/veterinary/prescriptions');
 
   const [isPetsExpanded, setIsPetsExpanded] = useState<boolean>(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
 
   const currentTab = new URLSearchParams(location.search).get('tab');
@@ -57,14 +62,27 @@ export const VeterinaryLayout: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8f9fa] text-[#191c1d] flex font-sans">
-      {/* Dedicated Veterinary Clinical Sidebar */}
+    <div className="min-h-screen bg-[#f8f9fa] text-[#191c1d] flex font-sans overflow-x-hidden">
+      {/* Mobile/Tablet Backdrop Overlay */}
+      {isSidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/30 xl:hidden"
+          onClick={() => setIsSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Left: Full-Height Dedicated Clinical Sidebar (Matches Human Doctor Portal) */}
       <aside
-        className="w-64 shrink-0 bg-[#f3f4f5] border-r border-[#e1e3e4] h-screen sticky top-0 flex flex-col justify-between overflow-y-auto z-40"
+        className={cn(
+          'fixed inset-y-0 left-0 z-50 w-64 shrink-0 bg-[#f3f4f5] border-r border-[#e1e3e4] h-screen flex flex-col justify-between overflow-y-auto transition-transform duration-200 ease-in-out',
+          'xl:sticky xl:top-0 xl:z-40 xl:translate-x-0',
+          isSidebarOpen ? 'translate-x-0' : '-translate-x-full'
+        )}
         aria-label="CareID Veterinary Portal Navigation"
       >
         <div className="flex flex-col">
-          {/* 1. CareID Brand Logo with Veterinary Badge */}
+          {/* 1. CareID Brand Logo */}
           <div className="pt-6 px-6 h-14 flex items-center justify-between">
             <NavLink
               to="/veterinary/dashboard"
@@ -73,10 +91,14 @@ export const VeterinaryLayout: React.FC = () => {
             >
               <Logo className="h-6 w-auto" />
             </NavLink>
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#006971]/10 text-[#006971]">
-              <PawPrint className="size-3" />
-              <span>VET</span>
-            </span>
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(false)}
+              className="xl:hidden p-1.5 rounded-lg text-[#494552] hover:bg-slate-200/70 focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
+              aria-label="Close navigation sidebar"
+            >
+              <X className="size-5" />
+            </button>
           </div>
 
           {/* 2. Attending Veterinarian Summary Card */}
@@ -107,15 +129,20 @@ export const VeterinaryLayout: React.FC = () => {
             </div>
           </div>
 
-          {/* 3. Quick Action: New Clinical Encounter */}
-          <div className="mt-6 px-6">
+          {/* 3. Veterinary Consultation CTA Button (Matches Human Doctor Portal) */}
+          <div className="mt-8 ml-6">
             <button
               type="button"
               onClick={() => navigate('/veterinary/pets')}
-              className="w-full h-10 flex items-center justify-center gap-2 bg-[#5b14b8] hover:bg-[#3f1d8b] text-white text-sm font-medium rounded-full transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:ring-offset-2"
+              className={cn(
+                'w-[198px] h-11 rounded-full text-white font-medium text-sm',
+                'bg-gradient-to-b from-[#a44cff] to-[#5b14b8]',
+                'flex items-center justify-center gap-2 shadow-sm',
+                'hover:opacity-95 transition-opacity focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:ring-offset-2'
+              )}
             >
               <Plus className="size-4 shrink-0" aria-hidden="true" />
-              <span>Document Encounter</span>
+              <span className="truncate">Vet Consultation</span>
             </button>
           </div>
 
@@ -164,7 +191,7 @@ export const VeterinaryLayout: React.FC = () => {
                     className={cn('size-5 shrink-0', isPetsRoute ? 'text-[#ab8efd]' : 'text-[#494552]')}
                     aria-hidden="true"
                   />
-                  <span>Companion Animals</span>
+                  <span>Pet Patients</span>
                 </div>
                 <ChevronDown
                   className={cn(
@@ -202,7 +229,7 @@ export const VeterinaryLayout: React.FC = () => {
                     )}
                   >
                     <FileText className="size-4 shrink-0" />
-                    <span>Pet Health Vault</span>
+                    <span>Pet Medical Records</span>
                   </NavLink>
 
                   <NavLink
@@ -233,6 +260,46 @@ export const VeterinaryLayout: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {/* Pet Appointments */}
+            <NavLink
+              to="/veterinary/appointments"
+              className={cn(
+                'w-full h-11 flex items-center gap-3 px-4 rounded-full text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
+                isAppointmentsRoute
+                  ? 'bg-[#3f1d8b] text-[#ab8efd] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
+                  : 'text-[#494552] hover:bg-slate-200/60 hover:text-[#191c1d]'
+              )}
+            >
+              <Calendar
+                className={cn(
+                  'size-5 shrink-0',
+                  isAppointmentsRoute ? 'text-[#ab8efd]' : 'text-[#494552]'
+                )}
+                aria-hidden="true"
+              />
+              <span>Pet Appointments</span>
+            </NavLink>
+
+            {/* Veterinary Prescriptions */}
+            <NavLink
+              to="/veterinary/prescriptions"
+              className={cn(
+                'w-full h-11 flex items-center gap-3 px-4 rounded-full text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
+                isPrescriptionsRoute
+                  ? 'bg-[#3f1d8b] text-[#ab8efd] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
+                  : 'text-[#494552] hover:bg-slate-200/60 hover:text-[#191c1d]'
+              )}
+            >
+              <FileText
+                className={cn(
+                  'size-5 shrink-0',
+                  isPrescriptionsRoute ? 'text-[#ab8efd]' : 'text-[#494552]'
+                )}
+                aria-hidden="true"
+              />
+              <span>Veterinary Prescriptions</span>
+            </NavLink>
 
             {/* Office Chat (CR-07) */}
             <NavLink
@@ -290,25 +357,31 @@ export const VeterinaryLayout: React.FC = () => {
       {/* Main Container */}
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
         {/* Top Header Bar */}
-        <header className="h-16 px-6 bg-white border-b border-[#e1e3e4] flex items-center justify-between gap-4 sticky top-0 z-30 shrink-0">
-          {/* Companion Animal Search */}
-          <form onSubmit={handleGlobalSearch} className="flex-1 max-w-md relative">
-            <Search className="size-4 text-[#79747e] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search companion animals, species, breed, microchip, or owner..."
-              className="w-full h-10 pl-10 pr-4 text-sm bg-[#f8f9fa] border border-[#e1e3e4] rounded-full focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:border-transparent transition-all placeholder:text-[#79747e]"
-            />
-          </form>
+        <header className="h-16 px-4 sm:px-6 bg-white border-b border-[#e1e3e4] flex items-center justify-between gap-4 sticky top-0 z-30 shrink-0">
+          <div className="flex items-center gap-3 flex-1 max-w-md">
+            <button
+              type="button"
+              onClick={() => setIsSidebarOpen(true)}
+              className="xl:hidden p-2 rounded-lg text-[#494552] hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
+              aria-label="Open navigation sidebar"
+            >
+              <Menu className="size-5" />
+            </button>
+            {/* Pet Patient Search */}
+            <form onSubmit={handleGlobalSearch} className="flex-1 relative">
+              <Search className="size-4 text-[#79747e] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Search pet patients, species, breed, microchip..."
+                className="w-full h-10 pl-10 pr-4 text-sm bg-[#f8f9fa] border border-[#e1e3e4] rounded-full focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:border-transparent transition-all placeholder:text-[#79747e]"
+              />
+            </form>
+          </div>
 
-          {/* Right Header Utilities */}
+          {/* Right Header Utilities (Matches Human Doctor Portal) */}
           <div className="flex items-center gap-3">
-            <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#006971]/10 text-[#006971] border border-[#006971]/20">
-              <ShieldCheck className="size-3.5" />
-              <span>Veterinary Workspace Active</span>
-            </span>
 
             <button
               type="button"

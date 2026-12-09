@@ -26,7 +26,11 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
   @override
   void initState() {
     super.initState();
-    _loadLiveProfileHubData();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _loadLiveProfileHubData();
+      }
+    });
   }
 
   Future<void> _loadLiveProfileHubData() async {
@@ -181,7 +185,12 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
           SafeArea(
             bottom: false,
             child: ListView(
-              padding: const EdgeInsets.only(top: 72, left: 16, right: 16, bottom: 110),
+              padding: EdgeInsets.only(
+                top: 72,
+                left: 16,
+                right: 16,
+                bottom: 132 + MediaQuery.paddingOf(context).bottom,
+              ),
               children: [
                 _buildProfileHeaderCard(),
                 const SizedBox(height: 24),
@@ -227,7 +236,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
       child: SafeArea(
         bottom: false,
         child: Container(
-          height: 64,
+          constraints: const BoxConstraints(minHeight: 64),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -243,14 +252,14 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                 },
                 borderRadius: BorderRadius.circular(9999),
                 child: Container(
-                  width: 40,
-                  height: 40,
+                  width: 44,
+                  height: 44,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: Colors.white,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: const Color(0xFFCBC4D4).withOpacity(0.3),
+                      color: const Color(0xFFCBC4D4).withValues(alpha: 0.3),
                     ),
                   ),
                   child: const Icon(
@@ -261,30 +270,39 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                 ),
               ),
 
+              const SizedBox(width: 8),
+
               // Title
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    context.tr('profile'),
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: const Color(0xFF28006D),
+              Expanded(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        context.tr('profile'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          color: const Color(0xFF28006D),
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Image.asset(
-                    'assets/images/card_id_badge.png',
-                    height: 20,
-                    fit: BoxFit.contain,
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Image.asset(
+                      'assets/images/card_id_badge.png',
+                      height: 20,
+                      fit: BoxFit.contain,
+                    ),
+                  ],
+                ),
               ),
+
+              const SizedBox(width: 6),
 
               // Language Toggle Pill
               Container(
-                height: 32,
                 decoration: BoxDecoration(
                   color: const Color(0xFFF1F3FE),
                   borderRadius: BorderRadius.circular(9999),
@@ -307,6 +325,8 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                 ),
               ),
 
+              const SizedBox(width: 6),
+
               const CareIDNotificationButton(),
             ],
           ),
@@ -320,18 +340,18 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
     return GestureDetector(
       onTap: () => AppLocaleManager.instance.setLanguage(lang),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
           color: isSelected ? const Color(0xFF5B14B8) : Colors.transparent,
           borderRadius: BorderRadius.circular(9999),
         ),
         child: Text(
           lang,
-          style: GoogleFonts.inter(
-            fontSize: 11,
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 12,
             fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
             color: isSelected ? Colors.white : const Color(0xFF414754),
-            letterSpacing: 0.5,
+            letterSpacing: 0.4,
           ),
         ),
       ),
@@ -439,8 +459,9 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
               // Name
               Text(
                 profile.fullName.trim().isNotEmpty ? profile.fullName : 'Not provided',
+                textAlign: TextAlign.center,
                 style: GoogleFonts.plusJakartaSans(
-                  fontSize: 28,
+                  fontSize: MediaQuery.sizeOf(context).width < 360 ? 24 : 28,
                   fontWeight: FontWeight.bold,
                   color: const Color(0xFF0B1C30),
                 ),
@@ -449,8 +470,11 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
               const SizedBox(height: 6),
 
               // Member Meta Row
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -463,14 +487,13 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                           ? profile.patientId
                           : 'CareID',
                       style: GoogleFonts.plusJakartaSans(
-                        fontSize: 14,
+                        fontSize: 13.5,
                         fontWeight: FontWeight.w600,
                         color: const Color(0xFF494552),
-                        letterSpacing: 0.28,
+                        letterSpacing: 0.25,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
                   Text(
                     DemoPatientProfileStore.instance.memberSince.isNotEmpty
                         ? 'Member Since ${DemoPatientProfileStore.instance.memberSince}'

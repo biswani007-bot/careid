@@ -91,6 +91,11 @@ export const resolveActiveSidebarLeaf = (pathname: string, activeNav?: string): 
     return 'pets';
   }
 
+  // 8b. Veterinary Doctors (isolated from Human Doctors)
+  if (p === '/admin/veterinary-doctors' || p.startsWith('/admin/veterinary-doctors') || activeNav === 'veterinary-doctors') {
+    return 'veterinary-doctors';
+  }
+
   // 9. Doctors
   if (p === '/admin/doctors' || p.startsWith('/admin/doctors') || p.startsWith('/doctors') || activeNav === 'doctors') {
     return 'doctors';
@@ -332,6 +337,21 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           </span>
           <span className="sidebar-nav-label">
             {t('dashboard.nav.pets', 'Pet Vault')}
+          </span>
+        </button>
+
+        {/* Veterinary Doctors */}
+        <button
+          type="button"
+          className={`sidebar-nav-item ${activeLeaf === 'veterinary-doctors' ? 'active' : ''}`}
+          onClick={() => handleNavClick('/admin/veterinary-doctors')}
+          aria-current={activeLeaf === 'veterinary-doctors' ? 'page' : undefined}
+        >
+          <span className="sidebar-nav-icon flex items-center justify-center text-[#006a60]">
+            <PawPrint size={18} />
+          </span>
+          <span className="sidebar-nav-label">
+            {t('dashboard.nav.veterinaryDoctors', 'Veterinary Doctors')}
           </span>
         </button>
 

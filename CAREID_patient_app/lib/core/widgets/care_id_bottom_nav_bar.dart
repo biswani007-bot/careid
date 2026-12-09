@@ -196,9 +196,21 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isCompact = screenWidth < 360;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.8);
+    final barContentHeight = 78.0 + (textScale - 1.0) * 18.0;
+    final totalBarHeight = barContentHeight + bottomInset;
+    final fabSize = isCompact ? 60.0 : 62.0;
+    const fabOverhang = 16.0;
+    final outerHeight = totalBarHeight + fabOverhang;
+    final centerGap = fabSize + (isCompact ? 8.0 : 14.0);
+    final horizontalPad = isCompact ? 4.0 : 8.0;
+
     return AnimatedContainer(
       duration: const Duration(milliseconds: 200),
-      height: _isMenuOpen ? 170 : 84,
+      height: _isMenuOpen ? outerHeight + 86.0 : outerHeight,
       child: Stack(
         clipBehavior: Clip.none,
         alignment: Alignment.bottomCenter,
@@ -208,7 +220,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
             bottom: 0,
             left: 0,
             right: 0,
-            height: 84,
+            height: outerHeight,
             child: Stack(
               clipBehavior: Clip.none,
               alignment: Alignment.bottomCenter,
@@ -217,25 +229,30 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                   child: BackdropFilter(
                     filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
                     child: Container(
-                      height: 68,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      height: totalBarHeight,
+                      padding: EdgeInsets.only(
+                        left: horizontalPad,
+                        right: horizontalPad,
+                        bottom: bottomInset,
+                      ),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.85),
+                        color: Colors.white.withValues(alpha: 0.92),
                         border: Border(
                           top: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.80),
+                            color: const Color(0xFFE7ECF6).withValues(alpha: 0.90),
                             width: 1.0,
                           ),
                         ),
                         boxShadow: const [
                           BoxShadow(
-                            color: Color(0x0A3F1D8B),
+                            color: Color(0x0F3F1D8B),
                             blurRadius: 24,
                             offset: Offset(0, -8),
                           ),
                         ],
                       ),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           // Tab 0: Home
                           Expanded(
@@ -243,6 +260,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                               label: context.tr('nav_home'),
                               iconPath: 'assets/icons/nav_home_clean.svg',
                               isActive: widget.currentIndex == 0,
+                              isCompact: isCompact,
                               onTap: () => _handleTabTap(0),
                             ),
                           ),
@@ -253,12 +271,13 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                               label: context.tr('nav_records'),
                               iconPath: 'assets/icons/nav_records_clean.svg',
                               isActive: widget.currentIndex == 1,
+                              isCompact: isCompact,
                               onTap: () => _handleTabTap(1),
                             ),
                           ),
 
                           // Central gap for Elevated FAB
-                          const SizedBox(width: 60),
+                          SizedBox(width: centerGap),
 
                           // Tab 2: Doctor / Family
                           Expanded(
@@ -266,6 +285,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                               label: context.tr('nav_doctors'),
                               iconPath: 'assets/icons/nav_doctor_clean.svg',
                               isActive: widget.currentIndex == 2,
+                              isCompact: isCompact,
                               onTap: () => _handleTabTap(2),
                             ),
                           ),
@@ -276,6 +296,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                               label: context.tr('nav_profile'),
                               iconPath: 'assets/icons/nav_profile_clean.svg',
                               isActive: widget.currentIndex == 3,
+                              isCompact: isCompact,
                               onTap: () => _handleTabTap(3),
                             ),
                           ),
@@ -285,37 +306,41 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
                   ),
                 ),
 
-                // Central Elevated Floating Action Button
+                // Central Elevated Floating Action Button (60-62 dp)
                 Positioned(
-                  top: -2,
-                  child: GestureDetector(
-                    onTap: _toggleMenu,
-                    behavior: HitTestBehavior.opaque,
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: _isMenuOpen ? const Color(0xFF3F1D8B) : const Color(0xFF5B14B8),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 4),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF5B14B8).withValues(alpha: _isMenuOpen ? 0.60 : 0.40),
-                            blurRadius: _isMenuOpen ? 20 : 16,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                      ),
-                      child: Center(
-                        child: AnimatedRotation(
-                          turns: _isMenuOpen ? 0.125 : 0.0,
-                          duration: const Duration(milliseconds: 200),
-                          child: SvgPicture.asset(
-                            'assets/icons/nav_qr_scan.svg',
-                            width: 20,
-                            height: 22,
-                            colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+                  top: 0,
+                  child: Semantics(
+                    button: true,
+                    label: 'Scan record or insurance card',
+                    child: GestureDetector(
+                      onTap: _toggleMenu,
+                      behavior: HitTestBehavior.opaque,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        width: fabSize,
+                        height: fabSize,
+                        decoration: BoxDecoration(
+                          color: _isMenuOpen ? const Color(0xFF3F1D8B) : const Color(0xFF5B14B8),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 3.5),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF5B14B8).withValues(alpha: _isMenuOpen ? 0.60 : 0.40),
+                              blurRadius: _isMenuOpen ? 20 : 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Center(
+                          child: AnimatedRotation(
+                            turns: _isMenuOpen ? 0.125 : 0.0,
+                            duration: const Duration(milliseconds: 200),
+                            child: SvgPicture.asset(
+                              'assets/icons/nav_qr_scan.svg',
+                              width: 24,
+                              height: 24,
+                              colorFilter: const ColorFilter.mode(Colors.white, BlendMode.srcIn),
+                            ),
                           ),
                         ),
                       ),
@@ -329,7 +354,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
           // 2. Dismiss Backdrop (only active and interactive when open)
           if (_isMenuOpen)
             Positioned.fill(
-              bottom: 84,
+              bottom: totalBarHeight,
               child: GestureDetector(
                 onTap: _closeMenu,
                 behavior: HitTestBehavior.opaque,
@@ -341,7 +366,7 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
 
           // 3. Option Bubbles Layer (PAINTED ON TOP OF NAVIGATION BAR)
           Positioned(
-            bottom: 96,
+            bottom: totalBarHeight + 18,
             child: ScaleTransition(
               scale: _expandAnimation,
               alignment: Alignment.bottomCenter,
@@ -444,52 +469,59 @@ class _CareIDBottomNavBarState extends State<CareIDBottomNavBar>
     required String label,
     required String iconPath,
     required bool isActive,
+    required bool isCompact,
     required VoidCallback onTap,
   }) {
+    final iconSize = isCompact ? 26.0 : 27.0;
+    final pillWidth = isCompact ? 50.0 : 58.0;
+    final labelFontSize = isCompact ? 12.0 : 13.0;
+
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Container(
-              width: 54,
-              height: 29,
-              decoration: BoxDecoration(
-                color: isActive ? const Color(0xCC75F2FE) : Colors.transparent,
-                borderRadius: BorderRadius.circular(14.5),
-              ),
-              child: Center(
-                child: SvgPicture.asset(
-                  iconPath,
-                  width: 20,
-                  height: 20,
-                  colorFilter: ColorFilter.mode(
-                    isActive ? const Color(0xFF002022) : const Color(0xFF494552),
-                    BlendMode.srcIn,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Container(
+                width: pillWidth,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: isActive ? const Color(0xCC75F2FE) : Colors.transparent,
+                  borderRadius: BorderRadius.circular(18),
+                ),
+                child: Center(
+                  child: SvgPicture.asset(
+                    iconPath,
+                    width: iconSize,
+                    height: iconSize,
+                    colorFilter: ColorFilter.mode(
+                      isActive ? const Color(0xFF002022) : const Color(0xFF494552),
+                      BlendMode.srcIn,
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 3),
-            Flexible(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
+              const SizedBox(height: 4),
+              Flexible(
                 child: Text(
                   label,
                   maxLines: 1,
                   softWrap: false,
+                  overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.plusJakartaSans(
-                    fontSize: 10,
-                    fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                    color: isActive ? const Color(0xFF0B1C30) : const Color(0xFF494552),
+                    fontSize: labelFontSize,
+                    height: 1.15,
+                    fontWeight: isActive ? FontWeight.w700 : FontWeight.w600,
+                    color: isActive ? const Color(0xFF28006D) : const Color(0xFF494552),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

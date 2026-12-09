@@ -65,7 +65,7 @@ class ApiClient {
   ApiClient._internal();
 
   final SessionService _session = SessionService();
-  http.Client _httpClient = _createHttpClient();
+  final http.Client _httpClient = _createHttpClient();
   static final Random _jitterRandom = Random();
   Completer<bool>? _refreshCompleter;
 
@@ -74,13 +74,6 @@ class ApiClient {
       ..connectionTimeout = const Duration(seconds: 6)
       ..idleTimeout = const Duration(seconds: 30);
     return IOClient(ioClient);
-  }
-
-  void _resetHttpClient() {
-    try {
-      _httpClient.close();
-    } catch (_) {}
-    _httpClient = _createHttpClient();
   }
 
   @visibleForTesting
@@ -146,7 +139,7 @@ class ApiClient {
       );
     }
 
-    const int maxTransientRetries = 2;
+    const int maxTransientRetries = 3;
     for (int attempt = 0; attempt <= maxTransientRetries; attempt++) {
       final String attemptBaseUrl = ApiConstants.baseUrl;
       try {
@@ -167,7 +160,6 @@ class ApiClient {
         }
         return response;
       } on SocketException catch (e) {
-        _resetHttpClient();
         debugPrint('[DoctorApiClient] SocketException (attempt $attempt): ${e.message}');
         if (attempt < maxTransientRetries) {
           final switched = ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
@@ -183,33 +175,45 @@ class ApiClient {
           message: 'Unable to reach CareID server. Please check your connection and try again.',
         );
       } on HttpException catch (e) {
-        _resetHttpClient();
         debugPrint('[DoctorApiClient] HttpException (attempt $attempt): ${e.message}');
-        if (allowRetry && attempt < maxTransientRetries) {
-          await _backoffWithJitter(attempt);
-          continue;
+        if (attempt < maxTransientRetries) {
+          final switched = ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
+          if (switched || allowRetry) {
+            if (!switched) {
+              await _backoffWithJitter(attempt);
+            }
+            continue;
+          }
         }
         throw ApiException(
           statusCode: 0,
           message: 'Connection to CareID was interrupted. Please tap Retry.',
         );
       } on http.ClientException catch (e) {
-        _resetHttpClient();
         debugPrint('[DoctorApiClient] ClientException (attempt $attempt): ${e.message}');
-        if (allowRetry && attempt < maxTransientRetries) {
-          await _backoffWithJitter(attempt);
-          continue;
+        if (attempt < maxTransientRetries) {
+          final switched = ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
+          if (switched || allowRetry) {
+            if (!switched) {
+              await _backoffWithJitter(attempt);
+            }
+            continue;
+          }
         }
         throw ApiException(
           statusCode: 0,
           message: 'Connection to CareID was interrupted. Please tap Retry.',
         );
       } on TimeoutException catch (e) {
-        _resetHttpClient();
         debugPrint('[DoctorApiClient] TimeoutException (attempt $attempt): ${e.message}');
-        if (allowRetry && attempt < maxTransientRetries) {
-          await _backoffWithJitter(attempt);
-          continue;
+        if (attempt < maxTransientRetries) {
+          final switched = ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
+          if (switched || allowRetry) {
+            if (!switched) {
+              await _backoffWithJitter(attempt);
+            }
+            continue;
+          }
         }
         throw ApiException(
           statusCode: 408,

@@ -21,14 +21,23 @@ class ApiConstants {
 
   static bool get isUsingLocalBackend {
     const String custom = String.fromEnvironment('API_BASE_URL');
-    if (custom.isNotEmpty) return false;
+    if (custom.isNotEmpty) {
+      final uri = Uri.tryParse(custom);
+      final host = uri?.host.toLowerCase() ?? '';
+      return host == 'localhost' || host == '127.0.0.1' || host == '10.0.2.2';
+    }
     if (_explicitHosted) return false;
     return _explicitLocal || kDebugMode;
   }
 
   static String get baseUrl {
     const String custom = String.fromEnvironment('API_BASE_URL');
-    if (custom.isNotEmpty) return custom;
+    if (custom.isNotEmpty) {
+      if (isUsingLocalBackend && _activeLocalUrl != localBackendUrl) {
+        return _activeLocalUrl;
+      }
+      return custom;
+    }
     if (_explicitHosted) return hostedBackendUrl;
     if (_explicitLocal || kDebugMode) return _activeLocalUrl;
     return hostedBackendUrl;
@@ -46,6 +55,7 @@ class ApiConstants {
     final candidates = <String>[
       localBackendUrl,
       if (lanBackendUrl.isNotEmpty) lanBackendUrl,
+      emulatorBackendUrl,
     ];
     if (candidates.length < 2) return false;
     final idx = candidates.indexOf(_activeLocalUrl);

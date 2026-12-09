@@ -44,7 +44,11 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    _initLiveSync();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _initLiveSync();
+      }
+    });
     AppDataSyncManager.instance.appointmentsTick.addListener(_onAppointmentsTick);
     AppDataSyncManager.instance.profileTick.addListener(_onProfileTick);
   }
@@ -167,7 +171,7 @@ class _HomePageState extends State<HomePage> {
             bottom: false,
             child: SingleChildScrollView(
               physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.only(top: 68, bottom: 120),
+              padding: EdgeInsets.only(top: 68, bottom: 132 + MediaQuery.paddingOf(context).bottom),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -447,22 +451,16 @@ class _HomePageState extends State<HomePage> {
                                     : (store.isLoading
                                         ? 'Loading Profile...'
                                         : (store.lastError != null ? 'Profile Unavailable' : 'CareID Profile'));
-                                return SizedBox(
-                                  width: 220,
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      nameText,
-                                      maxLines: 1,
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 32,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
-                                        letterSpacing: -0.8,
-                                        height: 1.15,
-                                      ),
-                                    ),
+                                return Text(
+                                  nameText,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: MediaQuery.sizeOf(context).width < 360 ? 24 : 28,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                    letterSpacing: -0.6,
+                                    height: 1.15,
                                   ),
                                 );
                               },
@@ -813,7 +811,7 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
         const SizedBox(height: 2),
-        GestureDetector(
+        InkWell(
           onTap: () {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -825,13 +823,18 @@ class _HomePageState extends State<HomePage> {
               ),
             );
           },
-          child: Text(
-            'Click here to invite your provider to CareID',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: const Color(0xFF3F1D8B),
-              decoration: TextDecoration.underline,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+            child: Text(
+              'Click here to invite your provider to CareID',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: const Color(0xFF3F1D8B),
+                decoration: TextDecoration.underline,
+              ),
             ),
           ),
         ),
@@ -915,8 +918,8 @@ class _HomePageState extends State<HomePage> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 156,
-        padding: const EdgeInsets.all(20),
+        constraints: const BoxConstraints(minHeight: 156),
+        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 360 ? 16 : 20),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(24),
@@ -1122,7 +1125,7 @@ class _HomePageState extends State<HomePage> {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 112,
+        constraints: const BoxConstraints(minHeight: 112),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: cardBg,
@@ -1163,9 +1166,12 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-                badgeWidget,
+                const SizedBox(width: 6),
+                Flexible(child: badgeWidget),
               ],
             ),
+
+            const SizedBox(height: 10),
 
             // Typography
             Column(
@@ -1182,7 +1188,7 @@ class _HomePageState extends State<HomePage> {
                 Text(
                   subtitle,
                   style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: FontWeight.w400,
                     color: subtitleColor,
                   ),
@@ -1220,14 +1226,19 @@ class _HomePageState extends State<HomePage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                context.tr('upcoming'),
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF0B1C30),
+              Expanded(
+                child: Text(
+                  context.tr('upcoming'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               GestureDetector(
                 onTap: () {
                   Navigator.of(context).pushNamed(AppRoutes.myAppointments);
@@ -1353,8 +1364,8 @@ class _HomePageState extends State<HomePage> {
         children: [
           // Date Badge
           Container(
-            width: 52,
-            height: 60,
+            constraints: const BoxConstraints(minWidth: 52, minHeight: 60),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
             decoration: BoxDecoration(
               color: dateBadgeBg,
               borderRadius: BorderRadius.circular(14),
@@ -1365,7 +1376,7 @@ class _HomePageState extends State<HomePage> {
                 Text(
                   month,
                   style: GoogleFonts.plusJakartaSans(
-                    fontSize: 10,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w700,
                     color: monthColor,
                     letterSpacing: 0.6,
@@ -1391,7 +1402,7 @@ class _HomePageState extends State<HomePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
                     color: statusBg,
                     borderRadius: BorderRadius.circular(9999),
@@ -1399,7 +1410,7 @@ class _HomePageState extends State<HomePage> {
                   child: Text(
                     status,
                     style: GoogleFonts.plusJakartaSans(
-                      fontSize: 10,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                       color: statusColor,
                     ),

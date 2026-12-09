@@ -16,6 +16,7 @@ class AppRoutes {
 
   // Dashboard & Root
   static const String dashboard = '/dashboard';
+  static const String veterinaryHome = '/veterinary-home';
 
   // QR Scanning & Verification
   static const String cameraPermission = '/camera-permission';

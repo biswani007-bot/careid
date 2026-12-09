@@ -509,9 +509,10 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
         child: Container(
-          height: 64 + MediaQuery.of(context).padding.top,
+          constraints: BoxConstraints(minHeight: 64 + MediaQuery.of(context).padding.top),
           padding: EdgeInsets.only(
-            top: MediaQuery.of(context).padding.top,
+            top: MediaQuery.of(context).padding.top + 6,
+            bottom: 6,
             left: 16,
             right: 16,
           ),
@@ -544,8 +545,8 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
                       onTap: () => Navigator.of(context).pop(),
                       behavior: HitTestBehavior.opaque,
                       child: Container(
-                        width: 36,
-                        height: 36,
+                        width: 44,
+                        height: 44,
                         decoration: const BoxDecoration(
                           color: Colors.transparent,
                           shape: BoxShape.circle,

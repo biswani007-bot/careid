@@ -1,18 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  PawPrint,
-  Syringe,
   Activity,
-  Calendar,
   AlertTriangle,
-  ArrowRight,
-  Plus,
-  Loader2,
-  HeartPulse,
-  Thermometer,
-  Scale,
+  Calendar,
   CheckCircle2,
+  MapPin,
+  PawPrint,
+  RotateCw,
+  Syringe,
+  TriangleAlert,
+  Users,
 } from 'lucide-react';
 import {
   doctorPetService,
@@ -42,41 +40,55 @@ export const VeterinaryDashboardPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let isMounted = true;
-    const fetchDashboardData = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const res = await doctorPetService.getAllPets({ limit: 100 });
-        if (isMounted) {
-          setPets(res.data || []);
-        }
-      } catch (err: any) {
-        if (isMounted) {
-          console.error('Failed to load veterinary dashboard data:', err);
-          setError(err?.message || 'Failed to retrieve companion animal data');
-        }
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-        }
-      }
-    };
-
-    fetchDashboardData();
-    return () => {
-      isMounted = false;
-    };
+  const fetchDashboardData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await doctorPetService.getAllPets({ limit: 100 });
+      setPets(res.data || []);
+    } catch (err: any) {
+      console.error('Failed to load veterinary dashboard data:', err);
+      setError(err?.message || 'Failed to retrieve pet patient data');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // Compute metrics
-  const totalPets = pets.length;
-  const canineCount = pets.filter((p) => p.species.toUpperCase() === 'DOG').length;
-  const felineCount = pets.filter((p) => p.species.toUpperCase() === 'CAT').length;
-  const otherCount = totalPets - canineCount - felineCount;
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
 
-  // Compute vaccinations & reminders
+  const currentDateFormatted = useMemo(() => {
+    return new Date().toLocaleDateString('en-US', {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    });
+  }, []);
+
+  const greetingTimeOfDay = useMemo(() => {
+    const hours = new Date().getHours();
+    if (hours < 12) return 'Good Morning';
+    if (hours < 17) return 'Good Afternoon';
+    return 'Good Evening';
+  }, []);
+
+  const doctorDisplayName = useMemo(() => {
+    if (user?.fullName) {
+      return user.fullName.startsWith('Dr.') ? user.fullName : `Dr. ${user.fullName}`;
+    }
+    return 'Veterinarian';
+  }, [user?.fullName]);
+
+  const departmentName = useMemo(() => {
+    if (user?.specialty) {
+      return `${user.specialty} Department`;
+    }
+    return 'Veterinary Medicine';
+  }, [user?.specialty]);
+
+  // Compute metrics from real veterinary data
+  const totalPets = pets.length;
   const now = new Date();
   const thirtyDaysAhead = new Date();
   thirtyDaysAhead.setDate(now.getDate() + 30);
@@ -85,7 +97,6 @@ export const VeterinaryDashboardPage: React.FC = () => {
   const allEncounters: FlattenedEncounter[] = [];
 
   pets.forEach((pet) => {
-    // Vaccinations
     (pet.vaccinations || []).forEach((vac) => {
       let isOverdue = false;
       let isDueSoon = false;
@@ -97,24 +108,14 @@ export const VeterinaryDashboardPage: React.FC = () => {
           isDueSoon = true;
         }
       }
-      allReminders.push({
-        vaccine: vac,
-        pet,
-        isOverdue,
-        isDueSoon,
-      });
+      allReminders.push({ vaccine: vac, pet, isOverdue, isDueSoon });
     });
 
-    // Clinical encounters
     (pet.clinicalRecords || []).forEach((enc) => {
-      allEncounters.push({
-        encounter: enc,
-        pet,
-      });
+      allEncounters.push({ encounter: enc, pet });
     });
   });
 
-  // Sort reminders: overdue first, then due soon, then by date
   allReminders.sort((a, b) => {
     if (a.isOverdue && !b.isOverdue) return -1;
     if (!a.isOverdue && b.isOverdue) return 1;
@@ -123,285 +124,355 @@ export const VeterinaryDashboardPage: React.FC = () => {
     return dateA - dateB;
   });
 
-  // Sort encounters: most recent first
-  allEncounters.sort((a, b) => {
-    return new Date(b.encounter.createdAt).getTime() - new Date(a.encounter.createdAt).getTime();
-  });
+  allEncounters.sort(
+    (a, b) =>
+      new Date(b.encounter.createdAt).getTime() - new Date(a.encounter.createdAt).getTime()
+  );
 
-  const totalVaccinesRecorded = allReminders.length;
   const dueOrOverdueCount = allReminders.filter((r) => r.isOverdue || r.isDueSoon).length;
   const totalEncounters = allEncounters.length;
 
+  const isAccountActive = !user?.status || user.status.toUpperCase() === 'ACTIVE';
+  const licenseStatusLabel = user?.profile?.licenseStatus || 'Pending Verification';
+  const isLicenseVerified = licenseStatusLabel.toLowerCase().includes('verified');
+  const isRestricted = !isAccountActive || !isLicenseVerified;
+
   return (
-    <div className="space-y-6 pb-12 font-sans">
+    <div className="space-y-6 pb-10 font-sans">
+      {/* Account / License Restriction Banner */}
+      {isRestricted && (
+        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-3">
+          <AlertTriangle className="size-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="text-xs space-y-1">
+            <p className="font-semibold text-sm text-amber-950">
+              {!isAccountActive
+                ? 'Veterinary Account Inactive'
+                : 'Veterinary License Verification Pending'}
+            </p>
+            <p>
+              {!isAccountActive
+                ? 'Your account is currently deactivated. Contact a CareID administrator to reactivate clinical access.'
+                : 'Pet patient directory and clinical documentation remain restricted until your veterinary license is verified by an administrator.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Error Alert if any */}
-      {error && (
-        <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center gap-3">
-          <AlertTriangle className="size-5 text-amber-600 shrink-0" />
+      {error && !isRestricted && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-[#ba1a1a] flex items-center gap-3">
+          <AlertTriangle className="size-5 shrink-0" />
           <span className="text-xs font-medium">{error}</span>
         </div>
       )}
 
-      {/* Top Banner & Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-[#e1e3e4] shadow-sm">
+      {/* 1. Greeting & Action Header (Matches Human Doctor DashboardPage.tsx) */}
+      <section
+        aria-label="Veterinarian Greeting"
+        className="flex flex-col md:flex-row md:items-center justify-between gap-4"
+      >
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#006971]/10 text-[#006971]">
-              <PawPrint className="size-3" />
-              <span>Veterinary Clinical Workspace</span>
+          <h1 className="text-2xl sm:text-[32px] font-bold text-[#191c1d] leading-10 tracking-[-0.8px]">
+            {greetingTimeOfDay}, {doctorDisplayName}
+          </h1>
+
+          <div className="flex items-center gap-2 text-sm text-[#494552] mt-1 font-medium flex-wrap">
+            <span className="flex items-center gap-1.5">
+              <Calendar className="size-4 text-[#494552]" aria-hidden="true" />
+              <span>{currentDateFormatted}</span>
             </span>
-            <span className="text-xs text-[#79747e]">•</span>
-            <span className="text-xs text-[#79747e]">
-              {user?.fullName?.startsWith('Dr.') ? user.fullName : `Dr. ${user?.fullName || 'Veterinarian'}`}
+            <span aria-hidden="true" className="text-[#cbc4d4]">•</span>
+            <span className="flex items-center gap-1.5">
+              <MapPin className="size-4 text-[#494552]" aria-hidden="true" />
+              <span>{departmentName}</span>
             </span>
           </div>
-          <h1 className="text-2xl font-bold text-[#191c1d]">Companion Animal Clinical Overview</h1>
-          <p className="text-sm text-[#494552] mt-0.5">
-            Active veterinary patient cohort, immunization schedules, and longitudinal encounter records.
-          </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-3 shrink-0 flex-wrap">
           <button
             type="button"
-            onClick={() => navigate('/settings/schedule')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white text-[#006971] border border-[#006971]/30 text-xs font-semibold hover:bg-[#006971]/5 transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#006971] focus:ring-offset-2"
+            onClick={() => fetchDashboardData()}
+            disabled={loading}
+            title="Synchronize Veterinary Data"
+            className="h-[38px] px-3.5 rounded-lg bg-white border border-[#cbc4d4] text-sm font-semibold text-[#494552] hover:bg-slate-50 transition-colors flex items-center gap-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer disabled:opacity-60"
           >
-            <Calendar className="size-4" />
-            <span>Manage Schedule</span>
+            <RotateCw
+              className={`size-3.5 text-[#494552] ${loading ? 'animate-spin text-[#5b14b8]' : ''}`}
+              aria-hidden="true"
+            />
+            <span className="text-xs">{loading ? 'Syncing...' : 'Sync'}</span>
           </button>
+
           <button
             type="button"
+            disabled={isRestricted}
             onClick={() => navigate('/veterinary/pets')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#5b14b8] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:ring-offset-2"
+            className="h-[38px] px-4 rounded-lg bg-white border border-[#cbc4d4] text-sm font-semibold text-[#191c1d] hover:bg-slate-50 disabled:opacity-50 transition-colors flex items-center gap-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
           >
-            <Plus className="size-4" />
-            <span>Document Encounter</span>
+            <PawPrint className="size-4 text-[#494552]" aria-hidden="true" />
+            <span>Pet Patients</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/veterinary/appointments')}
+            className="h-[38px] px-4 rounded-lg bg-white border border-[#5b14b8] text-sm font-semibold text-[#5b14b8] hover:bg-purple-50 transition-colors flex items-center gap-2 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer"
+          >
+            <Calendar className="size-4 text-[#5b14b8]" aria-hidden="true" />
+            <span>Pet Appointments</span>
           </button>
         </div>
-      </div>
+      </section>
 
-      {/* Metrics Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Companion Animals */}
-        <div className="bg-white p-5 rounded-2xl border border-[#e1e3e4] shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#494552]">Total Companion Animals</span>
-            <div className="size-8 rounded-lg bg-purple-50 text-[#5b14b8] flex items-center justify-center">
-              <PawPrint className="size-4" />
+      {/* 2. Key Performance Metrics - Bento Grid Style (Matches Human Doctor DashboardPage.tsx) */}
+      <section
+        aria-label="Key Performance Metrics"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mt-6"
+      >
+        {/* Metric 1: Pet Appointments */}
+        <div
+          onClick={() => navigate('/veterinary/appointments')}
+          className="relative bg-white rounded-2xl border border-[#e1e3e4] p-5 shadow-sm overflow-hidden flex flex-col justify-between h-[140px] cursor-pointer hover:border-[#5b14b8]/40 transition-colors"
+        >
+          <div
+            className="absolute -top-3 -right-3 size-24 rounded-full bg-[#5b14b8]/10 blur-xl pointer-events-none"
+            aria-hidden="true"
+          />
+          <div className="flex items-start justify-between">
+            <h2 className="text-sm font-medium text-[#494552] leading-snug max-w-[130px]">
+              Today&apos;s Pet Appointments
+            </h2>
+            <div className="size-8 rounded-full bg-[#28006d]/10 flex items-center justify-center shrink-0">
+              <Users className="size-4 text-[#28006d]" aria-hidden="true" />
             </div>
           </div>
-          <div className="mt-4">
-            <div className="text-2xl font-bold text-[#191c1d]">
-              {loading ? <Loader2 className="size-6 animate-spin text-[#5b14b8]" /> : totalPets}
-            </div>
-            <div className="flex items-center gap-2 mt-2 text-xs text-[#494552]">
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 font-medium">🐕 {canineCount} Dogs</span>
-              <span className="px-2 py-0.5 rounded-md bg-slate-100 font-medium">🐈 {felineCount} Cats</span>
-              {otherCount > 0 && (
-                <span className="px-2 py-0.5 rounded-md bg-slate-100 font-medium">🦜 {otherCount} Other</span>
-              )}
-            </div>
+          <div className="flex items-end justify-between">
+            <span className="text-3xl sm:text-[40px] font-bold text-[#191c1d] leading-none tracking-[-0.8px]">
+              0
+            </span>
+            <span className="bg-[#76f1ff]/40 text-[#006971] text-xs font-semibold px-2.5 py-1 rounded">
+              0 remaining
+            </span>
           </div>
         </div>
 
-        {/* Card 2: Clinical Encounters */}
-        <div className="bg-white p-5 rounded-2xl border border-[#e1e3e4] shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#494552]">Documented Encounters</span>
-            <div className="size-8 rounded-lg bg-teal-50 text-[#006971] flex items-center justify-center">
-              <Activity className="size-4" />
+        {/* Metric 2: Pet Patients */}
+        <div
+          onClick={() => navigate('/veterinary/pets')}
+          className="relative bg-white rounded-2xl border border-[#e1e3e4] p-5 shadow-sm overflow-hidden flex flex-col justify-between h-[140px] cursor-pointer hover:border-[#006971]/40 transition-colors"
+        >
+          <div
+            className="absolute -top-3 -right-3 size-24 rounded-full bg-[#006971]/10 blur-xl pointer-events-none"
+            aria-hidden="true"
+          />
+          <div className="flex items-start justify-between">
+            <h2 className="text-sm font-medium text-[#494552] leading-snug max-w-[120px]">
+              Pet Patients
+            </h2>
+            <div className="size-8 rounded-full bg-[#006971]/10 flex items-center justify-center shrink-0">
+              <PawPrint className="size-4 text-[#006971]" aria-hidden="true" />
             </div>
           </div>
-          <div className="mt-4">
-            <div className="text-2xl font-bold text-[#191c1d]">
-              {loading ? <Loader2 className="size-6 animate-spin text-[#006971]" /> : totalEncounters}
-            </div>
-            <p className="text-xs text-[#494552] mt-2">Longitudinal SOAP & clinical entries</p>
+          <div className="flex items-end justify-between">
+            {loading ? (
+              <div className="h-9 w-16 bg-slate-200/80 rounded animate-pulse" />
+            ) : (
+              <>
+                <span className="text-3xl sm:text-[40px] font-bold text-[#191c1d] leading-none tracking-[-0.8px]">
+                  {totalPets}
+                </span>
+                <span className="text-xs font-medium text-[#494552] pb-0.5">
+                  Active cohort
+                </span>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Card 3: Immunizations Recorded */}
-        <div className="bg-white p-5 rounded-2xl border border-[#e1e3e4] shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#494552]">Immunization Records</span>
-            <div className="size-8 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
-              <Syringe className="size-4" />
+        {/* Metric 3: Immunizations Due */}
+        <div
+          onClick={() => navigate('/veterinary/pets?tab=vaccinations')}
+          className="relative bg-white rounded-2xl border border-[#e1e3e4] p-5 shadow-sm overflow-hidden flex flex-col justify-between h-[140px] cursor-pointer hover:border-[#ba1a1a]/40 transition-colors"
+        >
+          <div
+            className="absolute -top-3 -right-3 size-24 rounded-full bg-[#ba1a1a]/10 blur-xl pointer-events-none"
+            aria-hidden="true"
+          />
+          <div className="flex items-start justify-between">
+            <h2 className="text-sm font-medium text-[#ba1a1a] leading-snug">
+              Immunizations Due
+            </h2>
+            <div className="size-8 rounded-full bg-[#ba1a1a]/10 flex items-center justify-center shrink-0">
+              <TriangleAlert className="size-4 text-[#ba1a1a]" aria-hidden="true" />
             </div>
           </div>
-          <div className="mt-4">
-            <div className="text-2xl font-bold text-[#191c1d]">
-              {loading ? <Loader2 className="size-6 animate-spin text-blue-600" /> : totalVaccinesRecorded}
-            </div>
-            <p className="text-xs text-[#494552] mt-2">Active companion animal vaccinations</p>
+          <div className="flex items-end justify-between">
+            {loading ? (
+              <div className="h-9 w-16 bg-slate-200/80 rounded animate-pulse" />
+            ) : (
+              <>
+                <span className="text-3xl sm:text-[40px] font-bold text-[#ba1a1a] leading-none tracking-[-0.8px]">
+                  {dueOrOverdueCount}
+                </span>
+                <span
+                  className={`text-xs font-semibold px-2.5 py-1 rounded ${
+                    dueOrOverdueCount > 0
+                      ? 'bg-[#ba1a1a] text-white'
+                      : 'bg-slate-100 text-[#494552]'
+                  }`}
+                >
+                  {dueOrOverdueCount > 0 ? 'Requires Action' : 'All Clear'}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Card 4: Due & Overdue Immunizations */}
-        <div className="bg-white p-5 rounded-2xl border border-[#e1e3e4] shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-[#494552]">Vaccine Boosters Due</span>
-            <div className="size-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
-              <Calendar className="size-4" />
+        {/* Metric 4: Veterinary Encounters */}
+        <div
+          onClick={() => navigate('/veterinary/pets?tab=encounters')}
+          className="relative bg-white rounded-2xl border border-[#e1e3e4] p-5 shadow-sm overflow-hidden flex flex-col justify-between h-[140px] cursor-pointer hover:border-slate-300 transition-colors"
+        >
+          <div
+            className="absolute -top-3 -right-3 size-24 rounded-full bg-slate-200/50 blur-xl pointer-events-none"
+            aria-hidden="true"
+          />
+          <div className="flex items-start justify-between">
+            <h2 className="text-sm font-medium text-[#494552] leading-snug">
+              Pet Encounters
+            </h2>
+            <div className="size-8 rounded-full bg-[#f3f4f5] flex items-center justify-center shrink-0">
+              <Activity className="size-4 text-[#494552]" aria-hidden="true" />
             </div>
           </div>
-          <div className="mt-4">
-            <div className="text-2xl font-bold text-[#191c1d]">
-              {loading ? <Loader2 className="size-6 animate-spin text-amber-600" /> : dueOrOverdueCount}
-            </div>
-            <p className="text-xs text-amber-700 font-medium mt-2">
-              {dueOrOverdueCount > 0 ? 'Requires clinical attention' : 'All scheduled immunizations current'}
-            </p>
+          <div className="flex items-end justify-between">
+            {loading ? (
+              <div className="h-9 w-16 bg-slate-200/80 rounded animate-pulse" />
+            ) : (
+              <>
+                <span className="text-3xl sm:text-[40px] font-bold text-[#191c1d] leading-none tracking-[-0.8px]">
+                  {totalEncounters}
+                </span>
+                <span className="text-xs font-medium text-[#7a7583] pb-0.5">
+                  SOAP records
+                </span>
+              </>
+            )}
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Main Content Two-Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left Column: Upcoming & Due Immunization Schedule */}
-        <div className="bg-white rounded-2xl border border-[#e1e3e4] shadow-sm flex flex-col">
-          <div className="p-5 border-b border-[#e1e3e4] flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Syringe className="size-4 text-[#5b14b8]" />
-              <h2 className="text-base font-bold text-[#191c1d]">Immunization & Booster Schedule</h2>
-            </div>
+      {/* 3. Main Content Grid (Matches Human Doctor DashboardPage.tsx) */}
+      <section
+        aria-label="Veterinary Operations"
+        className="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-4 items-start"
+      >
+        {/* Left: Today's Pet Schedule */}
+        <div className="lg:col-span-2 bg-white rounded-2xl border border-[#e1e3e4] shadow-sm flex flex-col h-[500px]">
+          <div className="px-5 py-4 border-b border-[#e1e3e4] flex items-center justify-between">
+            <h3 className="text-lg font-bold text-[#191c1d]">
+              Today&apos;s Pet Schedule
+            </h3>
             <button
               type="button"
-              onClick={() => navigate('/veterinary/pets?tab=vaccinations')}
-              className="text-xs font-semibold text-[#5b14b8] hover:text-[#3f1d8b] inline-flex items-center gap-1 transition-colors"
+              onClick={() => navigate('/veterinary/appointments')}
+              className="text-xs font-semibold text-[#5b14b8] hover:underline cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#5b14b8] rounded"
             >
-              <span>View Registry</span>
-              <ArrowRight className="size-3" />
+              View Pet Appointments
             </button>
           </div>
 
-          <div className="p-5 flex-1 flex flex-col">
+          <div className="p-8 flex-1 flex flex-col items-center justify-center text-center">
+            <div className="size-12 rounded-full bg-slate-100 text-[#7a7583] flex items-center justify-center mb-3">
+              <Calendar className="size-6" aria-hidden="true" />
+            </div>
+            <h4 className="text-base font-bold text-[#191c1d]">
+              No Pet Appointments Scheduled Today
+            </h4>
+            <p className="text-xs text-[#7a7583] mt-1.5 max-w-[360px] leading-relaxed">
+              Your veterinary schedule is currently clear for today. Companion animal visits will appear here once booked.
+            </p>
+            <button
+              type="button"
+              disabled={isRestricted}
+              onClick={() => navigate('/veterinary/pets')}
+              className="mt-4 px-4 py-2 rounded-lg bg-[#28006d] text-xs font-semibold text-white hover:bg-[#3f1d8b] disabled:opacity-50 transition-colors flex items-center gap-1.5 focus:outline-none focus:ring-1 focus:ring-[#28006d] cursor-pointer"
+            >
+              <PawPrint className="size-3.5" aria-hidden="true" />
+              <span>Open Pet Patients</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Right: Recent Pet Patients & Immunizations */}
+        <div className="bg-white rounded-2xl border border-[#e1e3e4] shadow-sm flex flex-col h-[500px]">
+          <div className="px-5 py-4 border-b border-[#e1e3e4] flex items-center justify-between">
+            <h3 className="text-lg font-bold text-[#191c1d]">
+              Pet Medical Records
+            </h3>
+            <button
+              type="button"
+              onClick={() => navigate('/veterinary/pets?tab=vault')}
+              className="text-xs font-semibold text-[#5b14b8] hover:underline cursor-pointer focus:outline-none focus:ring-1 focus:ring-[#5b14b8] rounded"
+            >
+              View All
+            </button>
+          </div>
+
+          <div className="p-5 flex-1 overflow-y-auto">
             {loading ? (
-              <div className="py-12 flex flex-col items-center justify-center gap-2 text-[#494552]">
-                <Loader2 className="size-6 animate-spin text-[#5b14b8]" />
-                <span className="text-xs">Loading immunization schedules...</span>
+              <div className="space-y-3">
+                <div className="h-14 bg-slate-100 rounded-xl animate-pulse" />
+                <div className="h-14 bg-slate-100 rounded-xl animate-pulse" />
+                <div className="h-14 bg-slate-100 rounded-xl animate-pulse" />
               </div>
-            ) : allReminders.length === 0 ? (
-              <div className="py-12 text-center text-[#494552] space-y-2">
-                <CheckCircle2 className="size-8 text-emerald-500 mx-auto" />
-                <p className="text-sm font-semibold text-[#191c1d]">No immunization records on file</p>
-                <p className="text-xs max-w-xs mx-auto">
-                  Log vaccine administrations directly from the companion animal directory.
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 overflow-y-auto max-h-[360px]">
+            ) : allReminders.length > 0 ? (
+              <div className="divide-y divide-slate-100">
                 {allReminders.slice(0, 6).map((item, idx) => (
                   <div key={item.vaccine.id || idx} className="py-3 flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-[#191c1d] truncate">
-                          {item.pet.name}
+                      <p className="text-sm font-bold text-[#191c1d] truncate">
+                        {item.pet.name}{' '}
+                        <span className="text-xs font-normal text-[#7a7583]">
+                          ({item.pet.species})
                         </span>
-                        <span className="text-xs text-[#79747e]">
-                          ({item.pet.species} • {item.pet.breed || 'Mixed'})
-                        </span>
-                      </div>
-                      <p className="text-xs text-[#494552] mt-0.5 truncate">
-                        <strong>{item.vaccine.vaccineName}</strong>
-                        {item.vaccine.dueDate && (
-                          <span className="ml-2 text-slate-500">
-                            Due: {new Date(item.vaccine.dueDate).toLocaleDateString()}
-                          </span>
-                        )}
+                      </p>
+                      <p className="text-xs text-[#494552] truncate mt-0.5 flex items-center gap-1">
+                        <Syringe className="size-3 text-[#5b14b8] shrink-0" />
+                        <span>{item.vaccine.vaccineName}</span>
                       </p>
                     </div>
-
-                    <div className="shrink-0">
-                      {item.isOverdue ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
-                          OVERDUE
-                        </span>
-                      ) : item.isDueSoon ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                          DUE SOON
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-emerald-50 text-emerald-700">
-                          CURRENT
-                        </span>
-                      )}
-                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${
+                        item.isOverdue
+                          ? 'bg-rose-50 text-rose-700'
+                          : item.isDueSoon
+                          ? 'bg-amber-50 text-amber-700'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      {item.isOverdue ? 'OVERDUE' : item.isDueSoon ? 'DUE SOON' : 'CURRENT'}
+                    </span>
                   </div>
                 ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Right Column: Recent Clinical Encounters */}
-        <div className="bg-white rounded-2xl border border-[#e1e3e4] shadow-sm flex flex-col">
-          <div className="p-5 border-b border-[#e1e3e4] flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Activity className="size-4 text-[#006971]" />
-              <h2 className="text-base font-bold text-[#191c1d]">Recent Clinical Encounters</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => navigate('/veterinary/pets?tab=encounters')}
-              className="text-xs font-semibold text-[#5b14b8] hover:text-[#3f1d8b] inline-flex items-center gap-1 transition-colors"
-            >
-              <span>View All Encounters</span>
-              <ArrowRight className="size-3" />
-            </button>
-          </div>
-
-          <div className="p-5 flex-1 flex flex-col">
-            {loading ? (
-              <div className="py-12 flex flex-col items-center justify-center gap-2 text-[#494552]">
-                <Loader2 className="size-6 animate-spin text-[#006971]" />
-                <span className="text-xs">Loading clinical encounters...</span>
-              </div>
-            ) : allEncounters.length === 0 ? (
-              <div className="py-12 text-center text-[#494552] space-y-2">
-                <HeartPulse className="size-8 text-slate-400 mx-auto" />
-                <p className="text-sm font-semibold text-[#191c1d]">No encounters documented yet</p>
-                <p className="text-xs max-w-xs mx-auto">
-                  Click Document Encounter to log SOAP examination notes and diagnoses.
-                </p>
               </div>
             ) : (
-              <div className="divide-y divide-slate-100 overflow-y-auto max-h-[360px]">
-                {allEncounters.slice(0, 6).map((item, idx) => (
-                  <div key={item.encounter.id || idx} className="py-3 space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-[#191c1d]">{item.pet.name} ({item.pet.species})</span>
-                      <span className="text-[#79747e]">
-                        {new Date(item.encounter.createdAt).toLocaleDateString()}
-                      </span>
-                    </div>
-                    <p className="text-xs font-medium text-[#5b14b8]">
-                      Diagnosis: {item.encounter.diagnosis}
-                    </p>
-                    {item.encounter.treatmentPlan && (
-                      <p className="text-xs text-[#494552] line-clamp-1">
-                        Plan: {item.encounter.treatmentPlan}
-                      </p>
-                    )}
-                    <div className="flex items-center gap-3 pt-0.5 text-[11px] text-[#79747e]">
-                      {item.encounter.weightKg && (
-                        <span className="flex items-center gap-1">
-                          <Scale className="size-3" /> {item.encounter.weightKg} kg
-                        </span>
-                      )}
-                      {item.encounter.temperatureC && (
-                        <span className="flex items-center gap-1">
-                          <Thermometer className="size-3" /> {item.encounter.temperatureC} °C
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))}
+              <div className="h-full flex flex-col items-center justify-center text-center px-4">
+                <div className="size-12 rounded-full bg-slate-100 text-[#7a7583] flex items-center justify-center mb-3">
+                  <CheckCircle2 className="size-6" aria-hidden="true" />
+                </div>
+                <h4 className="text-base font-bold text-[#191c1d]">
+                  No Pet Records Yet
+                </h4>
+                <p className="text-xs text-[#7a7583] mt-1.5 leading-relaxed">
+                  Pet immunization alerts and companion animal clinical summaries will appear here.
+                </p>
               </div>
             )}
           </div>
         </div>
-      </div>
+      </section>
     </div>
   );
 };

@@ -105,17 +105,20 @@ export class AdminController {
   @ApiQuery({ name: 'limit', required: false, type: Number })
   @ApiQuery({ name: 'specialty', required: false, type: String })
   @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'clinicalPracticeType', required: false, type: String })
   async getDoctors(
     @Query('page') page?: number,
     @Query('limit') limit?: number,
     @Query('specialty') specialty?: string,
     @Query('search') search?: string,
+    @Query('clinicalPracticeType') clinicalPracticeType?: string,
   ): Promise<any> {
     return this.adminService.getDoctors(
       page ? Number(page) : 1,
       limit ? Number(limit) : 50,
       specialty,
       search,
+      clinicalPracticeType,
     );
   }
 

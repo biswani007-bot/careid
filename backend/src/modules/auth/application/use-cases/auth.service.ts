@@ -28,8 +28,8 @@ export class AuthService {
     PATIENT: ['read:profile', 'write:profile', 'read:health-card', 'read:reports', 'write:reports', 'read:insurance', 'write:insurance'],
     FAMILY_MEMBER: ['read:profile', 'read:health-card', 'read:reports', 'read:insurance'],
     DOCTOR: ['read:profile', 'read:reports', 'write:reports', 'read:health-card', 'verify:health-card', 'read:self-audit'],
-    VETERINARIAN: ['read:profile', 'read:reports', 'write:reports', 'read:health-card', 'verify:health-card', 'read:self-audit'],
-    DOCTOR_VET: ['read:profile', 'read:reports', 'write:reports', 'read:health-card', 'verify:health-card', 'read:self-audit'],
+    VETERINARIAN: ['read:profile', 'write:profile', 'read:veterinary', 'write:veterinary', 'read:pet-records', 'write:pet-records', 'read:self-audit'],
+    DOCTOR_VET: ['read:profile', 'write:profile', 'read:veterinary', 'write:veterinary', 'read:pet-records', 'write:pet-records', 'read:self-audit'],
     FACILITY_ADMIN: ['read:facility', 'write:facility', 'read:staff', 'write:staff'],
     STAFF: ['read:facility', 'read:profile', 'read:health-card', 'verify:health-card'],
     ADMIN: ['read:all', 'write:all', 'read:audit-logs'],
@@ -169,7 +169,9 @@ export class AuthService {
       if (user.status && user.status !== 'ACTIVE') {
         throw new UnauthorizedException('Account is inactive or blocked');
       }
-      const isDoctor = user.doctorProfile || user.userRoles?.some((ur: any) => ur.role?.name === 'DOCTOR');
+      const isDoctor =
+        user.doctorProfile ||
+        user.userRoles?.some((ur: any) => ['DOCTOR', 'VETERINARIAN', 'DOCTOR_VET'].includes(ur.role?.name));
       if (!isDoctor) {
         throw new ForbiddenException('Account does not have an active doctor profile');
       }
@@ -187,7 +189,7 @@ export class AuthService {
 
     const isRegisteredDoctor = Boolean(
       user.doctorProfile ||
-      user.userRoles?.some((ur: any) => ur.role?.name === 'DOCTOR') ||
+      user.userRoles?.some((ur: any) => ['DOCTOR', 'VETERINARIAN', 'DOCTOR_VET'].includes(ur.role?.name)) ||
       (this.authRepository.findDoctorProfileByUserId ? await this.authRepository.findDoctorProfileByUserId(user.id) : false)
     );
 

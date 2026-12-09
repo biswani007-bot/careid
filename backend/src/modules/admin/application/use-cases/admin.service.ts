@@ -301,11 +301,12 @@ export class AdminService {
     limit = 50,
     specialty?: string,
     search?: string,
+    clinicalPracticeType?: string,
   ): Promise<{ data: any[]; meta: any }> {
-    this.logger.log({ msg: 'Admin doctor list requested', page, limit, specialty, search });
+    this.logger.log({ msg: 'Admin doctor list requested', page, limit, specialty, search, clinicalPracticeType });
 
     if (this.adminRepository.findDoctors) {
-      const result = await this.adminRepository.findDoctors({ page, limit, specialty, search });
+      const result = await this.adminRepository.findDoctors({ page, limit, specialty, search, clinicalPracticeType });
       return {
         data: result.items,
         meta: buildPaginationMeta(result.total, page, limit),

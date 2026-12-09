@@ -368,14 +368,16 @@ export class DoctorService {
 
     if (doctor.userId) {
       const prisma = (this.repository as any).db;
-      const doctorRole = await prisma.role.findFirst({ where: { name: 'DOCTOR' } });
-      if (doctorRole) {
+      const isVet = String(doctor.clinicalPracticeType || '').toUpperCase().includes('VET');
+      const targetRoleName = isVet ? 'VETERINARIAN' : 'DOCTOR';
+      const targetRole = await prisma.role.findFirst({ where: { name: targetRoleName } });
+      if (targetRole) {
         const existingRole = await prisma.userRole.findFirst({
-          where: { userId: doctor.userId, roleId: doctorRole.id },
+          where: { userId: doctor.userId, roleId: targetRole.id },
         });
         if (!existingRole) {
           await prisma.userRole.create({
-            data: { userId: doctor.userId, roleId: doctorRole.id },
+            data: { userId: doctor.userId, roleId: targetRole.id },
           });
         }
       }

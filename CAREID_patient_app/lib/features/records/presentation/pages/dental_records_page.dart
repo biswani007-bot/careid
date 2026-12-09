@@ -1130,27 +1130,31 @@ class _DentalRecordsPageState extends State<DentalRecordsPage> {
                   // Badges Row: Tag + Verified + Date
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: tagBgColor,
-                              borderRadius: BorderRadius.circular(9999),
-                            ),
-                            child: Text(
-                              tag,
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: tagTextColor,
-                                letterSpacing: 0.55,
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: tagBgColor,
+                                borderRadius: BorderRadius.circular(9999),
+                              ),
+                              child: Text(
+                                tag,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: tagTextColor,
+                                  letterSpacing: 0.4,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
+                            Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             decoration: BoxDecoration(
                               color: (statusBadgeLabel == null ||
@@ -1186,7 +1190,7 @@ class _DentalRecordsPageState extends State<DentalRecordsPage> {
                                 Text(
                                   statusBadgeLabel ?? 'Clinician Verified',
                                   style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w600,
                                     color: (statusBadgeLabel == null ||
                                             statusBadgeLabel == 'Clinician Verified' ||
@@ -1209,7 +1213,9 @@ class _DentalRecordsPageState extends State<DentalRecordsPage> {
                           ),
                         ],
                       ),
-                      Text(
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
                         date,
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 13,

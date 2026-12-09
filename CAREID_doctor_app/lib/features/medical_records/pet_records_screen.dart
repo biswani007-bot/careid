@@ -1,4 +1,6 @@
 import '../../data/services/careid_api_services.dart';
+import '../../core/services/session_service.dart';
+import '../../core/theme/app_responsive.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
@@ -49,7 +51,12 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
 
   Future<void> _loadLivePets() async {
     try {
-      await PetService().getPets();
+      final isVet = await SessionService().isVeterinarianSession();
+      if (isVet) {
+        await PetService().getVeterinaryPetsDirectory(limit: 50);
+      } else {
+        await PetService().getPets();
+      }
     } catch (_) {}
   }
 
@@ -154,7 +161,12 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
                     // Scrollable Timeline Body
                     Expanded(
                       child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(24, 24, 24, 120),
+                        padding: EdgeInsets.fromLTRB(
+                          AppResponsive.horizontalPadding(context),
+                          20,
+                          AppResponsive.horizontalPadding(context),
+                          AppResponsive.bottomNavClearance(context),
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

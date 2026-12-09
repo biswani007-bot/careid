@@ -1,6 +1,8 @@
 import '../../data/services/careid_api_services.dart';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/services/session_service.dart';
+import '../../core/theme/app_responsive.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/widgets/patient_avatar_helper.dart';
@@ -90,6 +92,7 @@ class _AppointmentsOverviewScreenState
 
   List<_OverviewAppointmentItem> _allItems = [];
   bool _isLoading = true;
+  bool _isVeterinarian = false;
   String? _errorMessage;
 
   @override
@@ -104,11 +107,23 @@ class _AppointmentsOverviewScreenState
   }
 
   Future<void> _loadLiveAppointments() async {
+    final isVet = await SessionService().isVeterinarianSession();
     if (mounted) {
       setState(() {
-        _isLoading = true;
+        _isVeterinarian = isVet;
+        _isLoading = !isVet;
         _errorMessage = null;
       });
+    }
+    if (isVet) {
+      // Strictly isolated: never query human patient appointments for veterinarians
+      if (mounted) {
+        setState(() {
+          _allItems = [];
+          _isLoading = false;
+        });
+      }
+      return;
     }
     try {
       final List<AppointmentModel> allLive = [];
@@ -359,10 +374,13 @@ class _AppointmentsOverviewScreenState
         ),
         child: SingleChildScrollView(
           physics: const BouncingScrollPhysics(),
-          padding: const EdgeInsets.only(bottom: 110),
+          padding: EdgeInsets.only(bottom: AppResponsive.bottomNavClearance(context)),
           child: Container(
             color: const Color(0xFFF8F9FA),
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            padding: EdgeInsets.symmetric(
+              horizontal: AppResponsive.horizontalPadding(context),
+              vertical: 16,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -391,21 +409,7 @@ class _AppointmentsOverviewScreenState
       ),
       bottomNavigationBar: AppBottomNav(
         currentIndex: 2,
-        onTap: (index) {
-          switch (index) {
-            case 0:
-              Navigator.pushReplacementNamed(context, AppRoutes.dashboard);
-              break;
-            case 1:
-              Navigator.pushNamed(context, AppRoutes.patientDirectory);
-              break;
-            case 2:
-              break;
-            case 3:
-              Navigator.pushNamed(context, AppRoutes.doctorProfile);
-              break;
-          }
-        },
+        isVeterinarian: _isVeterinarian,
       ),
     );
   }
@@ -537,10 +541,10 @@ class _AppointmentsOverviewScreenState
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         // Left: Back circle button + Title & Subtitle
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
             GestureDetector(
               onTap: () => Navigator.maybePop(context),
               child: Container(
@@ -559,37 +563,43 @@ class _AppointmentsOverviewScreenState
               ),
             ),
             const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: const [
-                Text(
-                  'Clinical Appointments',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                    height: 1.0,
-                    letterSpacing: -0.5,
-                    color: Color(0xFF191C1D),
+            Flexible(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _isVeterinarian ? 'Pet Appointments' : 'Clinical Appointments',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: AppResponsive.sectionHeadingSize(context),
+                      fontWeight: FontWeight.w600,
+                      height: 1.15,
+                      letterSpacing: -0.5,
+                      color: const Color(0xFF191C1D),
+                    ),
                   ),
-                ),
-                SizedBox(height: 4),
-                Text(
-                  'Triage & Schedule Flow',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    height: 1.33,
-                    letterSpacing: 0.5,
-                    color: Color(0xFF006971),
+                  const SizedBox(height: 4),
+                  Text(
+                    _isVeterinarian
+                        ? 'Veterinary Triage & Schedule Flow'
+                        : 'Triage & Schedule Flow',
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      height: 1.33,
+                      letterSpacing: 0.5,
+                      color: Color(0xFF006971),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
+          ),
         ),
+        const SizedBox(width: 8),
 
         // Right: Filter Preferences Button
         GestureDetector(
@@ -622,48 +632,48 @@ class _AppointmentsOverviewScreenState
 
   // --- Status Filter Chips (Figma Node 10:5178) ---
   Widget _buildStatusFilterChips() {
-    return SizedBox(
-      height: 40,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        itemCount: _statusTabs.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        children: List.generate(_statusTabs.length, (index) {
           final tab = _statusTabs[index];
           final bool isSelected = _selectedStatusTab == index;
 
-          if (isSelected) {
-            return GestureDetector(
-              onTap: () => setState(() => _selectedStatusTab = index),
-              child: Container(
-                height: 36,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
-                  ),
-                  borderRadius: BorderRadius.circular(9999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      tab['label'] as String,
-                      style: const TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        height: 1.43,
-                        letterSpacing: 0.1,
-                        color: Colors.white,
+          return Padding(
+            padding: EdgeInsets.only(right: index < _statusTabs.length - 1 ? 8 : 0),
+            child: isSelected
+                ? GestureDetector(
+                    onTap: () => setState(() => _selectedStatusTab = index),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
+                        ),
+                        borderRadius: BorderRadius.circular(9999),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      width: 20,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            tab['label'] as String,
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              height: 1.35,
+                              letterSpacing: 0.1,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+                            padding: const EdgeInsets.symmetric(horizontal: 5),
                       height: 20,
                       decoration: const BoxDecoration(
                         color: Color(0x33FFFFFF), // rgba(255,255,255,0.2)
@@ -685,58 +695,57 @@ class _AppointmentsOverviewScreenState
                   ],
                 ),
               ),
-            );
-          }
-
-          return GestureDetector(
-            onTap: () => setState(() => _selectedStatusTab = index),
-            child: Container(
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEDEEEF),
-                borderRadius: BorderRadius.circular(9999),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    tab['label'] as String,
-                    style: const TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      height: 1.43,
-                      letterSpacing: 0.1,
-                      color: Color(0xFF494552),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    width: 20,
-                    height: 20,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFD9DADB),
-                      shape: BoxShape.circle,
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      '${tab['count']}',
-                      style: const TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        height: 1.33,
-                        letterSpacing: 0.5,
-                        color: Color(0xFF494552),
+            )
+                : GestureDetector(
+                    onTap: () => setState(() => _selectedStatusTab = index),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 38),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEDEEEF),
+                        borderRadius: BorderRadius.circular(9999),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            tab['label'] as String,
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              height: 1.35,
+                              letterSpacing: 0.1,
+                              color: Color(0xFF494552),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
+                            padding: const EdgeInsets.symmetric(horizontal: 5),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFD9DADB),
+                              shape: BoxShape.circle,
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '${tab['count']}',
+                              style: const TextStyle(
+                                fontFamily: 'Plus Jakarta Sans',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                height: 1.33,
+                                letterSpacing: 0.5,
+                                color: Color(0xFF494552),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
           );
-        },
+        }),
       ),
     );
   }
@@ -789,26 +798,34 @@ class _AppointmentsOverviewScreenState
               ),
 
               // Calendar Icon & Current Date
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Icons.calendar_today_rounded,
-                    size: 16,
-                    color: Color(0xFF006971),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.calendar_today_rounded,
+                        size: 16,
+                        color: Color(0xFF006971),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          _formatDisplayDate(_currentDate),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            height: 1.35,
+                            color: Color(0xFF191C1D),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _formatDisplayDate(_currentDate),
-                    style: const TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      height: 1.5,
-                      color: Color(0xFF191C1D),
-                    ),
-                  ),
-                ],
+                ),
               ),
 
               // Next Day Button
@@ -1473,7 +1490,8 @@ class _AppointmentsOverviewScreenState
               );
             },
             child: Container(
-              height: 44,
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
                   begin: Alignment.topCenter,
@@ -1482,20 +1500,23 @@ class _AppointmentsOverviewScreenState
                 ),
                 borderRadius: BorderRadius.circular(9999),
               ),
-              child: Row(
+              child: const Row(
                 mainAxisAlignment: MainAxisAlignment.center,
-                children: const [
+                children: [
                   Icon(Icons.sync_rounded, size: 16, color: Colors.white),
                   SizedBox(width: 8),
-                  Text(
-                    'Sync with Hospital EHR',
-                    style: TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      height: 1.43,
-                      letterSpacing: 0.1,
-                      color: Colors.white,
+                  Flexible(
+                    child: Text(
+                      'Sync with Hospital EHR',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        height: 1.35,
+                        letterSpacing: 0.1,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 ],

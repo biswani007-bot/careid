@@ -555,48 +555,55 @@ class _DoctorsPageState extends State<DoctorsPage> {
 
   Widget _buildTopAppBar() {
     return Container(
-      height: 56,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       color: const Color(0xFFF8F9FF),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onTap: () => Navigator.of(context).pop(),
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: const BoxDecoration(
-                    color: Colors.white,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+          Expanded(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GestureDetector(
+                  onTap: () => Navigator.of(context).pop(),
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Center(
+                      child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'Find Doctors',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF28006D),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    'Find Doctors',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF28006D),
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Image.asset(
-                'assets/images/card_id_badge.png',
-                height: 20,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const SizedBox(),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Image.asset(
+                  'assets/images/card_id_badge.png',
+                  height: 20,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox(),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           const CareIDNotificationButton(),
         ],
       ),
@@ -1028,16 +1035,20 @@ class _DoctorsPageState extends State<DoctorsPage> {
                   color: doc.isPrimary ? const Color(0xFF21005D) : const Color(0xFF00696B),
                 ),
                 const SizedBox(width: 5),
-                Text(
-                  doc.isVeterinary
-                      ? 'Care ID Verified • Veterinary Specialist'
-                      : (doc.isPrimary
-                          ? 'Care ID Verified • Primary Physician'
-                          : 'Care ID Verified • Medical Clinician'),
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: doc.isPrimary ? const Color(0xFF21005D) : const Color(0xFF00696B),
+                Flexible(
+                  child: Text(
+                    doc.isVeterinary
+                        ? 'Care ID Verified • Veterinary Specialist'
+                        : (doc.isPrimary
+                            ? 'Care ID Verified • Primary Physician'
+                            : 'Care ID Verified • Medical Clinician'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: doc.isPrimary ? const Color(0xFF21005D) : const Color(0xFF00696B),
+                    ),
                   ),
                 ),
               ],

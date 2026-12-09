@@ -14,6 +14,7 @@ import AdminPatientRegistration from './components/patients/AdminPatientRegistra
 import AdminPatientActionDialogs from './components/patients/AdminPatientActionDialogs';
 import AdminPetDirectory from './components/pets/AdminPetDirectory';
 import AdminDoctorDirectory from './components/doctors/AdminDoctorDirectory';
+import AdminVeterinaryDoctors from './components/doctors/AdminVeterinaryDoctors';
 import AdminAddDoctor from './components/doctors/AdminAddDoctor';
 import AdminDoctorProfile from './components/doctors/AdminDoctorProfile';
 import AdminDoctorActionDialogs from './components/doctors/AdminDoctorActionDialogs';
@@ -567,6 +568,16 @@ const PetDirectoryPage: React.FC = () => {
   );
 };
 
+const VeterinaryDoctorsPage: React.FC = () => {
+  const { navigate, handleLogout } = useAdminActions();
+  return (
+    <AdminVeterinaryDoctors
+      onNavigate={(path) => navigate(path)}
+      onLogout={handleLogout}
+    />
+  );
+};
+
 const CreateUserPage: React.FC = () => {
   const { navigate, handleLogout } = useAdminActions();
   return (
@@ -784,6 +795,7 @@ export const App: React.FC = () => {
             <Route path="/admin/doctors/profile" element={<Navigate to="/admin/doctors" replace />} />
             <Route path="/admin/doctors/:doctorId" element={<DoctorProfilePage />} />
             <Route path="/admin/doctors/:doctorId/map-facility" element={<MapDoctorPage />} />
+            <Route path="/admin/veterinary-doctors" element={<VeterinaryDoctorsPage />} />
             <Route path="/doctors" element={<Navigate to="/admin/doctors" replace />} />
             <Route path="/admin/facilities" element={<FacilityDirectoryPage />} />
             <Route path="/admin/facilities/directory" element={<Navigate to="/admin/facilities" replace />} />
