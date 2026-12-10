@@ -160,6 +160,109 @@ export class InsuranceService {
       }
     }
 
+    const attachmentIdsForOcr = [resolved.attachmentId, resolved.backAttachmentId]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    if ((this.repository as any).db?.oCRJob?.findFirst) {
+      let latestJob: any = null;
+      if (attachmentIdsForOcr.length > 0) {
+        latestJob = await (this.repository as any).db.oCRJob.findFirst({
+          where: {
+            medicalAttachmentId: { in: attachmentIdsForOcr },
+            isDeleted: false,
+          },
+          orderBy: { createdAt: 'desc' },
+          include: {
+            verifications: {
+              orderBy: { completedAt: 'desc' },
+              take: 1,
+            },
+          },
+        });
+      }
+      if (!latestJob && targetProfileId) {
+        const candidateAttIds: string[] = [];
+        if (resolved.documentName && (this.repository as any).db?.medicalAttachment?.findMany) {
+          const matchingAtts = await (this.repository as any).db.medicalAttachment.findMany({
+            where: {
+              patientProfileId: targetProfileId,
+              originalName: resolved.documentName,
+              isDeleted: false,
+            },
+            select: { id: true },
+          });
+          for (const m of matchingAtts || []) {
+            if (m?.id) candidateAttIds.push(m.id);
+          }
+        }
+        if (candidateAttIds.length > 0) {
+          latestJob = await (this.repository as any).db.oCRJob.findFirst({
+            where: {
+              medicalAttachmentId: { in: candidateAttIds },
+              documentType: 'INSURANCE_DOCUMENT',
+              isDeleted: false,
+            },
+            orderBy: { createdAt: 'desc' },
+            include: {
+              verifications: {
+                orderBy: { completedAt: 'desc' },
+                take: 1,
+              },
+            },
+          });
+        }
+        if (!latestJob && resolved.policyNumber) {
+          const profileAtts = (this.repository as any).db?.medicalAttachment?.findMany
+            ? await (this.repository as any).db.medicalAttachment.findMany({
+                where: { patientProfileId: targetProfileId, isDeleted: false },
+                select: { id: true },
+              })
+            : [];
+          const profileAttIds = (profileAtts || []).map((a: any) => a.id).filter(Boolean);
+          if (profileAttIds.length > 0) {
+            latestJob = await (this.repository as any).db.oCRJob.findFirst({
+              where: {
+                medicalAttachmentId: { in: profileAttIds },
+                documentType: 'INSURANCE_DOCUMENT',
+                isDeleted: false,
+                extractedFields: {
+                  some: {
+                    fieldName: 'policyNumber',
+                    fieldValue: { equals: String(resolved.policyNumber).trim(), mode: 'insensitive' },
+                  },
+                },
+              },
+              orderBy: { createdAt: 'desc' },
+              include: {
+                verifications: {
+                  orderBy: { completedAt: 'desc' },
+                  take: 1,
+                },
+              },
+            });
+          }
+        }
+      }
+      if (latestJob) {
+        resolved.ocrJobId = latestJob.id;
+        const latestReview = String(latestJob.verifications?.[0]?.reviewStatus || '').toUpperCase();
+        const jobStatus = String(latestJob.status || '').toUpperCase();
+        resolved.ocrReviewStatus = latestReview || jobStatus;
+        if (latestReview === 'REJECTED' || jobStatus === 'FAILED') {
+          resolved.ocrStatus = 'REJECTED';
+        } else if (jobStatus === 'COMPLETED' || latestReview === 'APPROVED' || latestReview === 'CORRECTED') {
+          resolved.ocrStatus = 'APPROVED';
+        } else if (jobStatus === 'REVIEW_REQUIRED' && latestReview === 'NEEDS_CORRECTION') {
+          resolved.ocrStatus = 'NEEDS_CORRECTION';
+        } else if (jobStatus === 'REVIEW_REQUIRED') {
+          resolved.ocrStatus = 'AWAITING_REVIEW';
+        } else if (jobStatus === 'QUEUED' || jobStatus === 'PREPROCESSING' || jobStatus === 'OCR_RUNNING' || jobStatus === 'EXTRACTING') {
+          resolved.ocrStatus = 'PROCESSING';
+        } else {
+          resolved.ocrStatus = jobStatus || 'PENDING';
+        }
+      }
+    }
+
     return resolved;
   }
 
@@ -190,6 +293,9 @@ export class InsuranceService {
       verificationStatus: p.verificationStatus,
       verifiedBy: p.verifiedBy || undefined,
       verifiedAt: p.verifiedAt?.toISOString() || undefined,
+      ocrJobId: p.ocrJobId || undefined,
+      ocrStatus: p.ocrStatus || undefined,
+      ocrReviewStatus: p.ocrReviewStatus || undefined,
       copayAmount: p.copayAmount ?? undefined,
       deductibleAmount: p.deductibleAmount ?? undefined,
       maxLimit: p.maxLimit ?? undefined,
@@ -365,7 +471,10 @@ export class InsuranceService {
   async getPolicies(userId: string): Promise<InsurancePolicyResponseDto[]> {
     const profileId = await this.resolveProfile(userId);
     const policies = await this.repository.findPoliciesByProfile(profileId);
-    return policies.map((p) => this.mapPolicy(p));
+    const enriched = await Promise.all(
+      policies.map((p) => this.resolveAndValidateAttachments(profileId, p)),
+    );
+    return enriched.map((p: any) => this.mapPolicy(p));
   }
 
   async getPolicyById(userId: string, policyId: string): Promise<InsurancePolicyResponseDto> {
@@ -375,7 +484,8 @@ export class InsuranceService {
     if (!policy) throw new NotFoundException('Insurance policy not found');
     if (policy.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
 
-    return this.mapPolicy(policy);
+    const enriched = await this.resolveAndValidateAttachments(profileId, policy);
+    return this.mapPolicy(enriched);
   }
 
   async updatePolicyDetails(userId: string, policyId: string, dto: UpdateInsurancePolicyDto): Promise<InsurancePolicyResponseDto> {
@@ -1067,7 +1177,10 @@ export class InsuranceService {
     }
 
     const policies = await this.repository.findPoliciesByProfile(profileId);
-    return policies.map((p) => this.mapPolicy(p));
+    const enriched = await Promise.all(
+      policies.map((p) => this.resolveAndValidateAttachments(profileId, p)),
+    );
+    return enriched.map((p: any) => this.mapPolicy(p));
   }
 
   async createPatientInsuranceCard(

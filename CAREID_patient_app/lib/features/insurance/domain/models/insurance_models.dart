@@ -20,6 +20,9 @@ class InsurancePolicy {
   final String verificationStatus;
   final String? verifiedBy;
   final String? verifiedAt;
+  final String? ocrJobId;
+  final String? ocrStatus;
+  final String? ocrReviewStatus;
   final String startDate;
   final String effectiveDate;
   final String expiryDate;
@@ -71,6 +74,9 @@ class InsurancePolicy {
     bool? isVerified,
     this.verifiedBy,
     this.verifiedAt,
+    this.ocrJobId,
+    this.ocrStatus,
+    this.ocrReviewStatus,
     this.startDate = '',
     this.effectiveDate = '',
     this.expiryDate = '',
@@ -101,10 +107,49 @@ class InsurancePolicy {
     this.prescriptionCoveragePercent = 0,
     this.emergencyPhone = '',
   }) : verificationStatus =
-            verificationStatus ?? ((isVerified == true) ? 'VERIFIED' : 'PENDING');
+           verificationStatus ??
+           ((isVerified == true) ? 'VERIFIED' : 'PENDING');
 
   /// Strictly derived from backend `verificationStatus`.
   bool get isVerified => verificationStatus.toUpperCase() == 'VERIFIED';
+
+  /// Human-readable Document OCR status derived from backend `ocrStatus`.
+  String get ocrStatusLabel {
+    switch ((ocrStatus ?? '').trim().toUpperCase()) {
+      case 'APPROVED':
+      case 'COMPLETED':
+      case 'CORRECTED':
+        return 'Approved';
+      case 'AWAITING_REVIEW':
+      case 'REVIEW_REQUIRED':
+        return 'Awaiting Review';
+      case 'NEEDS_CORRECTION':
+        return 'Needs Correction';
+      case 'REJECTED':
+      case 'FAILED':
+        return 'Rejected';
+      case 'PROCESSING':
+      case 'UPLOADED':
+      case 'QUEUED':
+        return 'Processing';
+      default:
+        return hasFrontDocument || hasBackDocument
+            ? 'Uploaded'
+            : 'Not Uploaded';
+    }
+  }
+
+  /// Human-readable Insurance Policy Verification status from backend.
+  String get policyVerificationLabel {
+    switch (verificationStatus.trim().toUpperCase()) {
+      case 'VERIFIED':
+        return 'Verified';
+      case 'REJECTED':
+        return 'Rejected';
+      default:
+        return 'Pending';
+    }
+  }
 
   /// True only when explicitly designated primary (`isPrimary == true`).
   bool get isDesignatedPrimary => isPrimary == true;
@@ -166,33 +211,33 @@ class InsurancePolicy {
     final deductibleAmt = _toDoubleOrNull(json['deductibleAmount']);
     final maxLim = _toDoubleOrNull(json['maxLimit']);
     final copayAmt = _toDoubleOrNull(json['copayAmount']);
-    final totalMax =
-        _toDoubleOrNull(json['totalBenefitsMax']) ?? maxLim ?? 0.0;
+    final totalMax = _toDoubleOrNull(json['totalBenefitsMax']) ?? maxLim ?? 0.0;
     final totalUsed =
         _toDoubleOrNull(json['totalBenefitsUsed'] ?? json['benefitsUsed']) ??
-            0.0;
+        0.0;
     final start = json['startDate']?.toString() ?? '';
     final effective = json['effectiveDate']?.toString() ?? start;
     final coverage = _nonEmptyStringOrNull(json['coverageDetails']);
-    final groupNo = json['groupNumber']?.toString() ??
-        json['groupNo']?.toString() ??
-        '';
+    final groupNo =
+        json['groupNumber']?.toString() ?? json['groupNo']?.toString() ?? '';
     final rawVerificationStatus =
         _nonEmptyStringOrNull(json['verificationStatus']) ?? 'PENDING';
     final explicitDeductibleAnnual =
         _nonEmptyStringOrNull(json['deductibleAnnual']) ??
-            _nonEmptyStringOrNull(json['deductible']);
+        _nonEmptyStringOrNull(json['deductible']);
 
     return InsurancePolicy(
       id: json['id']?.toString() ?? '',
       patientProfileId: _nonEmptyStringOrNull(json['patientProfileId']),
       providerId: _nonEmptyStringOrNull(json['providerId']),
       planId: _nonEmptyStringOrNull(json['planId']),
-      providerName: json['providerName']?.toString() ??
+      providerName:
+          json['providerName']?.toString() ??
           json['provider']?.toString() ??
           '',
       memberName: json['memberName']?.toString() ?? '',
-      policyNumber: json['policyNumber']?.toString() ??
+      policyNumber:
+          json['policyNumber']?.toString() ??
           json['policyNo']?.toString() ??
           json['cardNumber']?.toString() ??
           '',
@@ -208,6 +253,9 @@ class InsurancePolicy {
       verificationStatus: rawVerificationStatus,
       verifiedBy: _nonEmptyStringOrNull(json['verifiedBy']),
       verifiedAt: _nonEmptyStringOrNull(json['verifiedAt']),
+      ocrJobId: _nonEmptyStringOrNull(json['ocrJobId']),
+      ocrStatus: _nonEmptyStringOrNull(json['ocrStatus']),
+      ocrReviewStatus: _nonEmptyStringOrNull(json['ocrReviewStatus']),
       startDate: start,
       effectiveDate: effective,
       expiryDate: json['expiryDate']?.toString() ?? '',
@@ -217,8 +265,9 @@ class InsurancePolicy {
       maxLimit: maxLim,
       preAuthRequired: json['preAuthRequired'] == true,
       secondaryProvider: _nonEmptyStringOrNull(json['secondaryProvider']),
-      secondaryPolicyNumber:
-          _nonEmptyStringOrNull(json['secondaryPolicyNumber']),
+      secondaryPolicyNumber: _nonEmptyStringOrNull(
+        json['secondaryPolicyNumber'],
+      ),
       secondaryCoverage: _nonEmptyStringOrNull(json['secondaryCoverage']),
       attachmentId: _nonEmptyStringOrNull(json['attachmentId']),
       documentUrl: _nonEmptyStringOrNull(json['documentUrl']),
@@ -227,19 +276,22 @@ class InsurancePolicy {
       backAttachmentId: _nonEmptyStringOrNull(json['backAttachmentId']),
       backDocumentUrl: _nonEmptyStringOrNull(json['backDocumentUrl']),
       backDocumentName: _nonEmptyStringOrNull(json['backDocumentName']),
-      backDocumentMimeType:
-          _nonEmptyStringOrNull(json['backDocumentMimeType']),
+      backDocumentMimeType: _nonEmptyStringOrNull(json['backDocumentMimeType']),
       isDeleted: json['isDeleted'] == true,
       qrToken: _nonEmptyStringOrNull(json['qrToken']),
       createdAt: _nonEmptyStringOrNull(json['createdAt']),
       updatedAt: _nonEmptyStringOrNull(json['updatedAt']),
-      deductibleAnnual: explicitDeductibleAnnual ??
-          (deductibleAmt != null ? '${_formatCurrency(deductibleAmt)} / Year' : ''),
+      deductibleAnnual:
+          explicitDeductibleAnnual ??
+          (deductibleAmt != null
+              ? '${_formatCurrency(deductibleAmt)} / Year'
+              : ''),
       totalBenefitsUsed: totalUsed,
       totalBenefitsMax: totalMax,
       inpatientCoveragePercent: _toIntOrZero(json['inpatientCoveragePercent']),
-      prescriptionCoveragePercent:
-          _toIntOrZero(json['prescriptionCoveragePercent']),
+      prescriptionCoveragePercent: _toIntOrZero(
+        json['prescriptionCoveragePercent'],
+      ),
       emergencyPhone: json['emergencyPhone']?.toString() ?? '',
     );
   }
@@ -266,8 +318,9 @@ class InsurancePolicy {
       payload['isPrimary'] = isPrimary;
     }
     putIfNonEmpty('status', status);
-    final effectiveStart =
-        startDate.trim().isNotEmpty ? startDate : effectiveDate;
+    final effectiveStart = startDate.trim().isNotEmpty
+        ? startDate
+        : effectiveDate;
     putIfNonEmpty('startDate', effectiveStart);
     putIfNonEmpty('expiryDate', expiryDate);
     putIfNonEmpty('coverageDetails', coverageDetails);
@@ -394,7 +447,8 @@ class InsurancePolicy {
     int? prescriptionCoveragePercent,
     String? emergencyPhone,
   }) {
-    final resolvedVerificationStatus = verificationStatus ??
+    final resolvedVerificationStatus =
+        verificationStatus ??
         (isVerified != null
             ? (isVerified ? 'VERIFIED' : 'PENDING')
             : this.verificationStatus);

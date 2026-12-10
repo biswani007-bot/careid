@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 class ClinicalSubject {
-  final String subjectType; // 'SELF' | 'FAMILY_MEMBER' (accepts 'PATIENT' as alias for 'SELF')
+  final String
+  subjectType; // 'SELF' | 'FAMILY_MEMBER' (accepts 'PATIENT' as alias for 'SELF')
   final String patientProfileId;
   final String? familyMemberId;
   final String displayName;
@@ -61,8 +62,14 @@ class ClinicalSubjectSelector extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
+    final isCompact = MediaQuery.sizeOf(context).width < 360;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        horizontal: isCompact ? 10 : 12,
+        vertical: 10,
+      ),
       decoration: BoxDecoration(
         color: const Color(0xFFF3F0FF),
         borderRadius: BorderRadius.circular(12),
@@ -80,15 +87,16 @@ class ClinicalSubjectSelector extends StatelessWidget {
               letterSpacing: 0.6,
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           if (selected != null)
             Wrap(
               spacing: 8,
-              runSpacing: 4,
+              runSpacing: 6,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
                   selected!.formattedLabel,
+                  softWrap: true,
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -97,13 +105,12 @@ class ClinicalSubjectSelector extends StatelessWidget {
                 ),
                 Chip(
                   label: Text(
-                    selected!.isFamilyMember
-                        ? 'Family Member'
-                        : 'Self',
+                    selected!.isFamilyMember ? 'Family Member' : 'Self',
                     style: const TextStyle(fontSize: 11),
                   ),
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
                 ),
                 if (selected!.relationship != null &&
                     selected!.relationship!.isNotEmpty)

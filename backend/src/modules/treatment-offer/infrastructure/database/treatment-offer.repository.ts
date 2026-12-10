@@ -74,7 +74,14 @@ export class TreatmentOfferRepository implements ITreatmentOfferRepository, OnMo
           id: true,
           firstName: true,
           lastName: true,
+          patientNumber: true,
           userId: true,
+        },
+      },
+      familyMember: {
+        select: {
+          id: true,
+          fullName: true,
         },
       },
       facility: {
@@ -86,6 +93,14 @@ export class TreatmentOfferRepository implements ITreatmentOfferRepository, OnMo
       },
       procedures: {
         orderBy: { sequenceOrder: 'asc' as const },
+      },
+      financingOffers: {
+        orderBy: { createdAt: 'desc' as const },
+        take: 1,
+      },
+      financingApplications: {
+        orderBy: { createdAt: 'desc' as const },
+        take: 1,
       },
       history: {
         orderBy: { createdAt: 'desc' as const },

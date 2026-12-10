@@ -36,6 +36,11 @@ export class RegisterDoctorDto {
   @IsString()
   phone?: string;
 
+  @ApiProperty({ example: false, required: false })
+  @IsOptional()
+  @IsBoolean()
+  isDemo?: boolean;
+
   @ApiProperty({ example: '2028-12-31', required: false })
   @IsOptional()
   @IsDateString()

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_constants.dart';
@@ -14,12 +15,48 @@ class AuthService {
   AuthService._internal();
 
   final ApiClient _client = ApiClient.instance;
+  bool _activeDemoFlow = false;
+
+  bool get isDemoFlow => _activeDemoFlow;
+  void setDemoFlow(bool value) => _activeDemoFlow = value;
+
+  /// Explicitly registers an isolated demo testing account (demo:<phone>)
+  Future<ApiResponse<Map<String, dynamic>>> registerDemoAccount({
+    required String phone,
+    String role = 'PATIENT',
+    String? fullName,
+  }) async {
+    final cleanPhone = phone.trim().replaceAll(' ', '');
+    final body = <String, dynamic>{
+      'phone': cleanPhone,
+      'role': role,
+    };
+    if (fullName != null && fullName.trim().isNotEmpty) {
+      body['fullName'] = fullName.trim();
+    }
+    final response = await _client.post(
+      '/auth/demo/register',
+      body: body,
+      retryOn401: false,
+    );
+    if (response.isSuccess && response.data is Map) {
+      final map = Map<String, dynamic>.from(response.data as Map);
+      final inner = map['data'] is Map ? Map<String, dynamic>.from(map['data'] as Map) : map;
+      return ApiResponse.success(response.statusCode, inner);
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to register demo account',
+    );
+  }
 
   /// Requests a 6-digit OTP for the given phone number (E.164 format: +16505550004)
-  Future<ApiResponse<String>> requestOtp(String phone, {String? role}) async {
+  Future<ApiResponse<String>> requestOtp(String phone, {String? role, bool isDemo = false}) async {
+    _activeDemoFlow = isDemo;
     final cleanPhone = phone.trim().replaceAll(' ', '');
     final body = <String, dynamic>{'phone': cleanPhone};
     if (role != null && role.isNotEmpty) body['role'] = role;
+    if (isDemo) body['isDemo'] = true;
 
     final response = await _client.post(
       '/auth/otp/request',
@@ -47,6 +84,7 @@ class AuthService {
     required String otpCode,
     required String phone,
     String? role,
+    bool? isDemo,
   }) async {
     final cleanPhone = phone.trim().replaceAll(' ', '');
     final body = <String, dynamic>{
@@ -55,6 +93,7 @@ class AuthService {
       'phone': cleanPhone,
     };
     if (role != null && role.isNotEmpty) body['role'] = role;
+    if (isDemo ?? _activeDemoFlow) body['isDemo'] = true;
 
     final response = await _client.post(
       '/auth/otp/verify',
@@ -95,8 +134,11 @@ class AuthService {
     );
   }
 
-  /// Ensures an active authenticated session for the app, auto-authenticating with staging test identity if needed.
+  /// Ensures an active authenticated session for the app in debug mode only.
   Future<bool> ensureAuthenticatedSession() async {
+    if (!kDebugMode) {
+      return false;
+    }
     if (SessionManager.instance.isAuthenticated) {
       return true;
     }

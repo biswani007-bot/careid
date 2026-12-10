@@ -110,6 +110,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       otpCode: code,
       phone: phone,
       role: 'PATIENT',
+      isDemo: AuthService.instance.isDemoFlow,
     );
 
     if (!mounted) return;

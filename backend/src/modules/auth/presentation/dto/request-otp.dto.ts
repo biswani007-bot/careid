@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class RequestOtpDto {
@@ -21,6 +21,15 @@ export class RequestOtpDto {
   @IsOptional()
   @IsString({ message: 'Role must be a string' })
   role?: string;
+
+  @ApiProperty({
+    example: false,
+    description: 'When true on an isolated demo-testing server, authenticates against the isolated demo:<phone> namespace',
+    required: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  isDemo?: boolean;
 }
 
 export class RequestOtpResponseDto {

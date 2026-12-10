@@ -60,9 +60,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         ),
         content: Text(
           context.tr('logout_confirm'),
-          style: GoogleFonts.plusJakartaSans(
-            color: const Color(0xFF494552),
-          ),
+          style: GoogleFonts.plusJakartaSans(color: const Color(0xFF494552)),
         ),
         actions: [
           TextButton(
@@ -86,10 +84,8 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
               await SessionManager.instance.clearSession();
               if (!mounted) return;
               Navigator.of(ctx).pop();
-              Navigator.of(context).pushNamedAndRemoveUntil(
-                AppRoutes.login,
-                (route) => false,
-              );
+              Navigator.of(context)
+                  .pushNamedAndRemoveUntil(AppRoutes.login, (route) => false);
             },
             child: Text(
               context.tr('logout'),
@@ -118,9 +114,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         ),
         content: Text(
           'This will irreversibly erase all your medical records and digital health cards. Are you sure you want to proceed?',
-          style: GoogleFonts.plusJakartaSans(
-            color: const Color(0xFF494552),
-          ),
+          style: GoogleFonts.plusJakartaSans(color: const Color(0xFF494552)),
         ),
         actions: [
           TextButton(
@@ -211,9 +205,16 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
               ],
             ),
           ),
-          Positioned(top: 0, left: 0, right: 0, child: _buildTopAppBar(context)),
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: _buildTopAppBar(context),
+          ),
           const Positioned(
-            left: 0, right: 0, bottom: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
             child: CareIDBottomNavBar(currentIndex: 3),
           ),
         ],
@@ -369,9 +370,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: const Color(0xFFCBC4D4).withOpacity(0.3),
-            ),
+            border: Border.all(color: const Color(0xFFCBC4D4).withOpacity(0.3)),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withOpacity(0.05),
@@ -458,7 +457,9 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
 
               // Name
               Text(
-                profile.fullName.trim().isNotEmpty ? profile.fullName : 'Not provided',
+                profile.fullName.trim().isNotEmpty
+                    ? profile.fullName
+                    : 'Not provided',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: MediaQuery.sizeOf(context).width < 360 ? 24 : 28,
@@ -477,7 +478,10 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFE5EEFF),
                       borderRadius: BorderRadius.circular(9999),
@@ -498,8 +502,8 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                     DemoPatientProfileStore.instance.memberSince.isNotEmpty
                         ? 'Member Since ${DemoPatientProfileStore.instance.memberSince}'
                         : (DemoPatientProfileStore.instance.isTestMode
-                            ? 'Member Since Jan 2024'
-                            : 'Verified Member'),
+                              ? 'Member Since Jan 2024'
+                              : 'Verified Member'),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
@@ -514,11 +518,15 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
               // Edit Profile Button
               InkWell(
                 onTap: () {
-                  Navigator.of(context).pushNamed(AppRoutes.profilePersonalDetails);
+                  Navigator.of(context)
+                      .pushNamed(AppRoutes.profilePersonalDetails);
                 },
                 borderRadius: BorderRadius.circular(9999),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 10,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF28006D),
                     borderRadius: BorderRadius.circular(9999),
@@ -563,117 +571,126 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
             : (isTest ? 'Active' : 'Active');
         final insVal = store.insuranceStatus.isNotEmpty
             ? '${store.insuranceStatus[0].toUpperCase()}${store.insuranceStatus.substring(1).toLowerCase()}'
-            : (isTest ? 'Verified' : 'None');
+            : (store.isInsuranceActive
+                  ? 'Not verified'
+                  : (isTest ? 'Verified' : 'None'));
         final recVal = isTest ? '142' : '${store.totalRecordsCount}';
         final famVal = isTest ? '4' : '${_familyCount ?? 0}';
         final items = [
-      _SummaryCardData(
-        icon: Icons.credit_card_outlined,
-        label: 'Card',
-        value: cardVal,
-        bgColor: const Color(0xFF75F2FE).withOpacity(0.2),
-        borderColor: const Color(0xFF75F2FE).withOpacity(0.4),
-        iconColor: const Color(0xFF006D76),
-        labelColor: const Color(0xFF006D76),
-        valueColor: const Color(0xFF006D76),
-        onTap: () => Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
-      ),
-      _SummaryCardData(
-        icon: Icons.health_and_safety_outlined,
-        label: 'Insurance',
-        value: insVal,
-        bgColor: const Color(0xFFD3E4FE).withOpacity(0.5),
-        borderColor: const Color(0xFFCBC4D4),
-        iconColor: const Color(0xFF28006D),
-        labelColor: const Color(0xFF494552),
-        valueColor: const Color(0xFF0B1C30),
-        onTap: () => Navigator.of(context).pushNamed(AppRoutes.insuranceCardDetails),
-      ),
-      _SummaryCardData(
-        icon: Icons.folder_shared_outlined,
-        label: 'Records',
-        value: recVal,
-        bgColor: const Color(0xFFD3E4FE).withOpacity(0.5),
-        borderColor: const Color(0xFFCBC4D4),
-        iconColor: const Color(0xFF28006D),
-        labelColor: const Color(0xFF494552),
-        valueColor: const Color(0xFF0B1C30),
-        onTap: () => Navigator.of(context).pushNamed(AppRoutes.healthRecordsLanding),
-      ),
-      _SummaryCardData(
-        icon: Icons.people_outline_rounded,
-        label: 'Family',
-        value: famVal,
-        bgColor: const Color(0xFFD3E4FE).withOpacity(0.5),
-        borderColor: const Color(0xFFCBC4D4),
-        iconColor: const Color(0xFF28006D),
-        labelColor: const Color(0xFF494552),
-        valueColor: const Color(0xFF0B1C30),
-        onTap: () => Navigator.of(context).pushNamed(AppRoutes.familyDashboard),
-      ),
-      _SummaryCardData(
-        icon: Icons.qr_code_2_rounded,
-        label: 'QR',
-        value: 'Secure',
-        bgColor: const Color(0xFFD3E4FE).withOpacity(0.5),
-        borderColor: const Color(0xFFCBC4D4),
-        iconColor: const Color(0xFF28006D),
-        labelColor: const Color(0xFF494552),
-        valueColor: const Color(0xFF0B1C30),
-        onTap: () => Navigator.of(context).pushNamed(AppRoutes.qrDashboard),
-      ),
-    ];
+          _SummaryCardData(
+            icon: Icons.credit_card_outlined,
+            label: 'Card',
+            value: cardVal,
+            bgColor: const Color(0xFF75F2FE).withOpacity(0.2),
+            borderColor: const Color(0xFF75F2FE).withOpacity(0.4),
+            iconColor: const Color(0xFF006D76),
+            labelColor: const Color(0xFF006D76),
+            valueColor: const Color(0xFF006D76),
+            onTap: () =>
+                Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
+          ),
+          _SummaryCardData(
+            icon: Icons.health_and_safety_outlined,
+            label: 'Insurance',
+            value: insVal,
+            bgColor: const Color(0xFFD3E4FE).withOpacity(0.5),
+            borderColor: const Color(0xFFCBC4D4),
+            iconColor: const Color(0xFF28006D),
+            labelColor: const Color(0xFF494552),
+            valueColor: const Color(0xFF0B1C30),
+            onTap: () =>
+                Navigator.of(context).pushNamed(AppRoutes.insuranceCardDetails),
+          ),
+          _SummaryCardData(
+            icon: Icons.folder_shared_outlined,
+            label: 'Records',
+            value: recVal,
+            bgColor: const Color(0xFFD3E4FE).withOpacity(0.5),
+            borderColor: const Color(0xFFCBC4D4),
+            iconColor: const Color(0xFF28006D),
+            labelColor: const Color(0xFF494552),
+            valueColor: const Color(0xFF0B1C30),
+            onTap: () =>
+                Navigator.of(context).pushNamed(AppRoutes.healthRecordsLanding),
+          ),
+          _SummaryCardData(
+            icon: Icons.people_outline_rounded,
+            label: 'Family',
+            value: famVal,
+            bgColor: const Color(0xFFD3E4FE).withOpacity(0.5),
+            borderColor: const Color(0xFFCBC4D4),
+            iconColor: const Color(0xFF28006D),
+            labelColor: const Color(0xFF494552),
+            valueColor: const Color(0xFF0B1C30),
+            onTap: () =>
+                Navigator.of(context).pushNamed(AppRoutes.familyDashboard),
+          ),
+          _SummaryCardData(
+            icon: Icons.qr_code_2_rounded,
+            label: 'QR',
+            value: 'Secure',
+            bgColor: const Color(0xFFD3E4FE).withOpacity(0.5),
+            borderColor: const Color(0xFFCBC4D4),
+            iconColor: const Color(0xFF28006D),
+            labelColor: const Color(0xFF494552),
+            valueColor: const Color(0xFF0B1C30),
+            onTap: () => Navigator.of(context).pushNamed(AppRoutes.qrDashboard),
+          ),
+        ];
 
-    return SizedBox(
-      height: 110,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        clipBehavior: Clip.none,
-        itemCount: items.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 12),
-        itemBuilder: (context, index) {
-          final item = items[index];
-          return InkWell(
-            onTap: item.onTap,
-            borderRadius: BorderRadius.circular(20),
-            child: Container(
-              width: 140,
-              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
-              decoration: BoxDecoration(
-                color: item.bgColor,
+        return SizedBox(
+          height: 110,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            itemCount: items.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 12),
+            itemBuilder: (context, index) {
+              final item = items[index];
+              return InkWell(
+                onTap: item.onTap,
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: item.borderColor),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(item.icon, size: 20, color: item.iconColor),
-                  const SizedBox(height: 4),
-                  Text(
-                    item.label,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: item.labelColor,
-                    ),
+                child: Container(
+                  width: 140,
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 8,
+                    horizontal: 12,
                   ),
-                  Text(
-                    item.value,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: item.valueColor,
-                      letterSpacing: 0.28,
-                    ),
+                  decoration: BoxDecoration(
+                    color: item.bgColor,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: item.borderColor),
                   ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(item.icon, size: 20, color: item.iconColor),
+                      const SizedBox(height: 4),
+                      Text(
+                        item.label,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: item.labelColor,
+                        ),
+                      ),
+                      Text(
+                        item.value,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: item.valueColor,
+                          letterSpacing: 0.28,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
       },
     );
   }
@@ -707,14 +724,18 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
     final store = DemoPatientProfileStore.instance;
     final insSubtitle = store.insurancePolicyNumber.isNotEmpty
         ? '${store.insurancePolicyNumber} • ${store.insuranceProvider}'
-        : (store.isTestMode ? 'Policy 44829 - Primary Health' : 'View active policy & coverage');
+        : (store.isTestMode
+              ? 'Policy 44829 - Primary Health'
+              : 'View active policy & coverage');
     return _SettingsGroupContainer(
       title: context.tr('medical_information'),
       children: [
         _SettingsRowItem(
           icon: Icons.health_and_safety_outlined,
           title: context.isSpanish ? 'Perfiles de salud' : 'Health Profiles',
-          subtitle: context.isSpanish ? 'Condiciones, Alergias, Medicamentos' : 'Conditions, Allergies, Medications',
+          subtitle: context.isSpanish
+              ? 'Condiciones, Alergias, Medicamentos'
+              : 'Conditions, Allergies, Medications',
           onTap: () {
             Navigator.of(context).pushNamed(AppRoutes.profileMedicalSummary);
           },
@@ -760,7 +781,9 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                       ),
                     ),
                     Text(
-                      context.isSpanish ? 'Usar FaceID o huella dactilar' : 'Use FaceID or Fingerprint',
+                      context.isSpanish
+                          ? 'Usar FaceID o huella dactilar'
+                          : 'Use FaceID or Fingerprint',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 14,
                         color: const Color(0xFF494552),
@@ -815,7 +838,9 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         _SettingsRowItem(
           icon: Icons.shield_outlined,
           title: context.tr('consent_management'),
-          subtitle: context.isSpanish ? 'Quién puede ver tus datos' : 'Who can view your data',
+          subtitle: context.isSpanish
+              ? 'Quién puede ver tus datos'
+              : 'Who can view your data',
           onTap: () {
             Navigator.of(context).pushNamed(AppRoutes.profileSecurityPrivacy);
           },
@@ -824,7 +849,9 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         _SettingsRowItem(
           icon: Icons.share_outlined,
           title: context.isSpanish ? 'Compartir datos' : 'Data Sharing',
-          subtitle: context.isSpanish ? 'Conexiones externas' : 'External app connections',
+          subtitle: context.isSpanish
+              ? 'Conexiones externas'
+              : 'External app connections',
           onTap: () {
             Navigator.of(context).pushNamed(AppRoutes.profileSecurityPrivacy);
           },
@@ -993,10 +1020,7 @@ class _SettingsGroupContainer extends StatelessWidget {
   final String title;
   final List<Widget> children;
 
-  const _SettingsGroupContainer({
-    required this.title,
-    required this.children,
-  });
+  const _SettingsGroupContainer({required this.title, required this.children});
 
   @override
   Widget build(BuildContext context) {
@@ -1020,9 +1044,7 @@ class _SettingsGroupContainer extends StatelessWidget {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: const Color(0xFFCBC4D4).withOpacity(0.3),
-            ),
+            border: Border.all(color: const Color(0xFFCBC4D4).withOpacity(0.3)),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withOpacity(0.04),
@@ -1031,9 +1053,7 @@ class _SettingsGroupContainer extends StatelessWidget {
               ),
             ],
           ),
-          child: Column(
-            children: children,
-          ),
+          child: Column(children: children),
         ),
       ],
     );
@@ -1062,11 +1082,7 @@ class _SettingsRowItem extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         child: Row(
           children: [
-            Icon(
-              icon,
-              size: 20,
-              color: const Color(0xFF28006D),
-            ),
+            Icon(icon, size: 20, color: const Color(0xFF28006D)),
             const SizedBox(width: 16),
             Expanded(
               child: Column(
@@ -1119,4 +1135,3 @@ class _DividerLine extends StatelessWidget {
     );
   }
 }
-

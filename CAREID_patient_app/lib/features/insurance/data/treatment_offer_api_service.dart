@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:path_provider/path_provider.dart';
 import '../../../core/network/api_client.dart';
 
 /// Typed model for a Doctor-issued Treatment Offer from
@@ -360,5 +363,30 @@ class TreatmentOfferApiService {
       return PatientTreatmentOffer.fromJson(Map<String, dynamic>.from(unwrapped));
     }
     throw Exception('Unexpected response when declining treatment offer.');
+  }
+
+  Future<Uint8List> downloadOfferPdfBytes(String offerId) async {
+    final res = await _client.downloadBytes(
+      '/patients/treatment-offers/$offerId/pdf',
+    );
+    final bytes = res.data;
+    if (!res.isSuccess || bytes == null || bytes.isEmpty) {
+      throw Exception(
+        res.errorMessage ?? 'Unable to download accepted treatment offer PDF.',
+      );
+    }
+    return Uint8List.fromList(bytes);
+  }
+
+  Future<File> downloadOfferPdfFile({
+    required String offerId,
+    required String offerNumber,
+  }) async {
+    final bytes = await downloadOfferPdfBytes(offerId);
+    final dir = await getApplicationDocumentsDirectory();
+    final safeRef = offerNumber.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+    final file = File('${dir.path}/careid-treatment-offer-$safeRef-patient.pdf');
+    await file.writeAsBytes(bytes, flush: true);
+    return file;
   }
 }

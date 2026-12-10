@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:open_filex/open_filex.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../data/financing_api_service.dart';
 import '../../data/treatment_offer_api_service.dart';
 import '../widgets/insurance_assets.dart';
+import 'patient_offer_pdf_viewer_page.dart';
 
 class OfferDetailsPage extends StatefulWidget {
   final String? offerId;
@@ -39,6 +41,7 @@ class _OfferDetailsPageState extends State<OfferDetailsPage> {
   bool _isLoading = false;
   bool _isSubmitting = false;
   bool _isLoadingFinancing = false;
+  bool _isDownloadingOfferPdf = false;
   FinancingApplicationItem? _financingApplication;
   String? _loadError;
   String? _actionBannerMessage;
@@ -484,6 +487,10 @@ class _OfferDetailsPageState extends State<OfferDetailsPage> {
           if (_shouldLoadFinancing(offer)) ...[
             const SizedBox(height: 16),
             _buildFinancingApplicationCard(offer),
+          ],
+          if (offer.isAccepted) ...[
+            const SizedBox(height: 16),
+            _buildAcceptedDocumentCard(offer),
           ],
           if (offer.canRespond) ...[
             const SizedBox(height: 16),
@@ -1259,6 +1266,183 @@ class _OfferDetailsPageState extends State<OfferDetailsPage> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleAcceptedOfferPdf(
+    PatientTreatmentOffer offer, {
+    required bool viewInApp,
+  }) async {
+    if (_isDownloadingOfferPdf || !offer.isAccepted) return;
+    setState(() => _isDownloadingOfferPdf = true);
+    try {
+      if (viewInApp) {
+        final bytes = await _api.downloadOfferPdfBytes(offer.id);
+        if (!mounted) return;
+        setState(() => _isDownloadingOfferPdf = false);
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => PatientOfferPdfViewerPage(
+              offerId: offer.id,
+              offerNumber: offer.offerNumber,
+              pdfBytes: bytes,
+            ),
+          ),
+        );
+      } else {
+        final file = await _api.downloadOfferPdfFile(
+          offerId: offer.id,
+          offerNumber: offer.offerNumber,
+        );
+        if (!mounted) return;
+        setState(() => _isDownloadingOfferPdf = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Downloaded ${file.uri.pathSegments.last}'),
+            backgroundColor: _turquoise,
+            action: SnackBarAction(
+              label: 'Open',
+              textColor: Colors.white,
+              onPressed: () => OpenFilex.open(file.path),
+            ),
+          ),
+        );
+        await OpenFilex.open(file.path);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isDownloadingOfferPdf = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: const Color(0xFFB91C1C),
+        ),
+      );
+    }
+  }
+
+  Widget _buildAcceptedDocumentCard(PatientTreatmentOffer offer) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: _purple.withOpacity(0.18)),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0B1C30).withOpacity(0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: _turquoise.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.verified_outlined,
+                  color: _turquoise,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Accepted Treatment Offer Document',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: _purple,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Official CareID record reflecting your ratified acceptance',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        color: const Color(0xFF494552),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              onPressed: _isDownloadingOfferPdf
+                  ? null
+                  : () => _handleAcceptedOfferPdf(offer, viewInApp: true),
+              icon: _isDownloadingOfferPdf
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+              label: Text(
+                'View Accepted Offer PDF',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _purple,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9999),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: OutlinedButton.icon(
+              onPressed: _isDownloadingOfferPdf
+                  ? null
+                  : () => _handleAcceptedOfferPdf(offer, viewInApp: false),
+              icon: const Icon(Icons.download_rounded, size: 18),
+              label: Text(
+                'Download Accepted Offer PDF',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: _turquoise,
+                side: const BorderSide(color: _turquoise),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9999),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );

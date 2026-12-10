@@ -65,6 +65,46 @@ export class AuthRepository implements IAuthRepository {
     return user as UserEntity;
   }
 
+  async createDemoDoctor(
+    demoPhone: string,
+    fullName?: string,
+    specialty?: string,
+    licenseNumber?: string,
+  ): Promise<UserEntity> {
+    const user = await this.db.user.create({ data: { phone: demoPhone } });
+    let role = await this.db.role.findUnique({ where: { name: 'DOCTOR' } });
+    if (!role) {
+      role = await this.db.role.create({
+        data: { name: 'DOCTOR', description: 'Doctor Role' },
+      });
+    }
+    await this.db.userRole.create({
+      data: {
+        userId: user.id,
+        roleId: role.id,
+      },
+    });
+    const cleanName = (fullName || '').trim() || 'Dr. Demo Physician';
+    const cleanSpecialty = (specialty || '').trim() || 'General Medicine';
+    const cleanLicense =
+      (licenseNumber || '').trim() ||
+      `DEMO-LIC-${user.id.substring(0, 8).toUpperCase()}`;
+    const providerId = `DEMO-DOC-${user.id.substring(0, 8).toUpperCase()}`;
+    await this.db.doctorProfile.create({
+      data: {
+        userId: user.id,
+        fullName: cleanName,
+        primarySpecialization: cleanSpecialty,
+        medicalCouncil: 'Demo Medical Council',
+        licenseNumber: cleanLicense,
+        registrationNumber: cleanLicense,
+        providerIdentifier: providerId,
+        verificationStatus: 'PENDING',
+      },
+    });
+    return user as UserEntity;
+  }
+
   async createOtp(userId: string, otpHash: string, expiresAt: Date): Promise<AuthOtpEntity> {
     return (await this.db.authOtp.create({
       data: { userId, otpHash, expiresAt },

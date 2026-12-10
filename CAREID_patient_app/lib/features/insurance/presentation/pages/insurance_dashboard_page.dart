@@ -53,57 +53,81 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
           children: [
             _buildTopAppBar(context),
             Expanded(
-              child: _isLoading
+              child: _isLoading && allPolicies.isEmpty
                   ? const Center(
-                      child: CircularProgressIndicator(color: Color(0xFF3F1D8B)),
-                    )
-                  : RefreshIndicator(
-                      onRefresh: _syncInsurance,
-                      color: const Color(0xFF3F1D8B),
-                      child: SingleChildScrollView(
-                        physics: const AlwaysScrollableScrollPhysics(
-                          parent: BouncingScrollPhysics(),
-                        ),
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (allPolicies.isNotEmpty) ...[
-                              for (final p in allPolicies) ...[
-                                _buildPrimaryHealthCard(context, p),
-                                const SizedBox(height: 16),
-                              ],
-                              _buildSecondaryPlanCard(context),
-                              if (policy != null && policy.totalBenefitsMax > 0) ...[
-                                const SizedBox(height: 16),
-                                _buildTotalBenefitsGauge(policy),
-                              ],
-                            ] else if (policy != null) ...[
-                              _buildPrimaryHealthCard(context, policy),
-                              const SizedBox(height: 16),
-                              _buildSecondaryPlanCard(context),
-                              if (policy.totalBenefitsMax > 0) ...[
-                                const SizedBox(height: 16),
-                                _buildTotalBenefitsGauge(policy),
-                              ],
-                            ] else if (_repo.lastError != null && allPolicies.isEmpty) ...[
-                              _buildErrorBanner(context, _repo.lastError!),
-                            ] else ...[
-                              _buildEmptyStateCard(context),
-                            ],
-                            const SizedBox(height: 32),
-                            _buildQuickActionsGrid(context),
-                            if (activities.isNotEmpty) ...[
-                              const SizedBox(height: 32),
-                              _buildRecentActivitySection(activities),
-                            ],
-                            if (policy != null) ...[
-                              const SizedBox(height: 24),
-                              _buildCoverageSummaryCard(context, policy),
-                            ],
-                          ],
-                        ),
+                      child: CircularProgressIndicator(
+                        color: Color(0xFF3F1D8B),
                       ),
+                    )
+                  : Column(
+                      children: [
+                        if (_isLoading)
+                          const LinearProgressIndicator(
+                            minHeight: 2,
+                            color: Color(0xFF3F1D8B),
+                            backgroundColor: Color(0xFFE8DDFF),
+                          ),
+                        Expanded(
+                          child: RefreshIndicator(
+                            onRefresh: _syncInsurance,
+                            color: const Color(0xFF3F1D8B),
+                            child: SingleChildScrollView(
+                              physics: const AlwaysScrollableScrollPhysics(
+                                parent: BouncingScrollPhysics(),
+                              ),
+                              padding: const EdgeInsets.fromLTRB(
+                                16,
+                                16,
+                                16,
+                                100,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (allPolicies.isNotEmpty) ...[
+                                    for (final p in allPolicies) ...[
+                                      _buildPrimaryHealthCard(context, p),
+                                      const SizedBox(height: 16),
+                                    ],
+                                    _buildSecondaryPlanCard(context),
+                                    if (policy != null &&
+                                        policy.totalBenefitsMax > 0) ...[
+                                      const SizedBox(height: 16),
+                                      _buildTotalBenefitsGauge(policy),
+                                    ],
+                                  ] else if (policy != null) ...[
+                                    _buildPrimaryHealthCard(context, policy),
+                                    const SizedBox(height: 16),
+                                    _buildSecondaryPlanCard(context),
+                                    if (policy.totalBenefitsMax > 0) ...[
+                                      const SizedBox(height: 16),
+                                      _buildTotalBenefitsGauge(policy),
+                                    ],
+                                  ] else if (_repo.lastError != null &&
+                                      allPolicies.isEmpty) ...[
+                                    _buildErrorBanner(
+                                      context,
+                                      _repo.lastError!,
+                                    ),
+                                  ] else ...[
+                                    _buildEmptyStateCard(context),
+                                  ],
+                                  const SizedBox(height: 32),
+                                  _buildQuickActionsGrid(context),
+                                  if (activities.isNotEmpty) ...[
+                                    const SizedBox(height: 32),
+                                    _buildRecentActivitySection(activities),
+                                  ],
+                                  if (policy != null) ...[
+                                    const SizedBox(height: 24),
+                                    _buildCoverageSummaryCard(context, policy),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
             ),
           ],
@@ -284,16 +308,15 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                     if (Navigator.of(context).canPop()) {
                       Navigator.of(context).pop();
                     } else {
-                      Navigator.of(context).pushReplacementNamed(AppRoutes.home);
+                      Navigator.of(context)
+                          .pushReplacementNamed(AppRoutes.home);
                     }
                   },
                   behavior: HitTestBehavior.opaque,
                   child: Container(
                     width: 36,
                     height: 36,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                    ),
+                    decoration: const BoxDecoration(shape: BoxShape.circle),
                     child: Center(
                       child: SvgPicture.asset(
                         InsuranceAssets.backArrow,
@@ -340,7 +363,10 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                   padding: const EdgeInsets.all(2),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFFE8DDFF), width: 2),
+                    border: Border.all(
+                      color: const Color(0xFFE8DDFF),
+                      width: 2,
+                    ),
                   ),
                   child: ClipOval(
                     child: Image.asset(
@@ -362,287 +388,352 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
     );
   }
 
+  Future<void> _confirmAndDeleteInsuranceCard(
+    BuildContext context,
+    InsurancePolicy policy,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Delete Insurance Card',
+          style: GoogleFonts.plusJakartaSans(
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFFBA1A1A),
+          ),
+        ),
+        content: Text(
+          'Are you sure you want to delete "${policy.providerName}" (${policy.maskedPolicyNumber})? This will remove the card from your active insurance list.',
+          style: GoogleFonts.plusJakartaSans(fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFBA1A1A),
+            ),
+            child: const Text('Delete', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    bool loadingOpen = true;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(
+        child: CircularProgressIndicator(color: Color(0xFFBA1A1A)),
+      ),
+    ).then((_) => loadingOpen = false);
+
+    try {
+      final res = await _repo.deletePolicy(policy.id);
+      if (!context.mounted) return;
+      if (loadingOpen) {
+        loadingOpen = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      if (res.isSuccess) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Insurance card deleted',
+              style: GoogleFonts.plusJakartaSans(),
+            ),
+            backgroundColor: const Color(0xFF006D76),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              res.errorMessage ?? 'Failed to delete insurance card',
+              style: GoogleFonts.plusJakartaSans(),
+            ),
+            backgroundColor: const Color(0xFFBA1A1A),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (context.mounted && loadingOpen) {
+        loadingOpen = false;
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+  }
+
   Widget _buildPrimaryHealthCard(BuildContext context, InsurancePolicy policy) {
     return GestureDetector(
       onTap: () {
-        Navigator.of(context).pushNamed(
-          AppRoutes.insuranceCardDetails,
-          arguments: policy,
-        );
+        Navigator.of(context)
+            .pushNamed(AppRoutes.insuranceCardDetails, arguments: policy);
       },
       behavior: HitTestBehavior.opaque,
       child: Container(
         width: double.infinity,
         decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF28006D), Color(0xFF006971)],
-          begin: Alignment(-0.8, -0.6),
-          end: Alignment(0.8, 0.6),
-        ),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x3328006D),
-            blurRadius: 30,
-            offset: Offset(0, 15),
+          gradient: const LinearGradient(
+            colors: [Color(0xFF28006D), Color(0xFF006971)],
+            begin: Alignment(-0.8, -0.6),
+            end: Alignment(0.8, 0.6),
           ),
-        ],
-      ),
-      child: Stack(
-        children: [
-          // Watermark pattern
-          Positioned(
-            right: -20,
-            bottom: -20,
-            child: Opacity(
-              opacity: 0.15,
-              child: Image.asset(
-                InsuranceAssets.watermarkUnion1,
-                width: 260,
-                height: 260,
-                errorBuilder: (_, __, ___) => const SizedBox(),
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x3328006D),
+              blurRadius: 30,
+              offset: Offset(0, 15),
+            ),
+          ],
+        ),
+        child: Stack(
+          children: [
+            // Watermark pattern
+            Positioned(
+              right: -20,
+              bottom: -20,
+              child: Opacity(
+                opacity: 0.15,
+                child: Image.asset(
+                  InsuranceAssets.watermarkUnion1,
+                  width: 260,
+                  height: 260,
+                  errorBuilder: (_, __, ___) => const SizedBox(),
+                ),
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Active Pill + Uninsured Status direct link
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(9999),
-                        border: Border.all(
-                          color: Colors.white.withOpacity(0.3),
-                          width: 1,
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Top row: Status pill + Insurance Type + Trash Icon
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withOpacity(0.18),
+                          borderRadius: BorderRadius.circular(9999),
+                          border: Border.all(
+                            color: Colors.white.withOpacity(0.28),
+                            width: 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF58D8E4),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              policy.status.isNotEmpty
+                                  ? policy.status.toUpperCase()
+                                  : 'ACTIVE',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.4,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF58D8E4),
-                              shape: BoxShape.circle,
-                            ),
+                      if (policy.insuranceType.trim().isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
                           ),
-                          const SizedBox(width: 6),
-                          Text(
-                            policy.status,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: GestureDetector(
-                        onTap: () {
-                          Navigator.of(context).pushNamed(AppRoutes.uninsuredStatus);
-                        },
-                        behavior: HitTestBehavior.opaque,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                           decoration: BoxDecoration(
-                            color: Colors.white.withOpacity(0.18),
+                            color: const Color(0xFF58D8E4).withOpacity(0.16),
                             borderRadius: BorderRadius.circular(9999),
-                            border: Border.all(
-                              color: Colors.white.withOpacity(0.3),
-                              width: 1,
+                          ),
+                          child: Text(
+                            policy.insuranceType.trim(),
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF9BF5FF),
                             ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.shield_outlined, color: Color(0xFF56F5F8), size: 13),
-                              const SizedBox(width: 4),
-                              Flexible(
+                        ),
+                      ],
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          color: Colors.white,
+                          size: 21,
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 40,
+                          minHeight: 40,
+                        ),
+                        tooltip: 'Delete Insurance Card',
+                        onPressed: () =>
+                            _confirmAndDeleteInsuranceCard(context, policy),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    policy.providerName.trim().isNotEmpty
+                        ? policy.providerName.trim()
+                        : 'Insurance Provider',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                      height: 1.2,
+                      letterSpacing: -0.3,
+                      color: Colors.white,
+                    ),
+                  ),
+                  if (policy.memberName.trim().isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      policy.memberName.trim(),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.white.withOpacity(0.88),
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                  const SizedBox(height: 22),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Policy Number',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                color: Colors.white.withOpacity(0.68),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              policy.policyNumber.trim().isNotEmpty
+                                  ? policy.policyNumber.trim()
+                                  : 'Not specified',
+                              style: GoogleFonts.robotoMono(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.4,
+                                color: Colors.white,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        flex: 2,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              'Expiry Date',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 11,
+                                color: Colors.white.withOpacity(0.68),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              policy.expiryDate.trim().isNotEmpty
+                                  ? policy.expiryDate.trim()
+                                  : 'Not specified',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            if (policy.ocrStatus != null &&
+                                policy.ocrStatus!.trim().isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withOpacity(0.16),
+                                  borderRadius: BorderRadius.circular(9999),
+                                ),
                                 child: Text(
-                                  'Uninsured Status',
+                                  'Document OCR: ${policy.ocrStatusLabel}',
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
                                     color: Colors.white,
                                   ),
-                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              const SizedBox(width: 3),
-                              const Icon(Icons.arrow_forward_ios, color: Colors.white70, size: 9),
-                            ],
-                          ),
+                          ],
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  'PRIMARY PROVIDER',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 1.4,
-                    color: Colors.white.withOpacity(0.7),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  policy.providerName,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w700,
-                    height: 1.15,
-                    letterSpacing: -0.5,
-                    color: Colors.white,
-                  ),
-                ),
-                if (policy.memberName.trim().isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    policy.memberName.trim(),
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.3,
-                      color: Colors.white.withOpacity(0.9),
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                      const SizedBox(width: 8),
+                      const Icon(
+                        Icons.arrow_forward_ios_rounded,
+                        color: Colors.white70,
+                        size: 14,
+                      ),
+                    ],
                   ),
                 ],
-                const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Policy Number',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              color: Colors.white.withOpacity(0.6),
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            policy.policyNumber,
-                            style: GoogleFonts.robotoMono(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.5,
-                              color: Colors.white,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          'Expiry Date',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 12,
-                            color: Colors.white.withOpacity(0.6),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          policy.expiryDate,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.white.withOpacity(0.7),
-                            border: Border.all(
-                              color: Colors.white.withOpacity(0.2),
-                              width: 2,
-                            ),
-                          ),
-                          child: const Icon(Icons.shield_outlined, color: Color(0xFF28006D), size: 18),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          width: 38,
-                          height: 38,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.white.withOpacity(0.7),
-                            border: Border.all(
-                              color: Colors.white.withOpacity(0.2),
-                              width: 2,
-                            ),
-                          ),
-                          child: const Icon(Icons.verified_outlined, color: Color(0xFF006971), size: 18),
-                        ),
-                      ],
-                    ),
-                    Container(
-                      width: 74,
-                      height: 46,
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Image.asset(
-                        InsuranceAssets.careIdLogo1,
-                        fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => const Center(
-                          child: Text(
-                            'CareID',
-                            style: TextStyle(
-                              color: Color(0xFF28006D),
-                              fontWeight: FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
     );
   }
 
@@ -658,10 +749,7 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
         decoration: BoxDecoration(
           color: Colors.white.withOpacity(0.85),
           borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-            color: const Color(0xFFCBC4D4),
-            width: 1.5,
-          ),
+          border: Border.all(color: const Color(0xFFCBC4D4), width: 1.5),
         ),
         child: Column(
           children: [
@@ -677,11 +765,8 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                   InsuranceAssets.addSecondaryPlan,
                   width: 24,
                   height: 24,
-                  errorBuilder: (_, __, ___) => const Icon(
-                    Icons.add,
-                    color: Color(0xFF28006D),
-                    size: 28,
-                  ),
+                  errorBuilder: (_, __, ___) =>
+                      const Icon(Icons.add, color: Color(0xFF28006D), size: 28),
                 ),
               ),
             ),
@@ -711,7 +796,9 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
   }
 
   Widget _buildTotalBenefitsGauge(InsurancePolicy policy) {
-    final maxBenefits = policy.totalBenefitsMax > 0 ? policy.totalBenefitsMax : 1.0;
+    final maxBenefits = policy.totalBenefitsMax > 0
+        ? policy.totalBenefitsMax
+        : 1.0;
     final percent = (policy.totalBenefitsUsed / maxBenefits).clamp(0.0, 1.0);
 
     return Container(
@@ -770,7 +857,9 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                   value: percent,
                   strokeWidth: 4.5,
                   backgroundColor: const Color(0xFF006D76).withOpacity(0.2),
-                  valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF006D76)),
+                  valueColor: const AlwaysStoppedAnimation<Color>(
+                    Color(0xFF006D76),
+                  ),
                 ),
                 Center(
                   child: Text(
@@ -809,7 +898,9 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 14,
           crossAxisSpacing: 14,
-          childAspectRatio: MediaQuery.textScalerOf(context).scale(1.0) >= 1.4 ? 1.12 : 1.45,
+          childAspectRatio: MediaQuery.textScalerOf(context).scale(1.0) >= 1.4
+              ? 1.12
+              : 1.45,
           children: [
             // 1. Add Insurance (Gradient Primary)
             GestureDetector(
@@ -867,7 +958,10 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
               },
               behavior: HitTestBehavior.opaque,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFDCE9FF),
                   borderRadius: BorderRadius.circular(24),
@@ -905,11 +999,15 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
             // 3. Treatment Financing
             GestureDetector(
               onTap: () {
-                Navigator.of(context).pushNamed(AppRoutes.insuranceFinancingHub);
+                Navigator.of(context)
+                    .pushNamed(AppRoutes.insuranceFinancingHub);
               },
               behavior: HitTestBehavior.opaque,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFDCE9FF),
                   borderRadius: BorderRadius.circular(24),
@@ -951,7 +1049,10 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
               },
               behavior: HitTestBehavior.opaque,
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFDCE9FF),
                   borderRadius: BorderRadius.circular(24),
@@ -1005,7 +1106,8 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
             ),
             GestureDetector(
               onTap: () {
-                Navigator.of(context).pushNamed(AppRoutes.insuranceFinancingHub);
+                Navigator.of(context)
+                    .pushNamed(AppRoutes.insuranceFinancingHub);
               },
               child: Text(
                 'View All',
@@ -1062,10 +1164,7 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
           Container(
             width: 44,
             height: 44,
-            decoration: BoxDecoration(
-              color: iconBg,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: iconBg, shape: BoxShape.circle),
             child: Center(
               child: SvgPicture.asset(
                 iconSvg,
@@ -1075,9 +1174,11 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                   item.type == 'claim'
                       ? Icons.receipt_long
                       : item.type == 'updated'
-                          ? Icons.edit
-                          : Icons.verified,
-                  color: item.type == 'claim' ? Colors.white : const Color(0xFF006D76),
+                      ? Icons.edit
+                      : Icons.verified,
+                  color: item.type == 'claim'
+                      ? Colors.white
+                      : const Color(0xFF006D76),
                   size: 20,
                 ),
               ),
@@ -1121,7 +1222,10 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
     );
   }
 
-  Widget _buildCoverageSummaryCard(BuildContext context, InsurancePolicy policy) {
+  Widget _buildCoverageSummaryCard(
+    BuildContext context,
+    InsurancePolicy policy,
+  ) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(28),
@@ -1179,7 +1283,9 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
               value: policy.inpatientCoveragePercent / 100,
               minHeight: 8,
               backgroundColor: const Color(0xFFD3E4FE),
-              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF28006D)),
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                Color(0xFF28006D),
+              ),
             ),
           ),
           const SizedBox(height: 18),
@@ -1212,7 +1318,9 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
               value: policy.prescriptionCoveragePercent / 100,
               minHeight: 8,
               backgroundColor: const Color(0xFFD3E4FE),
-              valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF006971)),
+              valueColor: const AlwaysStoppedAnimation<Color>(
+                Color(0xFF006971),
+              ),
             ),
           ),
           const SizedBox(height: 28),
@@ -1252,4 +1360,3 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
     );
   }
 }
-

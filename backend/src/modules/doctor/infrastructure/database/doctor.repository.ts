@@ -788,6 +788,24 @@ export class DoctorRepository implements IDoctorRepository {
             },
           },
         },
+        {
+          NOT: {
+            OR: [
+              {
+                AND: [
+                  { attachments: { some: { isDeleted: false } } },
+                  { attachments: { every: { category: 'INSURANCE_DOCUMENT' } } },
+                ],
+              },
+              {
+                AND: [
+                  { clinicalNotes: { contains: '[OCR-VERIFIED:' } },
+                  { clinicalNotes: { contains: 'policyNumber:' } },
+                ],
+              },
+            ],
+          },
+        },
       ];
     }
 
@@ -899,6 +917,24 @@ export class DoctorRepository implements IDoctorRepository {
                 in: ['PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD'],
               },
             },
+          },
+        },
+        {
+          NOT: {
+            OR: [
+              {
+                AND: [
+                  { attachments: { some: { isDeleted: false } } },
+                  { attachments: { every: { category: 'INSURANCE_DOCUMENT' } } },
+                ],
+              },
+              {
+                AND: [
+                  { clinicalNotes: { contains: '[OCR-VERIFIED:' } },
+                  { clinicalNotes: { contains: 'policyNumber:' } },
+                ],
+              },
+            ],
           },
         },
       ];

@@ -881,7 +881,7 @@ export class OCRJobService {
             originalName: params.filename || 'scanned_document',
             fileSize: params.fileBuffer.length,
             mimeType: params.mimeType || 'image/jpeg',
-            category: 'SCANNED_DOC',
+            category: docTypeEnum === 'INSURANCE_DOCUMENT' ? 'INSURANCE_DOCUMENT' : 'SCANNED_DOC',
             storageKey,
             storageUrl: documentUrl,
             checksum: createHash('sha256').update(params.fileBuffer).digest('hex'),

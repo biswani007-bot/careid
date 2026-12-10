@@ -38,6 +38,7 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
   String? _additionalSpecialty;
   String? _primaryFacilityId;
   bool _acceptedTerms = false;
+  bool _isDemoTestingAccount = false;
 
   bool _loadingDropdowns = false;
   bool _submitting = false;
@@ -196,6 +197,7 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
         'officeNumber': _officeNumberCtrl.text.trim(),
         'email': _emailCtrl.text.trim(),
         'phone': _selectedCountry.formatE164(_phoneCtrl.text),
+        if (_isDemoTestingAccount) 'isDemo': true,
       };
 
       await ApiClient().post(
@@ -586,6 +588,21 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
                 _docPickerRow('Government ID (PDF/Image)', 'GOVERNMENT_ID'),
                 _docPickerRow('Affiliation Letter (PDF, max 5MB)', 'AFFILIATION_LETTER'),
                 const SizedBox(height: 12),
+
+                SwitchListTile.adaptive(
+                  value: _isDemoTestingAccount,
+                  onChanged: (v) => setState(() => _isDemoTestingAccount = v),
+                  activeTrackColor: const Color(0xFF5B14B8),
+                  title: const Text(
+                    'Demo Testing Account (OTP 123456)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Registers an isolated demo:<phone> doctor profile',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  contentPadding: EdgeInsets.zero,
+                ),
 
                 CheckboxListTile(
                   value: _acceptedTerms,

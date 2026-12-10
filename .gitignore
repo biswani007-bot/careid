@@ -6,6 +6,9 @@ secrets/
 backend/secrets/
 *-7078a7d86d90.json
 google-wallet-service.json
+*.jks
+*.keystore
+key.properties
 
 # Logs
 *.log

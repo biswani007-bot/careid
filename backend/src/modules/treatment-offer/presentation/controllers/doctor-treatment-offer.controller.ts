@@ -8,9 +8,12 @@ import {
   Query,
   UseGuards,
   Req,
+  Res,
   HttpCode,
   HttpStatus,
+  StreamableFile,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiTags,
   ApiOperation,
@@ -155,6 +158,31 @@ export class DoctorTreatmentOfferController {
     const userId = req.user?.id || req.user?.userId;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
     return this.service.getAcceptanceCertificate(userId, offerId, roles);
+  }
+
+  @Get(':offerId/pdf')
+  @Roles('DOCTOR', 'PRACTITIONER', 'ADMIN', 'SUPER_ADMIN', 'STAFF', 'FACILITY_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Download Treatment Offer PDF (Clinician Copy)' })
+  @ApiParam({ name: 'offerId', description: 'Treatment offer UUID' })
+  @SwaggerResponse({ status: 200, description: 'PDF binary stream (application/pdf)' })
+  async getOfferPdf(
+    @Req() req: any,
+    @Param('offerId') offerId: string,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const userId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    const { buffer, filename } = await this.service.generateOfferPdf(
+      userId,
+      offerId,
+      'DOCTOR',
+      roles,
+    );
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', buffer.length.toString());
+    return new StreamableFile(buffer);
   }
 
   @Get(':offerId/clearance')

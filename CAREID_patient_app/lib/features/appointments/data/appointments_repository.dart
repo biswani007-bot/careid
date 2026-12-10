@@ -34,8 +34,7 @@ class AppointmentsRepository {
       isVerified: true,
       isPrimary: true,
       avatarAsset: 'assets/images/doctor_sarah_jenkins.png',
-      bio:
-          'Board-certified cardiologist specializing in preventive cardiology, cardiovascular diagnostics, and heart failure management at Mount Sinai.',
+      bio: 'Board-certified cardiologist specializing in preventive cardiology, cardiovascular diagnostics, and heart failure management at Mount Sinai.',
       education: [
         'Harvard Medical School — MD with Honors',
         'Stanford University Medical Center — Cardiology Fellowship',
@@ -65,8 +64,7 @@ class AppointmentsRepository {
       isVerified: true,
       isPrimary: false,
       avatarAsset: 'assets/images/doctor_julian_vance.png',
-      bio:
-          'Specialist in restorative dentistry, smile makeovers, and orthodontic care with over a decade of clinical experience.',
+      bio: 'Specialist in restorative dentistry, smile makeovers, and orthodontic care with over a decade of clinical experience.',
       education: [
         'NYU College of Dentistry — DDS',
         'Columbia University — Orthodontics Fellowship',
@@ -95,8 +93,7 @@ class AppointmentsRepository {
       isVerified: true,
       isPrimary: false,
       avatarAsset: 'assets/images/doctor_laura_zhao.png',
-      bio:
-          'Specializes in comprehensive eye examinations, glaucoma management, and advanced retinal OCT tomography imaging.',
+      bio: 'Specializes in comprehensive eye examinations, glaucoma management, and advanced retinal OCT tomography imaging.',
       education: [
         'SUNY College of Optometry — OD',
         'Bascom Palmer Eye Institute — Retinal Diagnostics Residency',
@@ -133,8 +130,7 @@ class AppointmentsRepository {
     ConsultationOption(
       id: 'in_person',
       title: 'In-Person Consultation',
-      description:
-          'Comprehensive in-clinic physical examination, diagnostics, and vital checks.',
+      description: 'Comprehensive in-clinic physical examination, diagnostics, and vital checks.',
       duration: '45 min',
       price: r'$120',
       iconSvg: 'assets/icons/book_type_in_person.svg',
@@ -142,8 +138,7 @@ class AppointmentsRepository {
     ConsultationOption(
       id: 'telehealth',
       title: 'Telehealth Video Visit',
-      description:
-          'Virtual consultation via high-definition encrypted CareID portal from home.',
+      description: 'Virtual consultation via high-definition encrypted CareID portal from home.',
       duration: '30 min',
       price: r'$75',
       iconSvg: 'assets/icons/video_camera.svg',
@@ -151,8 +146,7 @@ class AppointmentsRepository {
     ConsultationOption(
       id: 'follow_up',
       title: 'Follow-Up Review',
-      description:
-          'Quick review of lab results, medication adjustments, or test feedback.',
+      description: 'Quick review of lab results, medication adjustments, or test feedback.',
       duration: '20 min',
       price: r'$50',
       iconSvg: 'assets/icons/clock_timer.svg',
@@ -195,7 +189,8 @@ class AppointmentsRepository {
     final list = isTestMode ? _doctors : _supplementalDoctors;
     return list.where((doc) {
       final matchesCategory = (category == 'All' || doc.category == category);
-      final matchesQuery = query.isEmpty ||
+      final matchesQuery =
+          query.isEmpty ||
           doc.name.toLowerCase().contains(query.toLowerCase()) ||
           doc.specialty.toLowerCase().contains(query.toLowerCase()) ||
           doc.clinic.toLowerCase().contains(query.toLowerCase());
@@ -222,7 +217,10 @@ class AppointmentsRepository {
     return DateTime(base.year, base.month, base.day, hour, minute);
   }
 
-  List<PatientAppointment> getAppointments({AppointmentStatus? status, DateTime? now}) {
+  List<PatientAppointment> getAppointments({
+    AppointmentStatus? status,
+    DateTime? now,
+  }) {
     _ensureInitialAppointments();
     if (status == null) return _appointments;
     final refNow = now ?? DateTime.now();
@@ -231,13 +229,16 @@ class AppointmentsRepository {
         if (a.status != AppointmentStatus.upcoming) return false;
         return parseAppointmentStart(a).isAfter(refNow);
       }).toList();
-      list.sort((a, b) => parseAppointmentStart(a).compareTo(parseAppointmentStart(b)));
+      list.sort(
+        (a, b) => parseAppointmentStart(a).compareTo(parseAppointmentStart(b)),
+      );
       return list;
     }
     if (status == AppointmentStatus.completed) {
       return _appointments.where((a) {
         if (a.status == AppointmentStatus.completed) return true;
-        if (a.status == AppointmentStatus.upcoming && !parseAppointmentStart(a).isAfter(refNow)) {
+        if (a.status == AppointmentStatus.upcoming &&
+            !parseAppointmentStart(a).isAfter(refNow)) {
           return true;
         }
         return false;
@@ -267,7 +268,9 @@ class AppointmentsRepository {
   /// Fetches the authoritative appointment from backend `GET /appointments/:id`.
   /// In live mode, catches [ApiException], updates [lastAppointmentsError], and
   /// returns [ApiResponse.error] without fabricating data.
-  Future<ApiResponse<PatientAppointment>> fetchAppointmentById(String id) async {
+  Future<ApiResponse<PatientAppointment>> fetchAppointmentById(
+    String id,
+  ) async {
     if (isTestMode) {
       _ensureInitialAppointments();
       final found = getAppointmentById(id);
@@ -302,7 +305,9 @@ class AppointmentsRepository {
       return ApiResponse.success(200, filtered);
     }
 
-    final res = await AppointmentsService.instance.getMyAppointments(petId: petId);
+    final res = await AppointmentsService.instance.getMyAppointments(
+      petId: petId,
+    );
     if (res.isSuccess && res.data != null) {
       for (final apt in res.data!) {
         _upsertAppointment(apt);
@@ -339,11 +344,11 @@ class AppointmentsRepository {
     _lastMutationError = null;
     if (isTestMode) {
       _ensureInitialAppointments();
-      final doc = fallbackDoctorForTestMode ??
+      final doc =
+          fallbackDoctorForTestMode ??
           getDoctorById(doctorProfileId) ??
           _doctors.first;
-      final opt =
-          fallbackConsultationForTestMode ?? _consultationOptions.first;
+      final opt = fallbackConsultationForTestMode ?? _consultationOptions.first;
       final parsedDate = DateTime.tryParse(appointmentDate) ?? DateTime.now();
       final newId = 'test-apt-${DateTime.now().millisecondsSinceEpoch}';
       final created = PatientAppointment(
@@ -418,7 +423,8 @@ class AppointmentsRepository {
         return ApiResponse.error(404, _lastMutationError!);
       }
       final updated = _appointments[idx].copyWith(
-        appointmentDate: DateTime.tryParse(newDate) ?? _appointments[idx].appointmentDate,
+        appointmentDate:
+            DateTime.tryParse(newDate) ?? _appointments[idx].appointmentDate,
         appointmentDateStr: newDate,
         startTimeStr: AppointmentsService.formatTo24Hour(newStartTime),
         timeSlot: newStartTime,
@@ -431,13 +437,14 @@ class AppointmentsRepository {
       return ApiResponse.success(200, updated);
     }
 
-    final res = await AppointmentsService.instance.rescheduleAppointmentAndFetch(
-      id,
-      newDate: newDate,
-      newStartTime: newStartTime,
-      slotId: slotId,
-      reason: reason,
-    );
+    final res = await AppointmentsService.instance
+        .rescheduleAppointmentAndFetch(
+          id,
+          newDate: newDate,
+          newStartTime: newStartTime,
+          slotId: slotId,
+          reason: reason,
+        );
     if (res.isSuccess && res.data != null) {
       _upsertAppointment(res.data!);
       AppDataSyncManager.instance.notifyAppointmentsUpdated();
@@ -500,8 +507,7 @@ class AppointmentsRepository {
         reason: reason ?? 'Cancelled by patient from CareID app',
       );
       if (!res.isSuccess) {
-        _lastMutationError =
-            res.errorMessage ?? 'Failed to cancel appointment';
+        _lastMutationError = res.errorMessage ?? 'Failed to cancel appointment';
         return false;
       }
       if (res.data != null) {
@@ -538,14 +544,14 @@ class AppointmentsRepository {
         !id.startsWith('#APT-') &&
         !id.startsWith('CR-') &&
         !id.startsWith('app_')) {
-      final res =
-          await AppointmentsService.instance.rescheduleAppointmentAndFetch(
-        id,
-        newDate: newDate,
-        newStartTime: newStartTime,
-        slotId: slotId,
-        reason: reason,
-      );
+      final res = await AppointmentsService.instance
+          .rescheduleAppointmentAndFetch(
+            id,
+            newDate: newDate,
+            newStartTime: newStartTime,
+            slotId: slotId,
+            reason: reason,
+          );
       if (!res.isSuccess) {
         _lastMutationError =
             res.errorMessage ?? 'Failed to reschedule appointment';
@@ -594,8 +600,7 @@ class AppointmentsRepository {
         petId: petId,
       );
       if (!res.isSuccess) {
-        _lastMutationError =
-            res.errorMessage ?? 'Failed to book appointment';
+        _lastMutationError = res.errorMessage ?? 'Failed to book appointment';
         return false;
       }
     }
@@ -619,7 +624,8 @@ class AppointmentsRepository {
         _supplementalDoctors = List.from(docRes.data!);
         _lastDoctorsError = null;
       } else {
-        _lastDoctorsError = docRes.errorMessage ??
+        _lastDoctorsError =
+            docRes.errorMessage ??
             'Failed to load verified providers (HTTP ${docRes.statusCode})';
       }
     } catch (e) {
@@ -638,27 +644,10 @@ class AppointmentsRepository {
       _isSyncingDoctors = true;
     }
     try {
-      final appFuture = AppointmentsService.instance.getMyAppointments();
-      late final ApiResponse<List<PatientAppointment>> appRes;
-
-      if (shouldSyncDoctors) {
-        final results = await Future.wait([
-          AppointmentsService.instance.getDoctors(),
-          appFuture,
-        ]);
-        final docRes = results[0] as ApiResponse<List<Doctor>>;
-        appRes = results[1] as ApiResponse<List<PatientAppointment>>;
-
-        if (docRes.isSuccess && docRes.data != null) {
-          _supplementalDoctors = List.from(docRes.data!);
-          _lastDoctorsError = null;
-        } else {
-          _lastDoctorsError =
-              docRes.errorMessage ?? 'Failed to load verified providers';
-        }
-      } else {
-        appRes = await appFuture;
-      }
+      final Future<ApiResponse<List<Doctor>>>? docFuture = shouldSyncDoctors
+          ? AppointmentsService.instance.getDoctors()
+          : null;
+      final appRes = await AppointmentsService.instance.getMyAppointments();
 
       if (appRes.isSuccess && appRes.data != null) {
         _appointments = List.from(appRes.data!);
@@ -668,6 +657,17 @@ class AppointmentsRepository {
         _lastAppointmentsError =
             appRes.errorMessage ?? 'Failed to load appointments';
         AppDataSyncManager.instance.notifyAppointmentsUpdated();
+      }
+
+      if (docFuture != null) {
+        final docRes = await docFuture;
+        if (docRes.isSuccess && docRes.data != null) {
+          _supplementalDoctors = List.from(docRes.data!);
+          _lastDoctorsError = null;
+        } else {
+          _lastDoctorsError =
+              docRes.errorMessage ?? 'Failed to load verified providers';
+        }
       }
     } catch (e) {
       if (shouldSyncDoctors) {

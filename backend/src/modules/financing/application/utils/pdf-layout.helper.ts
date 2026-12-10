@@ -342,4 +342,88 @@ export class PdfCanvas {
 
     return Buffer.concat(chunks);
   }
+
+  public static buildMultiPagePdf(
+    contentStreams: string[],
+    image?: PdfImageXObject | null,
+  ): Buffer {
+    const streams = contentStreams.length > 0 ? contentStreams : [''];
+    const chunks: Buffer[] = [];
+    const header = Buffer.from('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n', 'latin1');
+    chunks.push(header);
+
+    const offsets: number[] = [0];
+    let currentOffset = header.length;
+
+    const pushObj = (objBuf: Buffer) => {
+      offsets.push(currentOffset);
+      chunks.push(objBuf);
+      currentOffset += objBuf.length;
+    };
+
+    const imageObjNum = image ? 5 : null;
+    const xObjResource = imageObjNum ? ` /XObject << /Im1 ${imageObjNum} 0 R >>` : '';
+    const firstPageObjNum = imageObjNum ? 6 : 5;
+    const pageObjNums = streams.map((_, idx) => firstPageObjNum + idx * 2);
+
+    pushObj(Buffer.from('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n', 'latin1'));
+    pushObj(
+      Buffer.from(
+        `2 0 obj\n<< /Type /Pages /Kids [${pageObjNums.map((n) => `${n} 0 R`).join(' ')}] /Count ${streams.length} >>\nendobj\n`,
+        'latin1',
+      ),
+    );
+    pushObj(
+      Buffer.from('3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n', 'latin1'),
+    );
+    pushObj(
+      Buffer.from('4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n', 'latin1'),
+    );
+
+    if (image && imageObjNum) {
+      pushObj(
+        Buffer.concat([
+          Buffer.from(
+            `${imageObjNum} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${image.width} /Height ${image.height} ` +
+              `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${image.deflatedRgb.length} >>\nstream\n`,
+            'latin1',
+          ),
+          image.deflatedRgb,
+          Buffer.from('\nendstream\nendobj\n', 'latin1'),
+        ]),
+      );
+    }
+
+    for (let i = 0; i < streams.length; i++) {
+      const pageObjNum = firstPageObjNum + i * 2;
+      const contentObjNum = pageObjNum + 1;
+      const contentBuf = Buffer.from(streams[i], 'latin1');
+
+      pushObj(
+        Buffer.from(
+          `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${this.A4_WIDTH} ${this.A4_HEIGHT}] ` +
+            `/Resources << /Font << /F1 3 0 R /F2 4 0 R >>${xObjResource} >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
+          'latin1',
+        ),
+      );
+      pushObj(
+        Buffer.concat([
+          Buffer.from(`${contentObjNum} 0 obj\n<< /Length ${contentBuf.length} >>\nstream\n`, 'latin1'),
+          contentBuf,
+          Buffer.from('\nendstream\nendobj\n', 'latin1'),
+        ]),
+      );
+    }
+
+    const totalObjs = offsets.length;
+    const startxref = currentOffset;
+    let xref = `xref\n0 ${totalObjs}\n0000000000 65535 f \n`;
+    for (let i = 1; i < totalObjs; i++) {
+      xref += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+    }
+    xref += `trailer\n<< /Size ${totalObjs} /Root 1 0 R >>\nstartxref\n${startxref}\n%%EOF\n`;
+    chunks.push(Buffer.from(xref, 'latin1'));
+
+    return Buffer.concat(chunks);
+  }
 }

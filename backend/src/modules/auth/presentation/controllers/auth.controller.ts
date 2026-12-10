@@ -4,6 +4,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { AuthService } from '../../application/use-cases/auth.service';
 import { RequestOtpDto, RequestOtpResponseDto } from '../dto/request-otp.dto';
 import { VerifyOtpDto, VerifyOtpResponseDto } from '../dto/verify-otp.dto';
+import { DemoRegisterDto, DemoRegisterResponseDto } from '../dto/demo-register.dto';
 import { ResendOtpDto, ResendOtpResponseDto } from '../dto/resend-otp.dto';
 import { RefreshTokenDto, RefreshTokenResponseDto } from '../dto/refresh-token.dto';
 import { LogoutDto, LogoutResponseDto } from '../dto/logout.dto';
@@ -44,6 +45,15 @@ export class AuthController {
     const ipAddress = req.ip || '';
     const userAgent = req.headers ? req.headers['user-agent'] || '' : '';
     return this.authService.passwordLogin(dto, String(ipAddress), String(userAgent));
+  }
+
+  @HttpCode(HttpStatus.CREATED)
+  @Post('demo/register')
+  @ApiOperation({ summary: 'Register an isolated demo testing account (demo:<phone>)' })
+  @SwaggerResponse({ status: 201, description: 'Demo account registered', type: DemoRegisterResponseDto })
+  async registerDemo(@Req() req: any, @Body() dto: DemoRegisterDto): Promise<DemoRegisterResponseDto> {
+    const ipAddress = req.ip || '';
+    return this.authService.registerDemoAccount(dto, String(ipAddress));
   }
 
   @HttpCode(HttpStatus.OK)

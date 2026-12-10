@@ -17,24 +17,53 @@ import '../models/api_models.dart';
 class AuthService {
   final ApiClient _client = ApiClient();
   final SessionService _session = SessionService();
+  static bool activeDemoFlow = false;
 
-  Future<OtpRequestResult> requestOtp(String phone) async {
+  Future<Map<String, dynamic>> registerDemoDoctor({
+    required String phone,
+    String? fullName,
+    String? specialty,
+    String? licenseNumber,
+  }) async {
+    final response = await _client.post<Map<String, dynamic>>(
+      '/auth/demo/register',
+      body: {
+        'phone': phone,
+        'role': 'DOCTOR',
+        if (fullName != null && fullName.trim().isNotEmpty) 'fullName': fullName.trim(),
+        if (specialty != null && specialty.trim().isNotEmpty) 'specialty': specialty.trim(),
+        if (licenseNumber != null && licenseNumber.trim().isNotEmpty) 'licenseNumber': licenseNumber.trim(),
+      },
+      requiresAuth: false,
+      fromJsonT: (json) => Map<String, dynamic>.from(json as Map),
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
+  Future<OtpRequestResult> requestOtp(String phone, {bool isDemo = false}) async {
+    activeDemoFlow = isDemo;
     final response = await _client.post<OtpRequestResult>(
       ApiConstants.otpRequest,
-      body: {'phone': phone, 'role': 'DOCTOR'},
+      body: {
+        'phone': phone,
+        'role': 'DOCTOR',
+        if (isDemo) 'isDemo': true,
+      },
       requiresAuth: false,
       fromJsonT: (json) => OtpRequestResult.fromJson(json as Map<String, dynamic>),
     );
     return response.data!;
   }
 
-  Future<OtpVerifyResult> verifyOtp(String challengeId, String otpCode) async {
+  Future<OtpVerifyResult> verifyOtp(String challengeId, String otpCode, {bool? isDemo}) async {
+    final useDemo = isDemo ?? activeDemoFlow;
     final response = await _client.post<OtpVerifyResult>(
       ApiConstants.otpVerify,
       body: {
         'challengeId': challengeId,
         'otpCode': otpCode,
         'role': 'DOCTOR',
+        if (useDemo) 'isDemo': true,
       },
       requiresAuth: false,
       fromJsonT: (json) => OtpVerifyResult.fromJson(json as Map<String, dynamic>),
@@ -1709,6 +1738,17 @@ class DoctorTreatmentOfferService {
       fromJsonT: (json) => _unwrapList(json).map(OfferAppointmentItem.fromJson).toList(),
     );
     return response.data ?? [];
+  }
+
+  /// GET /api/v1/doctors/treatment-offers/:offerId/pdf
+  Future<Uint8List> downloadOfferPdfBytes(String offerId) async {
+    final bytes = await _client.getBytes(
+      ApiConstants.doctorTreatmentOfferPdf(offerId),
+    );
+    if (bytes == null || bytes.isEmpty) {
+      throw Exception('Unable to download treatment offer PDF.');
+    }
+    return bytes;
   }
 }
 

@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+
+import 'package:flutter/foundation.dart'
+    show debugPrint, kDebugMode, visibleForTesting;
+
 import '../session/session_manager.dart';
 import 'api_constants.dart';
 
@@ -22,11 +25,7 @@ class ApiResponse<T> {
   });
 
   factory ApiResponse.success(int statusCode, T data) {
-    return ApiResponse(
-      statusCode: statusCode,
-      data: data,
-      isSuccess: true,
-    );
+    return ApiResponse(statusCode: statusCode, data: data, isSuccess: true);
   }
 
   factory ApiResponse.error(
@@ -54,8 +53,16 @@ class ApiClient {
   HttpClient Function()? _httpClientFactory;
   String? _baseUrlOverrideForTesting;
   int _multipartCounter = 0;
+  final Map<String, Future<ApiResponse<dynamic>>> _inFlightGets = {};
 
-  ApiClient._internal() : _httpClient = _createHttpClient();
+  ApiClient._internal() : _httpClient = _createHttpClient() {
+    if (kDebugMode) {
+      debugPrint(
+        '[ApiConstants] Effective baseUrl=${ApiConstants.baseUrl} '
+        '(isUsingLocalBackend=${ApiConstants.isUsingLocalBackend})',
+      );
+    }
+  }
 
   static HttpClient _createHttpClient() {
     final client = HttpClient();
@@ -65,13 +72,14 @@ class ApiClient {
   }
 
   HttpClient _buildClient() {
-    return _httpClientFactory != null ? _httpClientFactory!() : _createHttpClient();
+    return _httpClientFactory != null
+        ? _httpClientFactory!()
+        : _createHttpClient();
   }
 
   void _resetHttpClient() {
-    try {
-      _httpClient.close(force: false);
-    } catch (_) {}
+    // Do not call close() on the previous HttpClient while concurrent
+    // Future.wait requests may still be in flight; idleTimeout drains old sockets.
     _httpClient = _buildClient();
   }
 
@@ -108,6 +116,7 @@ class ApiClient {
   @visibleForTesting
   void resetHttpClientForTesting() {
     _httpClientFactory = null;
+    _inFlightGets.clear();
     _resetHttpClient();
   }
 
@@ -151,8 +160,29 @@ class ApiClient {
     Map<String, dynamic>? queryParams,
     Map<String, String>? headers,
     bool retryOn401 = true,
-  }) async {
-    return _sendRequest('GET', path, queryParams: queryParams, headers: headers, retryOn401: retryOn401);
+  }) {
+    final uriKey = _buildUri(path, queryParams).toString();
+    final tokenKey = SessionManager.instance.accessToken ?? '';
+    final hdrKey = headers == null || headers.isEmpty ? '' : headers.toString();
+    final coalesceKey = '$uriKey|$tokenKey|$hdrKey';
+    final existing = _inFlightGets[coalesceKey];
+    if (existing != null) {
+      return existing;
+    }
+    final future = _sendRequest(
+      'GET',
+      path,
+      queryParams: queryParams,
+      headers: headers,
+      retryOn401: retryOn401,
+    );
+    _inFlightGets[coalesceKey] = future;
+    future.whenComplete(() {
+      if (identical(_inFlightGets[coalesceKey], future)) {
+        _inFlightGets.remove(coalesceKey);
+      }
+    });
+    return future;
   }
 
   Future<ApiResponse<dynamic>> post(
@@ -162,7 +192,14 @@ class ApiClient {
     Map<String, String>? headers,
     bool retryOn401 = true,
   }) async {
-    return _sendRequest('POST', path, body: body, queryParams: queryParams, headers: headers, retryOn401: retryOn401);
+    return _sendRequest(
+      'POST',
+      path,
+      body: body,
+      queryParams: queryParams,
+      headers: headers,
+      retryOn401: retryOn401,
+    );
   }
 
   Future<ApiResponse<dynamic>> patch(
@@ -172,7 +209,14 @@ class ApiClient {
     Map<String, String>? headers,
     bool retryOn401 = true,
   }) async {
-    return _sendRequest('PATCH', path, body: body, queryParams: queryParams, headers: headers, retryOn401: retryOn401);
+    return _sendRequest(
+      'PATCH',
+      path,
+      body: body,
+      queryParams: queryParams,
+      headers: headers,
+      retryOn401: retryOn401,
+    );
   }
 
   Future<ApiResponse<dynamic>> put(
@@ -182,7 +226,14 @@ class ApiClient {
     Map<String, String>? headers,
     bool retryOn401 = true,
   }) async {
-    return _sendRequest('PUT', path, body: body, queryParams: queryParams, headers: headers, retryOn401: retryOn401);
+    return _sendRequest(
+      'PUT',
+      path,
+      body: body,
+      queryParams: queryParams,
+      headers: headers,
+      retryOn401: retryOn401,
+    );
   }
 
   Future<ApiResponse<dynamic>> delete(
@@ -192,7 +243,14 @@ class ApiClient {
     Map<String, String>? headers,
     bool retryOn401 = true,
   }) async {
-    return _sendRequest('DELETE', path, body: body, queryParams: queryParams, headers: headers, retryOn401: retryOn401);
+    return _sendRequest(
+      'DELETE',
+      path,
+      body: body,
+      queryParams: queryParams,
+      headers: headers,
+      retryOn401: retryOn401,
+    );
   }
 
   /// Downloads binary bytes (e.g. PDF or images) directly with strict timeout
@@ -209,12 +267,19 @@ class ApiClient {
     final effectiveTimeout = timeout ?? ApiConstants.fileDownloadTimeout;
 
     try {
-      final HttpClientRequest request = await _httpClient.getUrl(uri).timeout(
-        ApiConstants.connectTimeout,
-        onTimeout: () => throw TimeoutException('Connection timeout while downloading from $uri'),
-      );
+      final HttpClientRequest request = await _httpClient
+          .getUrl(uri)
+          .timeout(
+            ApiConstants.connectTimeout,
+            onTimeout: () => throw TimeoutException(
+              'Connection timeout while downloading from $uri',
+            ),
+          );
 
-      request.headers.set(HttpHeaders.acceptHeader, 'application/pdf, application/octet-stream, */*');
+      request.headers.set(
+        HttpHeaders.acceptHeader,
+        'application/pdf, application/octet-stream, */*',
+      );
 
       final token = SessionManager.instance.accessToken;
       if (token != null && token.isNotEmpty) {
@@ -229,20 +294,31 @@ class ApiClient {
 
       final HttpClientResponse response = await request.close().timeout(
         effectiveTimeout,
-        onTimeout: () => throw TimeoutException('Receive timeout while downloading bytes from $uri'),
+        onTimeout: () => throw TimeoutException(
+          'Receive timeout while downloading bytes from $uri',
+        ),
       );
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        final bytes = await response.fold<List<int>>([], (prev, element) => prev..addAll(element)).timeout(
-          effectiveTimeout,
-          onTimeout: () => throw TimeoutException('Timeout while reading binary stream from $uri'),
-        );
+        final bytes = await response
+            .fold<List<int>>([], (prev, element) => prev..addAll(element))
+            .timeout(
+              effectiveTimeout,
+              onTimeout: () => throw TimeoutException(
+                'Timeout while reading binary stream from $uri',
+              ),
+            );
         return ApiResponse.success(response.statusCode, bytes);
       } else {
-        final String errorBody = await response.transform(utf8.decoder).join().timeout(
-          effectiveTimeout,
-          onTimeout: () => throw TimeoutException('Timeout while reading error response from $uri'),
-        );
+        final String errorBody = await response
+            .transform(utf8.decoder)
+            .join()
+            .timeout(
+              effectiveTimeout,
+              onTimeout: () => throw TimeoutException(
+                'Timeout while reading error response from $uri',
+              ),
+            );
 
         if (response.statusCode == 401 &&
             retryOn401 &&
@@ -280,15 +356,20 @@ class ApiClient {
     } on TimeoutException catch (e) {
       if (_isLocalBackendHost(uri.host)) {
         _resetHttpClient();
-        if (ApiConstants.isUsingLocalBackend && _baseUrlOverrideForTesting == null) {
+        if (ApiConstants.isUsingLocalBackend &&
+            _baseUrlOverrideForTesting == null) {
           ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
         }
       }
-      return ApiResponse.error(408, e.message ?? 'Download timed out (<= 15s limit)');
+      return ApiResponse.error(
+        408,
+        e.message ?? 'Download timed out (<= 15s limit)',
+      );
     } on SocketException catch (e) {
       if (_isLocalBackendHost(uri.host)) {
         _resetHttpClient();
-        if (ApiConstants.isUsingLocalBackend && _baseUrlOverrideForTesting == null) {
+        if (ApiConstants.isUsingLocalBackend &&
+            _baseUrlOverrideForTesting == null) {
           ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
         }
       }
@@ -296,7 +377,10 @@ class ApiClient {
     } on HandshakeException catch (e) {
       return ApiResponse.error(0, 'TLS Handshake failed: ${e.message}');
     } on CertificateException catch (e) {
-      return ApiResponse.error(0, 'SSL Certificate verification failed: ${e.message}');
+      return ApiResponse.error(
+        0,
+        'SSL Certificate verification failed: ${e.message}',
+      );
     } on HttpException catch (e) {
       return ApiResponse.error(0, 'HTTP protocol error: ${e.message}');
     } catch (e) {
@@ -326,13 +410,21 @@ class ApiClient {
     if (fields != null) {
       for (final entry in fields.entries) {
         bodyBytes.addAll(utf8.encode('--$boundary\r\n'));
-        bodyBytes.addAll(utf8.encode('Content-Disposition: form-data; name="${entry.key}"\r\n\r\n'));
+        bodyBytes.addAll(
+          utf8.encode(
+            'Content-Disposition: form-data; name="${entry.key}"\r\n\r\n',
+          ),
+        );
         bodyBytes.addAll(utf8.encode('${entry.value}\r\n'));
       }
     }
 
     bodyBytes.addAll(utf8.encode('--$boundary\r\n'));
-    bodyBytes.addAll(utf8.encode('Content-Disposition: form-data; name="$fileField"; filename="$filename"\r\n'));
+    bodyBytes.addAll(
+      utf8.encode(
+        'Content-Disposition: form-data; name="$fileField"; filename="$filename"\r\n',
+      ),
+    );
     bodyBytes.addAll(utf8.encode('Content-Type: $mimeType\r\n\r\n'));
     bodyBytes.addAll(fileBytes);
     bodyBytes.addAll(utf8.encode('\r\n'));
@@ -360,12 +452,19 @@ class ApiClient {
     Duration? receiveTimeout,
   }) async {
     try {
-      final HttpClientRequest request = await _httpClient.openUrl(method.toUpperCase(), uri).timeout(
-        ApiConstants.connectTimeout,
-        onTimeout: () => throw TimeoutException('Connection timeout while reaching $uri'),
-      );
+      final HttpClientRequest request = await _httpClient
+          .openUrl(method.toUpperCase(), uri)
+          .timeout(
+            ApiConstants.connectTimeout,
+            onTimeout: () => throw TimeoutException(
+              'Connection timeout while reaching $uri',
+            ),
+          );
 
-      request.headers.set(HttpHeaders.contentTypeHeader, 'multipart/form-data; boundary=$boundary');
+      request.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'multipart/form-data; boundary=$boundary',
+      );
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       request.headers.set(HttpHeaders.connectionHeader, 'close');
 
@@ -385,12 +484,19 @@ class ApiClient {
 
       final HttpClientResponse response = await request.close().timeout(
         receiveTimeout ?? ApiConstants.receiveTimeout,
-        onTimeout: () => throw TimeoutException('Receive timeout while awaiting upload response from $uri'),
+        onTimeout: () => throw TimeoutException(
+          'Receive timeout while awaiting upload response from $uri',
+        ),
       );
-      final String responseBody = await response.transform(utf8.decoder).join().timeout(
-        receiveTimeout ?? ApiConstants.receiveTimeout,
-        onTimeout: () => throw TimeoutException('Timeout while reading upload response stream from $uri'),
-      );
+      final String responseBody = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(
+            receiveTimeout ?? ApiConstants.receiveTimeout,
+            onTimeout: () => throw TimeoutException(
+              'Timeout while reading upload response stream from $uri',
+            ),
+          );
 
       dynamic decodedData;
       if (responseBody.isNotEmpty) {
@@ -433,7 +539,8 @@ class ApiClient {
     } on SocketException catch (e) {
       if (_isLocalBackendHost(uri.host)) {
         _resetHttpClient();
-        if (ApiConstants.isUsingLocalBackend && _baseUrlOverrideForTesting == null) {
+        if (ApiConstants.isUsingLocalBackend &&
+            _baseUrlOverrideForTesting == null) {
           ApiConstants.switchToNextLocalFallback(ApiConstants.baseUrl);
         }
       }
@@ -445,15 +552,22 @@ class ApiClient {
           'Unable to connect to CareID server at ${uri.host}:${uri.port}. Please ensure the backend is running and adb reverse tcp:3001 tcp:3001 is active.',
         );
       }
-      return ApiResponse.error(0, 'Network connection unavailable: ${e.message}');
+      return ApiResponse.error(
+        0,
+        'Network connection unavailable: ${e.message}',
+      );
     } on HandshakeException catch (e) {
       return ApiResponse.error(0, 'TLS Handshake failed: ${e.message}');
     } on CertificateException catch (e) {
-      return ApiResponse.error(0, 'SSL Certificate verification failed: ${e.message}');
+      return ApiResponse.error(
+        0,
+        'SSL Certificate verification failed: ${e.message}',
+      );
     } on TimeoutException catch (e) {
       if (_isLocalBackendHost(uri.host)) {
         _resetHttpClient();
-        if (ApiConstants.isUsingLocalBackend && _baseUrlOverrideForTesting == null) {
+        if (ApiConstants.isUsingLocalBackend &&
+            _baseUrlOverrideForTesting == null) {
           ApiConstants.switchToNextLocalFallback(ApiConstants.baseUrl);
         }
         return ApiResponse.error(
@@ -461,7 +575,10 @@ class ApiClient {
           'Connection timed out awaiting upload response from ${uri.toString()}. Please ensure the integration backend is running and ADB reverse tunnel is active: adb reverse tcp:${uri.port} tcp:${uri.port}',
         );
       }
-      return ApiResponse.error(408, e.message ?? 'Upload timed out connecting to ${uri.host}');
+      return ApiResponse.error(
+        408,
+        e.message ?? 'Upload timed out connecting to ${uri.host}',
+      );
     } on HttpException catch (e) {
       _resetHttpClient();
       if (retryOnConnectionClose &&
@@ -482,7 +599,10 @@ class ApiClient {
         'Connection to CareID server was interrupted (${e.message}). Please retry.',
       );
     } on FormatException catch (e) {
-      return ApiResponse.error(0, 'Invalid data format from server: ${e.message}');
+      return ApiResponse.error(
+        0,
+        'Invalid data format from server: ${e.message}',
+      );
     } catch (e) {
       return ApiResponse.error(500, 'Upload error: $e');
     }
@@ -528,12 +648,15 @@ class ApiClient {
     for (int attempt = 0; attempt <= maxTransientRetries; attempt++) {
       final String attemptBaseUrl = ApiConstants.baseUrl;
       final Uri uri = _buildUri(path, queryParams);
+      final Stopwatch? debugSw = kDebugMode ? (Stopwatch()..start()) : null;
       bool requestSent = false;
       try {
-        final HttpClientRequest request = await _httpClient.openUrl(method, uri).timeout(
-          ApiConstants.connectTimeout,
-          onTimeout: () => throw TimeoutException('Connection timeout'),
-        );
+        final HttpClientRequest request = await _httpClient
+            .openUrl(method, uri)
+            .timeout(
+              ApiConstants.connectTimeout,
+              onTimeout: () => throw TimeoutException('Connection timeout'),
+            );
 
         // Default Headers
         request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
@@ -551,7 +674,9 @@ class ApiClient {
         }
 
         if (body != null) {
-          final List<int> bodyBytes = utf8.encode(body is String ? body : jsonEncode(body));
+          final List<int> bodyBytes = utf8.encode(
+            body is String ? body : jsonEncode(body),
+          );
           request.contentLength = bodyBytes.length;
           request.add(bodyBytes);
         } else {
@@ -564,10 +689,13 @@ class ApiClient {
           onTimeout: () => throw TimeoutException('Receive timeout'),
         );
 
-        final String responseBody = await response.transform(utf8.decoder).join().timeout(
-          ApiConstants.receiveTimeout,
-          onTimeout: () => throw TimeoutException('Stream timeout'),
-        );
+        final String responseBody = await response
+            .transform(utf8.decoder)
+            .join()
+            .timeout(
+              ApiConstants.receiveTimeout,
+              onTimeout: () => throw TimeoutException('Stream timeout'),
+            );
 
         dynamic decodedData;
         if (responseBody.isNotEmpty) {
@@ -579,6 +707,12 @@ class ApiClient {
         }
 
         final int statusCode = response.statusCode;
+        if (kDebugMode && debugSw != null) {
+          debugSw.stop();
+          debugPrint(
+            '[ApiClient] $method ${uri.scheme}://${uri.host}:${uri.port}${uri.path} -> HTTP $statusCode (${debugSw.elapsedMilliseconds}ms)',
+          );
+        }
 
         // Handle 401 Unauthorized token refresh with single-flight mutex
         if (statusCode == 401 &&
@@ -614,9 +748,19 @@ class ApiClient {
           final m = decodedData['message'];
           errorMsg = m is List ? m.join(', ') : m.toString();
         }
-        return ApiResponse.error(statusCode, errorMsg, decodedData, decodedData);
+        return ApiResponse.error(
+          statusCode,
+          errorMsg,
+          decodedData,
+          decodedData,
+        );
       } on SocketException catch (e) {
-        debugPrint('[ApiClient] SocketException on $method $path (attempt $attempt): ${e.message}');
+        if (kDebugMode) {
+          debugSw?.stop();
+          debugPrint(
+            '[ApiClient] SocketException on $method ${uri.scheme}://${uri.host}:${uri.port}${uri.path} (attempt $attempt, ${debugSw?.elapsedMilliseconds ?? 0}ms): ${e.message}',
+          );
+        }
         if (attempt < maxTransientRetries) {
           final bool switched =
               ApiConstants.isUsingLocalBackend &&
@@ -634,13 +778,28 @@ class ApiClient {
           'Unable to reach CareID server. Please check your connection and try again.',
         );
       } on HandshakeException catch (e) {
-        debugPrint('[ApiClient] HandshakeException on $method $path: ${e.message}');
-        return ApiResponse.error(0, 'Secure connection failed. Please try again.');
+        debugPrint(
+          '[ApiClient] HandshakeException on $method $path: ${e.message}',
+        );
+        return ApiResponse.error(
+          0,
+          'Secure connection failed. Please try again.',
+        );
       } on CertificateException catch (e) {
-        debugPrint('[ApiClient] CertificateException on $method $path: ${e.message}');
-        return ApiResponse.error(0, 'Security certificate verification failed.');
+        debugPrint(
+          '[ApiClient] CertificateException on $method $path: ${e.message}',
+        );
+        return ApiResponse.error(
+          0,
+          'Security certificate verification failed.',
+        );
       } on TimeoutException catch (e) {
-        debugPrint('[ApiClient] TimeoutException on $method $path (attempt $attempt): ${e.message}');
+        if (kDebugMode) {
+          debugSw?.stop();
+          debugPrint(
+            '[ApiClient] TimeoutException on $method ${uri.scheme}://${uri.host}:${uri.port}${uri.path} (attempt $attempt, ${debugSw?.elapsedMilliseconds ?? 0}ms): ${e.message}',
+          );
+        }
         if (attempt < maxTransientRetries) {
           final bool switched =
               ApiConstants.isUsingLocalBackend &&
@@ -658,7 +817,9 @@ class ApiClient {
           'The CareID server is taking longer than expected. Please try again.',
         );
       } on HttpException catch (e) {
-        debugPrint('[ApiClient] HttpException on $method $path (attempt $attempt): ${e.message}');
+        debugPrint(
+          '[ApiClient] HttpException on $method $path (attempt $attempt): ${e.message}',
+        );
         if (attempt < maxTransientRetries) {
           final bool switched =
               ApiConstants.isUsingLocalBackend &&
@@ -676,11 +837,19 @@ class ApiClient {
           'The connection to CareID was interrupted. Please tap Retry.',
         );
       } on FormatException catch (e) {
-        debugPrint('[ApiClient] FormatException on $method $path: ${e.message}');
-        return ApiResponse.error(0, 'Received an unexpected response from CareID. Please try again.');
+        debugPrint(
+          '[ApiClient] FormatException on $method $path: ${e.message}',
+        );
+        return ApiResponse.error(
+          0,
+          'Received an unexpected response from CareID. Please try again.',
+        );
       } catch (e) {
         debugPrint('[ApiClient] Unexpected error on $method $path: $e');
-        return ApiResponse.error(500, 'Something went wrong connecting to CareID. Please try again.');
+        return ApiResponse.error(
+          500,
+          'Something went wrong connecting to CareID. Please try again.',
+        );
       }
     }
 
@@ -717,13 +886,20 @@ class ApiClient {
 
     try {
       final Uri uri = _buildUri('/auth/token/refresh');
-      final HttpClientRequest request = await _httpClient.openUrl('POST', uri).timeout(ApiConstants.connectTimeout);
+      final HttpClientRequest request = await _httpClient
+          .openUrl('POST', uri)
+          .timeout(ApiConstants.connectTimeout);
       request.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       request.write(jsonEncode({'refreshToken': refreshToken}));
 
-      final HttpClientResponse response = await request.close().timeout(ApiConstants.receiveTimeout);
-      final String body = await response.transform(utf8.decoder).join().timeout(ApiConstants.receiveTimeout);
+      final HttpClientResponse response = await request.close().timeout(
+        ApiConstants.receiveTimeout,
+      );
+      final String body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(ApiConstants.receiveTimeout);
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final decoded = jsonDecode(body);
@@ -738,8 +914,12 @@ class ApiClient {
 
         if (dataMap != null && dataMap['accessToken'] != null) {
           final newAccess = dataMap['accessToken'].toString();
-          final newRefresh = dataMap['refreshToken']?.toString() ?? refreshToken;
-          await SessionManager.instance.updateTokens(accessToken: newAccess, refreshToken: newRefresh);
+          final newRefresh =
+              dataMap['refreshToken']?.toString() ?? refreshToken;
+          await SessionManager.instance.updateTokens(
+            accessToken: newAccess,
+            refreshToken: newRefresh,
+          );
           return true;
         }
       } else if (response.statusCode == 401 || response.statusCode == 403) {
@@ -754,4 +934,3 @@ class ApiClient {
     return false;
   }
 }
-

@@ -273,6 +273,124 @@ describe('AuthService', () => {
       expect(matchesTestOtp).toBe(false);
     });
 
+    it('should allow test OTP for isolated NANP 555-01xx demo phone when ENABLE_DEMO_TESTING=true without allowlist entry', async () => {
+      mockConfigService.get = jest.fn().mockImplementation((key: string) => {
+        if (key === 'NODE_ENV') return 'production';
+        if (key === 'APP_ENV') return 'staging';
+        if (key === 'ENABLE_TEST_OTP') return 'true';
+        if (key === 'ENABLE_DEMO_TESTING') return 'true';
+        if (key === 'TEST_OTP_CODE') return '123456';
+        return null;
+      });
+
+      mockAuthRepository.findUserByPhone.mockResolvedValue({ id: 'user-demo-0142', phone: '+16505550142' });
+      mockAuthRepository.createOtp.mockResolvedValue({ id: 'challenge-demo-0142' });
+
+      await service.requestOtp({ phone: '+16505550142' });
+
+      const savedOtpHash = mockAuthRepository.createOtp.mock.calls[0][1];
+      expect(await bcrypt.compare('123456', savedOtpHash)).toBe(true);
+    });
+
+    it('should reject test OTP for existing patient with clinicalRecords even in demo namespace', async () => {
+      mockConfigService.get = jest.fn().mockImplementation((key: string) => {
+        if (key === 'NODE_ENV') return 'production';
+        if (key === 'APP_ENV') return 'staging';
+        if (key === 'ENABLE_TEST_OTP') return 'true';
+        if (key === 'ENABLE_DEMO_TESTING') return 'true';
+        if (key === 'TEST_OTP_CODE') return '123456';
+        return null;
+      });
+
+      mockAuthRepository.findUserByPhone.mockResolvedValue({
+        id: 'user-real-records',
+        phone: '+16505550142',
+        patientProfile: { clinicalRecords: [{ id: 'rec-1' }] },
+      });
+      mockAuthRepository.createOtp.mockResolvedValue({ id: 'challenge-real-records' });
+
+      await service.requestOtp({ phone: '+16505550142' });
+
+      const savedOtpHash = mockAuthRepository.createOtp.mock.calls[0][1];
+      expect(await bcrypt.compare('123456', savedOtpHash)).toBe(false);
+    });
+
+    it('should register and issue common OTP 123456 for Indian +91 and international demo numbers under isolated demo: namespace', async () => {
+      mockConfigService.get = jest.fn().mockImplementation((key: string) => {
+        if (key === 'NODE_ENV') return 'production';
+        if (key === 'APP_ENV') return 'staging';
+        if (key === 'ENABLE_TEST_OTP') return 'true';
+        if (key === 'ENABLE_DEMO_TESTING') return 'true';
+        if (key === 'TEST_OTP_CODE') return '123456';
+        return null;
+      });
+
+      mockAuthRepository.findUserByPhone.mockResolvedValue(null);
+      mockAuthRepository.createUser.mockResolvedValue({ id: 'demo-in-1', phone: 'demo:+919876543210' });
+
+      const regRes = await service.registerDemoAccount({ phone: '+919876543210', role: 'PATIENT' });
+      expect(regRes.demoIdentifier).toBe('demo:+919876543210');
+
+      mockAuthRepository.findUserByPhone.mockResolvedValue({ id: 'demo-in-1', phone: 'demo:+919876543210' });
+      mockAuthRepository.createOtp.mockResolvedValue({ id: 'challenge-demo-in-1' });
+
+      await service.requestOtp({ phone: '+919876543210', isDemo: true });
+      const inHash = mockAuthRepository.createOtp.mock.calls[0][1];
+      expect(await bcrypt.compare('123456', inHash)).toBe(true);
+
+      // International +44 demo number
+      mockAuthRepository.createOtp.mockClear();
+      mockAuthRepository.findUserByPhone.mockResolvedValue({ id: 'demo-uk-1', phone: 'demo:+447911123456' });
+      await service.requestOtp({ phone: '+447911123456', isDemo: true });
+      const ukHash = mockAuthRepository.createOtp.mock.calls[0][1];
+      expect(await bcrypt.compare('123456', ukHash)).toBe(true);
+    });
+
+    it('should reject unregistered demo identity on requestOtp(isDemo: true)', async () => {
+      mockConfigService.get = jest.fn().mockImplementation((key: string) => {
+        if (key === 'NODE_ENV') return 'production';
+        if (key === 'APP_ENV') return 'staging';
+        if (key === 'ENABLE_TEST_OTP') return 'true';
+        if (key === 'ENABLE_DEMO_TESTING') return 'true';
+        if (key === 'TEST_OTP_CODE') return '123456';
+        return null;
+      });
+
+      mockAuthRepository.findUserByPhone.mockResolvedValue(null);
+      await expect(service.requestOtp({ phone: '+919876543210', isDemo: true })).rejects.toThrow(
+        'Demo account not registered',
+      );
+    });
+
+    it('should NOT issue common OTP 123456 for real non-demo +91 account even when ENABLE_DEMO_TESTING=true', async () => {
+      mockConfigService.get = jest.fn().mockImplementation((key: string) => {
+        if (key === 'NODE_ENV') return 'production';
+        if (key === 'APP_ENV') return 'staging';
+        if (key === 'ENABLE_TEST_OTP') return 'true';
+        if (key === 'ENABLE_DEMO_TESTING') return 'true';
+        if (key === 'TEST_OTP_CODE') return '123456';
+        return null;
+      });
+
+      mockAuthRepository.findUserByPhone.mockResolvedValue({ id: 'real-in-1', phone: '+919876543210' });
+      mockAuthRepository.createOtp.mockResolvedValue({ id: 'challenge-real-in-1' });
+
+      await service.requestOtp({ phone: '+919876543210', isDemo: false });
+      const realHash = mockAuthRepository.createOtp.mock.calls[0][1];
+      expect(await bcrypt.compare('123456', realHash)).toBe(false);
+    });
+
+    it('should reject registerDemoAccount when ENABLE_DEMO_TESTING is not true', async () => {
+      mockConfigService.get = jest.fn().mockImplementation((key: string) => {
+        if (key === 'ENABLE_TEST_OTP') return 'true';
+        return null;
+      });
+
+      await expect(service.registerDemoAccount({ phone: '+919876543210', role: 'PATIENT' })).rejects.toThrow(
+        'Demo testing registration is not enabled',
+      );
+    });
+
     it('should NOT use test OTP if APP_ENV=production and DEPLOYMENT_ENV=staging (conflicting/production)', async () => {
       mockConfigService.get = jest.fn().mockImplementation((key: string) => {
         if (key === 'NODE_ENV') return 'production';

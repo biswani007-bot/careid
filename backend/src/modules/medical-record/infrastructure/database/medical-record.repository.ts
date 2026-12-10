@@ -313,6 +313,22 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
         ...(includeArchived ? {} : { status: { not: 'ARCHIVED' } }),
         ...(familyMemberId !== undefined ? { familyMemberId: familyMemberId || null } : {}),
         petId: petId || null,
+        NOT: {
+          OR: [
+            {
+              AND: [
+                { attachments: { some: { isDeleted: false } } },
+                { attachments: { every: { category: 'INSURANCE_DOCUMENT' } } },
+              ],
+            },
+            {
+              AND: [
+                { clinicalNotes: { contains: '[OCR-VERIFIED:' } },
+                { clinicalNotes: { contains: 'policyNumber:' } },
+              ],
+            },
+          ],
+        },
       },
       include: {
         familyMember: true,

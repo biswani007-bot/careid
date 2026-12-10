@@ -1,4 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 import '../../../core/routes/app_routes.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
@@ -6,6 +9,7 @@ import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/status_badge.dart';
 import '../../../data/services/careid_api_services.dart';
 import '../models/treatment_offer_models.dart';
+import 'treatment_offer_pdf_viewer_screen.dart';
 
 class DoctorTreatmentOfferDetailScreen extends StatefulWidget {
   final String? offerId;
@@ -437,11 +441,65 @@ class _DoctorTreatmentOfferDetailScreenState
     );
   }
 
+  Future<void> _handleOfferPdfAction({required bool viewInApp}) async {
+    final offer = _offer;
+    if (offer == null || _isBusy || !offer.isAcceptedAndValid) return;
+
+    setState(() => _isBusy = true);
+    try {
+      final bytes = await _service.downloadOfferPdfBytes(offer.id);
+      if (!mounted) return;
+      if (viewInApp) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => TreatmentOfferPdfViewerScreen(
+              offerNumber: offer.offerNumber,
+              pdfBytes: bytes,
+            ),
+          ),
+        );
+      } else {
+        final dir = await getApplicationDocumentsDirectory();
+        final safeRef = offer.offerNumber.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '');
+        final file = File('${dir.path}/careid-treatment-offer-$safeRef.pdf');
+        await file.writeAsBytes(bytes, flush: true);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Downloaded careid-treatment-offer-$safeRef.pdf'),
+            backgroundColor: const Color(0xFF00696B),
+            action: SnackBarAction(
+              label: 'Share / Open',
+              textColor: Colors.white,
+              onPressed: () {
+                Printing.sharePdf(
+                  bytes: bytes,
+                  filename: 'careid-treatment-offer-$safeRef.pdf',
+                );
+              },
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.criticalRed,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
   Widget _buildPostAcceptanceSection(TreatmentOfferModel offer) {
     final gateOpen = offer.isAcceptedAndValid;
 
     return _buildSectionCard(
-      title: 'Post-Acceptance Workflow',
+      title: 'Treatment Offer Document',
       children: [
         if (!gateOpen)
           Container(
@@ -464,7 +522,7 @@ class _DoctorTreatmentOfferDetailScreenState
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Locked until patient accepts this treatment offer (Current status: ${offer.status}).',
+                    'Available after patient accepts this treatment offer (Current status: ${offer.status}).',
                     style: AppTypography.bodySmall.copyWith(
                       color: AppColors.textPrimary,
                       fontWeight: FontWeight.w600,
@@ -475,59 +533,19 @@ class _DoctorTreatmentOfferDetailScreenState
             ),
           ),
         _buildWorkflowActionTile(
-          icon: Icons.assignment_turned_in_outlined,
-          title: 'Clinical Handoff',
-          subtitle: 'Record care team notes, priority, NPO & allergies',
-          enabled: gateOpen,
-          onTap: () => Navigator.pushNamed(
-            context,
-            AppRoutes.offerClinicalHandoff,
-            arguments: {'offerId': offer.id, 'offer': offer},
-          ).then((_) {
-            if (mounted) _loadDetails();
-          }),
+          icon: Icons.picture_as_pdf_outlined,
+          title: 'View Treatment Offer PDF',
+          subtitle: 'Open official CareID clinician treatment offer summary',
+          enabled: gateOpen && !_isBusy,
+          onTap: () => _handleOfferPdfAction(viewInApp: true),
         ),
         const SizedBox(height: 10),
         _buildWorkflowActionTile(
-          icon: Icons.fact_check_outlined,
-          title: 'Pre-Treatment Clearance',
-          subtitle: 'Review & clear mandatory clinical requirements',
-          enabled: gateOpen,
-          onTap: () => Navigator.pushNamed(
-            context,
-            AppRoutes.offerClearance,
-            arguments: {'offerId': offer.id, 'offer': offer},
-          ).then((_) {
-            if (mounted) _loadDetails();
-          }),
-        ),
-        const SizedBox(height: 10),
-        _buildWorkflowActionTile(
-          icon: Icons.calendar_month_outlined,
-          title: 'Schedule Procedure (Doctor Availability)',
-          subtitle: 'Select an available slot from doctor schedule',
-          enabled: gateOpen,
-          onTap: () => Navigator.pushNamed(
-            context,
-            AppRoutes.offerProcedureAvailability,
-            arguments: {'offerId': offer.id, 'offer': offer},
-          ).then((_) {
-            if (mounted) _loadDetails();
-          }),
-        ),
-        const SizedBox(height: 10),
-        _buildWorkflowActionTile(
-          icon: Icons.timeline_rounded,
-          title: 'Treatment Status & History',
-          subtitle: 'Unified lifecycle timeline & linked appointments',
-          enabled: gateOpen,
-          onTap: () => Navigator.pushNamed(
-            context,
-            AppRoutes.offerStatusHistory,
-            arguments: {'offerId': offer.id, 'offer': offer},
-          ).then((_) {
-            if (mounted) _loadDetails();
-          }),
+          icon: Icons.download_rounded,
+          title: 'Download Treatment Offer PDF',
+          subtitle: 'Save or share authoritative PDF copy to your device',
+          enabled: gateOpen && !_isBusy,
+          onTap: () => _handleOfferPdfAction(viewInApp: false),
         ),
       ],
     );

@@ -183,6 +183,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
       otpCode: code,
       phone: phone,
       role: 'PATIENT',
+      isDemo: AuthService.instance.isDemoFlow,
     );
 
     if (!mounted) return;

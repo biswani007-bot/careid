@@ -1,4 +1,5 @@
 import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -10,11 +11,13 @@ import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+
 import 'package:care_id_patient_app/features/home/data/health_card_service.dart';
 import 'package:care_id_patient_app/features/profile/data/demo_patient_profile_store.dart';
 import 'package:care_id_patient_app/features/appointments/data/appointments_repository.dart';
 import 'package:care_id_patient_app/features/appointments/domain/models/appointment_models.dart';
 import 'package:care_id_patient_app/features/qr/data/qr_service.dart';
+
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 
@@ -49,7 +52,9 @@ class _HomePageState extends State<HomePage> {
         _initLiveSync();
       }
     });
-    AppDataSyncManager.instance.appointmentsTick.addListener(_onAppointmentsTick);
+    AppDataSyncManager.instance.appointmentsTick.addListener(
+      _onAppointmentsTick,
+    );
     AppDataSyncManager.instance.profileTick.addListener(_onProfileTick);
   }
 
@@ -73,18 +78,21 @@ class _HomePageState extends State<HomePage> {
       }
       return;
     }
+    _loadLiveAppointments();
     await Future.wait([
-      DemoPatientProfileStore.instance.loadFromBackend(),
+      if (DemoPatientProfileStore.instance.fullName.isEmpty)
+        DemoPatientProfileStore.instance.loadFromBackend(),
       HealthCardService.instance.getHealthCards(),
       QrService.instance.getMyQr(),
     ]);
-    _loadLiveAppointments();
   }
 
   void _loadLiveAppointments() async {
     try {
       await AppointmentsRepository.instance.syncWithBackend();
-      final upcoming = AppointmentsRepository.instance.getAppointments(status: AppointmentStatus.upcoming);
+      final upcoming = AppointmentsRepository.instance.getAppointments(
+        status: AppointmentStatus.upcoming,
+      );
       if (mounted) {
         setState(() {
           _liveUpcomingAppointments = upcoming;
@@ -95,7 +103,9 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    AppDataSyncManager.instance.appointmentsTick.removeListener(_onAppointmentsTick);
+    AppDataSyncManager.instance.appointmentsTick.removeListener(
+      _onAppointmentsTick,
+    );
     AppDataSyncManager.instance.profileTick.removeListener(_onProfileTick);
     super.dispose();
   }
@@ -121,7 +131,10 @@ class _HomePageState extends State<HomePage> {
       SnackBar(
         content: Text(
           '$categoryName records opening...',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
         ),
         backgroundColor: const Color(0xFF3F1D8B),
         behavior: SnackBarBehavior.floating,
@@ -151,7 +164,10 @@ class _HomePageState extends State<HomePage> {
       SnackBar(
         content: Text(
           '$actionName selected',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+          ),
         ),
         backgroundColor: const Color(0xFF006971),
         behavior: SnackBarBehavior.floating,
@@ -171,7 +187,10 @@ class _HomePageState extends State<HomePage> {
             bottom: false,
             child: SingleChildScrollView(
               physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.only(top: 68, bottom: 132 + MediaQuery.paddingOf(context).bottom),
+              padding: EdgeInsets.only(
+                top: 68,
+                bottom: 132 + MediaQuery.paddingOf(context).bottom,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
@@ -220,21 +239,14 @@ class _HomePageState extends State<HomePage> {
           ),
 
           // 2. Fixed Top App Bar (Frosted Glass)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: _buildTopAppBar(),
-          ),
+          Positioned(top: 0, left: 0, right: 0, child: _buildTopAppBar()),
 
           // 3. Fixed Unified Bottom Navigation Bar with Central Floating QR Action
           const Positioned(
             bottom: 0,
             left: 0,
             right: 0,
-            child: CareIDBottomNavBar(
-              currentIndex: 0,
-            ),
+            child: CareIDBottomNavBar(currentIndex: 0),
           ),
         ],
       ),
@@ -270,9 +282,7 @@ class _HomePageState extends State<HomePage> {
             alignment: Alignment.center,
             children: [
               // Dead Center Logo
-              const Center(
-                child: CareIdBrandLogo.compact(height: 28),
-              ),
+              const Center(child: CareIdBrandLogo.compact(height: 28)),
 
               // Right End: Notification Bell + Avatar
               Positioned(
@@ -288,7 +298,8 @@ class _HomePageState extends State<HomePage> {
                     // User Avatar with Online Badge (navigates to Profile Hub)
                     InkWell(
                       onTap: () {
-                        Navigator.of(context).pushNamed(AppRoutes.profileSettingsHub);
+                        Navigator.of(context)
+                            .pushNamed(AppRoutes.profileSettingsHub);
                       },
                       borderRadius: BorderRadius.circular(9999),
                       child: Stack(
@@ -299,13 +310,19 @@ class _HomePageState extends State<HomePage> {
                             height: 40,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
-                              border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
+                              border: Border.all(
+                                color: const Color(0xFF3F1D8B),
+                                width: 2,
+                              ),
                             ),
                             child: ClipOval(
                               child: ListenableBuilder(
                                 listenable: DemoPatientProfileStore.instance,
                                 builder: (context, _) => CareIDAvatarImage(
-                                  avatarUrl: DemoPatientProfileStore.instance.currentProfile.avatarAsset,
+                                  avatarUrl: DemoPatientProfileStore
+                                      .instance
+                                      .currentProfile
+                                      .avatarAsset,
                                   width: 40,
                                   height: 40,
                                   fit: BoxFit.cover,
@@ -322,7 +339,10 @@ class _HomePageState extends State<HomePage> {
                               decoration: BoxDecoration(
                                 color: const Color(0xFF22C55E),
                                 shape: BoxShape.circle,
-                                border: Border.all(color: Colors.white, width: 2),
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 2,
+                                ),
                               ),
                             ),
                           ),
@@ -349,10 +369,7 @@ class _HomePageState extends State<HomePage> {
         gradient: const LinearGradient(
           begin: Alignment(-0.8, -0.8),
           end: Alignment(0.8, 0.8),
-          colors: [
-            Color(0xFF3F1D8B),
-            Color(0xFF006971),
-          ],
+          colors: [Color(0xFF3F1D8B), Color(0xFF006971)],
         ),
         boxShadow: const [
           BoxShadow(
@@ -446,17 +463,23 @@ class _HomePageState extends State<HomePage> {
                               listenable: DemoPatientProfileStore.instance,
                               builder: (context, _) {
                                 final store = DemoPatientProfileStore.instance;
-                                final nameText = store.currentProfile.fullName.isNotEmpty
+                                final nameText =
+                                    store.currentProfile.fullName.isNotEmpty
                                     ? store.currentProfile.fullName
                                     : (store.isLoading
-                                        ? 'Loading Profile...'
-                                        : (store.lastError != null ? 'Profile Unavailable' : 'CareID Profile'));
+                                          ? 'Loading Profile...'
+                                          : (store.lastError != null
+                                                ? 'Profile Unavailable'
+                                                : 'CareID Profile'));
                                 return Text(
                                   nameText,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: GoogleFonts.plusJakartaSans(
-                                    fontSize: MediaQuery.sizeOf(context).width < 360 ? 24 : 28,
+                                    fontSize:
+                                        MediaQuery.sizeOf(context).width < 360
+                                        ? 24
+                                        : 28,
                                     fontWeight: FontWeight.w800,
                                     color: Colors.white,
                                     letterSpacing: -0.6,
@@ -472,9 +495,15 @@ class _HomePageState extends State<HomePage> {
                                 final store = DemoPatientProfileStore.instance;
                                 final memberText = store.memberSince.isNotEmpty
                                     ? 'Member since ${store.memberSince}'
-                                    : (store.lastError != null && store.currentProfile.fullName.isEmpty
-                                        ? 'Tap to retry profile sync'
-                                        : (store.isTestMode ? 'Member since 2021' : 'CareID Health Vault'));
+                                    : (store.lastError != null &&
+                                              store
+                                                  .currentProfile
+                                                  .fullName
+                                                  .isEmpty
+                                          ? 'Tap to retry profile sync'
+                                          : (store.isTestMode
+                                                ? 'Member since 2021'
+                                                : 'CareID Health Vault'));
                                 return GestureDetector(
                                   onTap: store.lastError != null
                                       ? _initLiveSync
@@ -501,7 +530,8 @@ class _HomePageState extends State<HomePage> {
                           // Frosted Shield Button
                           GestureDetector(
                             onTap: () {
-                              Navigator.of(context).pushNamed(AppRoutes.accessVerification);
+                              Navigator.of(context)
+                                  .pushNamed(AppRoutes.accessVerification);
                             },
                             behavior: HitTestBehavior.opaque,
                             child: Container(
@@ -536,13 +566,18 @@ class _HomePageState extends State<HomePage> {
                           // ICE Active Red Badge
                           GestureDetector(
                             onTap: () {
-                              Navigator.of(context).pushNamed(AppRoutes.emergencyCenter);
+                              Navigator.of(context)
+                                  .pushNamed(AppRoutes.emergencyCenter);
                             },
                             behavior: HitTestBehavior.opaque,
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFBA1A1A).withValues(alpha: 0.90),
+                                color: const Color(0xFFBA1A1A)
+                                    .withValues(alpha: 0.90),
                                 borderRadius: BorderRadius.circular(9999),
                                 boxShadow: const [
                                   BoxShadow(
@@ -613,12 +648,19 @@ class _HomePageState extends State<HomePage> {
                               ListenableBuilder(
                                 listenable: DemoPatientProfileStore.instance,
                                 builder: (context, _) {
-                                  final store = DemoPatientProfileStore.instance;
-                                  final dobText = store.currentProfile.dateOfBirth.isNotEmpty
+                                  final store =
+                                      DemoPatientProfileStore.instance;
+                                  final dobText =
+                                      store
+                                          .currentProfile
+                                          .dateOfBirth
+                                          .isNotEmpty
                                       ? store.currentProfile.dateOfBirth
                                       : (store.isLoading
-                                          ? 'Loading...'
-                                          : (store.lastError != null ? 'Unavailable' : 'Not provided'));
+                                            ? 'Loading...'
+                                            : (store.lastError != null
+                                                  ? 'Unavailable'
+                                                  : 'Not provided'));
                                   return Text(
                                     dobText,
                                     maxLines: 1,
@@ -645,12 +687,16 @@ class _HomePageState extends State<HomePage> {
                               ListenableBuilder(
                                 listenable: DemoPatientProfileStore.instance,
                                 builder: (context, _) {
-                                  final store = DemoPatientProfileStore.instance;
-                                  final bgText = store.currentProfile.bloodGroup.isNotEmpty
+                                  final store =
+                                      DemoPatientProfileStore.instance;
+                                  final bgText =
+                                      store.currentProfile.bloodGroup.isNotEmpty
                                       ? store.currentProfile.bloodGroup
                                       : (store.isLoading
-                                          ? 'Loading...'
-                                          : (store.lastError != null ? 'Unavailable' : 'Not provided'));
+                                            ? 'Loading...'
+                                            : (store.lastError != null
+                                                  ? 'Unavailable'
+                                                  : 'Not provided'));
                                   return Text(
                                     bgText,
                                     maxLines: 1,
@@ -677,7 +723,8 @@ class _HomePageState extends State<HomePage> {
                             GestureDetector(
                               key: const Key('home_qr_code_button'),
                               onTap: () {
-                                Navigator.of(context).pushNamed(AppRoutes.qrDashboard);
+                                Navigator.of(context)
+                                    .pushNamed(AppRoutes.qrDashboard);
                               },
                               behavior: HitTestBehavior.opaque,
                               child: ListenableBuilder(
@@ -687,11 +734,13 @@ class _HomePageState extends State<HomePage> {
                                 ]),
                                 builder: (context, _) {
                                   final qr = QrService.instance.cachedQrMe;
-                                  final payload = (qr != null && qr.isActiveAndUsable)
+                                  final payload =
+                                      (qr != null && qr.isActiveAndUsable)
                                       ? (qr.effectivePayload ?? '')
                                       : DemoPatientProfileStore
-                                          .instance.healthCardQrPayload
-                                          .trim();
+                                            .instance
+                                            .healthCardQrPayload
+                                            .trim();
                                   if (payload.isNotEmpty) {
                                     return Container(
                                       width: 68,
@@ -712,10 +761,12 @@ class _HomePageState extends State<HomePage> {
                                           eyeShape: QrEyeShape.square,
                                           color: Colors.black,
                                         ),
-                                        dataModuleStyle: const QrDataModuleStyle(
-                                          dataModuleShape: QrDataModuleShape.square,
-                                          color: Colors.black,
-                                        ),
+                                        dataModuleStyle:
+                                            const QrDataModuleStyle(
+                                              dataModuleShape:
+                                                  QrDataModuleShape.square,
+                                              color: Colors.black,
+                                            ),
                                       ),
                                     );
                                   }
@@ -723,10 +774,14 @@ class _HomePageState extends State<HomePage> {
                                     width: 68,
                                     height: 68,
                                     decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.14),
+                                      color: Colors.white.withValues(
+                                        alpha: 0.14,
+                                      ),
                                       borderRadius: BorderRadius.circular(10),
                                       border: Border.all(
-                                        color: Colors.white.withValues(alpha: 0.25),
+                                        color: Colors.white.withValues(
+                                          alpha: 0.25,
+                                        ),
                                       ),
                                     ),
                                     child: const Icon(
@@ -744,11 +799,15 @@ class _HomePageState extends State<HomePage> {
                             // "Add to Wallet" Button
                             GestureDetector(
                               onTap: () {
-                                Navigator.of(context).pushNamed(AppRoutes.smartHealthCard);
+                                Navigator.of(context)
+                                    .pushNamed(AppRoutes.smartHealthCard);
                               },
                               behavior: HitTestBehavior.opaque,
                               child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 7,
+                                ),
                                 decoration: BoxDecoration(
                                   color: Colors.white.withValues(alpha: 0.08),
                                   borderRadius: BorderRadius.circular(9999),
@@ -861,7 +920,9 @@ class _HomePageState extends State<HomePage> {
             Expanded(
               child: _buildRecordCard(
                 title: context.tr('medical'),
-                subtitle: context.isSpanish ? 'Resultados y análisis' : 'Lab result & scans',
+                subtitle: context.isSpanish
+                    ? 'Resultados y análisis'
+                    : 'Lab result & scans',
                 badgeBg: const Color(0xFFE8F8FA),
                 iconPath: 'assets/icons/home_medical_doc.svg',
                 onTap: () => _onCategoryTapped('Medical'),
@@ -871,7 +932,9 @@ class _HomePageState extends State<HomePage> {
             Expanded(
               child: _buildRecordCard(
                 title: context.tr('dental'),
-                subtitle: context.isSpanish ? 'Revisiones y rayos X' : 'Checkup & X-rays',
+                subtitle: context.isSpanish
+                    ? 'Revisiones y rayos X'
+                    : 'Checkup & X-rays',
                 badgeBg: const Color(0xFFFBEAEB),
                 iconPath: 'assets/icons/home_dental_tooth.svg',
                 onTap: () => _onCategoryTapped('Dental'),
@@ -885,7 +948,9 @@ class _HomePageState extends State<HomePage> {
             Expanded(
               child: _buildRecordCard(
                 title: context.tr('vision'),
-                subtitle: context.isSpanish ? 'Exámenes de vista' : 'Eye Checkups',
+                subtitle: context.isSpanish
+                    ? 'Exámenes de vista'
+                    : 'Eye Checkups',
                 badgeBg: const Color(0xFFEFE8FA),
                 iconPath: 'assets/icons/home_vision_eye.svg',
                 onTap: () => _onCategoryTapped('Vision'),
@@ -895,7 +960,9 @@ class _HomePageState extends State<HomePage> {
             Expanded(
               child: _buildRecordCard(
                 title: context.isSpanish ? 'Mascotas' : 'Pets',
-                subtitle: context.isSpanish ? 'Chequeos veterinarios' : 'Pet Checkups',
+                subtitle: context.isSpanish
+                    ? 'Chequeos veterinarios'
+                    : 'Pet Checkups',
                 badgeBg: const Color(0xFFEFE8FA),
                 iconPath: 'assets/icons/home_pet_paw.svg',
                 onTap: () => _onCategoryTapped('Pets'),
@@ -919,7 +986,9 @@ class _HomePageState extends State<HomePage> {
       onTap: onTap,
       child: Container(
         constraints: const BoxConstraints(minHeight: 156),
-        padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 360 ? 16 : 20),
+        padding: EdgeInsets.all(
+          MediaQuery.sizeOf(context).width < 360 ? 16 : 20,
+        ),
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(24),
@@ -950,11 +1019,7 @@ class _HomePageState extends State<HomePage> {
                 borderRadius: BorderRadius.circular(16),
               ),
               child: Center(
-                child: SvgPicture.asset(
-                  iconPath,
-                  width: 20,
-                  height: 20,
-                ),
+                child: SvgPicture.asset(iconPath, width: 20, height: 20),
               ),
             ),
 
@@ -1006,7 +1071,9 @@ class _HomePageState extends State<HomePage> {
             Expanded(
               child: _buildActionTile(
                 title: context.tr('insurance_card'),
-                subtitle: context.isSpanish ? 'Bóveda de seguro' : 'Secure vault upload',
+                subtitle: context.isSpanish
+                    ? 'Bóveda de seguro'
+                    : 'Secure vault upload',
                 iconBg: const Color(0xFFD3E4FE),
                 iconPath: 'assets/icons/home_insurance_card.svg',
                 badgeWidget: Container(
@@ -1023,8 +1090,12 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(width: 12),
             Expanded(
               child: _buildActionTile(
-                title: context.isSpanish ? 'Añadir familiar' : 'Add Family Member',
-                subtitle: context.isSpanish ? 'Perfil de salud' : 'Secure health profile',
+                title: context.isSpanish
+                    ? 'Añadir familiar'
+                    : 'Add Family Member',
+                subtitle: context.isSpanish
+                    ? 'Perfil de salud'
+                    : 'Secure health profile',
                 iconBg: const Color(0xFFD3E4FE),
                 iconPath: 'assets/icons/home_family_member.svg',
                 badgeWidget: Container(
@@ -1046,11 +1117,16 @@ class _HomePageState extends State<HomePage> {
             Expanded(
               child: _buildActionTile(
                 title: context.tr('book_appointment'),
-                subtitle: context.isSpanish ? 'Clínicas y especialistas' : 'Clinics & Specialists',
+                subtitle: context.isSpanish
+                    ? 'Clínicas y especialistas'
+                    : 'Clinics & Specialists',
                 iconBg: const Color(0xFFE8DDFF),
                 iconPath: 'assets/icons/home_book_appt.svg',
                 badgeWidget: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF00696B),
                     borderRadius: BorderRadius.circular(9999),
@@ -1071,7 +1147,9 @@ class _HomePageState extends State<HomePage> {
             Expanded(
               child: _buildActionTile(
                 title: context.isSpanish ? 'Emergencia' : 'Emergency',
-                subtitle: context.isSpanish ? 'Datos médicos críticos' : 'Critical medical data',
+                subtitle: context.isSpanish
+                    ? 'Datos médicos críticos'
+                    : 'Critical medical data',
                 iconBg: const Color(0xFFBA1A1A),
                 iconPath: 'assets/icons/home_emergency_siren.svg',
                 cardBg: const Color(0xFFFFDAD6).withValues(alpha: 0.45),
@@ -1100,7 +1178,8 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ],
                 ),
-                onTap: () => Navigator.of(context).pushNamed(AppRoutes.emergencyCenter),
+                onTap: () =>
+                    Navigator.of(context).pushNamed(AppRoutes.emergencyCenter),
               ),
             ),
           ],
@@ -1132,7 +1211,9 @@ class _HomePageState extends State<HomePage> {
           borderRadius: BorderRadius.circular(16),
           boxShadow: [
             BoxShadow(
-              color: isEmergency ? const Color(0x14BA1A1A) : const Color(0x0F3F1D8B),
+              color: isEmergency
+                  ? const Color(0x14BA1A1A)
+                  : const Color(0x0F3F1D8B),
               blurRadius: 16,
               offset: const Offset(0, 6),
             ),
@@ -1159,11 +1240,7 @@ class _HomePageState extends State<HomePage> {
                     shape: BoxShape.circle,
                   ),
                   child: Center(
-                    child: SvgPicture.asset(
-                      iconPath,
-                      width: 18,
-                      height: 18,
-                    ),
+                    child: SvgPicture.asset(iconPath, width: 18, height: 18),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -1245,7 +1322,10 @@ class _HomePageState extends State<HomePage> {
                 },
                 behavior: HitTestBehavior.opaque,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF3F6FF),
                     borderRadius: BorderRadius.circular(9999),
@@ -1271,7 +1351,20 @@ class _HomePageState extends State<HomePage> {
           if (_liveUpcomingAppointments.isNotEmpty) ...[
             ..._liveUpcomingAppointments.take(2).map((apt) {
               final date = apt.appointmentDate;
-              const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+              const months = [
+                'JAN',
+                'FEB',
+                'MAR',
+                'APR',
+                'MAY',
+                'JUN',
+                'JUL',
+                'AUG',
+                'SEP',
+                'OCT',
+                'NOV',
+                'DEC',
+              ];
               final mStr = months[date.month - 1];
               final dStr = date.day.toString().padLeft(2, '0');
               final isCancelled = apt.status == AppointmentStatus.cancelled;
@@ -1282,17 +1375,31 @@ class _HomePageState extends State<HomePage> {
                 child: _buildAppointmentCard(
                   month: mStr,
                   day: dStr,
-                  dateBadgeBg: isCancelled ? const Color(0xFFFFEAEA) : const Color(0xFFEFE8FA),
-                  monthColor: isCancelled ? const Color(0xFFBA1A1A) : const Color(0xFF8B30E6),
-                  dayColor: isCancelled ? const Color(0xFF410002) : const Color(0xFF28006D),
-                  status: isCancelled ? 'Cancelled' : (isCompleted ? 'Completed' : 'Scheduled'),
-                  statusBg: isCancelled ? const Color(0xFFFFDAD6) : const Color(0xFFDCFCE7),
-                  statusColor: isCancelled ? const Color(0xFFBA1A1A) : const Color(0xFF15803D),
+                  dateBadgeBg: isCancelled
+                      ? const Color(0xFFFFEAEA)
+                      : const Color(0xFFEFE8FA),
+                  monthColor: isCancelled
+                      ? const Color(0xFFBA1A1A)
+                      : const Color(0xFF8B30E6),
+                  dayColor: isCancelled
+                      ? const Color(0xFF410002)
+                      : const Color(0xFF28006D),
+                  status: isCancelled
+                      ? 'Cancelled'
+                      : (isCompleted ? 'Completed' : 'Scheduled'),
+                  statusBg: isCancelled
+                      ? const Color(0xFFFFDAD6)
+                      : const Color(0xFFDCFCE7),
+                  statusColor: isCancelled
+                      ? const Color(0xFFBA1A1A)
+                      : const Color(0xFF15803D),
                   title: '${apt.doctor.specialty} Visit',
                   details: '${apt.doctor.name} · ${apt.timeSlot}',
                   cardBg: const Color(0xFFF8F6FF),
                   onTap: () {
-                    Navigator.of(context).pushNamed(AppRoutes.appointmentDetails, arguments: apt);
+                    Navigator.of(
+                      context,
+                    ).pushNamed(AppRoutes.appointmentDetails, arguments: apt);
                   },
                 ),
               );
@@ -1361,96 +1468,99 @@ class _HomePageState extends State<HomePage> {
           border: Border.all(color: const Color(0xFFE7EAF5)),
         ),
         child: Row(
-        children: [
-          // Date Badge
-          Container(
-            constraints: const BoxConstraints(minWidth: 52, minHeight: 60),
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            decoration: BoxDecoration(
-              color: dateBadgeBg,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  month,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
-                    color: monthColor,
-                    letterSpacing: 0.6,
-                  ),
-                ),
-                Text(
-                  day,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    color: dayColor,
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(width: 14),
-
-          // Content
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: statusBg,
-                    borderRadius: BorderRadius.circular(9999),
-                  ),
-                  child: Text(
-                    status,
+          children: [
+            // Date Badge
+            Container(
+              constraints: const BoxConstraints(minWidth: 52, minHeight: 60),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              decoration: BoxDecoration(
+                color: dateBadgeBg,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    month,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
-                      color: statusColor,
+                      color: monthColor,
+                      letterSpacing: 0.6,
                     ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF0B1C30),
+                  Text(
+                    day,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 22,
+                      fontWeight: FontWeight.w800,
+                      color: dayColor,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  details,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w400,
-                    color: const Color(0xFF494552),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
 
-          // Chevron Right
-          SvgPicture.asset(
-            'assets/icons/home_chevron_right.svg',
-            width: 8,
-            height: 12,
-          ),
-        ],
+            const SizedBox(width: 14),
+
+            // Content
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: statusBg,
+                      borderRadius: BorderRadius.circular(9999),
+                    ),
+                    child: Text(
+                      status,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: statusColor,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF0B1C30),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    details,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w400,
+                      color: const Color(0xFF494552),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // Chevron Right
+            SvgPicture.asset(
+              'assets/icons/home_chevron_right.svg',
+              width: 8,
+              height: 12,
+            ),
+          ],
+        ),
       ),
-    ),
     );
   }
 }

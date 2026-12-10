@@ -4,6 +4,7 @@ import '../../core/services/session_service.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
+import 'clinical_notes_parser.dart';
 import 'share_record_modal.dart';
 
 /// Medical Record Details Screen
@@ -19,7 +20,8 @@ class MedicalRecordDetailsScreen extends StatefulWidget {
       _MedicalRecordDetailsScreenState();
 }
 
-class _MedicalRecordDetailsScreenState extends State<MedicalRecordDetailsScreen> {
+class _MedicalRecordDetailsScreenState
+    extends State<MedicalRecordDetailsScreen> {
   String? _authToken;
 
   @override
@@ -348,10 +350,7 @@ class _MedicalRecordDetailsScreenState extends State<MedicalRecordDetailsScreen>
                 decoration: BoxDecoration(
                   color: const Color(0xFFF3F4F6),
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: const Color(0x4DCBC4D4),
-                    width: 1,
-                  ),
+                  border: Border.all(color: const Color(0x4DCBC4D4), width: 1),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: _buildOriginalAttachmentPreview(record),
@@ -414,7 +413,11 @@ class _MedicalRecordDetailsScreenState extends State<MedicalRecordDetailsScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.description_outlined, size: 42, color: Color(0xFF7A7583)),
+              Icon(
+                Icons.description_outlined,
+                size: 42,
+                color: Color(0xFF7A7583),
+              ),
               SizedBox(height: 10),
               Text(
                 'No uploaded document attached to this record.',
@@ -441,7 +444,11 @@ class _MedicalRecordDetailsScreenState extends State<MedicalRecordDetailsScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.picture_as_pdf_rounded, size: 54, color: Color(0xFFBA1A1A)),
+              const Icon(
+                Icons.picture_as_pdf_rounded,
+                size: 54,
+                color: Color(0xFFBA1A1A),
+              ),
               const SizedBox(height: 12),
               Text(
                 record.originalFileName ?? record.title,
@@ -486,7 +493,11 @@ class _MedicalRecordDetailsScreenState extends State<MedicalRecordDetailsScreen>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.broken_image_outlined, size: 42, color: Color(0xFF7A7583)),
+                Icon(
+                  Icons.broken_image_outlined,
+                  size: 42,
+                  color: Color(0xFF7A7583),
+                ),
                 SizedBox(height: 8),
                 Text(
                   'Unable to load document preview.\nTap Open Full Document to retry.',
@@ -766,172 +777,528 @@ class _MedicalRecordDetailsScreenState extends State<MedicalRecordDetailsScreen>
   }
 
   // ==========================================
-  // 3. Clinical Notes & Findings Card (Figma Node 10:2166)
-  // Heading, Summary Narrative, Key Findings, Recommendation, Add Addendum
+  // 3. Clinical Report & Notes Card (Structured OCR / Clinical View)
   // ==========================================
   Widget _buildClinicalNotesCard(
     BuildContext context,
     MedicalRecordItem record,
   ) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(25),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0x33CBC4D4), // rgba(203,196,212,0.2)
-          width: 1,
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0D000000), // rgba(0,0,0,0.05)
-            offset: Offset(0, 2),
-            blurRadius: 4,
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header (Node 10:2167)
-          Container(
-            padding: const EdgeInsets.only(bottom: 13),
-            decoration: const BoxDecoration(
-              border: Border(
-                bottom: BorderSide(
-                  color: Color(0x4DCBC4D4), // rgba(203,196,212,0.3)
-                  width: 1,
-                ),
+    final report = ClinicalNotesParser.parse(
+      record.summary,
+      fallbackTitle: record.title,
+      fallbackType: record.category,
+      fallbackDate: record.date,
+      fallbackFacility: record.facility,
+      fallbackDoctor: record.doctor,
+      fallbackPatientName: record.patientName ?? '',
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Document Information & Patient Information Card
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0x33CBC4D4), width: 1),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0D000000),
+                offset: Offset(0, 2),
+                blurRadius: 4,
               ),
-            ),
-            child: Row(
-              children: const [
-                Icon(Icons.notes_rounded, size: 18, color: Color(0xFF191C1D)),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Clinical Notes',
-                    style: TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 20,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF191C1D),
-                      height: 1.4,
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(
+                    Icons.assignment_outlined,
+                    size: 18,
+                    color: Color(0xFF28006D),
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Document Information',
+                      style: TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF191C1D),
+                      ),
                     ),
                   ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: Color(0x4DCBC4D4)),
+              const SizedBox(height: 12),
+              _reportInfoRow('Document Title', report.documentTitle),
+              if (report.documentType.isNotEmpty)
+                _reportInfoRow('Document Type', report.documentType),
+              if (report.documentDate.isNotEmpty)
+                _reportInfoRow('Document Date', report.documentDate),
+              if (report.facility.isNotEmpty)
+                _reportInfoRow('Facility / Provider', report.facility),
+              if (report.prescribingDoctor.isNotEmpty &&
+                  report.prescribingDoctor.toLowerCase() != 'not recorded')
+                _reportInfoRow('Prescribing Doctor', report.prescribingDoctor),
+              if (report.patientName.isNotEmpty ||
+                  report.patientDob.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                const Divider(height: 1, color: Color(0x4DCBC4D4)),
+                const SizedBox(height: 12),
+                const Text(
+                  'Patient Information',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF28006D),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (report.patientName.isNotEmpty)
+                  _reportInfoRow('Patient Name', report.patientName),
+                if (report.patientDob.isNotEmpty)
+                  _reportInfoRow('Date of Birth', report.patientDob),
+              ],
+            ],
+          ),
+        ),
+
+        // Medications Section (when present)
+        if (report.medications.isNotEmpty) ...[
+          const SizedBox(height: 18),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0x33CBC4D4), width: 1),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x0D000000),
+                  offset: Offset(0, 2),
+                  blurRadius: 4,
                 ),
               ],
             ),
-          ),
-          const SizedBox(height: 16),
-
-          // Narrative Text (Node 10:2172, 10:2173)
-          Text(
-            record.summary.isNotEmpty
-                ? record.summary
-                : 'No clinical notes recorded for this entry.',
-            style: const TextStyle(
-              fontFamily: 'Plus Jakarta Sans',
-              fontSize: 16,
-              fontWeight: FontWeight.normal,
-              color: Color(0xFF494552),
-              height: 1.625,
-            ),
-          ),
-
-          // Existing Addendums (if any)
-          if (record.addendums.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            const Text(
-              'Appended Addendums:',
-              style: TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF28006D),
-              ),
-            ),
-            const SizedBox(height: 8),
-            ...record.addendums.map(
-              (addendum) => Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8F9FA),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: const Color(0x33CBC4D4),
-                      width: 1,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.medication_outlined,
+                      size: 18,
+                      color: Color(0xFF006971),
                     ),
-                  ),
-                  child: Text(
-                    addendum,
-                    style: const TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 14,
-                      fontStyle: FontStyle.italic,
-                      color: Color(0xFF494552),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-
-          // Divider (Node 10:2191)
-          Container(
-            height: 1,
-            color: const Color(0x4DCBC4D4), // rgba(203,196,212,0.3)
-            margin: const EdgeInsets.only(top: 20, bottom: 16),
-          ),
-
-          // Add Addendum Action Button (Node 10:2192)
-          Align(
-            alignment: Alignment.centerRight,
-            child: GestureDetector(
-              onTap: () {
-                Navigator.pushNamed(
-                  context,
-                  AppRoutes.addAddendum,
-                  arguments: record,
-                );
-              },
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: const [
-                    Icon(
-                      Icons.add_circle_outline_rounded,
-                      size: 20,
-                      color: Color(0xFF28006D),
-                    ),
-                    SizedBox(width: 8),
-                    Text(
-                      'Add Addendum',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF28006D),
-                        height: 1.5,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Medications (${report.medications.length})',
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF191C1D),
+                        ),
                       ),
                     ),
                   ],
                 ),
+                const SizedBox(height: 12),
+                const Divider(height: 1, color: Color(0x4DCBC4D4)),
+                const SizedBox(height: 12),
+                ...report.medications.map(_buildMedicationCard),
+              ],
+            ),
+          ),
+        ],
+
+        // Clinical Notes Section
+        const SizedBox(height: 18),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0x33CBC4D4), width: 1),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0D000000),
+                offset: Offset(0, 2),
+                blurRadius: 4,
+              ),
+            ],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.notes_rounded, size: 18, color: Color(0xFF191C1D)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Clinical Notes',
+                      style: TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF191C1D),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              const Divider(height: 1, color: Color(0x4DCBC4D4)),
+              const SizedBox(height: 12),
+              if (report.findings.isNotEmpty)
+                _buildClinicalSubSection('Findings', report.findings),
+              if (report.diagnosis.isNotEmpty)
+                _buildClinicalSubSection('Diagnosis', report.diagnosis),
+              if (report.observations.isNotEmpty)
+                _buildClinicalSubSection('Observations', report.observations),
+              if (report.treatmentInstructions.isNotEmpty)
+                _buildClinicalSubSection(
+                  'Treatment Instructions',
+                  report.treatmentInstructions,
+                ),
+              if (report.narrativeText.isNotEmpty) ...[
+                Text(
+                  report.narrativeText,
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    color: Color(0xFF494552),
+                    height: 1.55,
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (report.otherFields.isNotEmpty) ...[
+                if (report.findings.isNotEmpty ||
+                    report.diagnosis.isNotEmpty ||
+                    report.observations.isNotEmpty ||
+                    report.treatmentInstructions.isNotEmpty ||
+                    report.narrativeText.isNotEmpty)
+                  const SizedBox(height: 6),
+                ...report.otherFields.map(
+                  (f) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            f.label,
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF494552),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 3,
+                          child: Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                f.value,
+                                style: const TextStyle(
+                                  fontFamily: 'Plus Jakarta Sans',
+                                  fontSize: 13,
+                                  color: Color(0xFF191C1D),
+                                ),
+                              ),
+                              if (f.isUncertain)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFFF4E5),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: const Text(
+                                    'Uncertain OCR',
+                                    style: TextStyle(
+                                      fontFamily: 'Plus Jakarta Sans',
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF92400E),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (!report.hasClinicalSections && report.medications.isEmpty)
+                const Text(
+                  'No additional clinical notes recorded for this entry.',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    color: Color(0xFF7A7583),
+                  ),
+                ),
+
+              // Existing Addendums (if any)
+              if (record.addendums.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                const Text(
+                  'Appended Addendums:',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF28006D),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ...record.addendums.map(
+                  (addendum) => Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8F9FA),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: const Color(0x33CBC4D4),
+                          width: 1,
+                        ),
+                      ),
+                      child: Text(
+                        addendum,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 14,
+                          fontStyle: FontStyle.italic,
+                          color: Color(0xFF494552),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+
+              // Divider
+              Container(
+                height: 1,
+                color: const Color(0x4DCBC4D4),
+                margin: const EdgeInsets.only(top: 16, bottom: 12),
+              ),
+
+              // Add Addendum Action Button
+              Align(
+                alignment: Alignment.centerRight,
+                child: GestureDetector(
+                  onTap: () {
+                    Navigator.pushNamed(
+                      context,
+                      AppRoutes.addAddendum,
+                      arguments: record,
+                    );
+                  },
+                  behavior: HitTestBehavior.opaque,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.add_circle_outline_rounded,
+                          size: 20,
+                          color: Color(0xFF28006D),
+                        ),
+                        SizedBox(width: 8),
+                        Text(
+                          'Add Addendum',
+                          style: TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF28006D),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _reportInfoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 2,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFF494552),
               ),
             ),
           ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 3,
+            child: Text(
+              value,
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF191C1D),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClinicalSubSection(String title, String body) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF28006D),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            body,
+            style: const TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 14,
+              color: Color(0xFF494552),
+              height: 1.5,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMedicationCard(ParsedMedication med) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F9FA),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE6E0EE)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  med.strength.isNotEmpty
+                      ? '${med.name} (${med.strength})'
+                      : med.name,
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF28006D),
+                  ),
+                ),
+              ),
+              if (med.isUncertain)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF4E5),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text(
+                    'Uncertain OCR',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF92400E),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (med.dosageSummary.isNotEmpty)
+            _reportInfoRow('Dosage', med.dosageSummary),
+          if (med.route.isNotEmpty) _reportInfoRow('Route', med.route),
+          if (med.frequency.isNotEmpty)
+            _reportInfoRow('Frequency', med.frequency),
+          if (med.duration.isNotEmpty) _reportInfoRow('Duration', med.duration),
+          if (med.quantity.isNotEmpty) _reportInfoRow('Quantity', med.quantity),
+          if (med.refills.isNotEmpty) _reportInfoRow('Refills', med.refills),
+          if (med.instructions.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Instructions: ${med.instructions}',
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFF494552),
+                height: 1.45,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -978,10 +1345,7 @@ class _MedicalRecordDetailsScreenState extends State<MedicalRecordDetailsScreen>
       decoration: BoxDecoration(
         color: const Color(0x0D3F1D8B),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0x333F1D8B),
-          width: 1,
-        ),
+        border: Border.all(color: const Color(0x333F1D8B), width: 1),
         boxShadow: const [
           BoxShadow(
             color: Color(0x0D000000),

@@ -1,13 +1,17 @@
 import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/session/session_manager.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../../../core/utils/document_picker_helper.dart';
+
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
+
 import '../models/record_detail_data.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 
@@ -41,23 +45,25 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
   ];
 
   List<RecordDetailData> get _domainRecords => _backendRecords.where((rec) {
-        if (rec.effectiveIsFamilySupportingDocument) return false;
-        final catUpper = rec.category.toUpperCase();
-        if (catUpper == 'PET' || catUpper.startsWith('PET_') || catUpper.contains('VETERINAR')) {
-          return false;
-        }
-        return catUpper.contains('VIS') ||
-            catUpper.contains('OPT') ||
-            catUpper.contains('EYE') ||
-            rec.attachments.any((a) {
-              final ac = (a.category ?? '').toUpperCase();
-              return ac.startsWith('VISION') ||
-                  ac.startsWith('EYE') ||
-                  ac.startsWith('RETINAL') ||
-                  ac.startsWith('OPTICAL') ||
-                  ac.startsWith('CONTACT_LENS');
-            });
-      }).toList();
+    if (rec.effectiveIsFamilySupportingDocument) return false;
+    final catUpper = rec.category.toUpperCase();
+    if (catUpper == 'PET' ||
+        catUpper.startsWith('PET_') ||
+        catUpper.contains('VETERINAR')) {
+      return false;
+    }
+    return catUpper.contains('VIS') ||
+        catUpper.contains('OPT') ||
+        catUpper.contains('EYE') ||
+        rec.attachments.any((a) {
+          final ac = (a.category ?? '').toUpperCase();
+          return ac.startsWith('VISION') ||
+              ac.startsWith('EYE') ||
+              ac.startsWith('RETINAL') ||
+              ac.startsWith('OPTICAL') ||
+              ac.startsWith('CONTACT_LENS');
+        });
+  }).toList();
 
   List<RecordDetailData> get _filteredRecords {
     final selectedCat = _categories[_selectedCategoryIndex];
@@ -75,11 +81,28 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
   final TextEditingController _searchController = TextEditingController();
   List<RecordDetailData> _backendRecords = [];
   bool _isLoading = false;
+  bool _isRefreshing = false;
+  bool _isLoadingFuture = false;
   String? _loadError;
+
+  String _currentCacheKey() {
+    final uid = SessionManager.instance.userId;
+    final pid = SessionManager.instance.patientId;
+    if (uid.isEmpty && pid.isEmpty) return '';
+    return 'vision:$uid:$pid';
+  }
 
   @override
   void initState() {
     super.initState();
+    final cached = HealthRecordsService.instance.getCachedRecords(
+      _currentCacheKey(),
+    );
+    if (cached != null) {
+      _backendRecords = List<RecordDetailData>.from(cached);
+    } else if (!HealthRecordsService.isTestMode) {
+      _isLoading = true;
+    }
     _loadRecords();
     AppDataSyncManager.instance.recordsTick.addListener(_onRecordsTick);
   }
@@ -90,11 +113,56 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
     }
   }
 
+  List<RecordDetailData> _mergeAndSort(
+    List<RecordDetailData> base,
+    List<Map<String, dynamic>>? ocrJobs,
+  ) {
+    final combined = List<RecordDetailData>.from(base);
+    if (ocrJobs != null) {
+      final existingRecordIds = combined
+          .map((r) => r.id)
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      final existingAttachmentIds = combined
+          .expand((r) => r.attachments)
+          .map((a) => a.id ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      for (final job in ocrJobs) {
+        final pubId = job['publishedMedicalRecordId']?.toString() ?? '';
+        final attId = job['medicalAttachmentId']?.toString() ?? '';
+        if ((pubId.isNotEmpty && existingRecordIds.contains(pubId)) ||
+            (attId.isNotEmpty && existingAttachmentIds.contains(attId))) {
+          continue;
+        }
+        final mapped = RecordDetailData.fromOcrJobJson(job);
+        if (mapped != null && mapped.category.toUpperCase() == 'VISION') {
+          combined.add(mapped);
+        }
+      }
+    }
+    combined.sort((a, b) {
+      final da =
+          a.sortTimestamp ??
+          DateTime.tryParse(a.recordDate) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      final db =
+          b.sortTimestamp ??
+          DateTime.tryParse(b.recordDate) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+      return db.compareTo(da);
+    });
+    return combined;
+  }
+
   Future<void> _loadRecords() async {
-    if (HealthRecordsService.isTestMode) return;
+    if (HealthRecordsService.isTestMode || _isLoadingFuture) return;
+    _isLoadingFuture = true;
+    final keyAtStart = _currentCacheKey();
     if (mounted) {
       setState(() {
-        _isLoading = true;
+        _isLoading = _backendRecords.isEmpty;
+        _isRefreshing = _backendRecords.isNotEmpty;
         _loadError = null;
       });
     }
@@ -102,53 +170,56 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
       final resFuture = HealthRecordsService.instance.getVisionRecords();
       final uploadsFuture = HealthRecordsService.instance.getMyOcrUploads();
       final res = await resFuture;
-      final uploadsRes = await uploadsFuture;
-      if (!mounted) return;
+      if (!mounted || _currentCacheKey() != keyAtStart) return;
       if (res.isSuccess) {
-        final combined = <RecordDetailData>[...(res.data ?? [])];
-        if (uploadsRes.isSuccess && uploadsRes.data != null) {
-          final existingRecordIds = combined.map((r) => r.id).where((id) => id.isNotEmpty).toSet();
-          final existingAttachmentIds = combined
-              .expand((r) => r.attachments)
-              .map((a) => a.id ?? '')
-              .where((id) => id.isNotEmpty)
-              .toSet();
-          for (final job in uploadsRes.data!) {
-            final pubId = job['publishedMedicalRecordId']?.toString() ?? '';
-            final attId = job['medicalAttachmentId']?.toString() ?? '';
-            if ((pubId.isNotEmpty && existingRecordIds.contains(pubId)) ||
-                (attId.isNotEmpty && existingAttachmentIds.contains(attId))) {
-              continue;
-            }
-            final mapped = RecordDetailData.fromOcrJobJson(job);
-            if (mapped != null && mapped.category.toUpperCase() == 'VISION') {
-              combined.add(mapped);
-            }
-          }
-        }
-        combined.sort((a, b) {
-          final da = a.sortTimestamp ?? DateTime.tryParse(a.recordDate) ?? DateTime.fromMillisecondsSinceEpoch(0);
-          final db = b.sortTimestamp ?? DateTime.tryParse(b.recordDate) ?? DateTime.fromMillisecondsSinceEpoch(0);
-          return db.compareTo(da);
+        final base = res.data ?? const <RecordDetailData>[];
+        final initial = _mergeAndSort(base, null);
+        setState(() {
+          _backendRecords = initial;
+          _isLoading = false;
+          _isRefreshing = true;
         });
+
+        final uploadsRes = await uploadsFuture;
+        if (!mounted || _currentCacheKey() != keyAtStart) return;
+        final combined = _mergeAndSort(
+          base,
+          uploadsRes.isSuccess ? uploadsRes.data : null,
+        );
+        HealthRecordsService.instance.setCachedRecords(
+          _currentCacheKey(),
+          combined,
+        );
         setState(() {
           _backendRecords = combined;
           _isLoading = false;
+          _isRefreshing = false;
         });
       } else {
         setState(() {
-          _loadError = res.errorMessage ?? 'Unable to load vision records. Please tap Retry.';
+          if (_backendRecords.isEmpty) {
+            _loadError =
+                res.errorMessage ??
+                'Unable to load vision records. Please tap Retry.';
+          }
           _isLoading = false;
+          _isRefreshing = false;
         });
       }
     } catch (e) {
       debugPrint('[VisionRecordsPage] Failed to load records: $e');
       if (mounted) {
         setState(() {
-          _loadError = 'Unable to load vision records right now. Please tap Retry.';
+          if (_backendRecords.isEmpty) {
+            _loadError =
+                'Unable to load vision records right now. Please tap Retry.';
+          }
           _isLoading = false;
+          _isRefreshing = false;
         });
       }
+    } finally {
+      _isLoadingFuture = false;
     }
   }
 
@@ -187,17 +258,35 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
               ),
               const SizedBox(height: 16),
               ListTile(
-                leading: const Icon(Icons.remove_red_eye_rounded, color: Color(0xFF00696B)),
-                title: Text('Import Retinal OCT Scan', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600)),
-                subtitle: Text('Pick retinal scan image or PDF', style: GoogleFonts.plusJakartaSans(fontSize: 12, color: Colors.grey.shade600)),
+                leading: const Icon(
+                  Icons.remove_red_eye_rounded,
+                  color: Color(0xFF00696B),
+                ),
+                title: Text(
+                  'Import Retinal OCT Scan',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  'Pick retinal scan image or PDF',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
                 onTap: () async {
                   Navigator.pop(context);
-                  final res = await DocumentPickerHelper.instance.pickDocument();
+                  final res = await DocumentPickerHelper.instance
+                      .pickDocument();
                   if (!mounted) return;
                   if (res.isCancelled) return;
                   if (res.errorMessage != null) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(res.errorMessage!), backgroundColor: Colors.red.shade700),
+                      SnackBar(
+                        content: Text(res.errorMessage!),
+                        backgroundColor: Colors.red.shade700,
+                      ),
                     );
                     return;
                   }
@@ -217,17 +306,35 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF00696B)),
-                title: Text('Capture Vision Document', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600)),
-                subtitle: Text('Scan via live device camera', style: GoogleFonts.plusJakartaSans(fontSize: 12, color: Colors.grey.shade600)),
+                leading: const Icon(
+                  Icons.camera_alt_outlined,
+                  color: Color(0xFF00696B),
+                ),
+                title: Text(
+                  'Capture Vision Document',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  'Scan via live device camera',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
                 onTap: () async {
                   Navigator.pop(context);
-                  final res = await DocumentPickerHelper.instance.captureFromCamera();
+                  final res = await DocumentPickerHelper.instance
+                      .captureFromCamera();
                   if (!mounted) return;
                   if (res.isCancelled) return;
                   if (res.errorMessage != null) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(res.errorMessage!), backgroundColor: Colors.red.shade700),
+                      SnackBar(
+                        content: Text(res.errorMessage!),
+                        backgroundColor: Colors.red.shade700,
+                      ),
                     );
                     return;
                   }
@@ -247,17 +354,36 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.description_outlined, color: Color(0xFF28006D)),
-                title: Text('Upload Eye Prescription / Glasses Order', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600)),
-                subtitle: Text('Select PDF document', style: GoogleFonts.plusJakartaSans(fontSize: 12, color: Colors.grey.shade600)),
+                leading: const Icon(
+                  Icons.description_outlined,
+                  color: Color(0xFF28006D),
+                ),
+                title: Text(
+                  'Upload Eye Prescription / Glasses Order',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  'Select PDF document',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    color: Colors.grey.shade600,
+                  ),
+                ),
                 onTap: () async {
                   Navigator.pop(context);
-                  final res = await DocumentPickerHelper.instance.pickDocument(allowedExtensions: ['pdf']);
+                  final res = await DocumentPickerHelper.instance.pickDocument(
+                    allowedExtensions: ['pdf'],
+                  );
                   if (!mounted) return;
                   if (res.isCancelled) return;
                   if (res.errorMessage != null) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(res.errorMessage!), backgroundColor: Colors.red.shade700),
+                      SnackBar(
+                        content: Text(res.errorMessage!),
+                        backgroundColor: Colors.red.shade700,
+                      ),
                     );
                     return;
                   }
@@ -324,10 +450,15 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
 
                     const SizedBox(height: 14),
 
-                    if (_loadError != null && _backendRecords.isNotEmpty && !_isLoading) ...[
+                    if (_loadError != null &&
+                        _backendRecords.isNotEmpty &&
+                        !_isLoading) ...[
                       Container(
                         margin: const EdgeInsets.only(bottom: 14),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFFFFEDED),
                           borderRadius: BorderRadius.circular(12),
@@ -335,7 +466,11 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                         ),
                         child: Row(
                           children: [
-                            const Icon(Icons.error_outline, color: Color(0xFFBA1A1A), size: 20),
+                            const Icon(
+                              Icons.error_outline,
+                              color: Color(0xFFBA1A1A),
+                              size: 20,
+                            ),
                             const SizedBox(width: 10),
                             Expanded(
                               child: Text(
@@ -355,11 +490,23 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                       ),
                     ],
 
+                    if (_isRefreshing && !_isLoading)
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 10),
+                        child: LinearProgressIndicator(
+                          minHeight: 2,
+                          color: Color(0xFF28006D),
+                          backgroundColor: Color(0xFFE8DDFF),
+                        ),
+                      ),
+
                     if (_isLoading)
                       const Padding(
                         padding: EdgeInsets.symmetric(vertical: 20),
                         child: Center(
-                          child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                          child: CircularProgressIndicator(
+                            color: Color(0xFF28006D),
+                          ),
                         ),
                       )
                     else if (_loadError != null && _backendRecords.isEmpty)
@@ -389,103 +536,111 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                       )
                     // Live Backend Records
                     else if (_filteredRecords.isNotEmpty) ...[
-                    ..._filteredRecords.map((rec) => Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: _buildRecordArticle(
-                        tag: rec.category.toUpperCase(),
-                        tagBgColor: const Color(0xFFDCE9FF),
-                        tagTextColor: const Color(0xFF28006D),
-                        date: rec.recordDate,
-                        title: rec.title,
-                        clinic: rec.hospital,
-                        doctor: rec.doctorName,
-                        statusBadgeLabel: rec.ocrUploadStatus ?? rec.verificationBadgeLabel,
-                        actionLabel: rec.isOcrPendingItem ? 'View Scan' : 'View Details',
-                        onTap: () {
-                          if (rec.isOcrPendingItem && rec.id.isEmpty && rec.attachments.isNotEmpty) {
-                            final att = rec.attachments.first;
-                            Navigator.of(context).pushNamed(
-                              AppRoutes.documentViewer,
-                              arguments: {
-                                'title': rec.title,
-                                'fileUrl': att.fileUrl,
-                                'attachmentId': att.id,
-                                'mimeType': att.mimeType,
-                              },
-                            );
-                            return;
-                          }
-                          Navigator.of(context).pushNamed(
-                            AppRoutes.visionRecordDetail,
-                            arguments: rec,
-                          );
-                        },
-                      ),
-                    )),
-                  ] else if (_domainRecords.isNotEmpty) ...[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 28),
-                      child: Center(
-                        child: Text(
-                          'No matching vision records for the selected filter.',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            color: const Color(0xFF5D576B),
+                      ..._filteredRecords.map(
+                        (rec) => Padding(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          child: _buildRecordArticle(
+                            tag: rec.category.toUpperCase(),
+                            tagBgColor: const Color(0xFFDCE9FF),
+                            tagTextColor: const Color(0xFF28006D),
+                            date: rec.recordDate,
+                            title: rec.title,
+                            clinic: rec.hospital,
+                            doctor: rec.doctorName,
+                            statusBadgeLabel:
+                                rec.ocrUploadStatus ??
+                                rec.verificationBadgeLabel,
+                            actionLabel: rec.isOcrPendingItem
+                                ? 'View Scan'
+                                : 'View Details',
+                            onTap: () {
+                              if (rec.isOcrPendingItem &&
+                                  rec.id.isEmpty &&
+                                  rec.attachments.isNotEmpty) {
+                                final att = rec.attachments.first;
+                                Navigator.of(context).pushNamed(
+                                  AppRoutes.documentViewer,
+                                  arguments: {
+                                    'title': rec.title,
+                                    'fileUrl': att.fileUrl,
+                                    'attachmentId': att.id,
+                                    'mimeType': att.mimeType,
+                                  },
+                                );
+                                return;
+                              }
+                              Navigator.of(context).pushNamed(
+                                AppRoutes.visionRecordDetail,
+                                arguments: rec,
+                              );
+                            },
                           ),
                         ),
                       ),
-                    ),
-                  ] else if (HealthRecordsService.isTestMode) ...[
-                    // Record 1: Retinal Fundus OCT Scan (Test mode only)
-                    _buildRecordArticle(
-                      tag: 'VISION RECORD',
-                      tagBgColor: const Color(0xFFDCE9FF),
-                      tagTextColor: const Color(0xFF28006D),
-                      date: 'Oct 04, 2023',
-                      title: 'Retinal Fundus OCT Scan',
-                      clinic: 'VisionCare Optometry',
-                      doctor: 'Dr. Laura Zhao',
-                      actionLabel: 'OCT Report',
-                      onTap: _navigateToVisionDetail,
-                    ),
-                  ] else ...[
-                    // Honest Empty State
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 36),
-                      child: Center(
-                        child: Column(
-                          children: [
-                            const Icon(
-                              Icons.visibility_outlined,
-                              size: 40,
-                              color: Color(0xFF7A7583),
+                    ] else if (_domainRecords.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 28),
+                        child: Center(
+                          child: Text(
+                            'No matching vision records for the selected filter.',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 14,
+                              color: const Color(0xFF5D576B),
                             ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'No vision records found in your vault',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                color: const Color(0xFF0B1C30),
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Tap the + button below to upload eye examinations or prescriptions.',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 13,
-                                color: const Color(0xFF7A7583),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
                       ),
-                    ),
+                    ] else if (HealthRecordsService.isTestMode) ...[
+                      // Record 1: Retinal Fundus OCT Scan (Test mode only)
+                      _buildRecordArticle(
+                        tag: 'VISION RECORD',
+                        tagBgColor: const Color(0xFFDCE9FF),
+                        tagTextColor: const Color(0xFF28006D),
+                        date: 'Oct 04, 2023',
+                        title: 'Retinal Fundus OCT Scan',
+                        clinic: 'VisionCare Optometry',
+                        doctor: 'Dr. Laura Zhao',
+                        actionLabel: 'OCT Report',
+                        onTap: _navigateToVisionDetail,
+                      ),
+                    ] else ...[
+                      // Honest Empty State
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 36),
+                        child: Center(
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.visibility_outlined,
+                                size: 40,
+                                color: Color(0xFF7A7583),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'No vision records found in your vault',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF0B1C30),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Tap the + button below to upload eye examinations or prescriptions.',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  color: const Color(0xFF7A7583),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
           ),
 
           // Floating Action Button (+ FAB, Figma node 20:21402)
@@ -511,30 +666,19 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                   ],
                 ),
                 child: const Center(
-                  child: Icon(
-                    Icons.add_rounded,
-                    color: Colors.white,
-                    size: 28,
-                  ),
+                  child: Icon(Icons.add_rounded, color: Colors.white, size: 28),
                 ),
               ),
             ),
           ),
 
           // Fixed Frosted Top App Bar (Figma node 20:21406)
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: _buildTopAppBar(),
-          ),
+          Positioned(top: 0, left: 0, right: 0, child: _buildTopAppBar()),
         ],
       ),
 
       // Docked unified Bottom Navigation Bar (Tab 1: Records active)
-      bottomNavigationBar: const CareIDBottomNavBar(
-        currentIndex: 1,
-      ),
+      bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 1),
     );
   }
 
@@ -655,11 +799,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF28006D),
-            Color(0xFF3F1D8B),
-            Color(0xFF006971),
-          ],
+          colors: [Color(0xFF28006D), Color(0xFF3F1D8B), Color(0xFF006971)],
         ),
         borderRadius: BorderRadius.circular(20),
         boxShadow: const [
@@ -875,10 +1015,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: const Color(0xFFCBC4D4),
-                width: 1,
-              ),
+              border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
               boxShadow: const [
                 BoxShadow(
                   color: Color(0x0D000000),
@@ -935,11 +1072,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
             ],
           ),
           child: const Center(
-            child: Icon(
-              Icons.tune_rounded,
-              color: Color(0xFF28006D),
-              size: 20,
-            ),
+            child: Icon(Icons.tune_rounded, color: Color(0xFF28006D), size: 20),
           ),
         ),
       ],
@@ -954,7 +1087,9 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
         children: List.generate(_categories.length, (index) {
           final isSelected = _selectedCategoryIndex == index;
           return Padding(
-            padding: EdgeInsets.only(right: index == _categories.length - 1 ? 0 : 8),
+            padding: EdgeInsets.only(
+              right: index == _categories.length - 1 ? 0 : 8,
+            ),
             child: GestureDetector(
               onTap: () => setState(() => _selectedCategoryIndex = index),
               child: isSelected
@@ -965,10 +1100,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                         gradient: const LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: [
-                            Color(0xFFA44CFF),
-                            Color(0xFF5B14B8),
-                          ],
+                          colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
                         ),
                         borderRadius: BorderRadius.circular(9999),
                         boxShadow: const [
@@ -1077,10 +1209,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: const Color(0xFFE7ECF6),
-            width: 1,
-          ),
+          border: Border.all(color: const Color(0xFFE7ECF6), width: 1),
           boxShadow: const [
             BoxShadow(
               color: Color(0x0D000000),
@@ -1112,241 +1241,269 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Badges Row: Tag + Verified + Date
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: tagBgColor,
-                                borderRadius: BorderRadius.circular(9999),
-                              ),
-                              child: Text(
-                                tag,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: tagTextColor,
-                                  letterSpacing: 0.4,
-                                ),
-                              ),
-                            ),
-                            Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(
-                              color: (statusBadgeLabel == null ||
-                                      statusBadgeLabel == 'Clinician Verified' ||
-                                      statusBadgeLabel == 'Finalized' ||
-                                      statusBadgeLabel == 'Active Prescription')
-                                  ? const Color(0xFF56F5F8)
-                                  : (statusBadgeLabel == 'Rejected'
-                                      ? const Color(0xFFFCE8E6)
-                                      : statusBadgeLabel == 'Needs Correction'
-                                          ? const Color(0xFFFFF4E5)
-                                          : statusBadgeLabel == 'Approved'
-                                              ? const Color(0xFFE6F4EA)
-                                              : statusBadgeLabel == 'Patient Uploaded'
-                                                  ? const Color(0xFFF1F5F9)
-                                                  : const Color(0xFFEDE7F6)),
-                              borderRadius: BorderRadius.circular(9999),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (statusBadgeLabel == null ||
-                                    statusBadgeLabel == 'Clinician Verified' ||
-                                    statusBadgeLabel == 'Finalized' ||
-                                    statusBadgeLabel == 'Active Prescription') ...[
-                                  SvgPicture.asset(
-                                    'assets/icons/record_verified_shield.svg',
-                                    width: 11,
-                                    height: 11,
-                                  ),
-                                  const SizedBox(width: 4),
-                                ],
-                                Text(
-                                  statusBadgeLabel ?? 'Clinician Verified',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: (statusBadgeLabel == null ||
-                                            statusBadgeLabel == 'Clinician Verified' ||
-                                            statusBadgeLabel == 'Finalized' ||
-                                            statusBadgeLabel == 'Active Prescription')
-                                        ? const Color(0xFF006E70)
-                                        : (statusBadgeLabel == 'Rejected'
-                                            ? const Color(0xFFBA1A1A)
-                                            : statusBadgeLabel == 'Needs Correction'
-                                                ? const Color(0xFFB45309)
-                                                : statusBadgeLabel == 'Approved'
-                                                    ? const Color(0xFF0F6D3F)
-                                                    : statusBadgeLabel == 'Patient Uploaded'
-                                                        ? const Color(0xFF475569)
-                                                        : const Color(0xFF4F319C)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                        date,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF7A7583),
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 12),
-
-                  // Title + Clinic Row with Chevron Action
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Column(
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Badges Row: Tag + Verified + Date
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              title,
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                                color: const Color(0xFF0B1C30),
-                                letterSpacing: -0.4,
+                            Expanded(
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: tagBgColor,
+                                      borderRadius: BorderRadius.circular(9999),
+                                    ),
+                                    child: Text(
+                                      tag,
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: tagTextColor,
+                                        letterSpacing: 0.4,
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          (statusBadgeLabel == null ||
+                                              statusBadgeLabel ==
+                                                  'Clinician Verified' ||
+                                              statusBadgeLabel == 'Finalized' ||
+                                              statusBadgeLabel ==
+                                                  'Active Prescription')
+                                          ? const Color(0xFF56F5F8)
+                                          : (statusBadgeLabel == 'Rejected'
+                                                ? const Color(0xFFFCE8E6)
+                                                : statusBadgeLabel ==
+                                                      'Needs Correction'
+                                                ? const Color(0xFFFFF4E5)
+                                                : statusBadgeLabel == 'Approved'
+                                                ? const Color(0xFFE6F4EA)
+                                                : statusBadgeLabel ==
+                                                      'Patient Uploaded'
+                                                ? const Color(0xFFF1F5F9)
+                                                : const Color(0xFFEDE7F6)),
+                                      borderRadius: BorderRadius.circular(9999),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (statusBadgeLabel == null ||
+                                            statusBadgeLabel ==
+                                                'Clinician Verified' ||
+                                            statusBadgeLabel == 'Finalized' ||
+                                            statusBadgeLabel ==
+                                                'Active Prescription') ...[
+                                          SvgPicture.asset(
+                                            'assets/icons/record_verified_shield.svg',
+                                            width: 11,
+                                            height: 11,
+                                          ),
+                                          const SizedBox(width: 4),
+                                        ],
+                                        Text(
+                                          statusBadgeLabel ??
+                                              'Clinician Verified',
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                            color:
+                                                (statusBadgeLabel == null ||
+                                                    statusBadgeLabel ==
+                                                        'Clinician Verified' ||
+                                                    statusBadgeLabel ==
+                                                        'Finalized' ||
+                                                    statusBadgeLabel ==
+                                                        'Active Prescription')
+                                                ? const Color(0xFF006E70)
+                                                : (statusBadgeLabel ==
+                                                          'Rejected'
+                                                      ? const Color(0xFFBA1A1A)
+                                                      : statusBadgeLabel ==
+                                                            'Needs Correction'
+                                                      ? const Color(0xFFB45309)
+                                                      : statusBadgeLabel ==
+                                                            'Approved'
+                                                      ? const Color(0xFF0F6D3F)
+                                                      : statusBadgeLabel ==
+                                                            'Patient Uploaded'
+                                                      ? const Color(0xFF475569)
+                                                      : const Color(
+                                                          0xFF4F319C,
+                                                        )),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            Row(
-                              children: [
-                                const Icon(
-                                  Icons.remove_red_eye_outlined,
-                                  size: 14,
-                                  color: Color(0xFF494552),
-                                ),
-                                const SizedBox(width: 4),
-                                Expanded(
-                                  child: Text(
-                                    clinic,
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: const Color(0xFF494552),
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
+                            const SizedBox(width: 8),
+                            Text(
+                              date,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF7A7583),
+                              ),
                             ),
                           ],
                         ),
-                      ),
-                      Container(
-                        width: 36,
-                        height: 36,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFEFF4FF),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Center(
-                          child: Icon(
-                            Icons.chevron_right_rounded,
-                            color: Color(0xFF28006D),
-                            size: 20,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
 
-            // Attending Provider & OCT Report Link bottom strip
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFEFF4FF).withValues(alpha: 0.60),
-                borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 24,
-                        height: 24,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFE5EEFF),
-                          shape: BoxShape.circle,
+                        const SizedBox(height: 12),
+
+                        // Title + Clinic Row with Chevron Action
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    title,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF0B1C30),
+                                      letterSpacing: -0.4,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.remove_red_eye_outlined,
+                                        size: 14,
+                                        color: Color(0xFF494552),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          clinic,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                            color: const Color(0xFF494552),
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              width: 36,
+                              height: 36,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFEFF4FF),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Center(
+                                child: Icon(
+                                  Icons.chevron_right_rounded,
+                                  color: Color(0xFF28006D),
+                                  size: 20,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                        child: const Center(
-                          child: Icon(
-                            Icons.person_outline_rounded,
-                            size: 14,
-                            color: Color(0xFF28006D),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        doctor,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF0B1C30),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.description_outlined,
-                        size: 14,
-                        color: Color(0xFF00696B),
+
+                  // Attending Provider & OCT Report Link bottom strip
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF4FF).withValues(alpha: 0.60),
+                      borderRadius: const BorderRadius.vertical(
+                        bottom: Radius.circular(12),
                       ),
-                      const SizedBox(width: 4),
-                      Text(
-                        actionLabel,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF00696B),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 24,
+                              height: 24,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFE5EEFF),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Center(
+                                child: Icon(
+                                  Icons.person_outline_rounded,
+                                  size: 14,
+                                  color: Color(0xFF28006D),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              doctor,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF0B1C30),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.description_outlined,
+                              size: 14,
+                              color: Color(0xFF00696B),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              actionLabel,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: const Color(0xFF00696B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ],
-    ),
-  ),
-),
-);
+      ),
+    );
   }
 }
-

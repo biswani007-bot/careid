@@ -84,9 +84,11 @@ class MockInsuranceRepository extends ChangeNotifier {
 
     if (updated.isPrimary == true) {
       _allPolicies = _allPolicies
-          .map((p) => p.id != updated.id && p.isPrimary == true
-              ? p.copyWith(isPrimary: false)
-              : p)
+          .map(
+            (p) => p.id != updated.id && p.isPrimary == true
+                ? p.copyWith(isPrimary: false)
+                : p,
+          )
           .toList();
     }
 
@@ -102,12 +104,16 @@ class MockInsuranceRepository extends ChangeNotifier {
   void addPolicy(InsurancePolicy policy) {
     if (policy.isPrimary == true) {
       _allPolicies = _allPolicies
-          .map((p) => p.id != policy.id && p.isPrimary == true
-              ? p.copyWith(isPrimary: false)
-              : p)
+          .map(
+            (p) => p.id != policy.id && p.isPrimary == true
+                ? p.copyWith(isPrimary: false)
+                : p,
+          )
           .toList();
     }
-    final index = _allPolicies.indexWhere((p) => p.id == policy.id && policy.id.isNotEmpty);
+    final index = _allPolicies.indexWhere(
+      (p) => p.id == policy.id && policy.id.isNotEmpty,
+    );
     if (index >= 0) {
       _allPolicies[index] = policy;
     } else {
@@ -164,21 +170,16 @@ class MockInsuranceRepository extends ChangeNotifier {
     final int epoch = _sessionEpoch;
     _isLoading = true;
     _lastError = null;
+    notifyListeners();
 
     try {
-      final results =
-          await Future.wait<ApiResponse<List<Map<String, dynamic>>>>([
-        InsuranceService.instance.getPolicies(),
-        InsuranceService.instance.getTreatmentOffers(),
-        InsuranceService.instance.getFinancingOptions(),
-        InsuranceService.instance.getSecurityConsents(),
-      ]);
-      if (epoch != _sessionEpoch) return;
+      // Fire secondary endpoints in parallel without blocking policy rendering.
+      final offersFuture = InsuranceService.instance.getTreatmentOffers();
+      final finFuture = InsuranceService.instance.getFinancingOptions();
+      final consentFuture = InsuranceService.instance.getSecurityConsents();
 
-      final polRes = results[0];
-      final offersRes = results[1];
-      final finRes = results[2];
-      final consentRes = results[3];
+      final polRes = await InsuranceService.instance.getPolicies();
+      if (epoch != _sessionEpoch) return;
 
       ApiResponse<List<Map<String, dynamic>>> effectiveRes = polRes;
       final bool policiesEmpty =
@@ -193,45 +194,79 @@ class MockInsuranceRepository extends ChangeNotifier {
 
       if (effectiveRes.isSuccess) {
         final rawList = effectiveRes.data ?? const <Map<String, dynamic>>[];
-        _allPolicies = rawList.map(InsurancePolicy.fromJson).toList();
+        final seenIds = <String>{};
+        final deduped = <InsurancePolicy>[];
+        for (final item in rawList) {
+          final parsed = InsurancePolicy.fromJson(item);
+          if (parsed.isDeleted) continue;
+          if (parsed.id.isNotEmpty) {
+            if (!seenIds.add(parsed.id)) continue;
+          }
+          deduped.add(parsed);
+        }
+        _allPolicies = deduped;
         _hasPolicyFromBackend = _allPolicies.isNotEmpty;
         if (_selectedPolicyId != null &&
             !_allPolicies.any((p) => p.id == _selectedPolicyId)) {
           _selectedPolicyId = null;
         }
+      } else {
+        _lastError =
+            effectiveRes.errorMessage ?? 'Failed to load insurance policies';
       }
+
+      // Unblock Insurance Dashboard immediately once policies are resolved.
+      _isLoading = false;
+      notifyListeners();
+      AppDataSyncManager.instance.notifyInsuranceUpdated();
+
+      final secondary =
+          await Future.wait<ApiResponse<List<Map<String, dynamic>>>>([
+            offersFuture,
+            finFuture,
+            consentFuture,
+          ]);
+      if (epoch != _sessionEpoch) return;
+
+      final offersRes = secondary[0];
+      final finRes = secondary[1];
+      final consentRes = secondary[2];
 
       // PA-09 READ-ONLY: Treatment Offers
       if (offersRes.isSuccess && offersRes.data != null) {
         _apiTreatmentOffers = offersRes.data!.map((o) {
-          final rawStatus =
-              (o['status']?.toString() ?? 'DISPATCHED').toUpperCase();
+          final rawStatus = (o['status']?.toString() ?? 'DISPATCHED')
+              .toUpperCase();
           final mappedStatus = rawStatus == 'DISPATCHED'
               ? 'Pending'
               : (rawStatus.contains('ACCEPT')
-                  ? 'Accepted'
-                  : (rawStatus.contains('REJECT') || rawStatus.contains('DECLIN')
-                      ? 'Declined'
-                      : rawStatus));
+                    ? 'Accepted'
+                    : (rawStatus.contains('REJECT') ||
+                              rawStatus.contains('DECLIN')
+                          ? 'Declined'
+                          : rawStatus));
           final net = (o['netPayable'] as num?)?.toDouble() ?? 0.0;
           final gross = (o['grossEstimate'] as num?)?.toDouble() ?? net;
           final discPct = (o['discountPercent'] as num?)?.toInt() ?? 0;
           final tenure = (o['recommendedTenureMonths'] as num?)?.toInt() ?? 12;
-          final monthly = (o['financingEligible'] == true && tenure > 0 && net > 0)
+          final monthly =
+              (o['financingEligible'] == true && tenure > 0 && net > 0)
               ? '\$${(net / tenure).toStringAsFixed(2)} / mo'
               : null;
           final docName = o['doctorName']?.toString() ?? 'Attending Specialist';
           final facName =
               o['facilityName']?.toString() ?? 'CareID Partner Facility';
           final validRaw = o['validUntil']?.toString() ?? '';
-          final validDate =
-              validRaw.isNotEmpty ? validRaw.split('T').first : 'Active';
+          final validDate = validRaw.isNotEmpty
+              ? validRaw.split('T').first
+              : 'Active';
 
           return TreatmentOfferItem(
             id: o['id']?.toString() ?? '',
             category: 'Treatment Plan',
             providerName: facName,
-            title: o['clinicalIndication']?.toString() ??
+            title:
+                o['clinicalIndication']?.toString() ??
                 'Recommended Clinical Treatment',
             subtitle: '$facName • $docName',
             doctorAttribution: 'Recommended by $docName',
@@ -241,8 +276,8 @@ class MockInsuranceRepository extends ChangeNotifier {
             discountBadge: discPct > 0
                 ? '$discPct% Clinic Discount'
                 : (o['financingEligible'] == true
-                    ? 'Financing Eligible'
-                    : 'Standard Estimate'),
+                      ? 'Financing Eligible'
+                      : 'Standard Estimate'),
             status: mappedStatus,
             validUntil: validDate,
             monthlyInstallment: monthly,
@@ -321,7 +356,8 @@ class MockInsuranceRepository extends ChangeNotifier {
         return ApiResponse.error(499, 'Session changed');
       }
       if (!uploadRes.isSuccess) {
-        _lastError = uploadRes.errorMessage ?? 'Failed to upload front document';
+        _lastError =
+            uploadRes.errorMessage ?? 'Failed to upload front document';
         notifyListeners();
         return ApiResponse.error(uploadRes.statusCode, _lastError!);
       }
@@ -401,7 +437,9 @@ class MockInsuranceRepository extends ChangeNotifier {
         var nextPolicies = _allPolicies;
         if (created.isPrimary == true) {
           nextPolicies = nextPolicies
-              .map((p) => p.isPrimary == true ? p.copyWith(isPrimary: false) : p)
+              .map(
+                (p) => p.isPrimary == true ? p.copyWith(isPrimary: false) : p,
+              )
               .toList();
         }
         _allPolicies = [created, ...nextPolicies];
@@ -449,7 +487,8 @@ class MockInsuranceRepository extends ChangeNotifier {
         return ApiResponse.error(499, 'Session changed');
       }
       if (!uploadRes.isSuccess) {
-        _lastError = uploadRes.errorMessage ?? 'Failed to upload front document';
+        _lastError =
+            uploadRes.errorMessage ?? 'Failed to upload front document';
         notifyListeners();
         return ApiResponse.error(uploadRes.statusCode, _lastError!);
       }
@@ -541,31 +580,41 @@ class MockInsuranceRepository extends ChangeNotifier {
     return ApiResponse.success(updateRes.statusCode, resolved);
   }
 
+  final Set<String> _deletingPolicyIds = <String>{};
+
   /// Soft-deletes a backend policy and refreshes the repository.
   Future<ApiResponse<bool>> deletePolicy(String id) async {
+    if (_deletingPolicyIds.contains(id)) {
+      return ApiResponse.error(409, 'Delete already in progress', false);
+    }
+    _deletingPolicyIds.add(id);
     final int epoch = _sessionEpoch;
     _lastError = null;
-    final res = await InsuranceService.instance.deletePolicy(id);
-    if (epoch != _sessionEpoch) {
-      return ApiResponse.error(499, 'Session changed', false);
-    }
-    if (!res.isSuccess) {
-      _lastError = res.errorMessage ?? 'Failed to delete insurance policy';
-      notifyListeners();
-      return ApiResponse.error(res.statusCode, _lastError!, false);
-    }
+    try {
+      final res = await InsuranceService.instance.deletePolicy(id);
+      if (epoch != _sessionEpoch) {
+        return ApiResponse.error(499, 'Session changed', false);
+      }
+      if (!res.isSuccess) {
+        _lastError = res.errorMessage ?? 'Failed to delete insurance policy';
+        notifyListeners();
+        return ApiResponse.error(res.statusCode, _lastError!, false);
+      }
 
-    _allPolicies = _allPolicies.where((p) => p.id != id).toList();
-    if (_selectedPolicyId == id) {
-      _selectedPolicyId = null;
+      _allPolicies = _allPolicies.where((p) => p.id != id).toList();
+      if (_selectedPolicyId == id) {
+        _selectedPolicyId = null;
+      }
+      _hasPolicyFromBackend = _allPolicies.isNotEmpty;
+      notifyListeners();
+      await syncWithBackend();
+      if (epoch != _sessionEpoch) {
+        return ApiResponse.error(499, 'Session changed', false);
+      }
+      return ApiResponse.success(res.statusCode, true);
+    } finally {
+      _deletingPolicyIds.remove(id);
     }
-    _hasPolicyFromBackend = _allPolicies.isNotEmpty;
-    notifyListeners();
-    await syncWithBackend();
-    if (epoch != _sessionEpoch) {
-      return ApiResponse.error(499, 'Session changed', false);
-    }
-    return ApiResponse.success(res.statusCode, true);
   }
 
   /// Looks up a policy by exact backend [id], fetching from backend if absent
@@ -647,7 +696,8 @@ class MockInsuranceRepository extends ChangeNotifier {
       title: 'Comprehensive Dental Restoration & Scaling',
       subtitle: 'City Dental Care • Dr. Vance',
       doctorAttribution: 'Recommended by Dr. Julian Vance, DDS',
-      doctorAvatar: 'assets/images/06a82332265255b7f77a603775af37fac540e185.png',
+      doctorAvatar:
+          'assets/images/06a82332265255b7f77a603775af37fac540e185.png',
       amount: 1572.50,
       originalAmount: 1850.0,
       discountBadge: '15% Direct Clinic Discount',
@@ -662,7 +712,8 @@ class MockInsuranceRepository extends ChangeNotifier {
       title: 'Retinal Fundus High-Res Diagnostic & Treatment',
       subtitle: 'VisionCare Specialists',
       doctorAttribution: 'Care ID Partner • Dr. Laura Zhao, MD',
-      doctorAvatar: 'assets/images/d2aa38af25a18eba089afd205f91ed218bf60c72.png',
+      doctorAvatar:
+          'assets/images/d2aa38af25a18eba089afd205f91ed218bf60c72.png',
       amount: 920.0,
       originalAmount: 920.0,
       discountBadge: '0% Interest 6-Month Financing',
@@ -678,7 +729,8 @@ class MockInsuranceRepository extends ChangeNotifier {
       title: 'Annual Comprehensive Bloodwork Panel',
       subtitle: "St. Mary's General Hospital",
       doctorAttribution: 'Validated by Hospital Clinical Pathology Dept.',
-      doctorAvatar: 'assets/images/c1c4a88cb83c006f5a654a6c44c94e6597802765.png',
+      doctorAvatar:
+          'assets/images/c1c4a88cb83c006f5a654a6c44c94e6597802765.png',
       amount: 382.50,
       originalAmount: 450.0,
       discountBadge: '15% Prompt Cash Discount Applied',
@@ -693,7 +745,8 @@ class MockInsuranceRepository extends ChangeNotifier {
       title: 'Preventative Holter Monitoring 48h',
       subtitle: 'Metro Heart Institute',
       doctorAttribution: 'Alternative therapy chosen by patient',
-      doctorAvatar: 'assets/images/4ea3999e6f20b841c2216c2af09a17eb921e311a.png',
+      doctorAvatar:
+          'assets/images/4ea3999e6f20b841c2216c2af09a17eb921e311a.png',
       amount: 620.0,
       originalAmount: 620.0,
       discountBadge: r'Original Estimate: $620.00',

@@ -33,6 +33,7 @@ class _LoginPageState extends State<LoginPage> {
   bool _hasError = false;
   String _selectedCountryCode = '+1';
   bool _isSendingOtp = false;
+  bool _isDemoTestingMode = false;
   int _cooldownSeconds = 0;
   Timer? _cooldownTimer;
 
@@ -108,9 +109,32 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
+      if (_isDemoTestingMode) {
+        final demoReg = await AuthService.instance.registerDemoAccount(
+          phone: fullPhone,
+          role: 'PATIENT',
+        );
+        if (!demoReg.isSuccess) {
+          if (!mounted) return;
+          setState(() => _isSendingOtp = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                demoReg.errorMessage ?? 'Demo account registration failed.',
+                style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+              ),
+              backgroundColor: const Color(0xFFBA1A1A),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+          return;
+        }
+      }
+
       final response = await AuthService.instance.requestOtp(
         fullPhone,
         role: 'PATIENT',
+        isDemo: _isDemoTestingMode,
       );
 
       if (!mounted) return;
@@ -598,6 +622,38 @@ class _LoginPageState extends State<LoginPage> {
                             color: const Color(0xFF3F1D8B),
                             letterSpacing: 0.1,
                           ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 8),
+
+                  Material(
+                    color: const Color(0xFFF3E8FF),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: const Color(0xFF5B14B8).withValues(alpha: 0.25)),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: SwitchListTile.adaptive(
+                      dense: true,
+                      value: _isDemoTestingMode,
+                      onChanged: (val) => setState(() => _isDemoTestingMode = val),
+                      activeTrackColor: const Color(0xFF5B14B8),
+                      title: Text(
+                        'Demo Testing Mode',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF28006D),
+                        ),
+                      ),
+                      subtitle: Text(
+                        'Register & log in with any E.164 number using demo OTP 123456',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11,
+                          color: const Color(0xFF494552),
                         ),
                       ),
                     ),

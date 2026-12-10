@@ -1154,9 +1154,17 @@ export class PrismaOcrRepository implements IOcrRepository {
       });
 
       // 3b. Synchronize approved OCR document into the patient's MedicalRecord vault (idempotent)
+      // Insurance documents belong to the Insurance hub, never the clinical MedicalRecord vault.
+      const docTypeUpperForPublish = String(job.documentType || '').toUpperCase();
+      const attCatUpperForPublish = String(attachment?.category || '').toUpperCase();
+      const isInsuranceOnlyDocument =
+        docTypeUpperForPublish.includes('INSURANCE') ||
+        attCatUpperForPublish === 'INSURANCE_DOCUMENT';
+
       let publishedRecordId: string | null = attachment?.medicalRecordId || null;
       if (
         isApproving &&
+        !isInsuranceOnlyDocument &&
         attachment &&
         !attachment.medicalRecordId &&
         typeof tx.medicalRecord?.create === 'function'

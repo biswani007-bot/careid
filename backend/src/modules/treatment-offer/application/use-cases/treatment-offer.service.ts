@@ -14,6 +14,10 @@ import { SmsGatewayService } from '@modules/notifications/infrastructure/sms-gat
 import { ClinicalDataSanitizer } from '../../domain/clinical-data-sanitizer';
 import { ITreatmentOfferRepository } from '../../domain/repositories/treatment-offer.repository.interface';
 import {
+  TreatmentOfferPdfAudience,
+  TreatmentOfferPdfBuilder,
+} from '../utils/treatment-offer-pdf.builder';
+import {
   CreateTreatmentOfferDto,
   UpdateTreatmentOfferDto,
   DispatchTreatmentOfferDto,
@@ -1134,6 +1138,131 @@ export class TreatmentOfferService {
       termsAndConditions: offer.termsAndConditions,
       patientRespondedAt: respondedIso,
       patientResponseNotes: offer.patientResponseNotes,
+    };
+  }
+
+  async generateOfferPdf(
+    userId: string,
+    offerId: string,
+    audience: TreatmentOfferPdfAudience,
+    roles: string[] = [],
+  ): Promise<{ buffer: Buffer; filename: string }> {
+    const offer = await this.repo.findOfferById(offerId);
+    if (!offer) {
+      throw new NotFoundException(`Treatment offer '${offerId}' not found`);
+    }
+
+    if (audience === 'DOCTOR') {
+      await this.authorizeDoctorOrStaffForOffer(userId, offer, roles);
+    } else if (!this.isAdmin(roles)) {
+      const patientProfileId = await this.resolvePatientProfile(userId, roles);
+      if (offer.patientProfileId !== patientProfileId) {
+        throw new ForbiddenException(
+          'Access denied: You do not have permission to access this treatment offer document',
+        );
+      }
+    }
+
+    if (
+      offer.status !== TreatmentOfferStatus.RATIFIED_ACCEPTED &&
+      offer.status !== ('ACCEPTED' as any)
+    ) {
+      throw new BadRequestException(
+        `Treatment offer PDF is only available after patient acceptance. Current status: ${offer.status}`,
+      );
+    }
+
+    const attestationsRaw = await this.repo.findOfferHistoryByAction(
+      offerId,
+      'CLINICIAN_ATTESTATION',
+    );
+    const attestations = (attestationsRaw || []).map((item: any) => {
+      const m = (item.metadata as any) || {};
+      return {
+        statement: m.statement || item.notes || '',
+        licenseNumber: m.licenseNumber || null,
+        attestedAt: m.attestedAt || (item.createdAt ? new Date(item.createdAt).toISOString() : ''),
+        digitalSignatureHash: m.cryptographicAttestationHash || m.digitalSignatureHash || null,
+      };
+    });
+
+    const respondedAt = offer.patientRespondedAt || offer.updatedAt || new Date();
+    const respondedIso = new Date(respondedAt).toISOString();
+    const acceptanceVerificationHash = crypto
+      .createHash('sha256')
+      .update(`${offer.id}:${offer.patientProfileId}:${respondedIso}`)
+      .digest('hex');
+
+    const grossEstimate = Number(offer.grossEstimate || 0);
+    const discountAmount = Number(offer.discountAmount || 0);
+    const netPayable = Number(offer.netPayable || 0);
+    const discountPercent =
+      grossEstimate > 0 ? Number(((discountAmount / grossEstimate) * 100).toFixed(2)) : 0;
+
+    const latestFinancingApp = Array.isArray(offer.financingApplications)
+      ? offer.financingApplications[0]
+      : null;
+    const latestFinancingOffer = Array.isArray(offer.financingOffers)
+      ? offer.financingOffers[0]
+      : null;
+
+    const patientFullName =
+      [offer.patient?.firstName, offer.patient?.lastName].filter(Boolean).join(' ') || 'Patient';
+    const patientIdentifier =
+      offer.patient?.patientNumber || offer.patient?.id || offer.patientProfileId;
+
+    const buffer = TreatmentOfferPdfBuilder.build({
+      audience,
+      offerId: offer.id,
+      offerNumber: offer.offerNumber,
+      status: offer.status,
+      version: offer.version ?? 1,
+      generatedAt: new Date(),
+      patientName: patientFullName,
+      patientIdentifier,
+      familyMemberName: offer.familyMember?.fullName || null,
+      doctorName: offer.doctor?.fullName || 'Doctor',
+      doctorSpecialization: offer.doctor?.primarySpecialization || null,
+      facilityName: offer.facility?.name || 'CareID Partner Facility',
+      facilityCity: offer.facility?.city || null,
+      clinicalIndication: offer.clinicalIndication || '',
+      clinicalNotes: offer.clinicalNotes || null,
+      termsAndConditions: offer.termsAndConditions || null,
+      currency: offer.currency || 'USD',
+      grossEstimate,
+      discountAmount,
+      discountPercent,
+      netPayable,
+      financingEligible: Boolean(offer.financingEligible),
+      recommendedTenureMonths: offer.recommendedTenureMonths ?? null,
+      financingPartner:
+        latestFinancingApp?.partnerName || latestFinancingOffer?.partnerName || null,
+      financingPackageName: latestFinancingApp?.treatmentName || null,
+      financingApplicationStatus:
+        latestFinancingApp?.status || latestFinancingOffer?.status || null,
+      createdAt: offer.createdAt,
+      dispatchedAt: offer.dispatchedAt,
+      validUntil: offer.validUntil,
+      patientViewedAt: offer.patientViewedAt,
+      patientRespondedAt: respondedAt,
+      patientResponseNotes: offer.patientResponseNotes || null,
+      acceptanceVerificationHash,
+      procedures: (offer.procedures || []).map((p: any) => ({
+        procedureCode: p.procedureCode || '',
+        procedureName: p.procedureName || '',
+        category: p.category || null,
+        quantity: Number(p.quantity || 1),
+        unitCost: Number(p.unitCost || 0),
+        totalCost: Number(p.totalCost || 0),
+      })),
+      attestations,
+    });
+
+    const safeRef = String(offer.offerNumber || offer.id).replace(/[^A-Za-z0-9_-]/g, '');
+    const suffix = audience === 'DOCTOR' ? 'clinician' : 'patient';
+    return {
+      buffer,
+      filename: `careid-treatment-offer-${safeRef}-${suffix}.pdf`,
     };
   }
 

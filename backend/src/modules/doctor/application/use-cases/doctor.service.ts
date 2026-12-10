@@ -140,13 +140,18 @@ export class DoctorService {
       if (!dto.phone) {
         throw new BadRequestException('phone is required for doctor self-registration');
       }
+      const isDemo = dto.isDemo === true;
+      if (isDemo && process.env.ENABLE_DEMO_TESTING !== 'true') {
+        throw new ForbiddenException('Demo doctor registration is not enabled on this server');
+      }
+      const lookupPhone = isDemo ? `demo:${dto.phone.trim()}` : dto.phone.trim();
       const prisma = (this.repository as any).db || (this.repository as any).prisma;
       if (prisma?.user) {
-        let user = await prisma.user.findUnique({ where: { phone: dto.phone } });
+        let user = await prisma.user.findUnique({ where: { phone: lookupPhone } });
         if (!user) {
           user = await prisma.user.create({
             data: {
-              phone: dto.phone,
+              phone: lookupPhone,
               email: dto.email || null,
               status: 'ACTIVE',
             },

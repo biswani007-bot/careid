@@ -100,6 +100,14 @@ export class EnvironmentVariablesDto {
 
   @IsOptional()
   @IsString()
+  ENABLE_DEMO_TESTING?: string;
+
+  @IsOptional()
+  @IsString()
+  DEMO_PHONE_PREFIXES?: string;
+
+  @IsOptional()
+  @IsString()
   TEST_PHONE_NUMBERS?: string;
 
   @IsOptional()
@@ -270,9 +278,10 @@ export function validateEnvironment(config: Record<string, unknown>) {
         'Environment Validation Error: When ENABLE_TEST_OTP is true, TEST_OTP_CODE must be a valid 6-digit numeric string.',
       );
     }
+    const enableDemoTesting = config.ENABLE_DEMO_TESTING === 'true' || config.ENABLE_DEMO_TESTING === true;
     const rawWhitelist = String(config.TEST_PHONE_NUMBERS || '').trim();
     const numbers = rawWhitelist.split(',').map((p) => p.trim()).filter(Boolean);
-    if (numbers.length === 0) {
+    if (numbers.length === 0 && !enableDemoTesting) {
       throw new Error(
         'Environment Validation Error: When ENABLE_TEST_OTP is true, TEST_PHONE_NUMBERS must contain at least one allowlisted phone number.',
       );

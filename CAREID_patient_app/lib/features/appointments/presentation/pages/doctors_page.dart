@@ -84,7 +84,8 @@ class _DoctorsPageState extends State<DoctorsPage> {
         return FutureBuilder<ApiResponse<List<Map<String, dynamic>>>>(
           future: PetService.instance.getPets(),
           builder: (context, snapshot) {
-            final isLoading = snapshot.connectionState == ConnectionState.waiting;
+            final isLoading =
+                snapshot.connectionState == ConnectionState.waiting;
             final pets = snapshot.data?.data ?? [];
 
             return Padding(
@@ -130,7 +131,9 @@ class _DoctorsPageState extends State<DoctorsPage> {
                     const Center(
                       child: Padding(
                         padding: EdgeInsets.all(24),
-                        child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                        child: CircularProgressIndicator(
+                          color: Color(0xFF28006D),
+                        ),
                       ),
                     )
                   else if (pets.isEmpty)
@@ -143,7 +146,11 @@ class _DoctorsPageState extends State<DoctorsPage> {
                       ),
                       child: Column(
                         children: [
-                          const Icon(Icons.pets_rounded, size: 36, color: Color(0xFF28006D)),
+                          const Icon(
+                            Icons.pets_rounded,
+                            size: 36,
+                            color: Color(0xFF28006D),
+                          ),
                           const SizedBox(height: 10),
                           Text(
                             'No Registered Pets Found',
@@ -173,7 +180,9 @@ class _DoctorsPageState extends State<DoctorsPage> {
                             style: ElevatedButton.styleFrom(
                               backgroundColor: const Color(0xFF28006D),
                               foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
                           ),
                         ],
@@ -194,7 +203,11 @@ class _DoctorsPageState extends State<DoctorsPage> {
                         child: ListTile(
                           leading: const CircleAvatar(
                             backgroundColor: Color(0xFFD3E4FE),
-                            child: Icon(Icons.pets, color: Color(0xFF28006D), size: 18),
+                            child: Icon(
+                              Icons.pets,
+                              color: Color(0xFF28006D),
+                              size: 18,
+                            ),
                           ),
                           title: Text(
                             pName,
@@ -211,7 +224,11 @@ class _DoctorsPageState extends State<DoctorsPage> {
                               color: const Color(0xFF494552),
                             ),
                           ),
-                          trailing: const Icon(Icons.arrow_forward_ios, size: 14, color: Color(0xFF28006D)),
+                          trailing: const Icon(
+                            Icons.arrow_forward_ios,
+                            size: 14,
+                            color: Color(0xFF28006D),
+                          ),
                           onTap: () {
                             Navigator.of(ctx).pop();
                             setState(() {
@@ -220,10 +237,7 @@ class _DoctorsPageState extends State<DoctorsPage> {
                             });
                             Navigator.of(context).pushNamed(
                               AppRoutes.bookAppointmentType,
-                              arguments: {
-                                'doctor': doc,
-                                'pet': p,
-                              },
+                              arguments: {'doctor': doc, 'pet': p},
                             );
                           },
                         ),
@@ -334,18 +348,39 @@ class _DoctorsPageState extends State<DoctorsPage> {
                               ),
                             ),
                             const SizedBox(height: 16),
-                            ...pets.map((p) => ListTile(
-                                  leading: const Icon(Icons.pets, color: Color(0xFF28006D)),
-                                  title: Text(p['name'] ?? 'Pet', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700)),
-                                  subtitle: Text('${p['species'] ?? ""} • ${p['breed'] ?? ""}'),
-                                  onTap: () {
-                                    Navigator.of(ctx).pop();
-                                    setState(() => _petContext = p);
-                                  },
-                                )),
+                            ...pets.map(
+                              (p) => ListTile(
+                                leading: const Icon(
+                                  Icons.pets,
+                                  color: Color(0xFF28006D),
+                                ),
+                                title: Text(
+                                  p['name'] ?? 'Pet',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${p['species'] ?? ""} • ${p['breed'] ?? ""}',
+                                ),
+                                onTap: () {
+                                  Navigator.of(ctx).pop();
+                                  setState(() => _petContext = p);
+                                },
+                              ),
+                            ),
                             ListTile(
-                              leading: const Icon(Icons.clear, color: Color(0xFFBA1A1A)),
-                              title: Text('Clear Pet Context (Switch to Human Doctors)', style: GoogleFonts.plusJakartaSans(color: const Color(0xFFBA1A1A), fontWeight: FontWeight.w600)),
+                              leading: const Icon(
+                                Icons.clear,
+                                color: Color(0xFFBA1A1A),
+                              ),
+                              title: Text(
+                                'Clear Pet Context (Switch to Human Doctors)',
+                                style: GoogleFonts.plusJakartaSans(
+                                  color: const Color(0xFFBA1A1A),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                               onTap: () {
                                 Navigator.of(ctx).pop();
                                 _clearPetContext();
@@ -376,7 +411,7 @@ class _DoctorsPageState extends State<DoctorsPage> {
   Future<void> _syncDoctors() async {
     if (AppointmentsRepository.isTestMode) return;
     final gen = ++_syncGeneration;
-    if (mounted) setState(() => _isLoading = true);
+    if (mounted && repo.getDoctors().isEmpty) setState(() => _isLoading = true);
     try {
       final results = await Future.wait([
         repo.syncDoctorsOnly(),
@@ -411,7 +446,9 @@ class _DoctorsPageState extends State<DoctorsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final queryCategory = _selectedCategory == 'All Providers' ? 'All' : _selectedCategory;
+    final queryCategory = _selectedCategory == 'All Providers'
+        ? 'All'
+        : _selectedCategory;
     var doctors = repo.getDoctors(
       category: queryCategory,
       query: _searchController.text.trim(),
@@ -436,99 +473,114 @@ class _DoctorsPageState extends State<DoctorsPage> {
                 child: SingleChildScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.only(bottom: 110),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Top Greeting & Search Header Area
-                    _buildHeader(),
-                    if (_petContext != null) _buildPetBanner(),
-                    const SizedBox(height: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Top Greeting & Search Header Area
+                      _buildHeader(),
+                      if (_petContext != null) _buildPetBanner(),
+                      const SizedBox(height: 12),
 
-                    // Search Bar
-                    _buildSearchBar(),
-                    const SizedBox(height: 16),
-
-                    // Horizontal Category Filter Chips
-                    _buildCategoryFilter(),
-                    const SizedBox(height: 24),
-
-                    // Section Header (only show authoritative count when not in loading/error empty state)
-                    if (!_isLoading && !(repo.lastDoctorsError != null && doctors.isEmpty)) ...[
-                      _buildSectionHeader(doctors.length),
+                      // Search Bar
+                      _buildSearchBar(),
                       const SizedBox(height: 16),
-                    ],
 
-                    if (_isLoading && doctors.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-                        child: Column(
-                          children: [
-                            LinearProgressIndicator(
-                              color: Color(0xFF28006D),
-                              backgroundColor: Color(0xFFE8DDFF),
-                            ),
-                            SizedBox(height: 12),
-                            Text('Loading verified providers...'),
-                          ],
-                        ),
-                      )
-                    else if (!_isLoading && repo.lastDoctorsError != null && doctors.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: const Color(0xFFBA1A1A).withValues(alpha: 0.35)),
+                      // Horizontal Category Filter Chips
+                      _buildCategoryFilter(),
+                      const SizedBox(height: 24),
+
+                      // Section Header (only show authoritative count when not in loading/error empty state)
+                      if (!_isLoading &&
+                          !(repo.lastDoctorsError != null &&
+                              doctors.isEmpty)) ...[
+                        _buildSectionHeader(doctors.length),
+                        const SizedBox(height: 16),
+                      ],
+
+                      if (_isLoading && doctors.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 24,
                           ),
                           child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                _classifyErrorTitle(repo.lastDoctorsError!),
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFFBA1A1A),
-                                ),
+                              LinearProgressIndicator(
+                                color: Color(0xFF28006D),
+                                backgroundColor: Color(0xFFE8DDFF),
                               ),
-                              const SizedBox(height: 6),
-                              Text(
-                                repo.lastDoctorsError!,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 13,
-                                  color: const Color(0xFF494552),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                              ElevatedButton.icon(
-                                onPressed: _syncDoctors,
-                                icon: const Icon(Icons.refresh, size: 18),
-                                label: const Text('Retry'),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF28006D),
-                                  foregroundColor: Colors.white,
-                                ),
-                              ),
+                              SizedBox(height: 12),
+                              Text('Loading verified providers...'),
                             ],
                           ),
+                        )
+                      else if (!_isLoading &&
+                          repo.lastDoctorsError != null &&
+                          doctors.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 16,
+                          ),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: const Color(0xFFBA1A1A)
+                                    .withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _classifyErrorTitle(repo.lastDoctorsError!),
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFFBA1A1A),
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  repo.lastDoctorsError!,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 13,
+                                    color: const Color(0xFF494552),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                ElevatedButton.icon(
+                                  onPressed: _syncDoctors,
+                                  icon: const Icon(Icons.refresh, size: 18),
+                                  label: const Text('Retry'),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: const Color(0xFF28006D),
+                                    foregroundColor: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        )
+                      else if (doctors.isEmpty)
+                        _buildEmptyState()
+                      else
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Column(
+                            children: doctors
+                                .map((doc) => _buildDoctorCard(doc))
+                                .toList(),
+                          ),
                         ),
-                      )
-                    else if (doctors.isEmpty)
-                      _buildEmptyState()
-                    else
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Column(
-                          children: doctors.map((doc) => _buildDoctorCard(doc)).toList(),
-                        ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
             ),
           ],
         ),
@@ -541,13 +593,21 @@ class _DoctorsPageState extends State<DoctorsPage> {
 
   String _classifyErrorTitle(String error) {
     final lower = error.toLowerCase();
-    if (lower.contains('401') || lower.contains('403') || lower.contains('unauthorized') || lower.contains('forbidden')) {
+    if (lower.contains('401') ||
+        lower.contains('403') ||
+        lower.contains('unauthorized') ||
+        lower.contains('forbidden')) {
       return 'Authentication required to load providers';
     }
-    if (lower.contains('408') || lower.contains('timed out') || lower.contains('timeout')) {
+    if (lower.contains('408') ||
+        lower.contains('timed out') ||
+        lower.contains('timeout')) {
       return 'Connection timed out while loading providers';
     }
-    if (lower.contains('500') || lower.contains('502') || lower.contains('503') || lower.contains('server error')) {
+    if (lower.contains('500') ||
+        lower.contains('502') ||
+        lower.contains('503') ||
+        lower.contains('server error')) {
       return 'Server error while loading providers';
     }
     return 'Unable to connect to CareID server';
@@ -576,7 +636,11 @@ class _DoctorsPageState extends State<DoctorsPage> {
                       shape: BoxShape.circle,
                     ),
                     child: const Center(
-                      child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+                      child: Icon(
+                        Icons.arrow_back_ios_new,
+                        size: 16,
+                        color: Color(0xFF28006D),
+                      ),
                     ),
                   ),
                 ),
@@ -623,7 +687,10 @@ class _DoctorsPageState extends State<DoctorsPage> {
                 'assets/icons/shield_encrypted.svg',
                 width: 16,
                 height: 16,
-                colorFilter: const ColorFilter.mode(Color(0xFF00696B), BlendMode.srcIn),
+                colorFilter: const ColorFilter.mode(
+                  Color(0xFF00696B),
+                  BlendMode.srcIn,
+                ),
               ),
               const SizedBox(width: 6),
               Text(
@@ -688,7 +755,10 @@ class _DoctorsPageState extends State<DoctorsPage> {
               'assets/icons/access_search.svg',
               width: 18,
               height: 18,
-              colorFilter: const ColorFilter.mode(Color(0xFF7A7583), BlendMode.srcIn),
+              colorFilter: const ColorFilter.mode(
+                Color(0xFF7A7583),
+                BlendMode.srcIn,
+              ),
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -736,7 +806,10 @@ class _DoctorsPageState extends State<DoctorsPage> {
                   'assets/icons/access_filter.svg',
                   width: 15,
                   height: 15,
-                  colorFilter: const ColorFilter.mode(Color(0xFF28006D), BlendMode.srcIn),
+                  colorFilter: const ColorFilter.mode(
+                    Color(0xFF28006D),
+                    BlendMode.srcIn,
+                  ),
                 ),
               ),
             ),
@@ -766,7 +839,9 @@ class _DoctorsPageState extends State<DoctorsPage> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               decoration: BoxDecoration(
-                color: isSelected ? const Color(0xFF28006D) : const Color(0xFFDCE9FF),
+                color: isSelected
+                    ? const Color(0xFF28006D)
+                    : const Color(0xFFDCE9FF),
                 borderRadius: BorderRadius.circular(9999),
                 boxShadow: isSelected
                     ? [
@@ -780,7 +855,9 @@ class _DoctorsPageState extends State<DoctorsPage> {
               ),
               child: Center(
                 child: Text(
-                  _categoryCounts.containsKey(cat) ? '$cat (${_categoryCounts[cat]})' : cat,
+                  _categoryCounts.containsKey(cat)
+                      ? '$cat (${_categoryCounts[cat]})'
+                      : cat,
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -935,7 +1012,10 @@ class _DoctorsPageState extends State<DoctorsPage> {
                           'assets/icons/emergency_location_pin.svg',
                           width: 12,
                           height: 12,
-                          colorFilter: const ColorFilter.mode(Color(0xFF494552), BlendMode.srcIn),
+                          colorFilter: const ColorFilter.mode(
+                            Color(0xFF494552),
+                            BlendMode.srcIn,
+                          ),
                         ),
                         const SizedBox(width: 4),
                         Expanded(
@@ -966,7 +1046,11 @@ class _DoctorsPageState extends State<DoctorsPage> {
                 Row(
                   children: List.generate(
                     5,
-                    (i) => const Icon(Icons.star, size: 14, color: Color(0xFFFFB800)),
+                    (i) => const Icon(
+                      Icons.star,
+                      size: 14,
+                      color: Color(0xFFFFB800),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -991,7 +1075,11 @@ class _DoctorsPageState extends State<DoctorsPage> {
                 Row(
                   children: List.generate(
                     5,
-                    (i) => Icon(Icons.star_border, size: 14, color: Colors.grey.shade400),
+                    (i) => Icon(
+                      Icons.star_border,
+                      size: 14,
+                      color: Colors.grey.shade400,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 6),
@@ -1032,7 +1120,9 @@ class _DoctorsPageState extends State<DoctorsPage> {
                 Icon(
                   Icons.verified,
                   size: 13,
-                  color: doc.isPrimary ? const Color(0xFF21005D) : const Color(0xFF00696B),
+                  color: doc.isPrimary
+                      ? const Color(0xFF21005D)
+                      : const Color(0xFF00696B),
                 ),
                 const SizedBox(width: 5),
                 Flexible(
@@ -1040,14 +1130,16 @@ class _DoctorsPageState extends State<DoctorsPage> {
                     doc.isVeterinary
                         ? 'Care ID Verified • Veterinary Specialist'
                         : (doc.isPrimary
-                            ? 'Care ID Verified • Primary Physician'
-                            : 'Care ID Verified • Medical Clinician'),
+                              ? 'Care ID Verified • Primary Physician'
+                              : 'Care ID Verified • Medical Clinician'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
-                      color: doc.isPrimary ? const Color(0xFF21005D) : const Color(0xFF00696B),
+                      color: doc.isPrimary
+                          ? const Color(0xFF21005D)
+                          : const Color(0xFF00696B),
                     ),
                   ),
                 ),
@@ -1083,7 +1175,11 @@ class _DoctorsPageState extends State<DoctorsPage> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.person_outline, size: 16, color: Color(0xFF28006D)),
+                        const Icon(
+                          Icons.person_outline,
+                          size: 16,
+                          color: Color(0xFF28006D),
+                        ),
                         const SizedBox(width: 6),
                         Flexible(
                           child: FittedBox(
@@ -1115,30 +1211,30 @@ class _DoctorsPageState extends State<DoctorsPage> {
                             if (_petContext != null) {
                               Navigator.of(context).pushNamed(
                                 AppRoutes.bookAppointmentType,
-                                arguments: {
-                                  'doctor': doc,
-                                  'pet': _petContext,
-                                },
+                                arguments: {'doctor': doc, 'pet': _petContext},
                               );
                             } else {
                               _openPetSelectorForDoctor(doc);
                             }
                           }
                         : (_petContext != null
-                            ? null // Disabled for human doctor in veterinary booking mode
-                            : () {
-                                Navigator.of(context).pushNamed(
-                                  AppRoutes.bookAppointmentRecipient,
-                                  arguments: doc,
-                                );
-                              }),
+                              ? null // Disabled for human doctor in veterinary booking mode
+                              : () {
+                                  Navigator.of(context).pushNamed(
+                                    AppRoutes.bookAppointmentRecipient,
+                                    arguments: doc,
+                                  );
+                                }),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: (doc.isVeterinary || _petContext == null)
                           ? const Color(0xFF28006D)
                           : const Color(0xFFE0E2EC),
                       disabledBackgroundColor: const Color(0xFFE0E2EC),
-                      elevation: (doc.isVeterinary || _petContext == null) ? 2 : 0,
-                      shadowColor: const Color(0xFF28006D).withValues(alpha: 0.25),
+                      elevation: (doc.isVeterinary || _petContext == null)
+                          ? 2
+                          : 0,
+                      shadowColor: const Color(0xFF28006D)
+                          .withValues(alpha: 0.25),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(9999),
                       ),
@@ -1215,4 +1311,3 @@ class _DoctorsPageState extends State<DoctorsPage> {
     );
   }
 }
-

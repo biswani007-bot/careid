@@ -29,6 +29,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   Timer? _timer;
   String _challengeId = '';
   String _phone = '+16505550003';
+  bool _isDemo = false;
   bool _isLoading = false;
 
   @override
@@ -48,6 +49,11 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       if (args['phone'] != null) {
         _phone = args['phone'].toString();
       }
+      if (args['isDemo'] is bool) {
+        _isDemo = args['isDemo'] as bool;
+      }
+    } else {
+      _isDemo = AuthService.activeDemoFlow;
     }
   }
 
@@ -105,7 +111,11 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     });
 
     try {
-      final verifyResult = await _authService.verifyOtp(_challengeId, otp);
+      final verifyResult = await _authService.verifyOtp(
+        _challengeId,
+        otp,
+        isDemo: _isDemo || AuthService.activeDemoFlow,
+      );
       DoctorProfile? profile;
       try {
         profile = await _doctorService.getMyProfile();

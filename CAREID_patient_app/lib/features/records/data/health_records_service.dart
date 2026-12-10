@@ -2,7 +2,8 @@ import '../../../core/network/api_client.dart';
 import '../presentation/models/record_detail_data.dart';
 
 class HealthRecordsService {
-  static final HealthRecordsService _instance = HealthRecordsService._internal();
+  static final HealthRecordsService _instance =
+      HealthRecordsService._internal();
   factory HealthRecordsService() => _instance;
   static HealthRecordsService get instance => _instance;
 
@@ -11,6 +12,36 @@ class HealthRecordsService {
   final ApiClient _client = ApiClient.instance;
   static bool isTestMode = false;
   bool get isTestModeInstance => isTestMode;
+
+  final Map<String, List<RecordDetailData>> _recordsCacheByKey = {};
+
+  List<RecordDetailData>? getCachedRecords(String cacheKey) {
+    if (cacheKey.isEmpty) return null;
+    final list = _recordsCacheByKey[cacheKey];
+    return list == null ? null : List<RecordDetailData>.unmodifiable(list);
+  }
+
+  void setCachedRecords(String cacheKey, List<RecordDetailData> records) {
+    if (cacheKey.isEmpty) return;
+    _recordsCacheByKey[cacheKey] = List<RecordDetailData>.from(records);
+  }
+
+  List<RecordDetailData>? getCachedMedicalRecords(String subjectKey) {
+    if (subjectKey.isEmpty) return null;
+    return getCachedRecords('medical:$subjectKey');
+  }
+
+  void setCachedMedicalRecords(
+    String subjectKey,
+    List<RecordDetailData> records,
+  ) {
+    if (subjectKey.isEmpty) return;
+    setCachedRecords('medical:$subjectKey', records);
+  }
+
+  void clearCache() {
+    _recordsCacheByKey.clear();
+  }
 
   /// Fetches clinical records from GET /records
   Future<ApiResponse<List<RecordDetailData>>> getRecords({
@@ -44,10 +75,12 @@ class HealthRecordsService {
       if (listData is List) {
         for (final item in listData) {
           if (item is Map) {
-            records.add(RecordDetailData.fromBackendJson(
-              Map<String, dynamic>.from(item),
-              patientName: patientName,
-            ));
+            records.add(
+              RecordDetailData.fromBackendJson(
+                Map<String, dynamic>.from(item),
+                patientName: patientName,
+              ),
+            );
           }
         }
       }
@@ -72,19 +105,22 @@ class HealthRecordsService {
       final cleanPath = trimmed.startsWith('/api/v1/')
           ? trimmed.substring(7)
           : (trimmed.startsWith('http://') || trimmed.startsWith('https://'))
-              ? (() {
-                  final uri = Uri.tryParse(trimmed);
-                  if (uri == null) return trimmed;
-                  return uri.path.startsWith('/api/v1/')
-                      ? uri.path.substring(7)
-                      : uri.path;
-                })()
-              : (trimmed.startsWith('/') ? trimmed : '/attachments/file/$trimmed');
+          ? (() {
+              final uri = Uri.tryParse(trimmed);
+              if (uri == null) return trimmed;
+              return uri.path.startsWith('/api/v1/')
+                  ? uri.path.substring(7)
+                  : uri.path;
+            })()
+          : (trimmed.startsWith('/') ? trimmed : '/attachments/file/$trimmed');
       if (!cleanPath.contains('..') &&
           (RegExp(r'^/attachments/file/[a-zA-Z0-9_.-]+$').hasMatch(cleanPath) ||
-              RegExp(r'^/prescriptions/[a-zA-Z0-9-]+/(export\?format=PDF|pdf)$').hasMatch(cleanPath))) {
+              RegExp(r'^/prescriptions/[a-zA-Z0-9-]+/(export\?format=PDF|pdf)$')
+                  .hasMatch(cleanPath))) {
         final directRes = await _client.downloadBytes(cleanPath);
-        if (directRes.isSuccess && directRes.data != null && directRes.data!.isNotEmpty) {
+        if (directRes.isSuccess &&
+            directRes.data != null &&
+            directRes.data!.isNotEmpty) {
           return directRes;
         }
         if (attachmentId == null || attachmentId.trim().isEmpty) {
@@ -97,17 +133,27 @@ class HealthRecordsService {
       final urlRes = await getAttachmentPresignedUrl(attachmentId.trim());
       if (urlRes.isSuccess && urlRes.data != null && urlRes.data!.isNotEmpty) {
         final dlUrl = urlRes.data!;
-        final cleanDl = dlUrl.startsWith('/api/v1/') ? dlUrl.substring(7) : dlUrl;
+        final cleanDl = dlUrl.startsWith('/api/v1/')
+            ? dlUrl.substring(7)
+            : dlUrl;
         return await _client.downloadBytes(cleanDl);
       }
-      return ApiResponse.error(urlRes.statusCode, urlRes.errorMessage ?? 'Attachment download unavailable.');
+      return ApiResponse.error(
+        urlRes.statusCode,
+        urlRes.errorMessage ?? 'Attachment download unavailable.',
+      );
     }
 
-    return ApiResponse.error(400, 'Original attachment reference is unavailable or invalid.');
+    return ApiResponse.error(
+      400,
+      'Original attachment reference is unavailable or invalid.',
+    );
   }
 
   /// Fetches the current patient's OCR uploads and their backend processing/review status
-  Future<ApiResponse<List<Map<String, dynamic>>>> getMyOcrUploads({int limit = 30}) async {
+  Future<ApiResponse<List<Map<String, dynamic>>>> getMyOcrUploads({
+    int limit = 30,
+  }) async {
     if (isTestMode) {
       return ApiResponse.success(200, const []);
     }
@@ -116,7 +162,9 @@ class HealthRecordsService {
       final raw = response.data;
       final List<dynamic> list = raw is List
           ? raw
-          : (raw is Map && raw['data'] is List ? raw['data'] as List : const []);
+          : (raw is Map && raw['data'] is List
+                ? raw['data'] as List
+                : const []);
       final items = list
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
@@ -131,7 +179,10 @@ class HealthRecordsService {
   }
 
   /// Fetches single record by ID
-  Future<ApiResponse<RecordDetailData>> getRecordById(String id, {String? patientName}) async {
+  Future<ApiResponse<RecordDetailData>> getRecordById(
+    String id, {
+    String? patientName,
+  }) async {
     final response = await _client.get('/records/$id');
     if (response.isSuccess && response.data is Map) {
       final record = RecordDetailData.fromBackendJson(
@@ -140,17 +191,28 @@ class HealthRecordsService {
       );
       return ApiResponse.success(response.statusCode, record);
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Record not found');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Record not found',
+    );
   }
 
   /// Fetches a pre-signed download URL for an attachment
-  Future<ApiResponse<String>> getAttachmentPresignedUrl(String attachmentId) async {
-    final response = await _client.get('/attachments/$attachmentId/download-url');
+  Future<ApiResponse<String>> getAttachmentPresignedUrl(
+    String attachmentId,
+  ) async {
+    final response = await _client.get(
+      '/attachments/$attachmentId/download-url',
+    );
     if (response.isSuccess && response.data is Map) {
       final url = response.data['downloadUrl'] ?? response.data['url'];
-      if (url != null) return ApiResponse.success(response.statusCode, url.toString());
+      if (url != null)
+        return ApiResponse.success(response.statusCode, url.toString());
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Download URL not available');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Download URL not available',
+    );
   }
 
   /// Fetches dental category records
@@ -166,9 +228,15 @@ class HealthRecordsService {
         'familyMemberId=${Uri.encodeComponent(familyMemberId)}',
       'recipientType=${(familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF'}',
     ];
-    final response = await _client.get('/records/dental?${queryParams.join('&')}');
+    final response = await _client.get(
+      '/records/dental?${queryParams.join('&')}',
+    );
     if (response.isSuccess) {
-      return _parseRecordsList(response, patientName: patientName, fallbackCategory: 'Dental');
+      return _parseRecordsList(
+        response,
+        patientName: patientName,
+        fallbackCategory: 'Dental',
+      );
     }
     // Fallback to filtering all records
     final allRes = await getRecords(
@@ -177,7 +245,9 @@ class HealthRecordsService {
       familyMemberId: familyMemberId,
     );
     if (allRes.isSuccess && allRes.data != null) {
-      final filtered = allRes.data!.where((r) => r.category.toLowerCase().contains('dent')).toList();
+      final filtered = allRes.data!
+          .where((r) => r.category.toLowerCase().contains('dent'))
+          .toList();
       return ApiResponse.success(allRes.statusCode, filtered);
     }
     return response.mapEmptyList();
@@ -196,9 +266,15 @@ class HealthRecordsService {
         'familyMemberId=${Uri.encodeComponent(familyMemberId)}',
       'recipientType=${(familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF'}',
     ];
-    final response = await _client.get('/records/vision?${queryParams.join('&')}');
+    final response = await _client.get(
+      '/records/vision?${queryParams.join('&')}',
+    );
     if (response.isSuccess) {
-      return _parseRecordsList(response, patientName: patientName, fallbackCategory: 'Vision');
+      return _parseRecordsList(
+        response,
+        patientName: patientName,
+        fallbackCategory: 'Vision',
+      );
     }
     // Fallback to filtering all records
     final allRes = await getRecords(
@@ -207,11 +283,14 @@ class HealthRecordsService {
       familyMemberId: familyMemberId,
     );
     if (allRes.isSuccess && allRes.data != null) {
-      final filtered = allRes.data!.where((r) =>
-        r.category.toLowerCase().contains('opt') ||
-        r.category.toLowerCase().contains('vis') ||
-        r.category.toLowerCase().contains('eye')
-      ).toList();
+      final filtered = allRes.data!
+          .where(
+            (r) =>
+                r.category.toLowerCase().contains('opt') ||
+                r.category.toLowerCase().contains('vis') ||
+                r.category.toLowerCase().contains('eye'),
+          )
+          .toList();
       return ApiResponse.success(allRes.statusCode, filtered);
     }
     return response.mapEmptyList();
@@ -223,10 +302,13 @@ class HealthRecordsService {
     String? patientName,
     String? familyMemberId,
   }) async {
-    final baseEndpoint = (patientProfileId.isNotEmpty && patientProfileId != 'me')
+    final baseEndpoint =
+        (patientProfileId.isNotEmpty && patientProfileId != 'me')
         ? '/patients/$patientProfileId/prescriptions'
         : '/patients/me/prescriptions';
-    final memberId = familyMemberId != null && familyMemberId.isNotEmpty ? familyMemberId : null;
+    final memberId = familyMemberId != null && familyMemberId.isNotEmpty
+        ? familyMemberId
+        : null;
     final endpoint = memberId != null
         ? '$baseEndpoint?recipientType=FAMILY_MEMBER&familyMemberId=${Uri.encodeComponent(memberId)}'
         : '$baseEndpoint?recipientType=SELF';
@@ -243,7 +325,8 @@ class HealthRecordsService {
             final status = item['status']?.toString().toUpperCase();
             if (status == 'DRAFT') continue;
             final prescription = RecordDetailData.fromPrescriptionJson(
-              Map<String, dynamic>.from(item), patientName: patientName,
+              Map<String, dynamic>.from(item),
+              patientName: patientName,
             );
             if (prescription.matchesPrescriptionSubject(memberId)) {
               list.add(prescription);
@@ -261,7 +344,9 @@ class HealthRecordsService {
   }
 
   /// Read-only fetch of clinical referrals via GET /referrals
-  Future<ApiResponse<List<RecordDetailData>>> getReferrals({String? patientName}) async {
+  Future<ApiResponse<List<RecordDetailData>>> getReferrals({
+    String? patientName,
+  }) async {
     if (isTestMode) {
       return ApiResponse.success(200, []);
     }
@@ -294,7 +379,9 @@ class HealthRecordsService {
   }
 
   /// Fetches favorite records
-  Future<ApiResponse<List<RecordDetailData>>> getFavoriteRecords({String? patientName}) async {
+  Future<ApiResponse<List<RecordDetailData>>> getFavoriteRecords({
+    String? patientName,
+  }) async {
     final response = await _client.get('/records/favorites');
     if (response.isSuccess) {
       return _parseRecordsList(response, patientName: patientName);
@@ -303,7 +390,10 @@ class HealthRecordsService {
   }
 
   /// Toggles favorite status on a record
-  Future<ApiResponse<dynamic>> toggleFavorite(String recordId, bool isFavorite) async {
+  Future<ApiResponse<dynamic>> toggleFavorite(
+    String recordId,
+    bool isFavorite,
+  ) async {
     if (isFavorite) {
       return await _client.post('/records/$recordId/favorite');
     } else {
@@ -312,7 +402,10 @@ class HealthRecordsService {
   }
 
   /// Initiates sharing a record
-  Future<ApiResponse<dynamic>> shareRecord(String recordId, {Map<String, dynamic>? options}) async {
+  Future<ApiResponse<dynamic>> shareRecord(
+    String recordId, {
+    Map<String, dynamic>? options,
+  }) async {
     return await _client.post('/records/$recordId/share', body: options ?? {});
   }
 
@@ -328,7 +421,9 @@ class HealthRecordsService {
   }
 
   /// Exports a single clinical prescription as PDF
-  Future<ApiResponse<List<int>>> exportPrescriptionPdf(String prescriptionId) async {
+  Future<ApiResponse<List<int>>> exportPrescriptionPdf(
+    String prescriptionId,
+  ) async {
     return await _client.downloadBytes(
       '/prescriptions/$prescriptionId/export',
       queryParams: {'format': 'PDF'},
@@ -350,7 +445,8 @@ class HealthRecordsService {
     String? petId,
   }) async {
     final hasPet = petId != null && petId.isNotEmpty;
-    final hasFamily = !hasPet && familyMemberId != null && familyMemberId.isNotEmpty;
+    final hasFamily =
+        !hasPet && familyMemberId != null && familyMemberId.isNotEmpty;
     final body = <String, dynamic>{
       'title': title,
       if (category != null) 'category': category,
@@ -371,18 +467,33 @@ class HealthRecordsService {
 
     final response = await _client.post('/records', body: body);
     if (response.isSuccess && response.data is Map) {
-      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+      return ApiResponse.success(
+        response.statusCode,
+        Map<String, dynamic>.from(response.data as Map),
+      );
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to create record');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to create record',
+    );
   }
 
   /// Updates an existing medical record via PUT /records/:id
-  Future<ApiResponse<Map<String, dynamic>>> updateRecord(String recordId, Map<String, dynamic> data) async {
+  Future<ApiResponse<Map<String, dynamic>>> updateRecord(
+    String recordId,
+    Map<String, dynamic> data,
+  ) async {
     final response = await _client.put('/records/$recordId', body: data);
     if (response.isSuccess && response.data is Map) {
-      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+      return ApiResponse.success(
+        response.statusCode,
+        Map<String, dynamic>.from(response.data as Map),
+      );
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to update record');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to update record',
+    );
   }
 
   /// Soft deletes a medical record via DELETE /records/:id
@@ -403,19 +514,30 @@ class HealthRecordsService {
       '/records/$recordId/attachments',
       fields: {
         'category': category,
-        if (familyMemberId != null && familyMemberId.isNotEmpty) 'familyMemberId': familyMemberId,
-        'recipientType': (familyMemberId != null && familyMemberId.isNotEmpty) ? 'FAMILY_MEMBER' : 'SELF',
+        if (familyMemberId != null && familyMemberId.isNotEmpty)
+          'familyMemberId': familyMemberId,
+        'recipientType': (familyMemberId != null && familyMemberId.isNotEmpty)
+            ? 'FAMILY_MEMBER'
+            : 'SELF',
       },
       fileBytes: fileBytes,
       fileField: 'file',
       filename: fileName,
-      mimeType: mimeType ?? (fileName.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
+      mimeType:
+          mimeType ??
+          (fileName.endsWith('.pdf') ? 'application/pdf' : 'image/jpeg'),
     );
 
     if (response.isSuccess && response.data is Map) {
-      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+      return ApiResponse.success(
+        response.statusCode,
+        Map<String, dynamic>.from(response.data as Map),
+      );
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to upload attachment');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to upload attachment',
+    );
   }
 
   /// Atomically creates record and uploads attachment via POST /records/upload
@@ -425,12 +547,15 @@ class HealthRecordsService {
     required String fileName,
     String? mimeType,
   }) async {
-    final cleanMime = mimeType ??
+    final cleanMime =
+        mimeType ??
         (fileName.toLowerCase().endsWith('.pdf')
             ? 'application/pdf'
             : (fileName.toLowerCase().endsWith('.png')
-                ? 'image/png'
-                : (fileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
+                  ? 'image/png'
+                  : (fileName.toLowerCase().endsWith('.webp')
+                        ? 'image/webp'
+                        : 'image/jpeg')));
 
     final response = await _client.uploadMultipart(
       '/ocr/health-record/extract',
@@ -442,9 +567,15 @@ class HealthRecordsService {
     );
 
     if (response.isSuccess && response.data is Map) {
-      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+      return ApiResponse.success(
+        response.statusCode,
+        Map<String, dynamic>.from(response.data as Map),
+      );
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to extract health record via Gemini AI');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to extract health record via Gemini AI',
+    );
   }
 
   /// Extracts dental report metadata via Gemini AI OCR (POST /ocr/dental-record/extract)
@@ -453,12 +584,15 @@ class HealthRecordsService {
     required String fileName,
     String? mimeType,
   }) async {
-    final cleanMime = mimeType ??
+    final cleanMime =
+        mimeType ??
         (fileName.toLowerCase().endsWith('.pdf')
             ? 'application/pdf'
             : (fileName.toLowerCase().endsWith('.png')
-                ? 'image/png'
-                : (fileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
+                  ? 'image/png'
+                  : (fileName.toLowerCase().endsWith('.webp')
+                        ? 'image/webp'
+                        : 'image/jpeg')));
 
     final response = await _client.uploadMultipart(
       '/ocr/dental-record/extract',
@@ -470,9 +604,15 @@ class HealthRecordsService {
     );
 
     if (response.isSuccess && response.data is Map) {
-      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+      return ApiResponse.success(
+        response.statusCode,
+        Map<String, dynamic>.from(response.data as Map),
+      );
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to extract dental record via Gemini AI');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to extract dental record via Gemini AI',
+    );
   }
 
   /// Extracts vision / optometry report metadata via Gemini AI OCR (POST /ocr/vision-record/extract)
@@ -481,12 +621,15 @@ class HealthRecordsService {
     required String fileName,
     String? mimeType,
   }) async {
-    final cleanMime = mimeType ??
+    final cleanMime =
+        mimeType ??
         (fileName.toLowerCase().endsWith('.pdf')
             ? 'application/pdf'
             : (fileName.toLowerCase().endsWith('.png')
-                ? 'image/png'
-                : (fileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
+                  ? 'image/png'
+                  : (fileName.toLowerCase().endsWith('.webp')
+                        ? 'image/webp'
+                        : 'image/jpeg')));
 
     final response = await _client.uploadMultipart(
       '/ocr/vision-record/extract',
@@ -498,9 +641,15 @@ class HealthRecordsService {
     );
 
     if (response.isSuccess && response.data is Map) {
-      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+      return ApiResponse.success(
+        response.statusCode,
+        Map<String, dynamic>.from(response.data as Map),
+      );
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to extract vision record via Gemini AI');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to extract vision record via Gemini AI',
+    );
   }
 
   Future<ApiResponse<Map<String, dynamic>>> uploadRecordDirect({
@@ -518,14 +667,19 @@ class HealthRecordsService {
     String? familyMemberId,
     String? petId,
   }) async {
-    final cleanMime = mimeType ?? (fileName.toLowerCase().endsWith('.pdf')
-        ? 'application/pdf'
-        : (fileName.toLowerCase().endsWith('.png')
-            ? 'image/png'
-            : (fileName.toLowerCase().endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
+    final cleanMime =
+        mimeType ??
+        (fileName.toLowerCase().endsWith('.pdf')
+            ? 'application/pdf'
+            : (fileName.toLowerCase().endsWith('.png')
+                  ? 'image/png'
+                  : (fileName.toLowerCase().endsWith('.webp')
+                        ? 'image/webp'
+                        : 'image/jpeg')));
 
     final hasPet = petId != null && petId.isNotEmpty;
-    final hasFamily = !hasPet && familyMemberId != null && familyMemberId.isNotEmpty;
+    final hasFamily =
+        !hasPet && familyMemberId != null && familyMemberId.isNotEmpty;
 
     final response = await _client.uploadMultipart(
       '/records/upload',
@@ -536,11 +690,15 @@ class HealthRecordsService {
         if (doctorName != null) 'doctorName': doctorName,
         if (facilityName != null) 'facilityName': facilityName,
         if (notes != null) 'notes': notes,
-        if (chiefComplaint != null && chiefComplaint.trim().isNotEmpty) 'chiefComplaint': chiefComplaint,
-        if (serviceDate != null && DateTime.tryParse(serviceDate) != null) 'serviceDate': serviceDate,
+        if (chiefComplaint != null && chiefComplaint.trim().isNotEmpty)
+          'chiefComplaint': chiefComplaint,
+        if (serviceDate != null && DateTime.tryParse(serviceDate) != null)
+          'serviceDate': serviceDate,
         if (hasFamily) 'familyMemberId': familyMemberId,
         if (hasPet) 'petId': petId,
-        'recipientType': hasPet ? 'PET' : (hasFamily ? 'FAMILY_MEMBER' : 'SELF'),
+        'recipientType': hasPet
+            ? 'PET'
+            : (hasFamily ? 'FAMILY_MEMBER' : 'SELF'),
       },
       fileBytes: fileBytes,
       fileField: 'file',
@@ -549,9 +707,15 @@ class HealthRecordsService {
     );
 
     if (response.isSuccess && response.data is Map) {
-      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+      return ApiResponse.success(
+        response.statusCode,
+        Map<String, dynamic>.from(response.data as Map),
+      );
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to upload record with file');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to upload record with file',
+    );
   }
 
   Future<ApiResponse<Map<String, dynamic>>> uploadDirectReport({
@@ -567,16 +731,17 @@ class HealthRecordsService {
     String? notes,
   }) async {
     final lowerName = fileName.toLowerCase();
-    final cleanMime = mimeType ??
+    final cleanMime =
+        mimeType ??
         (lowerName.endsWith('.dcm')
             ? 'application/dicom'
             : lowerName.endsWith('.pdf')
-                ? 'application/pdf'
-                : lowerName.endsWith('.png')
-                    ? 'image/png'
-                    : lowerName.endsWith('.webp')
-                        ? 'image/webp'
-                        : 'image/jpeg');
+            ? 'application/pdf'
+            : lowerName.endsWith('.png')
+            ? 'image/png'
+            : lowerName.endsWith('.webp')
+            ? 'image/webp'
+            : 'image/jpeg');
 
     final response = await _client.uploadMultipart(
       '/records/direct-reports',
@@ -585,7 +750,8 @@ class HealthRecordsService {
         'reportType': reportType,
         'recordDestination': recordDestination,
         'recipientType': recipientType,
-        if (familyMemberId != null && familyMemberId.isNotEmpty) 'familyMemberId': familyMemberId,
+        if (familyMemberId != null && familyMemberId.isNotEmpty)
+          'familyMemberId': familyMemberId,
         if (title != null && title.isNotEmpty) 'title': title,
         if (notes != null && notes.isNotEmpty) 'notes': notes,
       },
@@ -596,9 +762,15 @@ class HealthRecordsService {
     );
 
     if (response.isSuccess && response.data is Map) {
-      return ApiResponse.success(response.statusCode, Map<String, dynamic>.from(response.data as Map));
+      return ApiResponse.success(
+        response.statusCode,
+        Map<String, dynamic>.from(response.data as Map),
+      );
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to upload direct report');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to upload direct report',
+    );
   }
 
   ApiResponse<List<RecordDetailData>> _parseRecordsList(
@@ -615,10 +787,12 @@ class HealthRecordsService {
     if (listData is List) {
       for (final item in listData) {
         if (item is Map) {
-          records.add(RecordDetailData.fromBackendJson(
-            Map<String, dynamic>.from(item),
-            patientName: patientName,
-          ));
+          records.add(
+            RecordDetailData.fromBackendJson(
+              Map<String, dynamic>.from(item),
+              patientName: patientName,
+            ),
+          );
         }
       }
     }
@@ -636,4 +810,3 @@ extension ApiResponseListExt on ApiResponse<dynamic> {
     );
   }
 }
-

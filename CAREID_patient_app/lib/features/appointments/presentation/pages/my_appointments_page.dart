@@ -26,7 +26,9 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
   void initState() {
     super.initState();
     _syncAppointments();
-    AppDataSyncManager.instance.appointmentsTick.addListener(_onAppointmentsTick);
+    AppDataSyncManager.instance.appointmentsTick.addListener(
+      _onAppointmentsTick,
+    );
   }
 
   void _onAppointmentsTick() {
@@ -37,13 +39,17 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
 
   @override
   void dispose() {
-    AppDataSyncManager.instance.appointmentsTick.removeListener(_onAppointmentsTick);
+    AppDataSyncManager.instance.appointmentsTick.removeListener(
+      _onAppointmentsTick,
+    );
     super.dispose();
   }
 
   Future<void> _syncAppointments() async {
     if (AppointmentsRepository.isTestMode) return;
-    if (mounted) setState(() => _isLoading = true);
+    if (mounted && repo.getAppointments().isEmpty) {
+      setState(() => _isLoading = true);
+    }
     await repo.syncWithBackend();
     if (mounted) setState(() => _isLoading = false);
   }
@@ -56,9 +62,15 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
     if (_selectedTabIndex == 2) filterStatus = AppointmentStatus.cancelled;
 
     final appointments = repo.getAppointments(status: filterStatus);
-    final upcomingCount = repo.getAppointments(status: AppointmentStatus.upcoming).length;
-    final completedCount = repo.getAppointments(status: AppointmentStatus.completed).length;
-    final cancelledCount = repo.getAppointments(status: AppointmentStatus.cancelled).length;
+    final upcomingCount = repo
+        .getAppointments(status: AppointmentStatus.upcoming)
+        .length;
+    final completedCount = repo
+        .getAppointments(status: AppointmentStatus.completed)
+        .length;
+    final cancelledCount = repo
+        .getAppointments(status: AppointmentStatus.cancelled)
+        .length;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
@@ -79,107 +91,115 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                     parent: BouncingScrollPhysics(),
                   ),
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Top Utility & Actions (Patient Portal header)
-                    _buildPortalHeader(),
-                    const SizedBox(height: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Top Utility & Actions (Patient Portal header)
+                      _buildPortalHeader(),
+                      const SizedBox(height: 14),
 
-                    // Status Tabs / Filter Chips
-                    _buildFilterTabs(upcomingCount, completedCount, cancelledCount),
-                    const SizedBox(height: 16),
+                      // Status Tabs / Filter Chips
+                      _buildFilterTabs(
+                        upcomingCount,
+                        completedCount,
+                        cancelledCount,
+                      ),
+                      const SizedBox(height: 16),
 
-                    // Quick Summary Reminder Banner (if on upcoming tab)
-                    if (_selectedTabIndex == 0 && appointments.isNotEmpty) ...[
-                      _buildReminderBanner(appointments.first),
-                      const SizedBox(height: 20),
-                    ],
+                      // Quick Summary Reminder Banner (if on upcoming tab)
+                      if (_selectedTabIndex == 0 &&
+                          appointments.isNotEmpty) ...[
+                        _buildReminderBanner(appointments.first),
+                        const SizedBox(height: 20),
+                      ],
 
-                    // Section Heading: Scheduled Visits
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            _selectedTabIndex == 0
-                                ? 'Scheduled Visits'
-                                : (_selectedTabIndex == 1
-                                    ? 'Past Completed Visits'
-                                    : 'Cancelled Appointments'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                      // Section Heading: Scheduled Visits
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _selectedTabIndex == 0
+                                  ? 'Scheduled Visits'
+                                  : (_selectedTabIndex == 1
+                                        ? 'Past Completed Visits'
+                                        : 'Cancelled Appointments'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFF0B1C30),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '${appointments.length} Active',
                             style: GoogleFonts.plusJakartaSans(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFF0B1C30),
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: const Color(0xFF28006D),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+
+                      if (_isLoading)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 12),
+                          child: LinearProgressIndicator(
+                            color: Color(0xFF28006D),
+                            backgroundColor: Color(0xFFE8DDFF),
+                          ),
+                        ),
+                      if (!_isLoading &&
+                          repo.lastAppointmentsError != null &&
+                          appointments.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFDAD6)
+                                  .withValues(alpha: 0.4),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Unable to sync appointments: ${repo.lastAppointmentsError}',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 13,
+                                    color: const Color(0xFFBA1A1A),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                OutlinedButton.icon(
+                                  onPressed: _syncAppointments,
+                                  icon: const Icon(Icons.refresh, size: 16),
+                                  label: const Text('Retry'),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${appointments.length} Active',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF28006D),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
 
-                    if (_isLoading)
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 12),
-                        child: LinearProgressIndicator(
-                          color: Color(0xFF28006D),
-                          backgroundColor: Color(0xFFE8DDFF),
+                      // Appointments List
+                      if (appointments.isEmpty)
+                        _buildEmptyState()
+                      else
+                        Column(
+                          children: appointments
+                              .map((apt) => _buildFigmaAppointmentCard(apt))
+                              .toList(),
                         ),
-                      ),
-                    if (!_isLoading && repo.lastAppointmentsError != null && appointments.isEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFFDAD6).withValues(alpha: 0.4),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Unable to sync appointments: ${repo.lastAppointmentsError}',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 13,
-                                  color: const Color(0xFFBA1A1A),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              OutlinedButton.icon(
-                                onPressed: _syncAppointments,
-                                icon: const Icon(Icons.refresh, size: 16),
-                                label: const Text('Retry'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-
-                    // Appointments List
-                    if (appointments.isEmpty)
-                      _buildEmptyState()
-                    else
-                      Column(
-                        children: appointments
-                            .map((apt) => _buildFigmaAppointmentCard(apt))
-                            .toList(),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               ),
             ),
           ],
@@ -273,7 +293,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                       shape: BoxShape.circle,
                     ),
                     child: const Center(
-                      child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+                      child: Icon(
+                        Icons.arrow_back_ios_new,
+                        size: 16,
+                        color: Color(0xFF28006D),
+                      ),
                     ),
                   ),
                 ),
@@ -351,7 +375,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                 shape: BoxShape.circle,
               ),
               child: const Center(
-                child: Icon(Icons.calendar_month_outlined, size: 18, color: Color(0xFF28006D)),
+                child: Icon(
+                  Icons.calendar_month_outlined,
+                  size: 18,
+                  color: Color(0xFF28006D),
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -363,7 +391,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                 shape: BoxShape.circle,
               ),
               child: const Center(
-                child: Icon(Icons.tune_rounded, size: 18, color: Color(0xFF28006D)),
+                child: Icon(
+                  Icons.tune_rounded,
+                  size: 18,
+                  color: Color(0xFF28006D),
+                ),
               ),
             ),
           ],
@@ -452,8 +484,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
               shape: BoxShape.circle,
             ),
             child: const Center(
-              child: Icon(Icons.notifications_active_outlined,
-                  size: 20, color: Color(0xFF00696B)),
+              child: Icon(
+                Icons.notifications_active_outlined,
+                size: 20,
+                color: Color(0xFF00696B),
+              ),
             ),
           ),
           const SizedBox(width: 12),
@@ -477,7 +512,10 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                     ),
                     const SizedBox(width: 8),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFF56F5F8),
                         borderRadius: BorderRadius.circular(9999),
@@ -507,7 +545,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                 const SizedBox(height: 2),
                 Row(
                   children: [
-                    const Icon(Icons.location_on_outlined, size: 12, color: Color(0xFF494552)),
+                    const Icon(
+                      Icons.location_on_outlined,
+                      size: 12,
+                      color: Color(0xFF494552),
+                    ),
                     const SizedBox(width: 4),
                     Expanded(
                       child: Text(
@@ -550,8 +592,8 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
         return apt.status == AppointmentStatus.upcoming
             ? 'Scheduled'
             : apt.status == AppointmentStatus.completed
-                ? 'Completed'
-                : 'Cancelled';
+            ? 'Completed'
+            : 'Cancelled';
     }
   }
 
@@ -594,13 +636,13 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
     final facilityLabel = apt.doctor.clinic.isNotEmpty
         ? apt.doctor.clinic
         : (apt.facility?.name.isNotEmpty == true
-            ? apt.facility!.name
-            : 'CareID Partner Facility');
+              ? apt.facility!.name
+              : 'CareID Partner Facility');
     final procedureLabel = apt.bookedServiceName?.trim().isNotEmpty == true
         ? apt.bookedServiceName!.trim()
         : (apt.reasonForVisit.trim().isNotEmpty
-            ? apt.reasonForVisit.trim()
-            : apt.consultationType.title);
+              ? apt.reasonForVisit.trim()
+              : apt.consultationType.title);
     final apptIdLabel = (apt.appointmentNumber?.trim().isNotEmpty == true)
         ? apt.appointmentNumber!.trim()
         : (apt.qrPassRef.isNotEmpty ? apt.qrPassRef : apt.id);
@@ -628,7 +670,10 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
             children: [
               Flexible(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFDCE9FF),
                     borderRadius: BorderRadius.circular(9999),
@@ -665,7 +710,10 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
               ),
               const SizedBox(width: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xFFEFF4FF),
                   borderRadius: BorderRadius.circular(8),
@@ -673,7 +721,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.calendar_today_outlined, size: 12, color: Color(0xFF494552)),
+                    const Icon(
+                      Icons.calendar_today_outlined,
+                      size: 12,
+                      color: Color(0xFF494552),
+                    ),
                     const SizedBox(width: 4),
                     Text(
                       dateLabel,
@@ -755,7 +807,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                     const SizedBox(height: 3),
                     Row(
                       children: [
-                        const Icon(Icons.location_on_outlined, size: 12, color: Color(0xFF494552)),
+                        const Icon(
+                          Icons.location_on_outlined,
+                          size: 12,
+                          color: Color(0xFF494552),
+                        ),
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
@@ -795,7 +851,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.access_time_rounded, size: 14, color: Color(0xFF28006D)),
+                          const Icon(
+                            Icons.access_time_rounded,
+                            size: 14,
+                            color: Color(0xFF28006D),
+                          ),
                           const SizedBox(width: 6),
                           Flexible(
                             child: Text(
@@ -815,7 +875,10 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                     const SizedBox(width: 8),
                     Flexible(
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 3,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFFDCE9FF),
                           borderRadius: BorderRadius.circular(9999),
@@ -850,7 +913,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                 ],
                 Row(
                   children: [
-                    const Icon(Icons.confirmation_number_outlined, size: 13, color: Color(0xFF00696B)),
+                    const Icon(
+                      Icons.confirmation_number_outlined,
+                      size: 13,
+                      color: Color(0xFF00696B),
+                    ),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -892,7 +959,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(Icons.calendar_month_outlined, size: 15, color: Color(0xFF0B1C30)),
+                        const Icon(
+                          Icons.calendar_month_outlined,
+                          size: 15,
+                          color: Color(0xFF0B1C30),
+                        ),
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
@@ -915,10 +986,9 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
               Expanded(
                 child: GestureDetector(
                   onTap: () {
-                    Navigator.of(context).pushNamed(
-                      AppRoutes.appointmentDetails,
-                      arguments: apt,
-                    );
+                    Navigator.of(
+                      context,
+                    ).pushNamed(AppRoutes.appointmentDetails, arguments: apt);
                   },
                   behavior: HitTestBehavior.opaque,
                   child: Container(
@@ -950,7 +1020,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        const Icon(Icons.arrow_forward_rounded, size: 14, color: Colors.white),
+                        const Icon(
+                          Icons.arrow_forward_rounded,
+                          size: 14,
+                          color: Colors.white,
+                        ),
                       ],
                     ),
                   ),

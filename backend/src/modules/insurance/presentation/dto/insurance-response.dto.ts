@@ -62,6 +62,9 @@ export class InsurancePolicyResponseDto {
   @ApiProperty() verificationStatus!: string;
   @ApiProperty({ nullable: true }) verifiedBy?: string;
   @ApiProperty({ nullable: true }) verifiedAt?: string;
+  @ApiProperty({ nullable: true, required: false }) ocrJobId?: string;
+  @ApiProperty({ nullable: true, required: false }) ocrStatus?: string;
+  @ApiProperty({ nullable: true, required: false }) ocrReviewStatus?: string;
   @ApiProperty({ nullable: true }) copayAmount?: number;
   @ApiProperty({ nullable: true }) deductibleAmount?: number;
   @ApiProperty({ nullable: true }) maxLimit?: number;

@@ -7,19 +7,23 @@ class ApiConstants {
     defaultValue: 'http://10.209.119.109:3001/api/v1',
   );
   static const String emulatorBackendUrl = 'http://10.0.2.2:3001/api/v1';
-  static const String hostedBackendUrl = 'https://360api.vnvision.in/api/v1';
+  static const String hostedBackendUrl = 'https://careapi.vnvision.in/api/v1';
 
-  static const bool _explicitLocal = bool.fromEnvironment('USE_LOCAL_BACKEND', defaultValue: true);
+  static const bool _explicitLocal = bool.fromEnvironment('USE_LOCAL_BACKEND', defaultValue: false);
   static const bool _explicitHosted = bool.fromEnvironment('USE_HOSTED_BACKEND', defaultValue: false);
 
   static String _activeLocalUrl = localBackendUrl;
 
+  static bool _isLocalHostUri(Uri? uri) {
+    final host = uri?.host.toLowerCase() ?? '';
+    return host == 'localhost' || host == '127.0.0.1' || host == '10.0.2.2';
+  }
+
   static bool get isUsingLocalBackend {
+    if (kReleaseMode) return false;
     const String custom = String.fromEnvironment('API_BASE_URL');
     if (custom.isNotEmpty) {
-      final uri = Uri.tryParse(custom);
-      final host = uri?.host.toLowerCase() ?? '';
-      return host == 'localhost' || host == '127.0.0.1' || host == '10.0.2.2';
+      return _isLocalHostUri(Uri.tryParse(custom));
     }
     if (_explicitHosted) return false;
     return _explicitLocal || kDebugMode;
@@ -28,12 +32,19 @@ class ApiConstants {
   static String get baseUrl {
     const String custom = String.fromEnvironment('API_BASE_URL');
     if (custom.isNotEmpty) {
+      final parsed = Uri.tryParse(custom);
+      if (kReleaseMode) {
+        if (parsed == null || parsed.scheme.toLowerCase() != 'https' || _isLocalHostUri(parsed)) {
+          return hostedBackendUrl;
+        }
+        return custom;
+      }
       if (isUsingLocalBackend && _activeLocalUrl != localBackendUrl) {
         return _activeLocalUrl;
       }
       return custom;
     }
-    if (_explicitHosted) return hostedBackendUrl;
+    if (kReleaseMode || _explicitHosted) return hostedBackendUrl;
     if (_explicitLocal || kDebugMode) return _activeLocalUrl;
     return hostedBackendUrl;
   }
@@ -239,6 +250,7 @@ class ApiConstants {
   static String doctorTreatmentOfferHandoff(String id) => '/doctors/treatment-offers/$id/handoff';
   static String doctorTreatmentOfferClearance(String id) => '/doctors/treatment-offers/$id/clearance';
   static String doctorTreatmentOfferAppointments(String id) => '/doctors/treatment-offers/$id/appointments';
+  static String doctorTreatmentOfferPdf(String id) => '/doctors/treatment-offers/$id/pdf';
 
   // 28b. Financing
   static const String financingOptions = '/financing/options';

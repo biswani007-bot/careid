@@ -6,6 +6,8 @@ import '../../features/insurance/data/mock_insurance_repository.dart';
 import '../../features/profile/data/demo_patient_profile_store.dart';
 import '../../features/qr/data/qr_pdf_and_share_service.dart';
 import '../../features/qr/data/qr_service.dart';
+import '../../features/notifications/data/notifications_service.dart';
+import '../../features/records/data/health_records_service.dart';
 import '../../features/records/data/record_background_manager.dart';
 import '../state/app_data_sync_manager.dart';
 
@@ -20,6 +22,8 @@ class SessionCleanup {
     MockAppointmentsRepository.instance.reset();
     MockInsuranceRepository.instance.reset();
     QrService.instance.reset();
+    NotificationsService.instance.clearCache();
+    HealthRecordsService.instance.clearCache();
     RecordBackgroundManager.instance.clearActiveSession();
     AppDataSyncManager.instance.invalidateAndRefreshAll();
   }

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'package:flutter/foundation.dart' show Uint8List, debugPrint, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show Uint8List, debugPrint, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
 import '../constants/api_constants.dart';
@@ -160,9 +161,13 @@ class ApiClient {
         }
         return response;
       } on SocketException catch (e) {
-        debugPrint('[DoctorApiClient] SocketException (attempt $attempt): ${e.message}');
+        debugPrint(
+          '[DoctorApiClient] SocketException (attempt $attempt): ${e.message}',
+        );
         if (attempt < maxTransientRetries) {
-          final switched = ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
+          final switched = ApiConstants.switchToNextLocalFallback(
+            attemptBaseUrl,
+          );
           if (switched || allowRetry) {
             if (!switched) {
               await _backoffWithJitter(attempt);
@@ -172,12 +177,17 @@ class ApiClient {
         }
         throw ApiException(
           statusCode: 0,
-          message: 'Unable to reach CareID server. Please check your connection and try again.',
+          message:
+              'Unable to reach CareID server. Please check your connection and try again.',
         );
       } on HttpException catch (e) {
-        debugPrint('[DoctorApiClient] HttpException (attempt $attempt): ${e.message}');
+        debugPrint(
+          '[DoctorApiClient] HttpException (attempt $attempt): ${e.message}',
+        );
         if (attempt < maxTransientRetries) {
-          final switched = ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
+          final switched = ApiConstants.switchToNextLocalFallback(
+            attemptBaseUrl,
+          );
           if (switched || allowRetry) {
             if (!switched) {
               await _backoffWithJitter(attempt);
@@ -190,9 +200,13 @@ class ApiClient {
           message: 'Connection to CareID was interrupted. Please tap Retry.',
         );
       } on http.ClientException catch (e) {
-        debugPrint('[DoctorApiClient] ClientException (attempt $attempt): ${e.message}');
+        debugPrint(
+          '[DoctorApiClient] ClientException (attempt $attempt): ${e.message}',
+        );
         if (attempt < maxTransientRetries) {
-          final switched = ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
+          final switched = ApiConstants.switchToNextLocalFallback(
+            attemptBaseUrl,
+          );
           if (switched || allowRetry) {
             if (!switched) {
               await _backoffWithJitter(attempt);
@@ -205,9 +219,13 @@ class ApiClient {
           message: 'Connection to CareID was interrupted. Please tap Retry.',
         );
       } on TimeoutException catch (e) {
-        debugPrint('[DoctorApiClient] TimeoutException (attempt $attempt): ${e.message}');
+        debugPrint(
+          '[DoctorApiClient] TimeoutException (attempt $attempt): ${e.message}',
+        );
         if (attempt < maxTransientRetries) {
-          final switched = ApiConstants.switchToNextLocalFallback(attemptBaseUrl);
+          final switched = ApiConstants.switchToNextLocalFallback(
+            attemptBaseUrl,
+          );
           if (switched || allowRetry) {
             if (!switched) {
               await _backoffWithJitter(attempt);
@@ -217,14 +235,16 @@ class ApiClient {
         }
         throw ApiException(
           statusCode: 408,
-          message: 'The CareID server is taking longer than expected. Please try again.',
+          message:
+              'The CareID server is taking longer than expected. Please try again.',
         );
       }
     }
 
     throw ApiException(
       statusCode: 0,
-      message: 'Unable to reach CareID server. Please check your connection and try again.',
+      message:
+          'Unable to reach CareID server. Please check your connection and try again.',
     );
   }
 
@@ -252,17 +272,20 @@ class ApiClient {
     }
     try {
       final uri = _buildUri(ApiConstants.tokenRefresh);
-      final response = await _activeClient.post(
-        uri,
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'refreshToken': refreshToken}),
-      ).timeout(_timeout);
+      final response = await _activeClient
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'refreshToken': refreshToken}),
+          )
+          .timeout(_timeout);
 
       if (response.statusCode == 200) {
         final body = jsonDecode(response.body);
         if (body['success'] == true && body['data'] != null) {
           final newAccessToken = body['data']['accessToken'] as String?;
-          final newRefreshToken = body['data']['refreshToken'] as String? ?? refreshToken;
+          final newRefreshToken =
+              body['data']['refreshToken'] as String? ?? refreshToken;
           if (newAccessToken != null) {
             await _session.saveAuthTokens(
               accessToken: newAccessToken,
@@ -273,7 +296,10 @@ class ApiClient {
         }
       }
       await _session.clearSession();
-      AppRoutes.navigatorKey.currentState?.pushNamedAndRemoveUntil(AppRoutes.login, (route) => false);
+      AppRoutes.navigatorKey.currentState?.pushNamedAndRemoveUntil(
+        AppRoutes.login,
+        (route) => false,
+      );
       return false;
     } catch (_) {
       return false;
@@ -311,7 +337,9 @@ class ApiClient {
     if (!success || statusCode >= 400) {
       throw ApiException(
         statusCode: statusCode,
-        message: message.isNotEmpty ? message : (error ?? 'Request failed with status $statusCode'),
+        message: message.isNotEmpty
+            ? message
+            : (error ?? 'Request failed with status $statusCode'),
         error: error,
         errorCode: errorCode,
         path: path,
@@ -351,6 +379,49 @@ class ApiClient {
       return response.bodyBytes;
     }
     return null;
+  }
+
+  /// Fetches an arbitrary full or relative backend URL with automatic 401 token
+  /// refresh and transient retry handling.
+  Future<http.Response> getRawUrl(
+    String url, {
+    bool requiresAuth = true,
+  }) async {
+    return _executeWithRefresh(() async {
+      final resolvedUrl = _resolveRawUrl(url);
+      final headers = await _headers(requiresAuth: requiresAuth);
+      return _activeClient.get(Uri.parse(resolvedUrl), headers: headers);
+    }, allowRetry: true);
+  }
+
+  String _resolveRawUrl(String raw) {
+    final s = raw.trim();
+    if (s.startsWith('http://') || s.startsWith('https://')) {
+      final parsed = Uri.tryParse(s);
+      if (parsed != null &&
+          (parsed.host == '127.0.0.1' ||
+              parsed.host == 'localhost' ||
+              parsed.host == '10.0.2.2' ||
+              parsed.host.startsWith('10.') ||
+              parsed.host.startsWith('192.168.'))) {
+        final activeUri = Uri.parse(ApiConstants.baseUrl);
+        return parsed
+            .replace(
+              scheme: activeUri.scheme,
+              host: activeUri.host,
+              port: activeUri.port,
+            )
+            .toString();
+      }
+      return s;
+    }
+    var base = ApiConstants.baseUrl;
+    if (base.endsWith('/api/v1') && s.startsWith('/api/v1/')) {
+      base = base.substring(0, base.length - '/api/v1'.length);
+    } else if (base.endsWith('/') && s.startsWith('/')) {
+      base = base.substring(0, base.length - 1);
+    }
+    return s.startsWith('/') ? '$base$s' : '$base/$s';
   }
 
   // HTTP POST
@@ -445,7 +516,7 @@ class ApiClient {
   }) async {
     final uri = _buildUri(path);
     final request = http.MultipartRequest('POST', uri);
-    
+
     if (requiresAuth) {
       final token = await _session.getAccessToken();
       if (token != null && token.isNotEmpty) {
@@ -458,7 +529,10 @@ class ApiClient {
       request.fields.addAll(fields);
     }
 
-    final multipartFile = await http.MultipartFile.fromPath(fileFieldName, filePath);
+    final multipartFile = await http.MultipartFile.fromPath(
+      fileFieldName,
+      filePath,
+    );
     request.files.add(multipartFile);
 
     if (isTestEnvironment && testHttpClient == null) {
@@ -469,7 +543,9 @@ class ApiClient {
     }
 
     try {
-      final streamedResponse = await _activeClient.send(request).timeout(_timeout);
+      final streamedResponse = await _activeClient
+          .send(request)
+          .timeout(_timeout);
       final response = await http.Response.fromStream(streamedResponse);
       return _processResponse<T>(response, fromJsonT);
     } on SocketException {
@@ -485,5 +561,3 @@ class ApiClient {
     }
   }
 }
-
-

@@ -28,4 +28,10 @@ export interface IAuthRepository {
   findUserById?(userId: string): Promise<UserEntity | null>;
   findDoctorProfileByUserId?(userId: string): Promise<any | null>;
   findUserWithProfiles?(phone: string): Promise<any | null>;
+  createDemoDoctor?(
+    demoPhone: string,
+    fullName?: string,
+    specialty?: string,
+    licenseNumber?: string,
+  ): Promise<UserEntity>;
 }
