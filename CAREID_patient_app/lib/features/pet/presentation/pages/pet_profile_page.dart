@@ -1264,10 +1264,17 @@ class _PetProfilePageState extends State<PetProfilePage>
   Widget _buildVaccinationCard(Map<String, dynamic> vax) {
     final vaccine = (vax['vaccineName'] ?? 'Vaccination').toString();
     final administered = _formatDate(vax['administeredDate']);
-    final nextDue = vax['nextDueDate'] != null
-        ? _formatDate(vax['nextDueDate'])
+    final rawDue = vax['nextDueDate'] ?? vax['dueDate'];
+    final nextDue = (rawDue != null && rawDue.toString().trim().isNotEmpty)
+        ? _formatDate(rawDue)
         : 'Not scheduled';
-    final status = (vax['status'] ?? 'Recorded').toString();
+    final dose = vax['dose']?.toString().trim();
+    final source = vax['source']?.toString().trim().toUpperCase();
+    final status = source == 'DOCTOR_RECORDED'
+        ? 'Doctor'
+        : (source == 'OWNER_REPORTED'
+            ? 'Owner'
+            : (vax['status'] ?? 'Recorded').toString());
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -1307,7 +1314,7 @@ class _PetProfilePageState extends State<PetProfilePage>
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  'Given: $administered • Due: $nextDue',
+                  'Given: $administered${(dose != null && dose.isNotEmpty) ? ' • $dose' : ''} • Due: $nextDue',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     color: const Color(0xFF494552),

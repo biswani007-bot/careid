@@ -2060,12 +2060,15 @@ export class DoctorService {
       chronicConditions: fullPatient.chronicConditions || [],
       disabilities: fullPatient.disabilities || [],
       prefContactMethod: fullPatient.prefContactMethod ?? null,
-      emergencyContact: fullPatient.emergencyContact ? {
-        id: fullPatient.emergencyContact.id,
-        name: fullPatient.emergencyContact.name,
-        relationship: fullPatient.emergencyContact.relationship,
-        phone: fullPatient.emergencyContact.phone,
-      } : null,
+      emergencyContact: (() => {
+        const primaryEc = fullPatient.emergencyContact || fullPatient.emergencyContacts?.[0];
+        return primaryEc ? {
+          id: primaryEc.id,
+          name: primaryEc.name,
+          relationship: primaryEc.relationship,
+          phone: primaryEc.phone,
+        } : null;
+      })(),
       status: fullPatient.status || 'ACTIVE',
       authSource,
       createdAt: new Date(fullPatient.createdAt).toISOString(),

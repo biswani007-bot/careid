@@ -415,17 +415,24 @@ export async function seedLocalDatabase(
 
   // Emergency Contact
   await prisma.emergencyContact.upsert({
-    where: { patientProfileId: patientProfile.id },
+    where: {
+      patientProfileId_phone: {
+        patientProfileId: patientProfile.id,
+        phone: '+16505550099',
+      },
+    },
     update: {
       name: 'Jane Doe',
       relationship: 'Spouse',
       phone: '+16505550099', // Distinct from patient phone (+16505550004)
+      isPrimary: true,
     },
     create: {
       patientProfileId: patientProfile.id,
       name: 'Jane Doe',
       relationship: 'Spouse',
       phone: '+16505550099',
+      isPrimary: true,
     },
   });
 

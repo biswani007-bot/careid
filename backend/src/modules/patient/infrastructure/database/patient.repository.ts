@@ -55,27 +55,108 @@ export class PatientRepository implements IPatientRepository {
   }
 
   async createEmergencyContact(profileId: string, data: Partial<EmergencyContactEntity>): Promise<EmergencyContactEntity> {
-    return (await this.db.emergencyContact.create({
+    return await this.db.$transaction(async (tx) => {
+      const existingCount = await tx.emergencyContact.count({
+        where: { patientProfileId: profileId },
+      });
+      const shouldBePrimary = (data as any).isPrimary === true || existingCount === 0;
+      if (shouldBePrimary) {
+        await tx.emergencyContact.updateMany({
+          where: { patientProfileId: profileId, isPrimary: true },
+          data: { isPrimary: false },
+        });
+      }
+      return (await tx.emergencyContact.create({
+        data: {
+          patientProfileId: profileId,
+          name: data.name!,
+          relationship: data.relationship!,
+          phone: data.phone!,
+          isPrimary: shouldBePrimary,
+        },
+      })) as EmergencyContactEntity;
+    });
+  }
+
+  async updateEmergencyContact(profileId: string, data: Partial<EmergencyContactEntity>): Promise<EmergencyContactEntity> {
+    const existing = await this.findEmergencyContactByProfileId(profileId);
+    if (!existing) {
+      return this.createEmergencyContact(profileId, data);
+    }
+    return (await this.db.emergencyContact.update({
+      where: { id: existing.id },
       data: {
-        patientProfileId: profileId,
-        name: data.name!,
-        relationship: data.relationship!,
-        phone: data.phone!,
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.relationship !== undefined ? { relationship: data.relationship } : {}),
+        ...(data.phone !== undefined ? { phone: data.phone } : {}),
       },
     })) as EmergencyContactEntity;
   }
 
-  async updateEmergencyContact(profileId: string, data: Partial<EmergencyContactEntity>): Promise<EmergencyContactEntity> {
-    return (await this.db.emergencyContact.update({
+  async findEmergencyContactByProfileId(profileId: string): Promise<EmergencyContactEntity | null> {
+    return (await this.db.emergencyContact.findFirst({
       where: { patientProfileId: profileId },
-      data,
-    })) as EmergencyContactEntity;
+      orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+    })) as EmergencyContactEntity | null;
   }
 
-  async findEmergencyContactByProfileId(profileId: string): Promise<EmergencyContactEntity | null> {
-    return (await this.db.emergencyContact.findUnique({
+  async listEmergencyContacts(profileId: string): Promise<any[]> {
+    return await this.db.emergencyContact.findMany({
       where: { patientProfileId: profileId },
-    })) as EmergencyContactEntity | null;
+      orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
+    });
+  }
+
+  async findEmergencyContactById(id: string, profileId: string): Promise<any | null> {
+    return await this.db.emergencyContact.findFirst({
+      where: { id, patientProfileId: profileId },
+    });
+  }
+
+  async updateEmergencyContactById(
+    id: string,
+    profileId: string,
+    data: { name?: string; relationship?: string; phone?: string; isPrimary?: boolean },
+  ): Promise<any> {
+    return await this.db.$transaction(async (tx) => {
+      if (data.isPrimary === true) {
+        await tx.emergencyContact.updateMany({
+          where: { patientProfileId: profileId, isPrimary: true, NOT: { id } },
+          data: { isPrimary: false },
+        });
+      }
+      return await tx.emergencyContact.update({
+        where: { id },
+        data: {
+          ...(data.name !== undefined ? { name: data.name } : {}),
+          ...(data.relationship !== undefined ? { relationship: data.relationship } : {}),
+          ...(data.phone !== undefined ? { phone: data.phone } : {}),
+          ...(data.isPrimary !== undefined ? { isPrimary: data.isPrimary } : {}),
+        },
+      });
+    });
+  }
+
+  async deleteEmergencyContactById(id: string, profileId: string): Promise<void> {
+    await this.db.$transaction(async (tx) => {
+      const target = await tx.emergencyContact.findFirst({
+        where: { id, patientProfileId: profileId },
+      });
+      if (!target) return;
+      await tx.emergencyContact.delete({ where: { id } });
+      if (target.isPrimary) {
+        const nextPrimary = await tx.emergencyContact.findFirst({
+          where: { patientProfileId: profileId },
+          orderBy: { createdAt: 'asc' },
+        });
+        if (nextPrimary) {
+          await tx.emergencyContact.update({
+            where: { id: nextPrimary.id },
+            data: { isPrimary: true },
+          });
+        }
+      }
+    });
   }
 
   async createInsurancePolicy(profileId: string, data: any): Promise<any> {
@@ -233,8 +314,9 @@ export class PatientRepository implements IPatientRepository {
           { createdAt: 'desc' },
         ],
       }),
-      this.db.emergencyContact.findUnique({
+      this.db.emergencyContact.findFirst({
         where: { patientProfileId: profileId },
+        orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
       }),
       this.db.medicalRecord.findMany({
         where: {

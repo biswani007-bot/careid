@@ -145,7 +145,7 @@ export class PetService {
         user: { status: 'ACTIVE' },
         OR: [{ registrationExpiryDate: null }, { registrationExpiryDate: { gte: new Date() } }],
       },
-      select: { fullName: true },
+      select: { id: true, fullName: true },
     });
   }
 
@@ -179,11 +179,17 @@ export class PetService {
       vaccineName: v.vaccineName,
       administeredDate: v.administeredDate,
       dueDate: v.dueDate || undefined,
+      dose: v.dose || undefined,
       batchNumber: v.batchNumber || undefined,
       veterinarian: v.veterinarian || undefined,
       clinicName: v.clinicName || undefined,
       notes: v.notes || undefined,
+      doctorId: v.doctorId || undefined,
+      appointmentId: v.appointmentId || undefined,
+      clinicalRecordId: v.clinicalRecordId || undefined,
+      source: v.source || 'LEGACY_UNKNOWN',
       createdAt: v.createdAt.toISOString(),
+      updatedAt: v.updatedAt ? v.updatedAt.toISOString() : undefined,
     };
   }
 
@@ -209,12 +215,14 @@ export class PetService {
         petId: c.petId,
         doctorId: c.doctorId,
         doctorName: c.doctorName,
+        appointmentId: c.appointmentId || undefined,
         diagnosis: c.diagnosis,
         treatmentPlan: c.treatmentPlan || undefined,
         notes: c.notes || undefined,
         weightKg: c.weightKg !== null ? c.weightKg : undefined,
         temperatureC: c.temperatureC !== null ? c.temperatureC : undefined,
         createdAt: c.createdAt.toISOString(),
+        updatedAt: c.updatedAt ? c.updatedAt.toISOString() : undefined,
       })),
       createdAt: p.createdAt.toISOString(),
       updatedAt: p.updatedAt.toISOString(),
@@ -368,23 +376,116 @@ export class PetService {
     userId: string,
     roles: string[],
     dto: AddPetVaccinationDto,
+    isDoctorEndpoint = false,
   ): Promise<PetVaccinationResponseDto> {
     const pet = await this.petRepo.findPetById(petId);
     if (!pet) {
       throw new NotFoundException(`Pet with ID ${petId} not found`);
     }
 
-    await this.verifyPetAccess(pet, userId, roles);
+    const vaccineName = dto.vaccineName.trim();
+    const administeredDate = dto.administeredDate.trim();
+    if (!vaccineName || !administeredDate) {
+      throw new BadRequestException('Vaccine name and administration date are required');
+    }
+
+    let doctorId: string | null = null;
+    let veterinarianName: string | null = null;
+    let source: 'DOCTOR_RECORDED' | 'OWNER_REPORTED' = 'OWNER_REPORTED';
+    let verifiedDoctorProfile: any = null;
+
+    if (isDoctorEndpoint) {
+      const isClinicalOrAdmin =
+        this.isExplicitVeterinaryRole(roles) ||
+        this.isAdmin(roles) ||
+        (roles || []).includes('DOCTOR');
+      if (!isClinicalOrAdmin) {
+        throw new ForbiddenException('Only licensed veterinarians may record doctor-administered vaccinations');
+      }
+      verifiedDoctorProfile = this.isAdmin(roles)
+        ? await this.findAccreditedVeterinaryProfile(userId)
+        : pet.ownerUserId === userId
+          ? await this.assertVeterinaryAccreditation(userId, roles)
+          : await this.verifyPetAccess(pet, userId, roles);
+      doctorId = userId;
+      veterinarianName = verifiedDoctorProfile?.fullName?.trim() || null;
+      source = 'DOCTOR_RECORDED';
+    } else {
+      await this.verifyPetAccess(pet, userId, roles);
+      // Owner-reported records must never impersonate a verified veterinarian.
+      doctorId = null;
+      veterinarianName = null;
+      source = 'OWNER_REPORTED';
+    }
+
+    const appointmentId = dto.appointmentId?.trim() || null;
+    if (appointmentId && this.db) {
+      const appt = await this.db.appointment.findFirst({
+        where: { id: appointmentId, isDeleted: false },
+        select: { id: true, petId: true, doctorProfileId: true, status: true },
+      });
+      if (!appt) {
+        throw new NotFoundException(`Appointment '${appointmentId}' not found`);
+      }
+      if (!appt.petId || appt.petId !== petId) {
+        throw new BadRequestException('Appointment does not belong to this pet');
+      }
+      if (isDoctorEndpoint && !this.isAdmin(roles) && verifiedDoctorProfile?.id && appt.doctorProfileId !== verifiedDoctorProfile.id) {
+        throw new ForbiddenException('Only the assigned veterinarian may link a vaccination to this appointment');
+      }
+      if (appt.status === AppointmentStatus.CANCELLED || appt.status === AppointmentStatus.NO_SHOW) {
+        throw new BadRequestException(`Cannot record vaccination against appointment in status '${appt.status}'`);
+      }
+    }
+
+    const clinicalRecordId = dto.clinicalRecordId?.trim() || null;
+    if (clinicalRecordId && this.db) {
+      const encounter = await (this.db as any).petClinicalRecord.findUnique({
+        where: { id: clinicalRecordId },
+        select: { id: true, petId: true, appointmentId: true },
+      });
+      if (!encounter) {
+        throw new NotFoundException(`Clinical encounter '${clinicalRecordId}' not found`);
+      }
+      if (encounter.petId !== petId) {
+        throw new BadRequestException('Clinical encounter does not belong to this pet');
+      }
+      if (appointmentId && encounter.appointmentId && encounter.appointmentId !== appointmentId) {
+        throw new BadRequestException('Clinical encounter does not belong to the specified appointment');
+      }
+    }
+
+    // Prevent exact duplicate submissions while allowing legitimate repeat vaccines on other dates.
+    const batchNumber = dto.batchNumber?.trim() || null;
+    if (this.db) {
+      const existingDup = await (this.db as any).petVaccination.findFirst({
+        where: {
+          petId,
+          vaccineName: { equals: vaccineName, mode: 'insensitive' },
+          administeredDate,
+          batchNumber: batchNumber ? { equals: batchNumber, mode: 'insensitive' } : null,
+        },
+        select: { id: true },
+      });
+      if (existingDup) {
+        throw new ConflictException('This exact vaccination record has already been recorded for this pet');
+      }
+    }
 
     const added = await this.petRepo.addVaccination(petId, {
       petId,
-      vaccineName: dto.vaccineName,
-      administeredDate: dto.administeredDate,
-      dueDate: dto.dueDate || null,
-      batchNumber: dto.batchNumber || null,
-      veterinarian: dto.veterinarian || userId,
-      clinicName: dto.clinicName || null,
-      notes: dto.notes || null,
+      vaccineName,
+      administeredDate,
+      dueDate: dto.dueDate?.trim() || null,
+      dose: dto.dose?.trim() || null,
+      batchNumber,
+      veterinarian: veterinarianName,
+      clinicName: dto.clinicName?.trim() || null,
+      notes: dto.notes?.trim() || null,
+      doctorId,
+      appointmentId,
+      clinicalRecordId,
+      source,
     });
 
     if (!added) {
@@ -432,10 +533,45 @@ export class PetService {
     const diagnosis = dto.diagnosis.trim();
     if (!diagnosis) throw new BadRequestException('Clinical diagnosis is required');
 
+    const appointmentId = dto.appointmentId?.trim() || null;
+    if (appointmentId && this.db) {
+      const appt = await this.db.appointment.findFirst({
+        where: { id: appointmentId, isDeleted: false },
+        select: { id: true, petId: true, doctorProfileId: true, status: true },
+      });
+      if (!appt) {
+        throw new NotFoundException(`Appointment '${appointmentId}' not found`);
+      }
+      if (!appt.petId) {
+        throw new BadRequestException('Cannot link a veterinary encounter to a human appointment');
+      }
+      if (appt.petId !== petId) {
+        throw new BadRequestException('Appointment does not belong to this pet');
+      }
+      if (!this.isAdmin(roles) && (!profile || appt.doctorProfileId !== profile.id)) {
+        throw new ForbiddenException('Only the assigned veterinarian may document an encounter for this appointment');
+      }
+      if (
+        appt.status === AppointmentStatus.CANCELLED ||
+        appt.status === AppointmentStatus.COMPLETED ||
+        appt.status === AppointmentStatus.NO_SHOW
+      ) {
+        throw new BadRequestException(`Cannot document encounter for appointment in status '${appt.status}'`);
+      }
+      const existing = await (this.db as any).petClinicalRecord.findUnique({
+        where: { appointmentId },
+        select: { id: true },
+      });
+      if (existing) {
+        throw new ConflictException('A clinical encounter has already been recorded for this appointment');
+      }
+    }
+
     const created = await this.petRepo.addClinicalRecord(petId, {
       petId,
       doctorId: userId,
       doctorName: profile?.fullName?.trim() || undefined,
+      appointmentId,
       diagnosis,
       treatmentPlan: dto.treatmentPlan || null,
       notes: dto.notes || null,
@@ -452,12 +588,14 @@ export class PetService {
       petId: created.petId,
       doctorId: created.doctorId,
       doctorName: created.doctorName,
+      appointmentId: created.appointmentId || undefined,
       diagnosis: created.diagnosis,
       treatmentPlan: created.treatmentPlan || undefined,
       notes: created.notes || undefined,
       weightKg: created.weightKg !== null ? created.weightKg : undefined,
       temperatureC: created.temperatureC !== null ? created.temperatureC : undefined,
       createdAt: created.createdAt.toISOString(),
+      updatedAt: created.updatedAt ? created.updatedAt.toISOString() : undefined,
     };
   }
 
@@ -475,12 +613,14 @@ export class PetService {
       petId: c.petId,
       doctorId: c.doctorId,
       doctorName: c.doctorName,
+      appointmentId: c.appointmentId || undefined,
       diagnosis: c.diagnosis,
       treatmentPlan: c.treatmentPlan || undefined,
       notes: c.notes || undefined,
       weightKg: c.weightKg !== null ? c.weightKg : undefined,
       temperatureC: c.temperatureC !== null ? c.temperatureC : undefined,
       createdAt: c.createdAt.toISOString(),
+      updatedAt: c.updatedAt ? c.updatedAt.toISOString() : undefined,
     }));
   }
 

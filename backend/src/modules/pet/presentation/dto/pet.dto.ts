@@ -134,6 +134,11 @@ export class AddPetVaccinationDto {
   @IsString()
   batchNumber?: string;
 
+  @ApiProperty({ example: '1 mL SC', required: false })
+  @IsOptional()
+  @IsString()
+  dose?: string;
+
   @ApiProperty({ example: 'Dr. Sarah Wilson', required: false })
   @IsOptional()
   @IsString()
@@ -148,6 +153,16 @@ export class AddPetVaccinationDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @ApiPropertyOptional({ description: 'Optional appointment UUID when administered during a consultation' })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
+
+  @ApiPropertyOptional({ description: 'Optional clinical encounter UUID when administered during an encounter' })
+  @IsOptional()
+  @IsString()
+  clinicalRecordId?: string;
 }
 
 export class PetVaccinationResponseDto {
@@ -156,11 +171,17 @@ export class PetVaccinationResponseDto {
   @ApiProperty() vaccineName!: string;
   @ApiProperty() administeredDate!: string;
   @ApiProperty({ nullable: true }) dueDate?: string;
+  @ApiPropertyOptional({ nullable: true }) dose?: string;
   @ApiProperty({ nullable: true }) batchNumber?: string;
   @ApiProperty({ nullable: true }) veterinarian?: string;
   @ApiProperty({ nullable: true }) clinicName?: string;
   @ApiProperty({ nullable: true }) notes?: string;
+  @ApiPropertyOptional({ nullable: true }) doctorId?: string;
+  @ApiPropertyOptional({ nullable: true }) appointmentId?: string;
+  @ApiPropertyOptional({ nullable: true }) clinicalRecordId?: string;
+  @ApiPropertyOptional() source?: string;
   @ApiProperty() createdAt!: string;
+  @ApiPropertyOptional() updatedAt?: string;
 }
 
 export class CreatePetClinicalRecordDto {
@@ -188,6 +209,11 @@ export class CreatePetClinicalRecordDto {
   @IsOptional()
   @IsNumber()
   temperatureC?: number;
+
+  @ApiPropertyOptional({ description: 'Optional veterinary appointment UUID to link this consultation encounter' })
+  @IsOptional()
+  @IsString()
+  appointmentId?: string;
 }
 
 export class PetClinicalRecordResponseDto {
@@ -195,12 +221,14 @@ export class PetClinicalRecordResponseDto {
   @ApiProperty() petId!: string;
   @ApiProperty() doctorId!: string;
   @ApiPropertyOptional() doctorName?: string;
+  @ApiPropertyOptional({ nullable: true }) appointmentId?: string;
   @ApiProperty() diagnosis!: string;
   @ApiPropertyOptional() treatmentPlan?: string;
   @ApiPropertyOptional() notes?: string;
   @ApiPropertyOptional() weightKg?: number;
   @ApiPropertyOptional() temperatureC?: number;
   @ApiProperty() createdAt!: string;
+  @ApiPropertyOptional() updatedAt?: string;
 }
 
 export class PetTimelineItemDto {

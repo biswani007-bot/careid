@@ -1427,19 +1427,11 @@ class _AppointmentsOverviewScreenState
                         Expanded(
                           child: GestureDetector(
                             onTap: () {
-                              if (_isVeterinarian) {
-                                Navigator.pushNamed(
-                                  context,
-                                  AppRoutes.petRecords,
-                                  arguments: {'petId': item.rawAppointment.patient.id},
-                                );
-                              } else {
-                                Navigator.pushNamed(
-                                  context,
-                                  AppRoutes.appointmentDetails,
-                                  arguments: item.rawAppointment,
-                                );
-                              }
+                              Navigator.pushNamed(
+                                context,
+                                AppRoutes.appointmentDetails,
+                                arguments: item.rawAppointment,
+                              );
                             },
                             child: Container(
                               height: 40,

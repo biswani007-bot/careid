@@ -22,6 +22,7 @@ export class EmergencyContactEntity {
   name!: string;
   relationship!: string;
   phone!: string;
+  isPrimary?: boolean;
   createdAt!: Date;
   updatedAt!: Date;
 }

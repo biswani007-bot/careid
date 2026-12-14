@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useNavigate, useLocation } from 'react-router-do
 import {
   Activity,
   Bell,
+  Calendar,
   ChevronDown,
   HelpCircle,
   LayoutDashboard,
@@ -286,6 +287,18 @@ export const VeterinaryLayout: React.FC = () => {
               aria-hidden="true"
             />
             <span>Office Chat</span>
+          </NavLink>
+          <NavLink
+            to="/veterinary/appointments"
+            className={({ isActive }) => cn(
+              'w-full min-h-11 flex items-center gap-3 px-3 py-1 rounded-full text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:ring-inset',
+              isActive
+                ? 'bg-[#3f1d8b] text-[#ab8efd] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
+                : 'text-[#494552] hover:bg-slate-200/60 hover:text-[#191c1d]'
+            )}
+          >
+            <Calendar className="size-5 shrink-0" aria-hidden="true" />
+            <span>Appointments</span>
           </NavLink>
           <h2 className="px-3 pt-4 pb-1 text-xs font-semibold uppercase tracking-wide text-[#494552]">
             Clinical Management

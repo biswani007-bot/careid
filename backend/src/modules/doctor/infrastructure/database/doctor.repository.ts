@@ -1631,7 +1631,7 @@ export class DoctorRepository implements IDoctorRepository {
           user: {
             select: { id: true, phone: true, email: true, status: true },
           },
-          emergencyContact: true,
+          emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
         },
         orderBy: { updatedAt: 'desc' },
       }),
@@ -1655,7 +1655,7 @@ export class DoctorRepository implements IDoctorRepository {
         user: {
           select: { id: true, phone: true, email: true, status: true, createdAt: true },
         },
-        emergencyContact: true,
+        emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
       },
     });
   }
@@ -1987,7 +1987,7 @@ export class DoctorRepository implements IDoctorRepository {
             lastName: true,
             dateOfBirth: true,
             gender: true,
-            emergencyContact: true,
+            emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
             user: {
               select: {
                 id: true,
@@ -2019,7 +2019,7 @@ export class DoctorRepository implements IDoctorRepository {
             lastName: true,
             dateOfBirth: true,
             gender: true,
-            emergencyContact: true,
+            emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
             user: {
               select: {
                 id: true,
@@ -2137,7 +2137,7 @@ export class DoctorRepository implements IDoctorRepository {
               lastName: true,
               dateOfBirth: true,
               gender: true,
-              emergencyContact: true,
+              emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
               user: {
                 select: {
                   id: true,
@@ -2340,7 +2340,7 @@ export class DoctorRepository implements IDoctorRepository {
                 lastName: true,
                 dateOfBirth: true,
                 gender: true,
-                emergencyContact: true,
+                emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
                 user: {
                   select: {
                     id: true,
@@ -2763,7 +2763,7 @@ export class DoctorRepository implements IDoctorRepository {
       },
       include: {
         user: true,
-        emergencyContact: true,
+        emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
       },
     });
   }

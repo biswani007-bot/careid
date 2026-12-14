@@ -176,19 +176,20 @@ class CountryCodeHelper {
     try {
       final parsed = PhoneNumber.parse(raw);
       final iso = parsed.isoCode.name;
-      return byIso(iso);
+      final exact = byIso(iso);
+      if (exact != null) return exact;
     } catch (_) {
-      // Fall back: match by longest dial code prefix
-      CountryCodeItem? best;
-      for (final c in allCountries) {
-        if (raw.startsWith(c.dialCode)) {
-          if (best == null || c.dialCode.length > best.dialCode.length) {
-            best = c;
-          }
+      // Fall back to longest dial code prefix below.
+    }
+    CountryCodeItem? best;
+    for (final c in allCountries) {
+      if (raw.startsWith(c.dialCode)) {
+        if (best == null || c.dialCode.length > best.dialCode.length) {
+          best = c;
         }
       }
-      return best;
     }
+    return best;
   }
 
   /// Extracts the national (subscriber) number from an E.164 string.

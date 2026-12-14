@@ -715,20 +715,36 @@ class StartVisitResult {
 
   factory StartVisitResult.fromJson(Map<String, dynamic> json) {
     final fmId = json['familyMemberId']?.toString();
+    final petId = json['petId']?.toString();
     final subjectType = json['clinicalSubjectType']?.toString() ?? '';
     final bookingId = json['bookingAccountId']?.toString() ?? '';
     final subjectId = json['clinicalSubjectId']?.toString() ?? '';
-    if (bookingId.isEmpty || subjectId.isEmpty ||
+    final encounterId = json['encounterId']?.toString() ?? '';
+    final isPet = subjectType == 'PET' &&
+        (fmId == null || fmId.isEmpty) &&
+        petId != null &&
+        petId.isNotEmpty &&
+        subjectId == petId;
+    final isSelf = subjectType == 'SELF' &&
+        (fmId == null || fmId.isEmpty) &&
+        subjectId == bookingId &&
+        encounterId.isNotEmpty;
+    final isFamily = subjectType == 'FAMILY_MEMBER' &&
+        fmId != null &&
+        fmId.isNotEmpty &&
+        fmId != bookingId &&
+        subjectId == fmId &&
+        encounterId.isNotEmpty;
+    if (bookingId.isEmpty ||
+        subjectId.isEmpty ||
         (json['appointmentId']?.toString() ?? '').isEmpty ||
-        (json['encounterId']?.toString() ?? '').isEmpty ||
         (json['doctorId']?.toString() ?? '').isEmpty ||
-        !(subjectType == 'SELF' && fmId == null && subjectId == bookingId ||
-          subjectType == 'FAMILY_MEMBER' && fmId != null && fmId.isNotEmpty && fmId != bookingId && subjectId == fmId)) {
+        !(isPet || isSelf || isFamily)) {
       throw const FormatException('Invalid visit clinical subject context');
     }
     return StartVisitResult(
       appointmentId: json['appointmentId']?.toString() ?? '',
-      encounterId: json['encounterId']?.toString() ?? '',
+      encounterId: encounterId,
       medicalRecordId: json['medicalRecordId']?.toString(),
       doctorId: json['doctorId']?.toString() ?? '',
       bookingAccountId: bookingId,
@@ -1075,10 +1091,15 @@ class PetVaccinationItem {
   final String vaccineName;
   final String administeredDate;
   final String? dueDate;
+  final String? dose;
   final String? batchNumber;
   final String? veterinarian;
   final String? clinicName;
   final String? notes;
+  final String? doctorId;
+  final String? appointmentId;
+  final String? clinicalRecordId;
+  final String? source;
   final String? createdAt;
 
   PetVaccinationItem({
@@ -1087,10 +1108,15 @@ class PetVaccinationItem {
     required this.vaccineName,
     required this.administeredDate,
     this.dueDate,
+    this.dose,
     this.batchNumber,
     this.veterinarian,
     this.clinicName,
     this.notes,
+    this.doctorId,
+    this.appointmentId,
+    this.clinicalRecordId,
+    this.source,
     this.createdAt,
   });
 
@@ -1101,10 +1127,15 @@ class PetVaccinationItem {
       vaccineName: (json['vaccineName'] ?? '').toString(),
       administeredDate: (json['administeredDate'] ?? '').toString(),
       dueDate: json['dueDate']?.toString(),
+      dose: json['dose']?.toString(),
       batchNumber: json['batchNumber']?.toString(),
       veterinarian: json['veterinarian']?.toString(),
       clinicName: json['clinicName']?.toString(),
       notes: json['notes']?.toString(),
+      doctorId: json['doctorId']?.toString(),
+      appointmentId: json['appointmentId']?.toString(),
+      clinicalRecordId: json['clinicalRecordId']?.toString(),
+      source: json['source']?.toString(),
       createdAt: json['createdAt']?.toString(),
     );
   }
@@ -1115,6 +1146,7 @@ class PetClinicalRecordItem {
   final String petId;
   final String doctorId;
   final String? doctorName;
+  final String? appointmentId;
   final String diagnosis;
   final String? treatmentPlan;
   final String? notes;
@@ -1127,6 +1159,7 @@ class PetClinicalRecordItem {
     required this.petId,
     required this.doctorId,
     this.doctorName,
+    this.appointmentId,
     required this.diagnosis,
     this.treatmentPlan,
     this.notes,
@@ -1141,6 +1174,7 @@ class PetClinicalRecordItem {
       petId: (json['petId'] ?? '').toString(),
       doctorId: (json['doctorId'] ?? '').toString(),
       doctorName: json['doctorName']?.toString(),
+      appointmentId: json['appointmentId']?.toString(),
       diagnosis: (json['diagnosis'] ?? '').toString(),
       treatmentPlan: json['treatmentPlan']?.toString(),
       notes: json['notes']?.toString(),

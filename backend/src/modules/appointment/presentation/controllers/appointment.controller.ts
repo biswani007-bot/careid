@@ -355,7 +355,7 @@ export class AppointmentController {
   }
 
   @Post(':id/complete-consultation')
-  @Roles('DOCTOR')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET')
   @HttpCode(HttpStatus.OK)
   async completeConsultation(@Req() req: any, @Param('id') id: string) {
     return this.appointmentService.completeDocumentedConsultation(req.user.userId, id, req.user.roles || []);

@@ -4,11 +4,17 @@ export interface PetVaccination {
   vaccineName: string;
   administeredDate: string;
   dueDate?: string | null;
+  dose?: string | null;
   batchNumber?: string | null;
   veterinarian?: string | null;
   clinicName?: string | null;
   notes?: string | null;
+  doctorId?: string | null;
+  appointmentId?: string | null;
+  clinicalRecordId?: string | null;
+  source?: string | null;
   createdAt: Date;
+  updatedAt?: Date;
 }
 
 export interface PetClinicalRecord {
@@ -16,12 +22,14 @@ export interface PetClinicalRecord {
   petId: string;
   doctorId: string;
   doctorName?: string;
+  appointmentId?: string | null;
   diagnosis: string;
   treatmentPlan?: string | null;
   notes?: string | null;
   weightKg?: number | null;
   temperatureC?: number | null;
   createdAt: Date;
+  updatedAt?: Date;
 }
 
 export interface PetRecord {

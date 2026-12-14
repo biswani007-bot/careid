@@ -1591,6 +1591,7 @@ class PetService {
     String? notes,
     double? weightKg,
     double? temperatureC,
+    String? appointmentId,
   }) async {
     final body = <String, dynamic>{
       'diagnosis': diagnosis.trim(),
@@ -1598,6 +1599,7 @@ class PetService {
       if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
       if (weightKg != null) 'weightKg': weightKg,
       if (temperatureC != null) 'temperatureC': temperatureC,
+      if (appointmentId != null && appointmentId.trim().isNotEmpty) 'appointmentId': appointmentId.trim(),
     };
     final response = await _client.post<PetClinicalRecordItem>(
       ApiConstants.doctorPetRecords(petId),
@@ -1608,6 +1610,43 @@ class PetService {
           return PetClinicalRecordItem.fromJson(payload);
         }
         throw StateError('Invalid clinical record payload');
+      },
+    );
+    return response.data;
+  }
+
+  Future<PetVaccinationItem?> addPetVaccination({
+    required String petId,
+    required String vaccineName,
+    required String administeredDate,
+    String? dueDate,
+    String? dose,
+    String? batchNumber,
+    String? clinicName,
+    String? notes,
+    String? appointmentId,
+    String? clinicalRecordId,
+  }) async {
+    final body = <String, dynamic>{
+      'vaccineName': vaccineName.trim(),
+      'administeredDate': administeredDate.trim(),
+      if (dueDate != null && dueDate.trim().isNotEmpty) 'dueDate': dueDate.trim(),
+      if (dose != null && dose.trim().isNotEmpty) 'dose': dose.trim(),
+      if (batchNumber != null && batchNumber.trim().isNotEmpty) 'batchNumber': batchNumber.trim(),
+      if (clinicName != null && clinicName.trim().isNotEmpty) 'clinicName': clinicName.trim(),
+      if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      if (appointmentId != null && appointmentId.trim().isNotEmpty) 'appointmentId': appointmentId.trim(),
+      if (clinicalRecordId != null && clinicalRecordId.trim().isNotEmpty) 'clinicalRecordId': clinicalRecordId.trim(),
+    };
+    final response = await _client.post<PetVaccinationItem>(
+      ApiConstants.doctorPetVaccinations(petId),
+      body: body,
+      fromJsonT: (json) {
+        if (json is Map<String, dynamic>) {
+          final payload = (json['data'] is Map<String, dynamic>) ? json['data'] as Map<String, dynamic> : json;
+          return PetVaccinationItem.fromJson(payload);
+        }
+        throw StateError('Invalid vaccination payload');
       },
     );
     return response.data;

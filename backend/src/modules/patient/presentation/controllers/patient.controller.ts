@@ -7,6 +7,10 @@ import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, A
 import { UploadPatientPhotoDto } from '../dto/upload-patient-photo.dto';
 import { AuthGuard } from '@nestjs/passport';
 import { PatientService } from '../../application/use-cases/patient.service';
+import {
+  NearbyHospitalsService,
+  NearbyHospitalsResponseDto,
+} from '../../application/services/nearby-hospitals.service';
 import { OnboardDemographicsDto, OnboardDemographicsResponseDto } from '../dto/onboard-demographics.dto';
 import { OnboardEmergencyInfoDto, OnboardEmergencyInfoResponseDto } from '../dto/onboard-emergency-info.dto';
 import { OnboardFamilyInviteDto, OnboardFamilyInviteResponseDto } from '../dto/onboard-family-invite.dto';
@@ -23,13 +27,21 @@ import { UpdatePreferencesDto } from '../dto/update-preferences.dto';
 import { UpdateMedicalSummaryDto } from '../dto/update-medical-summary.dto';
 import { FullPatientProfileResponseDto } from '../dto/full-patient-profile.dto';
 import { ProfileCompletionResponseDto, ProfileTimelineResponseDto } from '../dto/profile-completion.dto';
+import {
+  CreateEmergencyContactDto,
+  UpdateEmergencyContactDto,
+  EmergencyContactResponseDto,
+} from '../dto/emergency-contact.dto';
 
 @ApiTags('Patients')
 @Controller('patients')
 @UseGuards(AuthGuard('jwt'))
 @ApiBearerAuth('JWT-Auth')
 export class PatientController {
-  constructor(private readonly patientService: PatientService) {}
+  constructor(
+    private readonly patientService: PatientService,
+    private readonly nearbyHospitalsService: NearbyHospitalsService,
+  ) {}
 
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
@@ -297,6 +309,60 @@ export class PatientController {
   @SwaggerResponse({ status: 200, description: 'Profile activity summary' })
   async getProfileActivity(@Req() req: any): Promise<any> {
     return this.patientService.getProfileActivity(req.user.userId);
+  }
+
+  @Get('me/emergency-contacts')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List authenticated patient emergency contacts' })
+  @SwaggerResponse({ status: 200, type: [EmergencyContactResponseDto] })
+  async listEmergencyContacts(@Req() req: any): Promise<EmergencyContactResponseDto[]> {
+    return this.patientService.listEmergencyContacts(req.user.userId);
+  }
+
+  @Post('me/emergency-contacts')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Add a new emergency contact for the authenticated patient' })
+  @SwaggerResponse({ status: 201, type: EmergencyContactResponseDto })
+  async createEmergencyContact(
+    @Req() req: any,
+    @Body() dto: CreateEmergencyContactDto,
+  ): Promise<EmergencyContactResponseDto> {
+    return this.patientService.createEmergencyContact(req.user.userId, dto);
+  }
+
+  @Patch('me/emergency-contacts/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update an emergency contact belonging to the authenticated patient' })
+  @SwaggerResponse({ status: 200, type: EmergencyContactResponseDto })
+  async updateEmergencyContactById(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() dto: UpdateEmergencyContactDto,
+  ): Promise<EmergencyContactResponseDto> {
+    return this.patientService.updateEmergencyContact(req.user.userId, id, dto);
+  }
+
+  @Delete('me/emergency-contacts/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete an emergency contact belonging to the authenticated patient' })
+  @SwaggerResponse({ status: 200, description: 'Emergency contact deleted' })
+  async deleteEmergencyContact(
+    @Req() req: any,
+    @Param('id') id: string,
+  ): Promise<{ success: boolean; deletedId: string }> {
+    return this.patientService.deleteEmergencyContact(req.user.userId, id);
+  }
+
+  @Get('me/nearby-hospitals')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Find nearby hospitals via Google Places API (server-side key)' })
+  @SwaggerResponse({ status: 200, description: 'Normalized nearby hospitals sorted by straight-line distance' })
+  async getNearbyHospitals(
+    @Query('lat') lat: string,
+    @Query('lng') lng: string,
+    @Query('radius') radius?: string,
+  ): Promise<NearbyHospitalsResponseDto> {
+    return this.nearbyHospitalsService.findNearbyHospitals(lat, lng, radius);
   }
 
   @Delete('me')

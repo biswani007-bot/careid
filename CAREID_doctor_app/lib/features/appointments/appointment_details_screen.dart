@@ -131,6 +131,7 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
         }
       }
 
+      final isPet = apt.pet != null;
       final isFamily = apt.isFamilyMember;
       final fmId = apt.familyMemberId ?? '';
       final patientId =
@@ -143,14 +144,16 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
       List<Map<String, dynamic>> vaultRecords = [];
 
       final preAuth = apt.preAuthorizedVaultRecords;
-      if (preAuth != null && preAuth['records'] is List) {
+      if (!isPet && preAuth != null && preAuth['records'] is List) {
         vaultRecords = (preAuth['records'] as List)
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
       }
 
-      if (isFamily && fmId.isNotEmpty) {
+      if (isPet) {
+        subjectProfile = Map<String, dynamic>.from(apt.pet!);
+      } else if (isFamily && fmId.isNotEmpty) {
         // Strictly load dependent clinical profile only — NEVER guardian profile/insurance/records
         subjectProfile = await DoctorService()
             .getFamilyClinicalSubjectProfile(fmId)
@@ -344,10 +347,33 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
       final result = await AppointmentService().startVisit(_liveApt!.id);
       if (!mounted) return;
       final appointment = _liveApt!;
+      if (appointment.pet != null) {
+        final petId = appointment.pet!['id']?.toString() ?? '';
+        if (petId.isEmpty) {
+          throw StateError('Missing pet ID for veterinary appointment');
+        }
+        setState(() {
+          _statusOverride = result.status.isNotEmpty ? result.status : 'IN_PROGRESS';
+        });
+        await Navigator.pushNamed(
+          context,
+          AppRoutes.petRecords,
+          arguments: {
+            'petId': petId,
+            'appointmentId': appointment.id,
+            'appointmentNumber': appointment.appointmentNumber,
+            'appointmentStatus': _statusOverride ?? 'IN_PROGRESS',
+            'consultationMode': true,
+          },
+        );
+        if (mounted) {
+          _loadAll(appointment.id, appointment.patientProfileId ?? '');
+        }
+        return;
+      }
       if (result.appointmentId != appointment.id ||
           result.bookingAccountId != appointment.patientProfileId ||
           result.doctorId != appointment.doctorProfileId ||
-          appointment.pet != null ||
           result.clinicalSubjectType != (appointment.clinicalSubjectType ?? appointment.recipientType) ||
           result.familyMemberId != appointment.familyMemberId) {
         throw StateError('Visit clinical subject does not match appointment');
@@ -464,8 +490,11 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
                       _buildTitleHeader(),
                       const SizedBox(height: 16),
                       _buildTopStatusHero(context),
-                      const SizedBox(height: 16),
-                      _buildClinicalAlertsBanner(),
+                      if (!(_liveApt?.pet != null ||
+                          _baseApt?.patient.clinicalSubjectType == 'PET')) ...[
+                        const SizedBox(height: 16),
+                        _buildClinicalAlertsBanner(),
+                      ],
                       const SizedBox(height: 16),
                       _buildPatientSummaryCard(context),
                       const SizedBox(height: 16),
@@ -921,7 +950,9 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
                             borderRadius: BorderRadius.circular(9999),
                           ),
                           child: Text(
-                            isFamily ? 'FAMILY_MEMBER' : 'SELF',
+                            _liveApt?.pet != null
+                                ? 'PET'
+                                : (isFamily ? 'FAMILY_MEMBER' : 'SELF'),
                             style: TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
                               fontSize: 10,
@@ -949,7 +980,22 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
             ],
           ),
           const Divider(height: 24),
-          if (isFamily) ...[
+          if (_liveApt?.pet != null ||
+              _baseApt?.patient.clinicalSubjectType == 'PET') ...[
+            _infoRow(
+              'Species',
+              (_liveApt?.pet?['species']?.toString().trim().isNotEmpty ?? false)
+                  ? _liveApt!.pet!['species'].toString()
+                  : (pat.gender.isNotEmpty ? pat.gender : 'Pet'),
+            ),
+            const SizedBox(height: 8),
+            _infoRow(
+              'Booked By (Guardian)',
+              a.guardianDisplayName.isNotEmpty
+                  ? a.guardianDisplayName
+                  : (a.effectiveBookingAccountId ?? 'Guardian Account'),
+            ),
+          ] else if (isFamily) ...[
             _infoRow(
               'Relationship',
               (pat.relationship != null && pat.relationship!.isNotEmpty)
@@ -1022,75 +1068,78 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
           _infoRow('Room', isTele ? 'Virtual' : (roomNum ?? 'Not assigned')),
           const SizedBox(height: 6),
           _infoRow('Reason for Visit', reason),
-          const Divider(height: 24),
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Pre-authorized Vault Records',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF191C1D),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0x1A006971),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  '${_vaultRecords.length} Shared',
-                  style: const TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF006971),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (_vaultRecords.isEmpty)
-            const Text(
-              'No records shared for this appointment',
-              style: TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 13,
-                color: Color(0xFF7A7583),
-              ),
-            )
-          else
-            ..._vaultRecords
-                .take(5)
-                .map(
-                  (r) => ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(
-                      Icons.description_outlined,
-                      color: Color(0xFF28006D),
+          if (!(_liveApt?.pet != null ||
+              _baseApt?.patient.clinicalSubjectType == 'PET')) ...[
+            const Divider(height: 24),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Pre-authorized Vault Records',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF191C1D),
                     ),
-                    title: Text(
-                      r['title']?.toString() ?? 'Medical Record',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0x1A006971),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    '${_vaultRecords.length} Shared',
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF006971),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (_vaultRecords.isEmpty)
+              const Text(
+                'No records shared for this appointment',
+                style: TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13,
+                  color: Color(0xFF7A7583),
+                ),
+              )
+            else
+              ..._vaultRecords
+                  .take(5)
+                  .map(
+                    (r) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(
+                        Icons.description_outlined,
+                        color: Color(0xFF28006D),
+                      ),
+                      title: Text(
+                        r['title']?.toString() ?? 'Medical Record',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: Text(
+                        (r['recordType'] ?? r['category'] ?? '').toString(),
+                        style: const TextStyle(fontSize: 11),
                       ),
                     ),
-                    subtitle: Text(
-                      (r['recordType'] ?? r['category'] ?? '').toString(),
-                      style: const TextStyle(fontSize: 11),
-                    ),
                   ),
-                ),
+          ],
         ],
       ),
     );
@@ -1154,9 +1203,12 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
         (_liveApt?.bookingSource ?? '').toUpperCase() == 'REFERRED' &&
         _liveApt?.referralId != null;
     final canStartVisit = _isAuthorizedDoctor && _isEligibleStatus;
-    final startLabel = _effectiveStatus == 'IN_PROGRESS'
-        ? 'Resume Visit'
-        : 'Start Visit';
+    final isPet = _liveApt?.pet != null || _baseApt?.patient.clinicalSubjectType == 'PET';
+    final startLabel = isPet
+        ? (_effectiveStatus == 'IN_PROGRESS'
+            ? 'Continue Consultation'
+            : 'Start Consultation')
+        : (_effectiveStatus == 'IN_PROGRESS' ? 'Resume Visit' : 'Start Visit');
     String? disabledReason;
     if (!canStartVisit) {
       if (!_isAuthorizedDoctor) {
@@ -1170,10 +1222,32 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_isAuthorizedDoctor && _effectiveStatus == 'IN_PROGRESS')
+        if (!isPet && _isAuthorizedDoctor && _effectiveStatus == 'IN_PROGRESS')
           OutlinedButton(onPressed: _isDocumentingConsultation ? null : _documentConsultation, child: const Text('Document and Finalize Consultation')),
-        if (_isAuthorizedDoctor && _effectiveStatus == 'IN_PROGRESS')
+        if (!isPet && _isAuthorizedDoctor && _effectiveStatus == 'IN_PROGRESS')
           OutlinedButton(key: const Key('complete_documented_consultation'), onPressed: _isCompletingConsultation ? null : _completeDocumentedConsultation, child: const Text('Complete Documented Consultation')),
+        if (isPet && _liveApt != null && _effectiveStatus == 'COMPLETED') ...[
+          OutlinedButton.icon(
+            onPressed: () {
+              final petId = _liveApt!.pet?['id']?.toString() ?? _baseApt?.patient.id ?? '';
+              if (petId.isEmpty) return;
+              Navigator.pushNamed(
+                context,
+                AppRoutes.petRecords,
+                arguments: {
+                  'petId': petId,
+                  'appointmentId': _liveApt!.id,
+                  'appointmentNumber': _liveApt!.appointmentNumber,
+                  'appointmentStatus': 'COMPLETED',
+                  'consultationMode': true,
+                },
+              );
+            },
+            icon: const Icon(Icons.pets_rounded, size: 18),
+            label: const Text('View Pet Records'),
+          ),
+          const SizedBox(height: 10),
+        ],
         ElevatedButton(
           onPressed: () {
             Navigator.pushNamed(

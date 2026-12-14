@@ -9,6 +9,14 @@ export interface IPatientRepository {
   createEmergencyContact(profileId: string, data: Partial<EmergencyContactEntity>): Promise<EmergencyContactEntity>;
   updateEmergencyContact(profileId: string, data: Partial<EmergencyContactEntity>): Promise<EmergencyContactEntity>;
   findEmergencyContactByProfileId(profileId: string): Promise<EmergencyContactEntity | null>;
+  listEmergencyContacts(profileId: string): Promise<EmergencyContactEntity[]>;
+  findEmergencyContactById(id: string, profileId: string): Promise<EmergencyContactEntity | null>;
+  updateEmergencyContactById(
+    id: string,
+    profileId: string,
+    data: { name?: string; relationship?: string; phone?: string; isPrimary?: boolean },
+  ): Promise<EmergencyContactEntity>;
+  deleteEmergencyContactById(id: string, profileId: string): Promise<void>;
 
   createInsurancePolicy(profileId: string, data: any): Promise<any>;
   updateInsurancePolicy(profileId: string, data: any): Promise<any>;

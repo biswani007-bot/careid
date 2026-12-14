@@ -43,12 +43,15 @@ const appointmentIncludes = {
           email: true,
         },
       },
-      emergencyContact: {
+      emergencyContacts: {
+        orderBy: [{ isPrimary: 'desc' as const }, { createdAt: 'asc' as const }],
+        take: 1,
         select: {
           id: true,
           name: true,
           relationship: true,
           phone: true,
+          isPrimary: true,
         },
       },
       insurancePolicies: {

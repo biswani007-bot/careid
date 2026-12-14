@@ -168,7 +168,7 @@ model PatientProfile {
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
   user                    User                            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  emergencyContact        EmergencyContact?
+  emergencyContacts       EmergencyContact[]
   familyMembers           FamilyMember[]
   familyConsents          FamilyConsent[]
   consentRecords          ConsentRecord[]
@@ -205,15 +205,18 @@ model PatientProfile {
 
 model EmergencyContact {
   id               String   @id @default(uuid())
-  patientProfileId String   @unique @map("patient_profile_id")
+  patientProfileId String   @map("patient_profile_id")
   name             String
   relationship     String
   phone            String
+  isPrimary        Boolean  @default(false) @map("is_primary")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @updatedAt @map("updated_at")
 
   patientProfile PatientProfile @relation(fields: [patientProfileId], references: [id], onDelete: Cascade)
 
+  @@unique([patientProfileId, phone])
+  @@index([patientProfileId])
   @@map("emergency_contacts")
 }
 
@@ -2157,6 +2160,8 @@ model Appointment {
   rescheduledTo       Appointment[]              @relation("RescheduledAppointments")
   safetyHolds         SafetyHoldRecord[]
   medicalEncounter    MedicalEncounter?
+  petClinicalRecord   PetClinicalRecord?
+  petVaccinations     PetVaccination[]
   procedureLinks      AppointmentProcedureLink[]
 
   @@index([patientProfileId, appointmentDate])
@@ -3905,20 +3910,31 @@ model PetSpecies {
 }
 
 model PetVaccination {
-  id               String   @id @default(uuid())
-  petId            String   @map("pet_id")
-  vaccineName      String   @map("vaccine_name")
-  administeredDate String   @map("administered_date")
-  dueDate          String?  @map("due_date")
-  batchNumber      String?  @map("batch_number")
+  id               String    @id @default(uuid())
+  petId            String    @map("pet_id")
+  vaccineName      String    @map("vaccine_name")
+  administeredDate String    @map("administered_date")
+  dueDate          String?   @map("due_date")
+  dose             String?
+  batchNumber      String?   @map("batch_number")
   veterinarian     String?
-  clinicName       String?  @map("clinic_name")
+  clinicName       String?   @map("clinic_name")
   notes            String?
-  createdAt        DateTime @default(now()) @map("created_at")
+  doctorId         String?   @map("doctor_id")
+  appointmentId    String?   @map("appointment_id")
+  clinicalRecordId String?   @map("clinical_record_id")
+  source           String    @default("LEGACY_UNKNOWN")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
 
-  pet Pet @relation(fields: [petId], references: [id], onDelete: Cascade)
+  pet            Pet                @relation(fields: [petId], references: [id], onDelete: Cascade)
+  appointment    Appointment?       @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  clinicalRecord PetClinicalRecord? @relation(fields: [clinicalRecordId], references: [id], onDelete: SetNull)
 
   @@index([petId])
+  @@index([doctorId])
+  @@index([appointmentId])
+  @@index([clinicalRecordId])
   @@map("pet_vaccinations")
 }
 
@@ -3927,17 +3943,22 @@ model PetClinicalRecord {
   petId         String   @map("pet_id")
   doctorId      String   @map("doctor_id")
   doctorName    String?  @map("doctor_name")
+  appointmentId String?  @unique @map("appointment_id")
   diagnosis     String
   treatmentPlan String?  @map("treatment_plan")
   notes         String?
   weightKg      Float?   @map("weight_kg")
   temperatureC  Float?   @map("temperature_c")
   createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
 
-  pet Pet @relation(fields: [petId], references: [id], onDelete: Cascade)
+  pet          Pet              @relation(fields: [petId], references: [id], onDelete: Cascade)
+  appointment  Appointment?     @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  vaccinations PetVaccination[]
 
   @@index([petId])
   @@index([doctorId])
+  @@index([appointmentId])
   @@map("pet_clinical_records")
 }
 

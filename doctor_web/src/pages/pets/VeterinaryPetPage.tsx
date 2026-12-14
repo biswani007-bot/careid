@@ -62,10 +62,16 @@ export const VeterinaryPetPage: React.FC = () => {
   const [vaccinations, setVaccinations] = useState<PetVaccination[]>([]);
   const [timelineItems, setTimelineItems] = useState<PetTimelineItem[]>([]);
   const [activeTab, setActiveTab] = useState<'encounters' | 'vaccinations' | 'timeline'>('encounters');
+  const queryParams = new URLSearchParams(location.search);
+  const activeAppointmentId = queryParams.get('appointmentId')?.trim() || '';
+  const initialAppointmentStatus = queryParams.get('status')?.trim().toUpperCase() || '';
+  const [appointmentStatus, setAppointmentStatus] = useState<string>(initialAppointmentStatus);
+  const [isCompletingConsultation, setIsCompletingConsultation] = useState(false);
 
   useEffect(() => {
     const requestedTab = new URLSearchParams(location.search).get('tab');
     setActiveTab(requestedTab === 'vaccinations' ? 'vaccinations' : 'encounters');
+    setAppointmentStatus(new URLSearchParams(location.search).get('status')?.trim().toUpperCase() || '');
   }, [location.key, location.search]);
 
   const encounterPending = useRef(false);
@@ -94,6 +100,7 @@ export const VeterinaryPetPage: React.FC = () => {
     vaccineName: '',
     administeredDate: new Date().toISOString().split('T')[0],
     dueDate: '',
+    dose: '',
     batchNumber: '',
     veterinarian: '',
     clinicName: '',
@@ -186,7 +193,10 @@ export const VeterinaryPetPage: React.FC = () => {
     setIsSubmitting(true);
     setModalError(null);
     try {
-      const rec = await doctorPetService.addClinicalRecord(selectedPet.id, encounterForm);
+      const rec = await doctorPetService.addClinicalRecord(selectedPet.id, {
+        ...encounterForm,
+        ...(activeAppointmentId ? { appointmentId: activeAppointmentId } : {}),
+      });
       if (activePetId.current !== selectedPet.id) return;
       setClinicalRecords((current) => [rec, ...current]);
       doctorPetService.getPetTimeline(selectedPet.id).then((records) => {
@@ -221,7 +231,14 @@ export const VeterinaryPetPage: React.FC = () => {
     setIsSubmittingVaccination(true);
     setVaccinationModalError(null);
     try {
-      const vac = await doctorPetService.addVaccination(selectedPet.id, vaccinationForm);
+      const linkedEncounter = activeAppointmentId
+        ? clinicalRecords.find((r) => r.appointmentId === activeAppointmentId)
+        : undefined;
+      const vac = await doctorPetService.addVaccination(selectedPet.id, {
+        ...vaccinationForm,
+        ...(activeAppointmentId ? { appointmentId: activeAppointmentId } : {}),
+        ...(linkedEncounter ? { clinicalRecordId: linkedEncounter.id } : {}),
+      });
       if (activePetId.current !== selectedPet.id) return;
       setVaccinations((prev) => [vac, ...prev]);
       setSelectedPet((prev) => (prev ? { ...prev, vaccinations: [vac, ...(prev.vaccinations || [])] } : null));
@@ -233,6 +250,7 @@ export const VeterinaryPetPage: React.FC = () => {
         vaccineName: '',
         administeredDate: new Date().toISOString().split('T')[0],
         dueDate: '',
+        dose: '',
         batchNumber: '',
         veterinarian: '',
         clinicName: '',
@@ -544,6 +562,42 @@ export const VeterinaryPetPage: React.FC = () => {
                   </button>
                 </div>
 
+                {activeAppointmentId && (
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-purple-200 bg-purple-50/70 px-3 py-2 text-xs">
+                    <span className="font-semibold text-[#3f1d8b]">
+                      {appointmentStatus === 'COMPLETED'
+                        ? 'Consultation Completed'
+                        : `Active Consultation (${appointmentStatus || 'IN_PROGRESS'})`}
+                    </span>
+                    {appointmentStatus !== 'COMPLETED' && (
+                      <button
+                        type="button"
+                        disabled={
+                          isCompletingConsultation ||
+                          !clinicalRecords.some((r) => r.appointmentId === activeAppointmentId)
+                        }
+                        onClick={async () => {
+                          setIsCompletingConsultation(true);
+                          try {
+                            await doctorPetService.completeConsultation(activeAppointmentId);
+                            setAppointmentStatus('COMPLETED');
+                            triggerToast('Veterinary consultation completed.');
+                          } catch (err) {
+                            triggerToast(
+                              err instanceof Error ? err.message : 'Failed to complete consultation.'
+                            );
+                          } finally {
+                            setIsCompletingConsultation(false);
+                          }
+                        }}
+                        className="rounded-lg bg-[#006971] px-3 py-1.5 font-semibold text-white hover:bg-[#00555c] disabled:cursor-not-allowed disabled:bg-slate-300"
+                      >
+                        {isCompletingConsultation ? 'Completing...' : 'Complete Consultation'}
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex min-w-0 flex-wrap items-center gap-2 pb-3">
                   {activeTab === 'vaccinations' && (
                     <button
@@ -664,12 +718,24 @@ export const VeterinaryPetPage: React.FC = () => {
                         >
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="font-bold text-slate-900 text-sm">{vac.vaccineName}</p>
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">
-                              Administered
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {vac.source && (
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold">
+                                  {vac.source === 'DOCTOR_RECORDED'
+                                    ? 'Doctor Recorded'
+                                    : vac.source === 'OWNER_REPORTED'
+                                      ? 'Owner Reported'
+                                      : 'Legacy'}
+                                </span>
+                              )}
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">
+                                Administered
+                              </span>
+                            </div>
                           </div>
                           <p className="text-[11px] text-slate-600">
                             Administered: <span className="font-medium text-slate-800">{vac.administeredDate}</span>
+                            {vac.dose ? ` • Dose: ${vac.dose}` : ''}
                             {vac.dueDate ? ` • Due: ${vac.dueDate}` : ' • No due date recorded'}
                           </p>
                           {vac.clinicName && (
@@ -963,7 +1029,18 @@ export const VeterinaryPetPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="font-semibold text-slate-700">Dose</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 1 mL SC"
+                    value={vaccinationForm.dose || ''}
+                    onChange={(e) => setVaccinationForm({ ...vaccinationForm, dose: e.target.value })}
+                    className="w-full mt-1 border border-slate-300 rounded-lg px-3 py-2"
+                  />
+                </div>
+
                 <div>
                   <label className="font-semibold text-slate-700">Batch / Lot Number</label>
                   <input

@@ -86,23 +86,31 @@ export class PetRepository implements IPetRepository {
         vaccineName: v.vaccineName,
         administeredDate: v.administeredDate,
         dueDate: v.dueDate ?? null,
+        dose: v.dose ?? null,
         batchNumber: v.batchNumber ?? null,
         veterinarian: v.veterinarian ?? null,
         clinicName: v.clinicName ?? null,
         notes: v.notes ?? null,
+        doctorId: v.doctorId ?? null,
+        appointmentId: v.appointmentId ?? null,
+        clinicalRecordId: v.clinicalRecordId ?? null,
+        source: v.source ?? 'LEGACY_UNKNOWN',
         createdAt: v.createdAt instanceof Date ? v.createdAt : new Date(v.createdAt),
+        updatedAt: v.updatedAt instanceof Date ? v.updatedAt : (v.updatedAt ? new Date(v.updatedAt) : undefined),
       })),
       clinicalRecords: (p.clinicalRecords || []).map((c: any) => ({
         id: c.id,
         petId: c.petId,
         doctorId: c.doctorId,
         doctorName: c.doctorName ?? undefined,
+        appointmentId: c.appointmentId ?? null,
         diagnosis: c.diagnosis,
         treatmentPlan: c.treatmentPlan ?? null,
         notes: c.notes ?? null,
         weightKg: c.weightKg ?? null,
         temperatureC: c.temperatureC ?? null,
         createdAt: c.createdAt instanceof Date ? c.createdAt : new Date(c.createdAt),
+        updatedAt: c.updatedAt instanceof Date ? c.updatedAt : (c.updatedAt ? new Date(c.updatedAt) : undefined),
       })),
     };
   }
@@ -519,10 +527,15 @@ export class PetRepository implements IPetRepository {
             vaccineName: data.vaccineName,
             administeredDate: data.administeredDate,
             dueDate: data.dueDate,
+            dose: data.dose ?? null,
             batchNumber: data.batchNumber,
             veterinarian: data.veterinarian,
             clinicName: data.clinicName,
             notes: data.notes,
+            doctorId: data.doctorId ?? null,
+            appointmentId: data.appointmentId ?? null,
+            clinicalRecordId: data.clinicalRecordId ?? null,
+            source: data.source ?? 'LEGACY_UNKNOWN',
           },
         });
         const vaccination: PetVaccination = {
@@ -531,11 +544,17 @@ export class PetRepository implements IPetRepository {
           vaccineName: v.vaccineName,
           administeredDate: v.administeredDate,
           dueDate: v.dueDate ?? null,
+          dose: v.dose ?? null,
           batchNumber: v.batchNumber ?? null,
           veterinarian: v.veterinarian ?? null,
           clinicName: v.clinicName ?? null,
           notes: v.notes ?? null,
+          doctorId: v.doctorId ?? null,
+          appointmentId: v.appointmentId ?? null,
+          clinicalRecordId: v.clinicalRecordId ?? null,
+          source: v.source ?? 'LEGACY_UNKNOWN',
           createdAt: v.createdAt instanceof Date ? v.createdAt : new Date(v.createdAt),
+          updatedAt: v.updatedAt instanceof Date ? v.updatedAt : (v.updatedAt ? new Date(v.updatedAt) : undefined),
         };
         const cached = this.pets.get(petId);
         if (cached) cached.vaccinations.push(vaccination);
@@ -583,11 +602,17 @@ export class PetRepository implements IPetRepository {
           vaccineName: v.vaccineName,
           administeredDate: v.administeredDate,
           dueDate: v.dueDate ?? null,
+          dose: v.dose ?? null,
           batchNumber: v.batchNumber ?? null,
           veterinarian: v.veterinarian ?? null,
           clinicName: v.clinicName ?? null,
           notes: v.notes ?? null,
+          doctorId: v.doctorId ?? null,
+          appointmentId: v.appointmentId ?? null,
+          clinicalRecordId: v.clinicalRecordId ?? null,
+          source: v.source ?? 'LEGACY_UNKNOWN',
           createdAt: v.createdAt instanceof Date ? v.createdAt : new Date(v.createdAt),
+          updatedAt: v.updatedAt instanceof Date ? v.updatedAt : (v.updatedAt ? new Date(v.updatedAt) : undefined),
         }));
       } catch (err: any) {
         if (this.isStrictDatabasePersistence()) {
@@ -614,6 +639,7 @@ export class PetRepository implements IPetRepository {
             petId,
             doctorId: data.doctorId,
             doctorName: data.doctorName,
+            appointmentId: data.appointmentId ?? null,
             diagnosis: data.diagnosis,
             treatmentPlan: data.treatmentPlan,
             notes: data.notes,
@@ -626,12 +652,14 @@ export class PetRepository implements IPetRepository {
           petId: c.petId,
           doctorId: c.doctorId,
           doctorName: c.doctorName ?? undefined,
+          appointmentId: c.appointmentId ?? null,
           diagnosis: c.diagnosis,
           treatmentPlan: c.treatmentPlan ?? null,
           notes: c.notes ?? null,
           weightKg: c.weightKg ?? null,
           temperatureC: c.temperatureC ?? null,
           createdAt: c.createdAt instanceof Date ? c.createdAt : new Date(c.createdAt),
+          updatedAt: c.updatedAt instanceof Date ? c.updatedAt : (c.updatedAt ? new Date(c.updatedAt) : undefined),
         };
         const cached = this.pets.get(petId);
         if (cached) {
@@ -683,12 +711,14 @@ export class PetRepository implements IPetRepository {
           petId: c.petId,
           doctorId: c.doctorId,
           doctorName: c.doctorName ?? undefined,
+          appointmentId: c.appointmentId ?? null,
           diagnosis: c.diagnosis,
           treatmentPlan: c.treatmentPlan ?? null,
           notes: c.notes ?? null,
           weightKg: c.weightKg ?? null,
           temperatureC: c.temperatureC ?? null,
           createdAt: c.createdAt instanceof Date ? c.createdAt : new Date(c.createdAt),
+          updatedAt: c.updatedAt instanceof Date ? c.updatedAt : (c.updatedAt ? new Date(c.updatedAt) : undefined),
         }));
       } catch (err: any) {
         if (this.isStrictDatabasePersistence()) {

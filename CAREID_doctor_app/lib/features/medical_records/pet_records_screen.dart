@@ -32,6 +32,19 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
   bool _isVetSession = false;
   bool _lockedToPet = false;
   bool _accessDenied = false;
+  String? _appointmentId;
+  String? _appointmentNumber;
+  String? _appointmentStatus;
+  bool _isCompletingConsultation = false;
+
+  bool get _isConsultationMode =>
+      _appointmentId != null && _appointmentId!.trim().isNotEmpty;
+
+  bool get _canAuthorConsultation =>
+      _isVetSession &&
+      _selectedPet != null &&
+      _isConsultationMode &&
+      _appointmentStatus != 'COMPLETED';
   String? _errorMessage;
   List<PetItem> _pets = const [];
   PetItem? _selectedPet;
@@ -89,6 +102,20 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
         if (args['lockedToPet'] == true || args['source']?.toString() == 'qr_scan') {
           _lockedToPet = true;
           _selectedCategoryIndex = 0; // "Medical"
+        }
+        if (args['appointmentId'] is String && (args['appointmentId'] as String).trim().isNotEmpty) {
+          _appointmentId = (args['appointmentId'] as String).trim();
+          _lockedToPet = true;
+          _selectedCategoryIndex = 0;
+        }
+        if (args['consultationMode'] == true) {
+          _lockedToPet = true;
+        }
+        if (args['appointmentNumber'] is String && (args['appointmentNumber'] as String).trim().isNotEmpty) {
+          _appointmentNumber = (args['appointmentNumber'] as String).trim();
+        }
+        if (args['appointmentStatus'] is String && (args['appointmentStatus'] as String).trim().isNotEmpty) {
+          _appointmentStatus = (args['appointmentStatus'] as String).trim().toUpperCase();
         }
         if (args['petId'] is String) {
           initialPetId = args['petId'] as String;
@@ -502,27 +529,52 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            // 2. Large Heading: "Pet Records" (Figma Node 10:8023)
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Expanded(child: _buildHeading()),
-                                if (_isVetSession && _selectedPet != null)
-                                  FilledButton.icon(
-                                    onPressed: _openAddEncounterSheet,
-                                    icon: const Icon(Icons.add, size: 18),
-                                    label: const Text('Encounter'),
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFF28006D),
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 14,
-                                        vertical: 10,
+                            // 2. Heading + Consultation Actions (stacked cleanly at narrow widths)
+                            _buildHeading(),
+                            if (_canAuthorConsultation) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      key: const Key('add_vet_vaccination_button'),
+                                      onPressed: _openAddVaccinationSheet,
+                                      icon: const Icon(Icons.vaccines_outlined, size: 16),
+                                      label: const Text('Vaccine'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: const Color(0xFF006971),
+                                        side: const BorderSide(color: Color(0xFF006971)),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 10,
+                                        ),
                                       ),
                                     ),
                                   ),
-                              ],
-                            ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: FilledButton.icon(
+                                      key: const Key('add_vet_encounter_button'),
+                                      onPressed: _openAddEncounterSheet,
+                                      icon: const Icon(Icons.add, size: 18),
+                                      label: const Text('Encounter'),
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: const Color(0xFF28006D),
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 10,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                            if (_isVetSession && _appointmentId != null) ...[
+                              const SizedBox(height: 12),
+                              _buildActiveConsultationBanner(),
+                            ],
                             const SizedBox(height: 16),
 
                             // Pet selector & summary card
@@ -715,15 +767,21 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
   // Text: "Pet Records", 36-40px bold #5B14B8
   // ==========================================
   Widget _buildHeading() {
-    return const Text(
-      'Pet Records',
+    final petName = _selectedPet?.name.trim() ?? '';
+    final title = _isConsultationMode
+        ? (petName.isNotEmpty ? 'Consultation — $petName' : 'Consultation')
+        : 'Pet Records';
+    return Text(
+      title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontFamily: 'Plus Jakarta Sans',
-        fontSize: 36,
+        fontSize: _isConsultationMode ? 24 : 36,
         fontWeight: FontWeight.w700,
-        color: Color(0xFF5B14B8),
+        color: const Color(0xFF5B14B8),
         height: 1.2,
-        letterSpacing: -0.8,
+        letterSpacing: _isConsultationMode ? -0.4 : -0.8,
       ),
     );
   }
@@ -1642,6 +1700,7 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
                                       temperatureC: double.tryParse(
                                         tempCtrl.text.trim(),
                                       ),
+                                      appointmentId: _appointmentId,
                                     );
                                 if (!ctx.mounted) return;
                                 if (created != null) {
@@ -1663,6 +1722,363 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
                           submitting ? 'Saving...' : 'Save Encounter',
                         ),
                       ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+  bool get _hasLinkedEncounterForAppointment {
+    if (_appointmentId == null) return false;
+    return _clinicalRecords.any((r) => r.appointmentId == _appointmentId);
+  }
+
+  String? get _linkedEncounterIdForAppointment {
+    if (_appointmentId == null) return null;
+    for (final r in _clinicalRecords) {
+      if (r.appointmentId == _appointmentId) return r.id;
+    }
+    return null;
+  }
+
+  Widget _buildActiveConsultationBanner() {
+    final isCompleted = _appointmentStatus == 'COMPLETED';
+    final hasEncounter = _hasLinkedEncounterForAppointment;
+    final statusLabel = isCompleted ? 'COMPLETED' : (_appointmentStatus ?? 'IN_PROGRESS');
+    return Container(
+      key: const Key('vet_active_consultation_banner'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isCompleted ? const Color(0xFFE8F5E9) : const Color(0xFFF3E8FF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isCompleted ? const Color(0xFF006971) : const Color(0xFF28006D).withValues(alpha: 0.25),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isCompleted ? Icons.check_circle_outline : Icons.medical_services_outlined,
+                size: 18,
+                color: isCompleted ? const Color(0xFF006971) : const Color(0xFF28006D),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Appointment: ${(_appointmentNumber != null && _appointmentNumber!.isNotEmpty) ? _appointmentNumber! : _appointmentId!}\nStatus: $statusLabel',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: isCompleted ? const Color(0xFF006971) : const Color(0xFF28006D),
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (!isCompleted) ...[
+            const SizedBox(height: 6),
+            Text(
+              hasEncounter
+                  ? 'Clinical encounter saved. Vaccination is optional.'
+                  : 'Save a clinical encounter before completing this consultation.',
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 12,
+                color: Color(0xFF494552),
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              key: const Key('complete_vet_consultation_button'),
+              onPressed: (hasEncounter && !_isCompletingConsultation)
+                  ? _handleCompleteConsultation
+                  : null,
+              icon: _isCompletingConsultation
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.task_alt_rounded, size: 18),
+              label: Text(_isCompletingConsultation ? 'Completing...' : 'Complete Consultation'),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF006971),
+                foregroundColor: Colors.white,
+                disabledBackgroundColor: const Color(0xFFD8D6DF),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleCompleteConsultation() async {
+    if (_appointmentId == null || _isCompletingConsultation) return;
+    setState(() => _isCompletingConsultation = true);
+    try {
+      await AppointmentService().completeDocumentedConsultation(_appointmentId!);
+      if (!mounted) return;
+      setState(() {
+        _appointmentStatus = 'COMPLETED';
+        _isCompletingConsultation = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Veterinary consultation completed.'),
+          backgroundColor: Color(0xFF006971),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isCompletingConsultation = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    }
+  }
+
+  void _openAddVaccinationSheet() {
+    final pet = _selectedPet;
+    if (pet == null || !_canAuthorConsultation) return;
+    final now = DateTime.now();
+    final todayLocal = DateTime(now.year, now.month, now.day);
+    final defaultDate =
+        '${todayLocal.year.toString().padLeft(4, '0')}-${todayLocal.month.toString().padLeft(2, '0')}-${todayLocal.day.toString().padLeft(2, '0')}';
+    final nameCtrl = TextEditingController();
+    final dateCtrl = TextEditingController(text: defaultDate);
+    final doseCtrl = TextEditingController();
+    final batchCtrl = TextEditingController();
+    final dueCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    DateTime? selectedDueDate;
+    bool submitting = false;
+    String? formError;
+
+    String formatYyyyMmDd(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Record Vaccination — ${pet.name}',
+                      style: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF28006D),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Vaccine Name *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const Key('vet_vaccine_administered_date_field'),
+                      controller: dateCtrl,
+                      readOnly: true,
+                      enableInteractiveSelection: false,
+                      canRequestFocus: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Administration Date (YYYY-MM-DD) *',
+                        border: OutlineInputBorder(),
+                        suffixIcon: Icon(Icons.lock_outline, size: 18),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: doseCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Dose',
+                              hintText: 'e.g. 1 mL SC',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: batchCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Batch Number',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      key: const Key('vet_vaccine_due_date_field'),
+                      controller: dueCtrl,
+                      readOnly: true,
+                      enableInteractiveSelection: false,
+                      canRequestFocus: false,
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: selectedDueDate ?? todayLocal,
+                          firstDate: todayLocal,
+                          lastDate: DateTime(todayLocal.year + 25, 12, 31),
+                        );
+                        if (picked != null && ctx.mounted) {
+                          setModalState(() {
+                            selectedDueDate = DateTime(picked.year, picked.month, picked.day);
+                            dueCtrl.text = formatYyyyMmDd(selectedDueDate!);
+                          });
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Next Due Date (YYYY-MM-DD)',
+                        hintText: 'Select date',
+                        border: const OutlineInputBorder(),
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (dueCtrl.text.isNotEmpty)
+                              IconButton(
+                                key: const Key('vet_vaccine_due_date_clear'),
+                                icon: const Icon(Icons.clear, size: 18),
+                                tooltip: 'Clear date',
+                                onPressed: () {
+                                  setModalState(() {
+                                    selectedDueDate = null;
+                                    dueCtrl.clear();
+                                  });
+                                },
+                              ),
+                            IconButton(
+                              key: const Key('vet_vaccine_due_date_picker_icon'),
+                              icon: const Icon(Icons.calendar_today_outlined, size: 18),
+                              tooltip: 'Select next due date',
+                              onPressed: () async {
+                                final picked = await showDatePicker(
+                                  context: ctx,
+                                  initialDate: selectedDueDate ?? todayLocal,
+                                  firstDate: todayLocal,
+                                  lastDate: DateTime(todayLocal.year + 25, 12, 31),
+                                );
+                                if (picked != null && ctx.mounted) {
+                                  setModalState(() {
+                                    selectedDueDate = DateTime(picked.year, picked.month, picked.day);
+                                    dueCtrl.text = formatYyyyMmDd(selectedDueDate!);
+                                  });
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: notesCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Notes',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    if (formError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        formError!,
+                        style: const TextStyle(color: Color(0xFFBA1A1A), fontSize: 12),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    FilledButton(
+                      onPressed: submitting
+                          ? null
+                          : () async {
+                              final vName = nameCtrl.text.trim();
+                              final vDate = dateCtrl.text.trim();
+                              if (vName.isEmpty || vDate.isEmpty) {
+                                setModalState(() {
+                                  formError = 'Vaccine name and administration date are required.';
+                                });
+                                return;
+                              }
+                              setModalState(() {
+                                submitting = true;
+                                formError = null;
+                              });
+                              try {
+                                final created = await PetService().addPetVaccination(
+                                  petId: pet.id,
+                                  vaccineName: vName,
+                                  administeredDate: vDate,
+                                  dose: doseCtrl.text.trim().isNotEmpty ? doseCtrl.text.trim() : null,
+                                  batchNumber: batchCtrl.text.trim().isNotEmpty ? batchCtrl.text.trim() : null,
+                                  dueDate: dueCtrl.text.trim().isNotEmpty ? dueCtrl.text.trim() : null,
+                                  notes: notesCtrl.text.trim().isNotEmpty ? notesCtrl.text.trim() : null,
+                                  appointmentId: _appointmentId,
+                                  clinicalRecordId: _linkedEncounterIdForAppointment,
+                                );
+                                if (!ctx.mounted) return;
+                                if (created != null) {
+                                  Navigator.pop(ctx);
+                                  _loadPetChart(pet.id);
+                                } else {
+                                  setModalState(() {
+                                    submitting = false;
+                                    formError = 'Failed to save vaccination.';
+                                  });
+                                }
+                              } catch (e) {
+                                if (!ctx.mounted) return;
+                                setModalState(() {
+                                  submitting = false;
+                                  formError = e.toString().replaceFirst('Exception: ', '');
+                                });
+                              }
+                            },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF006971),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      child: Text(submitting ? 'Saving...' : 'Save Vaccination'),
                     ),
                   ],
                 ),

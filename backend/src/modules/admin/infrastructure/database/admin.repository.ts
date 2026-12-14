@@ -1509,7 +1509,7 @@ export class AdminRepository implements IAdminRepository {
             orderBy: [{ isPrimary: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
             take: 1,
           },
-          emergencyContact: true,
+          emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
         },
       });
 
@@ -1585,7 +1585,7 @@ export class AdminRepository implements IAdminRepository {
               updatedAt: true,
             },
           },
-          emergencyContact: true,
+          emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
           insurancePolicies: {
             where: { isDeleted: false },
             orderBy: [{ isPrimary: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
@@ -1628,7 +1628,7 @@ export class AdminRepository implements IAdminRepository {
       onboardingStep: p.onboardingStep,
       createdAt: toSafeIsoString(p.createdAt) || new Date().toISOString(),
       updatedAt: toSafeIsoString(p.updatedAt) || new Date().toISOString(),
-      emergencyContact: p.emergencyContact || null,
+      emergencyContact: p.emergencyContacts?.[0] || null,
       insurancePolicy: p.insurancePolicies?.[0] || null,
       healthCard: p.healthCard || null,
       photoUrl: p.photoUrl || null,
@@ -1657,7 +1657,7 @@ export class AdminRepository implements IAdminRepository {
             updatedAt: true,
           },
         },
-        emergencyContact: true,
+        emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
         insurancePolicies: {
           where: { isDeleted: false },
           orderBy: [{ isPrimary: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }],
@@ -1719,7 +1719,7 @@ export class AdminRepository implements IAdminRepository {
       prefContactMethod: p.prefContactMethod,
       createdAt: toSafeIsoString(p.createdAt) || new Date().toISOString(),
       updatedAt: toSafeIsoString(p.updatedAt) || new Date().toISOString(),
-      emergencyContact: p.emergencyContact || null,
+      emergencyContact: p.emergencyContacts?.[0] || null,
       insurancePolicy: p.insurancePolicies?.[0] || null,
       healthCard: p.healthCard || null,
     };

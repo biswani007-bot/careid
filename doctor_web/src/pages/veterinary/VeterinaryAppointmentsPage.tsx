@@ -92,11 +92,31 @@ export function VeterinaryAppointmentsPage() {
                 {appointment.reason && <div><dt className="font-semibold">Reason</dt><dd>{appointment.reason}</dd></div>}
               </dl>
               <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
+                {['SCHEDULED', 'CONFIRMED'].includes(appointment.status) && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className="rounded-lg bg-[#006971] px-3 py-1.5 font-semibold text-white hover:bg-[#00555c]"
+                    onClick={async () => {
+                      setSaving(true);
+                      setActionError('');
+                      try {
+                        await doctorPetService.startConsultation(appointment.id);
+                        window.location.href = `/veterinary/pets?petId=${encodeURIComponent(appointment.petId)}&appointmentId=${encodeURIComponent(appointment.id)}&status=IN_PROGRESS&tab=encounters`;
+                      } catch (err) {
+                        setActionError(err instanceof Error ? err.message : 'Could not start consultation.');
+                        setSaving(false);
+                      }
+                    }}
+                  >
+                    Start Consultation
+                  </button>
+                )}
                 <Link
-                  to={`/veterinary/pets?petId=${encodeURIComponent(appointment.petId)}&tab=encounters`}
+                  to={`/veterinary/pets?petId=${encodeURIComponent(appointment.petId)}&appointmentId=${encodeURIComponent(appointment.id)}&status=${encodeURIComponent(appointment.status)}&tab=encounters`}
                   className="font-semibold text-[#3f1d8b] hover:underline"
                 >
-                  Open animal chart
+                  {appointment.status === 'IN_PROGRESS' ? 'Continue Consultation' : 'Open animal chart'}
                 </Link>
                 {!['CANCELLED', 'COMPLETED', 'NO_SHOW'].includes(appointment.status) && (
                   <>

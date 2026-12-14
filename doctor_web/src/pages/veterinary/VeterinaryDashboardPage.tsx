@@ -404,7 +404,7 @@ export const VeterinaryDashboardPage: React.FC = () => {
               {schedule.items.map((appointment) => (
                 <li key={appointment.id} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-3 text-sm">
                   <span className="font-semibold [overflow-wrap:anywhere]">{appointment.petName}</span>
-                  <span>{appointment.startTime} Â· {appointment.status.toLowerCase().replace(/_/g, ' ')}</span>
+                  <span>{appointment.startTime} · {appointment.status.toLowerCase().replace(/_/g, ' ')}</span>
                 </li>
               ))}
             </ul>

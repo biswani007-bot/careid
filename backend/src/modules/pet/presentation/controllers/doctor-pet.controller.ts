@@ -218,7 +218,7 @@ export class DoctorPetController {
   ): Promise<PetVaccinationResponseDto> {
     const userId = req.user?.id || req.user?.userId;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
-    return this.petService.addVaccination(petId, userId, roles, dto);
+    return this.petService.addVaccination(petId, userId, roles, dto, true);
   }
 
   @Get('pets/:petId/vaccinations')

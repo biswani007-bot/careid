@@ -237,13 +237,16 @@ export class AppointmentMapper {
         dateOfBirth: toSafeOptionalIsoString(pat.dateOfBirth),
         age: computeAge(pat.dateOfBirth),
         photoUrl: pat.photoUrl || undefined,
-        emergencyContact: pat.emergencyContact
-          ? {
-              name: pat.emergencyContact.name,
-              relationship: pat.emergencyContact.relationship,
-              phone: pat.emergencyContact.phone,
-            }
-          : null,
+        emergencyContact: (() => {
+          const primaryEc = pat.emergencyContact || (Array.isArray(pat.emergencyContacts) ? pat.emergencyContacts[0] : null);
+          return primaryEc
+            ? {
+                name: primaryEc.name,
+                relationship: primaryEc.relationship,
+                phone: primaryEc.phone,
+              }
+            : null;
+        })(),
         insuranceSummary: topPolicy
           ? {
               hasActiveInsurance: true,

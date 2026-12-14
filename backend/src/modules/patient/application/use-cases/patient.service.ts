@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, InternalServerErrorException, Logger, Inject, Optional } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ConflictException, ForbiddenException, InternalServerErrorException, Logger, Inject, Optional } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -20,6 +20,11 @@ import { UpdatePreferencesDto } from '../../presentation/dto/update-preferences.
 import { UpdateMedicalSummaryDto } from '../../presentation/dto/update-medical-summary.dto';
 import { FullPatientProfileResponseDto } from '../../presentation/dto/full-patient-profile.dto';
 import { ProfileCompletionResponseDto, ProfileTimelineResponseDto } from '../../presentation/dto/profile-completion.dto';
+import {
+  CreateEmergencyContactDto,
+  UpdateEmergencyContactDto,
+  EmergencyContactResponseDto,
+} from '../../presentation/dto/emergency-contact.dto';
 import { B2StorageService } from '@modules/storage/infrastructure/b2-storage.service';
 import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
 import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
@@ -1063,6 +1068,165 @@ export class PatientService {
       validUntil: policy.expiryDate ? new Date(policy.expiryDate).toISOString() : '',
       status: policy.status || 'ACTIVE',
     }];
+  }
+
+  private normalizeEmergencyPhone(raw: string): string {
+    const trimmed = (raw ?? '').trim();
+    const hasPlus = trimmed.startsWith('+');
+    const digitsOnly = trimmed.replace(/\D/g, '');
+    if (digitsOnly.length < 7 || digitsOnly.length > 15) {
+      throw new BadRequestException('Please enter a valid mobile number (7 to 15 digits).');
+    }
+    return hasPlus ? `+${digitsOnly}` : digitsOnly;
+  }
+
+  private mapEmergencyContactResponse(contact: any): EmergencyContactResponseDto {
+    return {
+      id: contact.id,
+      name: contact.name,
+      phone: contact.phone,
+      relationship: contact.relationship,
+      isPrimary: Boolean(contact.isPrimary),
+      createdAt: contact.createdAt instanceof Date ? contact.createdAt.toISOString() : String(contact.createdAt),
+      updatedAt: contact.updatedAt instanceof Date ? contact.updatedAt.toISOString() : String(contact.updatedAt),
+    };
+  }
+
+  private async resolvePatientProfileOrFail(userId: string) {
+    const profile = await this.patientRepository.findProfileByUserId(userId);
+    if (!profile) {
+      throw new NotFoundException('Patient profile not found.');
+    }
+    return profile;
+  }
+
+  async listEmergencyContacts(userId: string): Promise<EmergencyContactResponseDto[]> {
+    const profile = await this.resolvePatientProfileOrFail(userId);
+    const contacts = await this.patientRepository.listEmergencyContacts(profile.id);
+    return contacts.map((c) => this.mapEmergencyContactResponse(c));
+  }
+
+  async createEmergencyContact(
+    userId: string,
+    dto: CreateEmergencyContactDto,
+  ): Promise<EmergencyContactResponseDto> {
+    const profile = await this.resolvePatientProfileOrFail(userId);
+    const name = (dto.name ?? '').trim();
+    const relationship = (dto.relationship ?? '').trim();
+    if (!name) {
+      throw new BadRequestException('Contact name is required.');
+    }
+    if (!relationship) {
+      throw new BadRequestException('Relationship is required.');
+    }
+    const phone = this.normalizeEmergencyPhone(dto.phone);
+
+    const existing = await this.patientRepository.listEmergencyContacts(profile.id);
+    if (existing.some((c) => c.phone === phone)) {
+      throw new ConflictException('An emergency contact with this phone number already exists.');
+    }
+
+    try {
+      const created = await this.patientRepository.createEmergencyContact(profile.id, {
+        name,
+        relationship,
+        phone,
+        isPrimary: dto.isPrimary === true,
+      });
+      await this.patientRepository.createProfileAuditLog(
+        profile.id,
+        'EMERGENCY_CONTACT_CREATED',
+        'emergencyContacts',
+        undefined,
+        `${name} (${relationship})`,
+        userId,
+      );
+      return this.mapEmergencyContactResponse(created);
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new ConflictException('An emergency contact with this phone number already exists.');
+      }
+      throw err;
+    }
+  }
+
+  async updateEmergencyContact(
+    userId: string,
+    contactId: string,
+    dto: UpdateEmergencyContactDto,
+  ): Promise<EmergencyContactResponseDto> {
+    const profile = await this.resolvePatientProfileOrFail(userId);
+    const existing = await this.patientRepository.findEmergencyContactById(contactId, profile.id);
+    if (!existing) {
+      throw new NotFoundException('Emergency contact not found.');
+    }
+
+    const updateData: { name?: string; relationship?: string; phone?: string; isPrimary?: boolean } = {};
+    if (dto.name !== undefined) {
+      const name = dto.name.trim();
+      if (!name) throw new BadRequestException('Contact name cannot be empty.');
+      updateData.name = name;
+    }
+    if (dto.relationship !== undefined) {
+      const relationship = dto.relationship.trim();
+      if (!relationship) throw new BadRequestException('Relationship cannot be empty.');
+      updateData.relationship = relationship;
+    }
+    if (dto.phone !== undefined) {
+      const phone = this.normalizeEmergencyPhone(dto.phone);
+      const all = await this.patientRepository.listEmergencyContacts(profile.id);
+      if (all.some((c) => c.id !== contactId && c.phone === phone)) {
+        throw new ConflictException('An emergency contact with this phone number already exists.');
+      }
+      updateData.phone = phone;
+    }
+    if (dto.isPrimary !== undefined) {
+      updateData.isPrimary = dto.isPrimary;
+    }
+
+    try {
+      const updated = await this.patientRepository.updateEmergencyContactById(
+        contactId,
+        profile.id,
+        updateData,
+      );
+      await this.patientRepository.createProfileAuditLog(
+        profile.id,
+        'EMERGENCY_CONTACT_UPDATED',
+        'emergencyContacts',
+        `${existing.name} (${existing.relationship})`,
+        `${updated.name} (${updated.relationship})`,
+        userId,
+      );
+      return this.mapEmergencyContactResponse(updated);
+    } catch (err: any) {
+      if (err?.code === 'P2002') {
+        throw new ConflictException('An emergency contact with this phone number already exists.');
+      }
+      throw err;
+    }
+  }
+
+  async deleteEmergencyContact(
+    userId: string,
+    contactId: string,
+  ): Promise<{ success: boolean; deletedId: string }> {
+    const profile = await this.resolvePatientProfileOrFail(userId);
+    const existing = await this.patientRepository.findEmergencyContactById(contactId, profile.id);
+    if (!existing) {
+      throw new NotFoundException('Emergency contact not found.');
+    }
+
+    await this.patientRepository.deleteEmergencyContactById(contactId, profile.id);
+    await this.patientRepository.createProfileAuditLog(
+      profile.id,
+      'EMERGENCY_CONTACT_DELETED',
+      'emergencyContacts',
+      `${existing.name} (${existing.relationship})`,
+      undefined,
+      userId,
+    );
+    return { success: true, deletedId: contactId };
   }
 
   async deleteAccount(userId: string): Promise<{ success: boolean; message: string }> {

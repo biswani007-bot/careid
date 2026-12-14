@@ -2788,6 +2788,39 @@ export class AppointmentService {
     const appointment = await this.repository.findById(appointmentId);
     if (!appointment || !this.db) throw new BadRequestException('Consultation is unavailable');
     const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
+
+    // Veterinary consultation completion branch: requires linked PetClinicalRecord, vaccination optional.
+    if ((appointment as any).petId) {
+      if (
+        !doctor ||
+        doctor.id !== appointment.doctorProfileId ||
+        !(roles.includes('VETERINARIAN') || roles.includes('DOCTOR_VET') || roles.includes('DOCTOR'))
+      ) {
+        throw new ForbiddenException('Only the assigned veterinarian may complete this consultation');
+      }
+      if (doctor.clinicalPracticeType !== 'VETERINARY_MEDICINE' || doctor.verificationStatus !== 'VERIFIED') {
+        throw new ForbiddenException('An active, verified veterinary profile is required');
+      }
+      if (appointment.status === AppointmentStatus.COMPLETED) {
+        return this.enrichAppointmentResponse(appointment, callerUserId, roles);
+      }
+      if (appointment.status !== AppointmentStatus.IN_PROGRESS) {
+        throw new BadRequestException(`Cannot complete veterinary consultation in status '${appointment.status}'`);
+      }
+      const linkedEncounter = await (this.db as any).petClinicalRecord.findFirst({
+        where: { appointmentId, petId: (appointment as any).petId },
+        select: { id: true },
+      });
+      if (!linkedEncounter) {
+        throw new BadRequestException('A saved clinical encounter linked to this appointment is required before completing the consultation');
+      }
+      const updated = await this.db.appointment.update({
+        where: { id: appointmentId },
+        data: { status: AppointmentStatus.COMPLETED },
+      });
+      return this.enrichAppointmentResponse(updated as any, callerUserId, roles);
+    }
+
     if (!doctor || doctor.id !== appointment.doctorProfileId || !roles.includes('DOCTOR')) throw new ForbiddenException('Only the assigned clinician may complete this consultation');
     const member = (appointment as any).familyMemberId ?? null;
     const type = member ? 'FAMILY_MEMBER' : 'SELF';
@@ -2824,7 +2857,52 @@ export class AppointmentService {
       throw new NotFoundException(`Appointment '${appointmentId}' not found`);
     }
 
-    if (appointment.petId) throw new BadRequestException('Veterinary visits cannot use the human consultation workflow');
+    if (appointment.petId) {
+      if (!this.db) {
+        throw new BadRequestException('Database service is unavailable');
+      }
+      const doctor = await this.repository.findDoctorProfileByUserId(callerUserId);
+      if (!doctor || doctor.id !== appointment.doctorProfileId) {
+        throw new ForbiddenException('Only the assigned veterinarian may start this consultation');
+      }
+      if (doctor.clinicalPracticeType !== 'VETERINARY_MEDICINE' || doctor.verificationStatus !== 'VERIFIED') {
+        throw new ForbiddenException('An active, verified veterinary profile is required');
+      }
+      const eligibleVetStatuses = new Set<AppointmentStatus>([
+        AppointmentStatus.SCHEDULED,
+        AppointmentStatus.CONFIRMED,
+        AppointmentStatus.IN_PROGRESS,
+      ]);
+      if (!eligibleVetStatuses.has(appointment.status)) {
+        throw new BadRequestException(
+          `Cannot start veterinary consultation in status '${appointment.status}'`,
+        );
+      }
+      const existingEncounter = await (this.db as any).petClinicalRecord.findUnique({
+        where: { appointmentId },
+        select: { id: true },
+      });
+      const updatedStatus =
+        appointment.status === AppointmentStatus.IN_PROGRESS
+          ? AppointmentStatus.IN_PROGRESS
+          : (
+              await this.db.appointment.update({
+                where: { id: appointmentId },
+                data: { status: AppointmentStatus.IN_PROGRESS },
+              })
+            ).status;
+      return {
+        appointmentId,
+        encounterId: existingEncounter?.id || '',
+        doctorId: doctor.id,
+        bookingAccountId: appointment.patientProfileId,
+        clinicalSubjectType: 'PET' as any,
+        clinicalSubjectId: appointment.petId,
+        petId: appointment.petId,
+        familyMemberId: null,
+        status: updatedStatus,
+      } as any;
+    }
 
     await this.assertAppointmentAccess(
       appointment,

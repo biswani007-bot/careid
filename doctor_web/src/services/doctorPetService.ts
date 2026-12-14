@@ -35,11 +35,17 @@ export interface PetVaccination {
   vaccineName: string;
   administeredDate: string;
   dueDate?: string | null;
+  dose?: string | null;
   batchNumber?: string | null;
   veterinarian?: string | null;
   clinicName?: string | null;
   notes?: string | null;
+  doctorId?: string | null;
+  appointmentId?: string | null;
+  clinicalRecordId?: string | null;
+  source?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface PetClinicalRecord {
@@ -47,12 +53,14 @@ export interface PetClinicalRecord {
   petId: string;
   doctorId: string;
   doctorName?: string;
+  appointmentId?: string | null;
   diagnosis: string;
   treatmentPlan?: string | null;
   notes?: string | null;
   weightKg?: number | null;
   temperatureC?: number | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface PetTimelineItem {
@@ -88,10 +96,13 @@ export interface AddPetVaccinationDto {
   vaccineName: string;
   administeredDate: string;
   dueDate?: string;
+  dose?: string;
   batchNumber?: string;
   veterinarian?: string;
   clinicName?: string;
   notes?: string;
+  appointmentId?: string;
+  clinicalRecordId?: string;
 }
 
 export interface CreatePetClinicalRecordDto {
@@ -100,6 +111,7 @@ export interface CreatePetClinicalRecordDto {
   notes?: string;
   weightKg?: number;
   temperatureC?: number;
+  appointmentId?: string;
 }
 
 export const doctorPetService = {
@@ -166,6 +178,22 @@ export const doctorPetService = {
     if (payload && 'name' in payload) return payload as PetRecord;
     if (payload && 'data' in payload) return (payload as any).data as PetRecord;
     throw new Error('Pet profile not found');
+  },
+
+  async startConsultation(appointmentId: string): Promise<{ appointmentId: string; status: string; petId?: string }> {
+    const res = await apiClient.post<{ appointmentId: string; status: string; petId?: string }>(
+      `/api/v1/appointments/${encodeURIComponent(appointmentId)}/start-visit`,
+      {}
+    );
+    return res.data;
+  },
+
+  async completeConsultation(appointmentId: string): Promise<VeterinaryAppointment> {
+    const res = await apiClient.post<VeterinaryAppointment>(
+      `/api/v1/appointments/${encodeURIComponent(appointmentId)}/complete-consultation`,
+      {}
+    );
+    return res.data;
   },
 
   async addClinicalRecord(
