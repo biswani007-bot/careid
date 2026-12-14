@@ -3405,11 +3405,13 @@ export class DoctorService {
         page: 1,
         limit: 50,
         familyMemberId: resolvedSubject.familyMemberId,
+        excludePet: true,
       }),
       this.repository.getPatientTimeline(patient.id, {
         page: 1,
         limit: 50,
         familyMemberId: resolvedSubject.familyMemberId,
+        excludePet: true,
       }),
       this.repository.findPatientAdmissions(patient.id, {
         page: 1,

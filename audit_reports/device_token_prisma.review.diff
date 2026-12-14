@@ -1,0 +1,31 @@
+--- a/backend/prisma/schema.prisma
++++ b/backend/prisma/schema.prisma
+@@ -54,6 +54,7 @@ model User {
+   reviewedProceduralConsents   ProceduralConsentEvidence[]   @relation("ProceduralConsentReviewedBy")
+   invalidatedProceduralConsents ProceduralConsentEvidence[]  @relation("ProceduralConsentInvalidatedBy")
+   proceduralConsentAuditEvents ProceduralConsentAuditEvent[] @relation("ProceduralConsentAuditActor")
++  deviceTokens                 DeviceToken[]
+ 
+   @@map("users")
+ }
+@@ -4435,3 +4436,18 @@
+   @@index([consentId, createdAt])
+   @@map("procedural_consent_audit_events")
+ }
++
++model DeviceToken {
++  id         String    @id @default(uuid())
++  userId     String    @map("user_id")
++  token      String    @unique
++  platform   String
++  deviceId   String?   @map("device_id")
++  revokedAt  DateTime? @map("revoked_at")
++  lastSeenAt DateTime? @map("last_seen_at")
++  createdAt  DateTime  @default(now()) @map("created_at")
++  updatedAt  DateTime  @updatedAt @map("updated_at")
++
++  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
++
++  @@index([userId])
++  @@map("device_tokens")
++}

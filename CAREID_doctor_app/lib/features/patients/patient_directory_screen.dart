@@ -66,9 +66,9 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
     }
 
     if (isVeterinarian) {
-      // Load Veterinary Patients from /pets
+      // Load authorized Veterinary Patients from /doctors/pets/directory
       try {
-        final pets = await PetService().getPets();
+        final pets = await PetService().getVeterinaryPetsDirectory(limit: 100);
         debugPrint('[PatientDirectory] Fetched pets count: ${pets.length}');
         if (mounted) {
           final mapped = pets.map((p) {
@@ -703,6 +703,12 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                       AppRoutes.createReferral,
                       arguments: patient,
                     );
+                  } else if (_isVet) {
+                    Navigator.pushNamed(
+                      context,
+                      AppRoutes.petRecords,
+                      arguments: {'petId': patient.id, 'patient': patient},
+                    );
                   } else {
                     Navigator.pushNamed(
                       context,
@@ -1079,6 +1085,17 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                             GestureDetector(
                               key: Key('patient_records_${patient.id}'),
                               onTap: () {
+                                if (_isVet) {
+                                  Navigator.pushNamed(
+                                    context,
+                                    AppRoutes.petRecords,
+                                    arguments: {
+                                      'petId': patient.id,
+                                      'patient': patient,
+                                    },
+                                  );
+                                  return;
+                                }
                                 Navigator.pushNamed(
                                   context,
                                   AppRoutes.patientSummary,

@@ -203,13 +203,13 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
   });
 
   describe('1. Doctor OTP Request Flow', () => {
-    it('should generate staging test OTP 123456 for a valid registered doctor', async () => {
+    it('generates a random OTP for a registered doctor in shared staging', async () => {
       const res = await authService.requestOtp({ phone: validDoctorPhone, role: 'DOCTOR' });
       expect(res.challengeId).toBe('challenge-1');
       expect(mockAuthRepo.createOtp).toHaveBeenCalled();
       const storedHash = mockAuthRepo.createOtp.mock.calls[0][1];
       const matchesTestOtp = await bcrypt.compare('123456', storedHash);
-      expect(matchesTestOtp).toBe(true);
+      expect(matchesTestOtp).toBe(false);
     });
 
     it('should reject unregistered phone number when role DOCTOR is requested', async () => {
@@ -238,8 +238,8 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
   });
 
   describe('2. Doctor OTP Verification Flow', () => {
-    it('should verify registered doctor with valid staging test OTP and return enriched response', async () => {
-      const otpHash = await bcrypt.hash('123456', 10);
+    it('verifies the doctor challenge code and returns an enriched response', async () => {
+      const otpHash = await bcrypt.hash('654321', 10);
       mockAuthRepo.findOtpByChallengeId.mockResolvedValue({
         id: 'challenge-1',
         userId: 'doc-user-1',
@@ -251,7 +251,7 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
 
       const res = await authService.verifyOtp({
         challengeId: 'challenge-1',
-        otpCode: '123456',
+        otpCode: '654321',
         role: 'DOCTOR',
       });
 
@@ -265,7 +265,7 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
     });
 
     it('should allow pending verification doctor to authenticate and view pending status', async () => {
-      const otpHash = await bcrypt.hash('123456', 10);
+      const otpHash = await bcrypt.hash('654321', 10);
       mockAuthRepo.findOtpByChallengeId.mockResolvedValue({
         id: 'challenge-2',
         userId: 'doc-user-2',
@@ -277,7 +277,7 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
 
       const res = await authService.verifyOtp({
         challengeId: 'challenge-2',
-        otpCode: '123456',
+        otpCode: '654321',
         role: 'DOCTOR',
       });
 
@@ -286,7 +286,7 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
     });
 
     it('should reject invalid OTP code and increment attempts', async () => {
-      const otpHash = await bcrypt.hash('123456', 10);
+      const otpHash = await bcrypt.hash('654321', 10);
       mockAuthRepo.findOtpByChallengeId.mockResolvedValue({
         id: 'challenge-1',
         userId: 'doc-user-1',
@@ -307,7 +307,7 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
     });
 
     it('should reject expired OTP challenge', async () => {
-      const otpHash = await bcrypt.hash('123456', 10);
+      const otpHash = await bcrypt.hash('654321', 10);
       mockAuthRepo.findOtpByChallengeId.mockResolvedValue({
         id: 'challenge-expired',
         userId: 'doc-user-1',
@@ -320,13 +320,13 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
       await expect(
         authService.verifyOtp({
           challengeId: 'challenge-expired',
-          otpCode: '123456',
+          otpCode: '654321',
         }),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('should reject already verified (reused) OTP challenge', async () => {
-      const otpHash = await bcrypt.hash('123456', 10);
+      const otpHash = await bcrypt.hash('654321', 10);
       mockAuthRepo.findOtpByChallengeId.mockResolvedValue({
         id: 'challenge-reused',
         userId: 'doc-user-1',
@@ -339,13 +339,13 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
       await expect(
         authService.verifyOtp({
           challengeId: 'challenge-reused',
-          otpCode: '123456',
+          otpCode: '654321',
         }),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('should reject OTP challenge when 3 incorrect attempts have been exceeded', async () => {
-      const otpHash = await bcrypt.hash('123456', 10);
+      const otpHash = await bcrypt.hash('654321', 10);
       mockAuthRepo.findOtpByChallengeId.mockResolvedValue({
         id: 'challenge-locked',
         userId: 'doc-user-1',
@@ -358,13 +358,13 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
       await expect(
         authService.verifyOtp({
           challengeId: 'challenge-locked',
-          otpCode: '123456',
+          otpCode: '654321',
         }),
       ).rejects.toThrow(BadRequestException);
     });
 
     it('should reject cross-challenge phone mismatch', async () => {
-      const otpHash = await bcrypt.hash('123456', 10);
+      const otpHash = await bcrypt.hash('654321', 10);
       mockAuthRepo.findOtpByChallengeId.mockResolvedValue({
         id: 'challenge-phone-mismatch',
         userId: 'doc-user-1',
@@ -377,7 +377,7 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
       await expect(
         authService.verifyOtp({
           challengeId: 'challenge-phone-mismatch',
-          otpCode: '123456',
+          otpCode: '654321',
           phone: '+14155559999',
         }),
       ).rejects.toThrow(UnauthorizedException);
@@ -386,7 +386,7 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
 
   describe('3. Session Lifecycle & Token Management', () => {
     it('should issue valid JWT access token embedding DOCTOR role and clinical permissions', async () => {
-      const otpHash = await bcrypt.hash('123456', 10);
+      const otpHash = await bcrypt.hash('654321', 10);
       mockAuthRepo.findOtpByChallengeId.mockResolvedValue({
         id: 'challenge-1',
         userId: 'doc-user-1',
@@ -398,7 +398,7 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
 
       const res = await authService.verifyOtp({
         challengeId: 'challenge-1',
-        otpCode: '123456',
+        otpCode: '654321',
       });
 
       const decoded: any = jwtService.decode(res.accessToken);
@@ -422,6 +422,40 @@ describe('Doctor OTP Authentication Specification (Phase 12)', () => {
       expect(logoutRes.success).toBe(true);
       expect(mockAuthRepo.revokeRefreshToken).toHaveBeenCalledWith('token-uuid');
       expect(mockAuthRepo.invalidateSession).toHaveBeenCalledWith('session-1', 'doc-user-1');
+    });
+  });
+
+  describe('4. Development Fixed OTP Mode', () => {
+    it('generates and verifies 123456 only when NODE_ENV=development and ENABLE_TEST_OTP=true', async () => {
+      const configSvc = (authService as any).configService;
+      const origGet = configSvc.get.bind(configSvc);
+      const spy1 = jest.spyOn(configSvc, 'get').mockImplementation((key: unknown) => {
+        const k = String(key);
+        if (k === 'NODE_ENV' || k === 'APP_ENV' || k === 'DEPLOYMENT_ENV') return 'development';
+        if (k === 'LOCAL_DOCKER_FIXED_OTP' || k === 'ENABLE_TEST_OTP') return 'true';
+        if (k === 'TEST_OTP_CODE') return '123456';
+        return origGet(k);
+      });
+
+      const res = await authService.requestOtp({ phone: validDoctorPhone, role: 'DOCTOR' });
+      expect(res.challengeId).toBe('challenge-1');
+      const storedHash = mockAuthRepo.createOtp.mock.calls[0][1];
+      expect(await bcrypt.compare('123456', storedHash)).toBe(true);
+      spy1.mockRestore();
+
+      // Mismatched APP_ENV=staging must refuse fixed OTP
+      const spy2 = jest.spyOn(configSvc, 'get').mockImplementation((key: unknown) => {
+        const k = String(key);
+        if (k === 'NODE_ENV' || k === 'DEPLOYMENT_ENV') return 'development';
+        if (k === 'APP_ENV') return 'staging';
+        if (k === 'LOCAL_DOCKER_FIXED_OTP' || k === 'ENABLE_TEST_OTP') return 'true';
+        if (k === 'TEST_OTP_CODE') return '123456';
+        return origGet(k);
+      });
+      await authService.requestOtp({ phone: validDoctorPhone, role: 'DOCTOR' });
+      const stagingHash = mockAuthRepo.createOtp.mock.calls[1][1];
+      expect(await bcrypt.compare('123456', stagingHash)).toBe(false);
+      spy2.mockRestore();
     });
   });
 });

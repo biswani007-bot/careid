@@ -24,6 +24,10 @@ import {
   resolveProfileRoute,
 } from '@/utils/clinicalSubject';
 import { Appointment } from '@/services/dashboardService';
+import {
+  formatCategoryDisplayName,
+  formatClinicalSummarySnippet,
+} from '@/utils/clinicalNotesFormatter';
 
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
@@ -660,24 +664,38 @@ export const DashboardPage: React.FC = () => {
                           : 'border-[#e1e3e4] bg-white'
                       }`}
                     >
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-1.5 text-sm font-bold text-[#191c1d]">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-sm font-bold text-[#191c1d] min-w-0">
                           {isCritical ? (
                             <svg className="size-3.5 text-[#ba1a1a] fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                               <path d="M12 2a1 1 0 0 1 1 1v5.586l3.95-3.95a1 1 0 1 1 1.414 1.414L14.414 10H20a1 1 0 1 1 0 2h-5.586l3.95 3.95a1 1 0 0 1-1.414 1.414L13 13.414V19a1 1 0 1 1-2 0v-5.586l-3.95 3.95a1 1 0 0 1-1.414-1.414L9.586 12H4a1 1 0 1 1 0-2h5.586L5.636 6.05a1 1 0 0 1 1.414-1.414L11 8.586V3a1 1 0 0 1 1-1z" />
                             </svg>
                           ) : (
-                            <Activity className="size-4 text-[#5b14b8]" aria-hidden="true" />
+                            <Activity className="size-4 text-[#5b14b8] shrink-0" aria-hidden="true" />
                           )}
-                          <span>{lab.title}</span>
+                          <span className="truncate">{lab.title}</span>
                         </div>
-                        <span className="text-xs text-[#7a7583]">
+                        <span className="text-xs text-[#7a7583] shrink-0">
                           {lab.reportDate ? new Date(lab.reportDate).toLocaleDateString() : 'Recent'}
                         </span>
                       </div>
 
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="px-2 py-0.5 rounded-full bg-purple-50 text-[#5b14b8] text-[10px] font-semibold">
+                          {formatCategoryDisplayName(lab.ocrDocumentType || lab.category)}
+                        </span>
+                        {lab.classificationWarning && (
+                          <span
+                            className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold"
+                            title={lab.classificationWarning}
+                          >
+                            Type Mismatch
+                          </span>
+                        )}
+                      </div>
+
                       <p className="text-xs text-[#494552] leading-relaxed">
-                        Patient: {patientDisplay} • {lab.description || 'Diagnostic laboratory report.'}
+                        Patient: {patientDisplay} • {formatClinicalSummarySnippet(lab.description, 'Diagnostic report available.', 130)}
                       </p>
 
                       <div className="flex justify-end pt-1">
@@ -745,7 +763,7 @@ export const DashboardPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-[#494552] leading-relaxed">
-                  Patient: {recentLabs[3].patientName || 'Patient'} • {recentLabs[3].description || 'Processed by lab.'}
+                  Patient: {recentLabs[3].patientName || 'Patient'} • {formatClinicalSummarySnippet(recentLabs[3].description, 'Processed by lab.', 130)}
                 </p>
                 <div className="flex justify-end pt-1">
                   <button

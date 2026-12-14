@@ -517,6 +517,26 @@ class QrService extends ChangeNotifier {
     );
   }
 
+  /// GET /api/v1/qr/pets/:petId
+  Future<ApiResponse<QrMeData>> getPetQr(String petId) async {
+    final trimmedId = petId.trim();
+    if (trimmedId.isEmpty) {
+      return ApiResponse.error(400, 'Pet ID is required.');
+    }
+    final response = await _client.get('/qr/pets/${Uri.encodeComponent(trimmedId)}');
+    final map = _unwrapMap(response.data);
+    if (response.isSuccess && map != null) {
+      final parsed = QrMeData.fromJson(map);
+      return ApiResponse.success(response.statusCode, parsed);
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to load pet QR code',
+      null,
+      response.errorData ?? response.data,
+    );
+  }
+
   /// GET /api/v1/qr/family/:familyMemberId
   Future<ApiResponse<QrMeData>> getFamilyQr(String familyMemberId) async {
     final memberId = familyMemberId.trim();

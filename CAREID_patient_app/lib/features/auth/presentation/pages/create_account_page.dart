@@ -37,7 +37,6 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _agreedToTerms = true;
-  bool _isDemoTestingMode = false;
   bool _isSubmitting = false;
 
   @override
@@ -130,29 +129,9 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
 
     setState(() => _isSubmitting = true);
 
-    if (_isDemoTestingMode) {
-      final demoReg = await AuthService.instance.registerDemoAccount(
-        phone: fullPhone,
-        role: 'PATIENT',
-        fullName: fullName,
-      );
-      if (!demoReg.isSuccess) {
-        if (!mounted) return;
-        setState(() => _isSubmitting = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(demoReg.errorMessage ?? 'Demo account registration failed.'),
-            backgroundColor: const Color(0xFFBA1A1A),
-          ),
-        );
-        return;
-      }
-    }
-
     final response = await AuthService.instance.requestOtp(
       fullPhone,
       role: 'PATIENT',
-      isDemo: _isDemoTestingMode,
     );
 
     if (!mounted) return;
@@ -708,38 +687,6 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Material(
-            color: const Color(0xFFF3E8FF),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: const Color(0xFF5B14B8).withValues(alpha: 0.25)),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: SwitchListTile.adaptive(
-              dense: true,
-              value: _isDemoTestingMode,
-              onChanged: (v) => setState(() => _isDemoTestingMode = v),
-              activeTrackColor: const Color(0xFF5B14B8),
-              title: Text(
-                'Demo Testing Account (OTP 123456)',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF28006D),
-                ),
-              ),
-              subtitle: Text(
-                'Register an isolated demo identity with any E.164 number',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 11,
-                  color: const Color(0xFF494552),
-                ),
-              ),
-            ),
-          ),
-        ),
         GestureDetector(
           onTap: () {
             setState(() => _agreedToTerms = !_agreedToTerms);

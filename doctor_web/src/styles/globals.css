@@ -62,7 +62,8 @@
   #main-content,
   .overflow-hidden,
   .overflow-y-auto,
-  .h-screen {
+  .h-screen,
+  .h-dvh {
     overflow: visible !important;
     height: auto !important;
     max-height: none !important;

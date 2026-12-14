@@ -782,6 +782,9 @@ export class PrescriptionService {
     query?: { status?: string; limit?: number; page?: number; familyMemberId?: string },
   ): Promise<PrescriptionResponseDto[]> {
     const upper = this.normalizeRoles(roles);
+    if (upper.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException('Veterinary clinicians cannot access human prescription monitoring');
+    }
     const isAuthorized = upper.some((r) =>
       ['DOCTOR', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r),
     );

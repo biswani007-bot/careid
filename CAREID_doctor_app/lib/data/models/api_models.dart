@@ -310,10 +310,12 @@ class QrVerificationResult {
   final String? clinicalSubjectType;
   final String? clinicalSubjectId;
   final String? familyMemberId;
+  final String? petId;
   final String? bookingAccountId;
   final String? errorCode;
   final Map<String, dynamic>? patient;
   final Map<String, dynamic>? familyMember;
+  final Map<String, dynamic>? pet;
   final Map<String, dynamic>? guardian;
   final Map<String, dynamic>? clinicalAccess;
 
@@ -329,10 +331,12 @@ class QrVerificationResult {
     this.clinicalSubjectType,
     this.clinicalSubjectId,
     this.familyMemberId,
+    this.petId,
     this.bookingAccountId,
     this.errorCode,
     this.patient,
     this.familyMember,
+    this.pet,
     this.guardian,
     this.clinicalAccess,
   });
@@ -344,28 +348,41 @@ class QrVerificationResult {
       (qrType?.toUpperCase() == 'DEPENDENT_IDENTITY_QR') ||
       (familyMemberId != null && familyMemberId!.isNotEmpty);
 
+  bool get isPet =>
+      (clinicalSubjectType?.toUpperCase() == 'PET') ||
+      (qrType?.toUpperCase() == 'PET_IDENTITY_QR') ||
+      (pet != null);
+
   factory QrVerificationResult.fromJson(Map<String, dynamic> json) {
     final fm = json['familyMember'] is Map<String, dynamic>
         ? json['familyMember'] as Map<String, dynamic>
         : null;
+    final petMap = json['pet'] is Map<String, dynamic>
+        ? json['pet'] as Map<String, dynamic>
+        : null;
     final fmId = json['familyMemberId']?.toString() ?? fm?['id']?.toString();
+    final pId = json['petId']?.toString() ?? petMap?['id']?.toString();
     final rawSubjectType = json['clinicalSubjectType']?.toString();
     final rawQrType = json['qrType']?.toString();
     final derivedSubjectType = (rawSubjectType != null && rawSubjectType.isNotEmpty)
         ? rawSubjectType
-        : ((rawQrType?.toUpperCase() == 'DEPENDENT_IDENTITY_QR' ||
-                (fmId != null && fmId.isNotEmpty))
-            ? 'FAMILY_MEMBER'
-            : 'SELF');
+        : ((rawQrType?.toUpperCase() == 'PET_IDENTITY_QR' || petMap != null)
+            ? 'PET'
+            : ((rawQrType?.toUpperCase() == 'DEPENDENT_IDENTITY_QR' ||
+                    (fmId != null && fmId.isNotEmpty))
+                ? 'FAMILY_MEMBER'
+                : 'SELF'));
     final derivedBookingAccountId =
         json['bookingAccountId']?.toString() ??
         json['ownerId']?.toString() ??
         (json['guardian'] is Map ? json['guardian']['id']?.toString() : null);
     final derivedSubjectId =
         json['clinicalSubjectId']?.toString() ??
-        (derivedSubjectType == 'FAMILY_MEMBER'
-            ? fmId
-            : (json['entityId']?.toString() ?? derivedBookingAccountId));
+        (derivedSubjectType == 'PET'
+            ? (pId ?? json['entityId']?.toString())
+            : (derivedSubjectType == 'FAMILY_MEMBER'
+                ? fmId
+                : (json['entityId']?.toString() ?? derivedBookingAccountId)));
 
     return QrVerificationResult(
       isValid: json['valid'] == true || json['isValid'] == true,
@@ -381,12 +398,14 @@ class QrVerificationResult {
       clinicalSubjectType: derivedSubjectType,
       clinicalSubjectId: derivedSubjectId,
       familyMemberId: fmId,
+      petId: pId,
       bookingAccountId: derivedBookingAccountId,
       errorCode: json['errorCode']?.toString(),
       patient: json['patient'] is Map<String, dynamic>
           ? json['patient'] as Map<String, dynamic>
           : null,
       familyMember: fm,
+      pet: petMap,
       guardian: json['guardian'] is Map<String, dynamic>
           ? json['guardian'] as Map<String, dynamic>
           : null,
@@ -1050,6 +1069,132 @@ class SupportTicketItem {
   }
 }
 
+class PetVaccinationItem {
+  final String id;
+  final String petId;
+  final String vaccineName;
+  final String administeredDate;
+  final String? dueDate;
+  final String? batchNumber;
+  final String? veterinarian;
+  final String? clinicName;
+  final String? notes;
+  final String? createdAt;
+
+  PetVaccinationItem({
+    required this.id,
+    required this.petId,
+    required this.vaccineName,
+    required this.administeredDate,
+    this.dueDate,
+    this.batchNumber,
+    this.veterinarian,
+    this.clinicName,
+    this.notes,
+    this.createdAt,
+  });
+
+  factory PetVaccinationItem.fromJson(Map<String, dynamic> json) {
+    return PetVaccinationItem(
+      id: (json['id'] ?? '').toString(),
+      petId: (json['petId'] ?? '').toString(),
+      vaccineName: (json['vaccineName'] ?? '').toString(),
+      administeredDate: (json['administeredDate'] ?? '').toString(),
+      dueDate: json['dueDate']?.toString(),
+      batchNumber: json['batchNumber']?.toString(),
+      veterinarian: json['veterinarian']?.toString(),
+      clinicName: json['clinicName']?.toString(),
+      notes: json['notes']?.toString(),
+      createdAt: json['createdAt']?.toString(),
+    );
+  }
+}
+
+class PetClinicalRecordItem {
+  final String id;
+  final String petId;
+  final String doctorId;
+  final String? doctorName;
+  final String diagnosis;
+  final String? treatmentPlan;
+  final String? notes;
+  final num? weightKg;
+  final num? temperatureC;
+  final String createdAt;
+
+  PetClinicalRecordItem({
+    required this.id,
+    required this.petId,
+    required this.doctorId,
+    this.doctorName,
+    required this.diagnosis,
+    this.treatmentPlan,
+    this.notes,
+    this.weightKg,
+    this.temperatureC,
+    required this.createdAt,
+  });
+
+  factory PetClinicalRecordItem.fromJson(Map<String, dynamic> json) {
+    return PetClinicalRecordItem(
+      id: (json['id'] ?? '').toString(),
+      petId: (json['petId'] ?? '').toString(),
+      doctorId: (json['doctorId'] ?? '').toString(),
+      doctorName: json['doctorName']?.toString(),
+      diagnosis: (json['diagnosis'] ?? '').toString(),
+      treatmentPlan: json['treatmentPlan']?.toString(),
+      notes: json['notes']?.toString(),
+      weightKg: json['weightKg'] as num?,
+      temperatureC: json['temperatureC'] as num?,
+      createdAt: (json['createdAt'] ?? '').toString(),
+    );
+  }
+}
+
+class VeterinaryAppointmentItem {
+  final String id;
+  final String petId;
+  final String petName;
+  final String species;
+  final String? guardianName;
+  final String appointmentDate;
+  final String startTime;
+  final String endTime;
+  final String? timezone;
+  final String? reason;
+  final String status;
+
+  VeterinaryAppointmentItem({
+    required this.id,
+    required this.petId,
+    required this.petName,
+    required this.species,
+    this.guardianName,
+    required this.appointmentDate,
+    required this.startTime,
+    required this.endTime,
+    this.timezone,
+    this.reason,
+    required this.status,
+  });
+
+  factory VeterinaryAppointmentItem.fromJson(Map<String, dynamic> json) {
+    return VeterinaryAppointmentItem(
+      id: (json['id'] ?? '').toString(),
+      petId: (json['petId'] ?? '').toString(),
+      petName: (json['petName'] ?? '').toString(),
+      species: (json['species'] ?? 'PET').toString(),
+      guardianName: json['guardianName']?.toString(),
+      appointmentDate: (json['appointmentDate'] ?? '').toString(),
+      startTime: (json['startTime'] ?? '').toString(),
+      endTime: (json['endTime'] ?? '').toString(),
+      timezone: json['timezone']?.toString(),
+      reason: json['reason']?.toString(),
+      status: (json['status'] ?? 'SCHEDULED').toString(),
+    );
+  }
+}
+
 class PetItem {
   final String id;
   final String name;
@@ -1058,9 +1203,15 @@ class PetItem {
   final String? gender;
   final num? weight;
   final String? ownerName;
+  final String? ownerPhone;
+  final String? ownerEmail;
   final int? age;
+  final String? dob;
   final String? ownerId;
   final String? microchipNumber;
+  final String? notes;
+  final List<PetVaccinationItem> vaccinations;
+  final List<PetClinicalRecordItem> clinicalRecords;
 
   PetItem({
     required this.id,
@@ -1070,23 +1221,41 @@ class PetItem {
     this.gender,
     this.weight,
     this.ownerName,
+    this.ownerPhone,
+    this.ownerEmail,
     this.age,
+    this.dob,
     this.ownerId,
     this.microchipNumber,
+    this.notes,
+    this.vaccinations = const [],
+    this.clinicalRecords = const [],
   });
 
   factory PetItem.fromJson(Map<String, dynamic> json) {
+    final vaxRaw = json['vaccinations'];
+    final recsRaw = json['clinicalRecords'];
     return PetItem(
-      id: json['id'] ?? '',
-      name: json['name'] ?? '',
-      species: json['species'] ?? 'Canine',
-      breed: json['breed'],
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? '').toString(),
+      species: (json['species'] ?? 'Canine').toString(),
+      breed: json['breed']?.toString(),
       gender: json['gender']?.toString(),
       weight: json['weight'] as num?,
       ownerName: json['ownerName']?.toString(),
-      age: json['age'] as int?,
-      ownerId: json['ownerId'] ?? json['ownerUserId'],
-      microchipNumber: json['microchipNumber'],
+      ownerPhone: json['ownerPhone']?.toString(),
+      ownerEmail: json['ownerEmail']?.toString(),
+      age: json['age'] is int ? json['age'] as int : int.tryParse(json['age']?.toString() ?? ''),
+      dob: json['dob']?.toString(),
+      ownerId: (json['ownerId'] ?? json['ownerUserId'])?.toString(),
+      microchipNumber: (json['microchipId'] ?? json['microchipNumber'])?.toString(),
+      notes: json['notes']?.toString(),
+      vaccinations: vaxRaw is List
+          ? vaxRaw.whereType<Map<String, dynamic>>().map(PetVaccinationItem.fromJson).toList()
+          : const [],
+      clinicalRecords: recsRaw is List
+          ? recsRaw.whereType<Map<String, dynamic>>().map(PetClinicalRecordItem.fromJson).toList()
+          : const [],
     );
   }
 }

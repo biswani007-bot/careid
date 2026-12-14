@@ -214,6 +214,19 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
       return _ParsedQrInput(kind: _ParsedQrKind.invalidLocal, rawPayload: trimmed);
     }
 
+    // Pet Identity QR format
+    if (trimmed.startsWith('CAREID-PET-QR-V1:')) {
+      final tokenPart = trimmed.substring('CAREID-PET-QR-V1:'.length).trim();
+      if (_opaqueTokenRegex.hasMatch(tokenPart)) {
+        return _ParsedQrInput(
+          kind: _ParsedQrKind.identityQr,
+          rawPayload: trimmed,
+          token: tokenPart,
+        );
+      }
+      return _ParsedQrInput(kind: _ParsedQrKind.invalidLocal, rawPayload: trimmed);
+    }
+
     // Patient Identity QR format
     if (trimmed.startsWith('CAREID-QR-V1:')) {
       final tokenPart = trimmed.substring('CAREID-QR-V1:'.length).trim();
@@ -310,6 +323,25 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
           message: fallbackMessage ?? 'Clinical consent is required to access records.',
           retryable: false,
           routeToAccessDenied: true,
+        );
+      case 'VET_CLINICAL_ACCESS_DENIED':
+        return _QrMappedError(
+          title: 'Veterinary Access Denied',
+          message: fallbackMessage ?? 'You are not authorized to access this pet\'s clinical records.',
+          retryable: false,
+          routeToAccessDenied: true,
+        );
+      case 'VET_PATIENT_QR_FORBIDDEN':
+        return _QrMappedError(
+          title: 'Veterinary Patient QR',
+          message: fallbackMessage ?? 'This QR code belongs to a veterinary patient.',
+          retryable: false,
+        );
+      case 'HUMAN_PATIENT_QR_FORBIDDEN':
+        return _QrMappedError(
+          title: 'Human Patient QR',
+          message: fallbackMessage ?? 'This QR code belongs to a human patient.',
+          retryable: false,
         );
       case 'DOCTOR_SESSION_EXPIRED':
         return _QrMappedError(
@@ -638,6 +670,46 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
                 routeToAccessDenied = true;
                 failureMessage = access['reason']?.toString() ??
                     'Clinical consent is required to access this patient.';
+              } else if (verifyResult.isPet) {
+                final petMap = verifyResult.pet ?? const <String, dynamic>{};
+                final petId = verifyResult.petId ??
+                    verifyResult.clinicalSubjectId ??
+                    petMap['id']?.toString() ??
+                    verifyResult.entityId;
+                final petName = (petMap['name'] ?? 'Verified Pet').toString().trim();
+                final petSpecies = (petMap['species'] ?? 'Pet').toString().trim();
+                final petBreed = (petMap['breed'] ?? '').toString().trim();
+                final petGender = (petMap['gender'] ?? 'Not Specified').toString().trim();
+                final guardianName = verifyResult.guardian?['fullName']?.toString().trim();
+                final rawWeight = petMap['weight'] ?? petMap['weightKg'];
+                final weightKg = rawWeight is num
+                    ? rawWeight.toDouble()
+                    : double.tryParse(rawWeight?.toString() ?? '');
+                if (petId.isEmpty) {
+                  throw StateError('Verified pet identity unavailable');
+                }
+                processResult = Patient(
+                  id: petId,
+                  name: petName.isNotEmpty ? petName : 'Verified Pet',
+                  age: PatientAvatarHelper.calculateAge(
+                    petMap['age'],
+                    petMap['dateOfBirth'],
+                  ),
+                  gender: PatientAvatarHelper.formatGender(petGender),
+                  bloodGroup: petSpecies,
+                  careId: petSpecies,
+                  avatarUrl: petMap['photoUrl']?.toString(),
+                  clinicalSubjectType: 'PET',
+                  clinicalSubjectId: petId,
+                  bookingAccountId: verifyResult.bookingAccountId ?? verifyResult.ownerId,
+                  guardianName: (guardianName != null && guardianName.isNotEmpty)
+                      ? guardianName
+                      : null,
+                  relationship: petBreed.isNotEmpty ? '$petSpecies • $petBreed' : petSpecies,
+                  weightKg: weightKg,
+                );
+                await delayFuture;
+                shouldFail = false;
               } else {
                 final isFamily = verifyResult.isFamilyMember;
                 final subjectId = isFamily

@@ -886,54 +886,10 @@ class _SmartDigitalHealthCardPageState extends State<SmartDigitalHealthCardPage>
 
           const SizedBox(height: 20),
 
-          // Row 2: Insurance Status & Emergency Contact
+          // Row 2: Emergency Contact & Known Allergies
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'INSURANCE STATUS',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFF494552),
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: DemoPatientProfileStore.instance.insuranceStatus.toUpperCase() == 'PENDING'
-                                ? const Color(0xFFD97706)
-                                : const Color(0xFF22C55E),
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          DemoPatientProfileStore.instance.insuranceProvider.isNotEmpty
-                              ? (DemoPatientProfileStore.instance.insuranceStatus.isNotEmpty
-                                  ? DemoPatientProfileStore.instance.insuranceStatus
-                                  : 'Active')
-                              : (DemoPatientProfileStore.instance.isTestMode ? 'Active' : 'Not Linked'),
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF0B1C30),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
               Expanded(
                 child: _buildCredentialItem(
                   label: 'EMERGENCY CONTACT',
@@ -942,18 +898,17 @@ class _SmartDigitalHealthCardPageState extends State<SmartDigitalHealthCardPage>
                       : (DemoPatientProfileStore.instance.isTestMode ? 'John Doe (+1 555-0123)' : 'Not configured'),
                 ),
               ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: _buildCredentialItem(
+                  label: 'KNOWN ALLERGIES',
+                  value: DemoPatientProfileStore.instance.knownAllergies.isNotEmpty
+                      ? DemoPatientProfileStore.instance.knownAllergies.join(', ')
+                      : (DemoPatientProfileStore.instance.isTestMode ? 'Penicillin, Peanuts, Latex' : 'None recorded'),
+                  valueColor: const Color(0xFF28006D),
+                ),
+              ),
             ],
-          ),
-
-          const SizedBox(height: 20),
-
-          // Row 3: Known Allergies (Full width)
-          _buildCredentialItem(
-            label: 'KNOWN ALLERGIES',
-            value: DemoPatientProfileStore.instance.knownAllergies.isNotEmpty
-                ? DemoPatientProfileStore.instance.knownAllergies.join(', ')
-                : (DemoPatientProfileStore.instance.isTestMode ? 'Penicillin, Peanuts, Latex' : 'None recorded'),
-            valueColor: const Color(0xFF28006D),
           ),
 
           const SizedBox(height: 20),

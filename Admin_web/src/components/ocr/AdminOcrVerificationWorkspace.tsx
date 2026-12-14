@@ -25,6 +25,7 @@ import {
 
 import AdminSidebar from '../common/AdminSidebar';
 import AdminHeader from '../common/AdminHeader';
+import { formatOcrExtractedField, type FormattedOcrField } from './formatOcrField';
 import { getApiBaseUrl, getStoredAccessToken, refreshAccessToken } from '../../services/apiClient';
 import {
   useOcrQueueQuery,
@@ -234,26 +235,33 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
     name: 'clinicalValues',
   });
 
+  const [structuredFields, setStructuredFields] = useState<FormattedOcrField[]>([]);
+
   // Populate form with record data when query returns
   useEffect(() => {
     if (ocrRecord) {
       const mappedClinical: Array<z.infer<typeof clinicalValueItemSchema>> = [];
+      const parsedStructured: FormattedOcrField[] = [];
       const keys = Object.keys(ocrRecord.extractedFields || {});
 
       if (keys.length > 0) {
         keys.forEach((key, idx) => {
           // Skip meta fields in the clinical table
           if (key === 'patient_name' || key === 'mrn' || key === 'report_date' || key === 'provider') return;
-          
-          const rawVal = String(ocrRecord.extractedFields[key]);
-          const parts = rawVal.split(' ');
-          const val = parts[0] || rawVal;
-          const unit = parts.slice(1).join(' ') || '';
+
+          const formatted = formatOcrExtractedField(key, ocrRecord.extractedFields[key]);
+          if (formatted.kind !== 'scalar' && formatted.details.length > 0) {
+            parsedStructured.push(formatted);
+            return;
+          }
+
+          const val = formatted.summaryValue;
+          const unit = formatted.unit;
           const hasError = val.includes('?') || ocrRecord.confidence < 70;
 
           mappedClinical.push({
             id: `cv-${idx}-${Date.now()}`,
-            testName: key.replace(/_/g, ' ').toUpperCase(),
+            testName: formatted.displayTitle,
             value: val,
             unit: unit || 'std',
             status: hasError ? 'error' : 'ok',
@@ -261,6 +269,8 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
           });
         });
       }
+
+      setStructuredFields(parsedStructured);
 
       // If no clinical specific fields were found, add the test_name or general analyte
       if (mappedClinical.length === 0) {
@@ -1113,6 +1123,43 @@ export const AdminOcrVerificationWorkspace: React.FC<AdminOcrVerificationWorkspa
                   </div>
 
                   {/* Section 2: Extracted Clinical Values */}
+                  {structuredFields.length > 0 && (
+                    <div className="mt-6 space-y-3" aria-label="Structured Medications and Lab Results">
+                      <div className="ocr-section-header">
+                        <h3 className="ocr-section-title">
+                          {t('ocrWorkspace.extractedData.structuredSection', 'MEDICATIONS & LAB RESULTS')}
+                        </h3>
+                      </div>
+                      {structuredFields.map((sf, sIdx) => (
+                        <div
+                          key={`${sf.displayTitle}-${sIdx}`}
+                          className="rounded-xl border border-[#cbc4d4]/60 bg-[#f8f9fa] p-3.5"
+                        >
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold uppercase tracking-wide text-[#28006d]">
+                              {sf.displayTitle}
+                            </span>
+                            <span className="rounded-full bg-[#e6f4f1] px-2 py-0.5 text-[10px] font-semibold uppercase text-[#006971]">
+                              {sf.kind === 'medication'
+                                ? 'Medication'
+                                : sf.kind === 'lab'
+                                  ? 'Lab Result'
+                                  : 'Details'}
+                            </span>
+                          </div>
+                          <dl className="grid grid-cols-1 gap-y-1.5 sm:grid-cols-2 sm:gap-x-4">
+                            {sf.details.map((d, dIdx) => (
+                              <div key={`${d.label}-${dIdx}`} className="text-xs">
+                                <dt className="font-semibold text-[#494552]">{d.label}</dt>
+                                <dd className="text-[#191c1e] break-words">{d.value}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="ocr-section-header mt-6">
                     <h3 className="ocr-section-title">
                       {t('ocrWorkspace.extractedData.clinicalValuesSection', 'EXTRACTED CLINICAL VALUES')}

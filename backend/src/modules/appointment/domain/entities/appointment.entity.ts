@@ -36,6 +36,7 @@ export class AppointmentEntity {
   cancelledBy?: string | null;
   rescheduledFromId?: string | null;
   petId?: string | null;
+  timezone?: string | null;
   isDeleted!: boolean;
   createdAt!: Date;
   updatedAt!: Date;

@@ -1,3 +1,4 @@
+import { PaginationQueryDto } from '@common/dto/pagination.dto';
 import {
   Controller,
   Get,
@@ -7,6 +8,7 @@ import {
   Query,
   UseGuards,
   Req,
+  Res,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -24,6 +26,7 @@ import { Roles } from '@modules/auth/infrastructure/decorators/roles.decorator';
 import { PetService } from '../../application/use-cases/pet.service';
 import {
   PetResponseDto,
+  VeterinaryAppointmentQueryDto,
   CreatePetClinicalRecordDto,
   PetClinicalRecordResponseDto,
   PetTimelineItemDto,
@@ -79,6 +82,26 @@ export class DoctorPetController {
     return this.petService.getPetsByPatientProfile(patientProfileId, userId, roles);
   }
 
+  @Get('pets/appointments')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET')
+  @ApiOperation({ summary: 'List the authenticated veterinarian’s own exact-pet appointments' })
+  getAssignedAppointments(
+    @Req() req: { user: { id?: string; userId?: string } },
+    @Query() query: VeterinaryAppointmentQueryDto,
+  ) {
+    return this.petService.getAssignedAppointments(req.user.userId || req.user.id, query);
+  }
+
+  @Get('pets/owners')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET')
+  @ApiOperation({ summary: 'List guardians and the exact animals the veterinarian can access' })
+  getVeterinaryPetOwners(
+    @Req() req: { user: { id?: string; userId?: string } },
+    @Query() query: PaginationQueryDto,
+  ) {
+    return this.petService.getVeterinaryPetOwners(req.user.userId || req.user.id, query);
+  }
+
   @Get('pets/:petId')
   @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
@@ -123,6 +146,48 @@ export class DoctorPetController {
     const userId = req.user?.id || req.user?.userId;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
     return this.petService.addClinicalRecord(petId, userId, roles, dto);
+  }
+
+  @Get('pets/:petId/documents')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'ADMIN', 'SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get authorized uploaded Medical, Dental, and Vision documents for a specific pet' })
+  @ApiParam({ name: 'petId', description: 'Pet ID' })
+  @ApiQuery({ name: 'category', required: false, enum: ['ALL', 'CLINICAL_RECORD', 'MEDICAL_RECORD', 'VACCINATION'] })
+  async getPetDocuments(
+    @Req() req: any,
+    @Param('petId') petId: string,
+    @Query('category') category?: string,
+  ) {
+    const userId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.petService.getPetDocuments(petId, userId, roles, category);
+  }
+
+  @Get('pets/:petId/documents/:documentId/attachments/:attachmentId/content')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'ADMIN', 'SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Securely stream an authorized pet document attachment' })
+  @ApiParam({ name: 'petId', description: 'Pet ID' })
+  @ApiParam({ name: 'documentId', description: 'Medical Record Document ID' })
+  @ApiParam({ name: 'attachmentId', description: 'Attachment ID' })
+  async streamPetDocumentAttachment(
+    @Req() req: any,
+    @Param('petId') petId: string,
+    @Param('documentId') documentId: string,
+    @Param('attachmentId') attachmentId: string,
+    @Res() res: any,
+  ): Promise<void> {
+    const userId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.petService.servePetDocumentAttachment(
+      petId,
+      documentId,
+      attachmentId,
+      userId,
+      roles,
+      res,
+    );
   }
 
   @Get('pets/:petId/records')

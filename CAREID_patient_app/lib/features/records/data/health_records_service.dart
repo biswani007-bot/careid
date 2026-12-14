@@ -153,11 +153,18 @@ class HealthRecordsService {
   /// Fetches the current patient's OCR uploads and their backend processing/review status
   Future<ApiResponse<List<Map<String, dynamic>>>> getMyOcrUploads({
     int limit = 30,
+    String? familyMemberId,
   }) async {
     if (isTestMode) {
       return ApiResponse.success(200, const []);
     }
-    final response = await _client.get('/ocr/jobs?limit=$limit');
+    final isFamily = familyMemberId != null && familyMemberId.isNotEmpty;
+    final qp = <String>[
+      'limit=$limit',
+      'recipientType=${isFamily ? 'FAMILY_MEMBER' : 'SELF'}',
+      if (isFamily) 'familyMemberId=${Uri.encodeQueryComponent(familyMemberId)}',
+    ];
+    final response = await _client.get('/ocr/jobs?${qp.join('&')}');
     if (response.isSuccess) {
       final raw = response.data;
       final List<dynamic> list = raw is List
@@ -168,6 +175,20 @@ class HealthRecordsService {
       final items = list
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
+          .where((job) {
+            final rType = (job['recipientType'] ?? '').toString().toUpperCase();
+            final fmId = job['familyMemberId']?.toString();
+            final petId = job['petId']?.toString();
+            if (isFamily) {
+              return (rType.isEmpty || rType == 'FAMILY_MEMBER') &&
+                  fmId == familyMemberId &&
+                  (petId == null || petId.isEmpty);
+            }
+            return rType != 'FAMILY_MEMBER' &&
+                rType != 'PET' &&
+                (fmId == null || fmId.isEmpty) &&
+                (petId == null || petId.isEmpty);
+          })
           .toList();
       return ApiResponse.success(response.statusCode, items);
     }
@@ -346,11 +367,17 @@ class HealthRecordsService {
   /// Read-only fetch of clinical referrals via GET /referrals
   Future<ApiResponse<List<RecordDetailData>>> getReferrals({
     String? patientName,
+    String? familyMemberId,
   }) async {
     if (isTestMode) {
       return ApiResponse.success(200, []);
     }
-    final response = await _client.get('/referrals');
+    final isFamily = familyMemberId != null && familyMemberId.isNotEmpty;
+    final qp = <String>[
+      'recipientType=${isFamily ? 'FAMILY_MEMBER' : 'SELF'}',
+      if (isFamily) 'familyMemberId=${Uri.encodeQueryComponent(familyMemberId)}',
+    ];
+    final response = await _client.get('/referrals?${qp.join('&')}');
     if (response.isSuccess) {
       dynamic listData = response.data;
       if (listData is Map && listData['data'] is List) {
@@ -360,12 +387,18 @@ class HealthRecordsService {
       if (listData is List) {
         for (final item in listData) {
           if (item is Map) {
-            list.add(
-              RecordDetailData.fromReferralJson(
-                Map<String, dynamic>.from(item),
-                patientName: patientName,
-              ),
+            final parsed = RecordDetailData.fromReferralJson(
+              Map<String, dynamic>.from(item),
+              patientName: patientName,
             );
+            if (isFamily) {
+              if (parsed.familyMemberId == familyMemberId) {
+                list.add(parsed);
+              }
+            } else if (!parsed.effectiveIsFamilySupportingDocument &&
+                (parsed.recipientType ?? '').toUpperCase() != 'PET') {
+              list.add(parsed);
+            }
           }
         }
       }
@@ -381,8 +414,14 @@ class HealthRecordsService {
   /// Fetches favorite records
   Future<ApiResponse<List<RecordDetailData>>> getFavoriteRecords({
     String? patientName,
+    String? familyMemberId,
   }) async {
-    final response = await _client.get('/records/favorites');
+    final isFamily = familyMemberId != null && familyMemberId.isNotEmpty;
+    final qp = <String>[
+      'recipientType=${isFamily ? 'FAMILY_MEMBER' : 'SELF'}',
+      if (isFamily) 'familyMemberId=${Uri.encodeQueryComponent(familyMemberId)}',
+    ];
+    final response = await _client.get('/records/favorites?${qp.join('&')}');
     if (response.isSuccess) {
       return _parseRecordsList(response, patientName: patientName);
     }
@@ -546,6 +585,10 @@ class HealthRecordsService {
     required List<int> fileBytes,
     required String fileName,
     String? mimeType,
+    String? recipientType,
+    String? petId,
+    String? familyMemberId,
+    String? targetPatientName,
   }) async {
     final cleanMime =
         mimeType ??
@@ -557,6 +600,16 @@ class HealthRecordsService {
                         ? 'image/webp'
                         : 'image/jpeg')));
 
+    final extraFields = <String, String>{
+      if (recipientType != null && recipientType.trim().isNotEmpty)
+        'recipientType': recipientType.trim(),
+      if (petId != null && petId.trim().isNotEmpty) 'petId': petId.trim(),
+      if (familyMemberId != null && familyMemberId.trim().isNotEmpty)
+        'familyMemberId': familyMemberId.trim(),
+      if (targetPatientName != null && targetPatientName.trim().isNotEmpty)
+        'targetPatientName': targetPatientName.trim(),
+    };
+
     final response = await _client.uploadMultipart(
       '/ocr/health-record/extract',
       receiveTimeout: const Duration(seconds: 80),
@@ -564,6 +617,7 @@ class HealthRecordsService {
       fileField: 'file',
       filename: fileName,
       mimeType: cleanMime,
+      fields: extraFields.isNotEmpty ? extraFields : null,
     );
 
     if (response.isSuccess && response.data is Map) {
@@ -583,6 +637,10 @@ class HealthRecordsService {
     required List<int> fileBytes,
     required String fileName,
     String? mimeType,
+    String? recipientType,
+    String? petId,
+    String? familyMemberId,
+    String? targetPatientName,
   }) async {
     final cleanMime =
         mimeType ??
@@ -594,6 +652,16 @@ class HealthRecordsService {
                         ? 'image/webp'
                         : 'image/jpeg')));
 
+    final extraFields = <String, String>{
+      if (recipientType != null && recipientType.trim().isNotEmpty)
+        'recipientType': recipientType.trim(),
+      if (petId != null && petId.trim().isNotEmpty) 'petId': petId.trim(),
+      if (familyMemberId != null && familyMemberId.trim().isNotEmpty)
+        'familyMemberId': familyMemberId.trim(),
+      if (targetPatientName != null && targetPatientName.trim().isNotEmpty)
+        'targetPatientName': targetPatientName.trim(),
+    };
+
     final response = await _client.uploadMultipart(
       '/ocr/dental-record/extract',
       receiveTimeout: const Duration(seconds: 80),
@@ -601,6 +669,7 @@ class HealthRecordsService {
       fileField: 'file',
       filename: fileName,
       mimeType: cleanMime,
+      fields: extraFields.isNotEmpty ? extraFields : null,
     );
 
     if (response.isSuccess && response.data is Map) {
@@ -620,6 +689,10 @@ class HealthRecordsService {
     required List<int> fileBytes,
     required String fileName,
     String? mimeType,
+    String? recipientType,
+    String? petId,
+    String? familyMemberId,
+    String? targetPatientName,
   }) async {
     final cleanMime =
         mimeType ??
@@ -631,6 +704,16 @@ class HealthRecordsService {
                         ? 'image/webp'
                         : 'image/jpeg')));
 
+    final extraFields = <String, String>{
+      if (recipientType != null && recipientType.trim().isNotEmpty)
+        'recipientType': recipientType.trim(),
+      if (petId != null && petId.trim().isNotEmpty) 'petId': petId.trim(),
+      if (familyMemberId != null && familyMemberId.trim().isNotEmpty)
+        'familyMemberId': familyMemberId.trim(),
+      if (targetPatientName != null && targetPatientName.trim().isNotEmpty)
+        'targetPatientName': targetPatientName.trim(),
+    };
+
     final response = await _client.uploadMultipart(
       '/ocr/vision-record/extract',
       receiveTimeout: const Duration(seconds: 80),
@@ -638,6 +721,7 @@ class HealthRecordsService {
       fileField: 'file',
       filename: fileName,
       mimeType: cleanMime,
+      fields: extraFields.isNotEmpty ? extraFields : null,
     );
 
     if (response.isSuccess && response.data is Map) {

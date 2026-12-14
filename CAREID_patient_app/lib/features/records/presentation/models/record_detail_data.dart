@@ -562,6 +562,10 @@ class RecordDetailData {
       procedures: procList,
       facilityName: firstEnc?['facilityName']?.toString() ?? rawFacilityName,
       encounterType: firstEnc?['encounterType']?.toString() ?? json['subCategory']?.toString(),
+      recipientType: json['recipientType']?.toString(),
+      familyMemberId: json['familyMemberId']?.toString(),
+      ownershipStatus: json['ownershipStatus']?.toString(),
+      isAmbiguousOwnership: json['isAmbiguousOwnership'] == true,
     );
   }
 
@@ -716,6 +720,8 @@ class RecordDetailData {
       observationsDate: serviceDate,
       verificationId: 'ID: #$refNum ($shortId)',
       id: rawId,
+      recipientType: json['recipientType']?.toString(),
+      familyMemberId: json['familyMemberId']?.toString(),
     );
   }
 
@@ -882,6 +888,8 @@ class RecordDetailData {
       observationsDate: dateLabel,
       verificationId: jobId.length >= 8 ? '#OCR-${jobId.substring(0, 8).toUpperCase()}' : '#OCR',
       sortTimestamp: DateTime.tryParse(createdAt) ?? DateTime.tryParse(job['updatedAt']?.toString() ?? ''),
+      recipientType: job['recipientType']?.toString(),
+      familyMemberId: job['familyMemberId']?.toString(),
     );
   }
 }

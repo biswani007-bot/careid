@@ -1,5 +1,61 @@
 import '../../../core/network/api_client.dart';
 
+/// Returns true when [rawName] has no actual doctor name beyond a bare title.
+bool isMissingDoctorName(String? rawName) {
+  if (rawName == null) return true;
+  final stripped = rawName
+      .trim()
+      .replaceFirst(RegExp(r'^(dr\.?\s*)+', caseSensitive: false), '')
+      .trim();
+  if (stripped.isEmpty) return true;
+  final lower = stripped.toLowerCase();
+  return lower == 'null' ||
+      lower == 'undefined' ||
+      lower == 'doctor' ||
+      lower == 'attending physician';
+}
+
+/// Formats a doctor's display name with a single `Dr.` prefix, or `'Doctor'` if unavailable.
+String formatDoctorDisplayName(
+  String? rawName, {
+  String? firstName,
+  String? lastName,
+}) {
+  String? candidate;
+  if (!isMissingDoctorName(rawName)) {
+    candidate = rawName!
+        .trim()
+        .replaceFirst(RegExp(r'^(dr\.?\s*)+', caseSensitive: false), '')
+        .trim();
+  } else {
+    final combined = [firstName, lastName]
+        .where((part) => part != null && part.trim().isNotEmpty)
+        .map((part) => part!.trim())
+        .join(' ')
+        .replaceFirst(RegExp(r'^(dr\.?\s*)+', caseSensitive: false), '')
+        .trim();
+    if (!isMissingDoctorName(combined)) {
+      candidate = combined;
+    }
+  }
+
+  if (candidate == null || candidate.isEmpty) {
+    return 'Doctor';
+  }
+  return 'Dr. $candidate';
+}
+
+/// Safely extracts the avatar initial from a formatted doctor name.
+String doctorAvatarInitial(String? displayName) {
+  if (displayName == null || displayName.trim().isEmpty) return 'D';
+  final stripped = displayName
+      .trim()
+      .replaceFirst(RegExp(r'^(dr\.?\s*)+', caseSensitive: false), '')
+      .trim();
+  if (stripped.isEmpty) return 'D';
+  return stripped[0].toUpperCase();
+}
+
 class PatientChatMessage {
   final String id;
   final String conversationId;
@@ -55,13 +111,51 @@ class PatientChatConversation {
     required this.unreadCount,
   });
 
+  PatientChatConversation copyWith({String? doctorName}) {
+    return PatientChatConversation(
+      id: id,
+      patientProfileId: patientProfileId,
+      doctorId: doctorId,
+      doctorName: doctorName ?? this.doctorName,
+      subject: subject,
+      lastMessageAt: lastMessageAt,
+      lastMessage: lastMessage,
+      unreadCount: unreadCount,
+    );
+  }
+
   factory PatientChatConversation.fromJson(Map<String, dynamic> json) {
     final rawLast = json['lastMessage'];
+    final docProfile = json['doctorProfile'] is Map
+        ? json['doctorProfile'] as Map
+        : (json['doctor'] is Map ? json['doctor'] as Map : null);
+    final docUser = docProfile?['user'] is Map
+        ? docProfile!['user'] as Map
+        : null;
+
+    final topDoctorName = json['doctorName']?.toString();
+    final profileDoctorName =
+        docProfile?['fullName']?.toString() ??
+        docUser?['fullName']?.toString();
+    final rawDoctorName = !isMissingDoctorName(topDoctorName)
+        ? topDoctorName
+        : profileDoctorName;
+    final firstName =
+        docProfile?['firstName']?.toString() ??
+        docUser?['firstName']?.toString();
+    final lastName =
+        docProfile?['lastName']?.toString() ??
+        docUser?['lastName']?.toString();
+
     return PatientChatConversation(
       id: json['id']?.toString() ?? '',
       patientProfileId: json['patientProfileId']?.toString() ?? '',
       doctorId: json['doctorId']?.toString() ?? '',
-      doctorName: json['doctorName']?.toString() ?? 'Attending Physician',
+      doctorName: formatDoctorDisplayName(
+        rawDoctorName,
+        firstName: firstName,
+        lastName: lastName,
+      ),
       subject: json['subject']?.toString(),
       lastMessageAt: json['lastMessageAt']?.toString() ?? '',
       lastMessage: rawLast is Map<String, dynamic>
@@ -103,13 +197,90 @@ class PatientMessagingService {
       throw Exception(res.errorMessage ?? 'Failed to load conversations');
     }
     final data = _unwrap(res.data);
-    if (data is List) {
-      return data
-          .whereType<Map<String, dynamic>>()
-          .map(PatientChatConversation.fromJson)
-          .toList();
+    if (data is! List) return [];
+
+    final conversations = data
+        .whereType<Map<String, dynamic>>()
+        .map(PatientChatConversation.fromJson)
+        .toList();
+
+    final missingDoctorIds = conversations
+        .where((c) => isMissingDoctorName(c.doctorName) && c.doctorId.isNotEmpty)
+        .map((c) => c.doctorId)
+        .toSet();
+
+    if (missingDoctorIds.isEmpty) {
+      return conversations;
     }
-    return [];
+
+    final resolvedNames = await _resolveMissingDoctorNames(missingDoctorIds);
+    if (resolvedNames.isEmpty) {
+      return conversations;
+    }
+
+    return conversations.map((conv) {
+      final resolved = resolvedNames[conv.doctorId];
+      if (resolved != null && isMissingDoctorName(conv.doctorName)) {
+        return conv.copyWith(doctorName: resolved);
+      }
+      return conv;
+    }).toList();
+  }
+
+  Future<Map<String, String>> _resolveMissingDoctorNames(
+    Set<String> doctorIds,
+  ) async {
+    final Map<String, String> resolved = {};
+
+    // 1. Check authorized doctors from patient appointments
+    try {
+      final authDocs = await getAuthorizedDoctors();
+      for (final d in authDocs) {
+        if (doctorIds.contains(d.doctorId) && !isMissingDoctorName(d.doctorName)) {
+          resolved[d.doctorId] = formatDoctorDisplayName(d.doctorName);
+        }
+      }
+    } catch (_) {}
+
+    final remaining = doctorIds.difference(resolved.keys.toSet());
+    if (remaining.isEmpty) return resolved;
+
+    // 2. Check verified doctors directory endpoint
+    try {
+      final res = await _client.get('/doctors?limit=100&status=VERIFIED&practiceType=ALL');
+      if (res.isSuccess) {
+        final raw = _unwrap(res.data);
+        final list = raw is List
+            ? raw
+            : (raw is Map && raw['doctors'] is List
+                ? raw['doctors'] as List
+                : (raw is Map && raw['items'] is List
+                    ? raw['items'] as List
+                    : <dynamic>[]));
+        for (final item in list) {
+          if (item is! Map) continue;
+          final id = item['id']?.toString() ?? '';
+          final userId = item['userId']?.toString() ?? '';
+          final matchedId = remaining.contains(id)
+              ? id
+              : (remaining.contains(userId) ? userId : null);
+          if (matchedId == null) continue;
+          final userMap = item['user'] is Map ? item['user'] as Map : null;
+          final formatted = formatDoctorDisplayName(
+            item['fullName']?.toString() ?? userMap?['fullName']?.toString(),
+            firstName:
+                item['firstName']?.toString() ?? userMap?['firstName']?.toString(),
+            lastName:
+                item['lastName']?.toString() ?? userMap?['lastName']?.toString(),
+          );
+          if (!isMissingDoctorName(formatted)) {
+            resolved[matchedId] = formatted;
+          }
+        }
+      }
+    } catch (_) {}
+
+    return resolved;
   }
 
   Future<PatientChatConversation> createConversation({
@@ -200,11 +371,16 @@ class PatientMessagingService {
           (doc is Map ? doc['id']?.toString() : null) ??
           '';
       if (doctorId.isEmpty || unique.containsKey(doctorId)) continue;
+      final docUser = doc is Map && doc['user'] is Map ? doc['user'] as Map : null;
       final rawName = (doc is Map ? doc['fullName']?.toString() : null) ??
-          item['doctorName']?.toString() ??
-          'Attending Physician';
-      final name =
-          rawName.startsWith('Dr.') ? rawName : 'Dr. $rawName';
+          item['doctorName']?.toString();
+      final name = formatDoctorDisplayName(
+        rawName,
+        firstName: (doc is Map ? doc['firstName']?.toString() : null) ??
+            docUser?['firstName']?.toString(),
+        lastName: (doc is Map ? doc['lastName']?.toString() : null) ??
+            docUser?['lastName']?.toString(),
+      );
       final specialty = (doc is Map
               ? (doc['primarySpecialization']?.toString() ??
                   doc['specialization']?.toString())

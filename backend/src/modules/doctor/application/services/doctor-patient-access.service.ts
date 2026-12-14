@@ -658,6 +658,7 @@ export class DoctorPatientAccessService {
     const where: any = {
       patientProfileId: { in: patientIds },
       familyMemberId: targetFmId,
+      petId: null,
       isDeleted: false,
       status: { not: 'ARCHIVED' },
       ...(allowedIds ? { id: { in: allowedIds } } : {}),

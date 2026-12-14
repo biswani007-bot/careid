@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../features/records/data/record_background_manager.dart';
+import '../network/api_client.dart';
 import '../services/fcm_service.dart';
 import 'session_cleanup.dart';
 
@@ -34,6 +35,7 @@ class SessionManager extends ChangeNotifier {
   String _patientId = '';
   String _userId = '';
   bool _isAuthenticated = false;
+  Future<void>? _clearingSession;
 
   String? get accessToken => _accessToken;
   String? get refreshToken => _refreshToken;
@@ -142,6 +144,7 @@ class SessionManager extends ChangeNotifier {
     String? patientId,
     String? userId,
   }) async {
+    await _clearingSession;
     final incomingPhone = phone?.trim() ?? '';
     final incomingPatientId = patientId?.trim() ?? '';
     final incomingUserId = userId?.trim() ?? '';
@@ -209,11 +212,32 @@ class SessionManager extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> clearSession() async {
-    try {
-      await FcmService.instance.revokeDeviceToken();
-    } catch (_) {}
+  Future<void> clearSession({bool revokeDeviceToken = true}) {
+    return _clearingSession ??= _clearSession(revokeDeviceToken)
+        .whenComplete(() => _clearingSession = null);
+  }
 
+  Future<void> _clearSession(bool revokeDeviceToken) async {
+    if (revokeDeviceToken) {
+      try {
+        await FcmService.instance.revokeDeviceToken()
+            .timeout(const Duration(seconds: 2));
+      } catch (_) {
+        // Device cleanup is best effort; local logout must still finish.
+      }
+      final refreshToken = _refreshToken;
+      if (refreshToken != null && refreshToken.isNotEmpty) {
+        try {
+          await ApiClient.instance.post(
+            '/auth/logout',
+            body: {'refreshToken': refreshToken},
+            retryOn401: false,
+          ).timeout(const Duration(seconds: 2));
+        } catch (_) {
+          // Remote revocation failure cannot prevent local logout.
+        }
+      }
+    }
     _accessToken = null;
     _refreshToken = null;
     _lastChallengeId = null;
@@ -223,12 +247,21 @@ class SessionManager extends ChangeNotifier {
     _userId = '';
 
     try {
-      await _storage.deleteAll();
+      await Future.wait([
+        for (final key in [
+          _kAccessToken, _kRefreshToken, _kPhone, _kPatientId, _kUserId, _kChallengeId,
+        ])
+          _storage.delete(key: key),
+      ]);
     } catch (_) {}
 
     _cleanupLegacyPlaintextFile();
-    await SessionCleanup.clearAllUserCachesAsync();
-
-    notifyListeners();
+    try {
+      await SessionCleanup.clearAllUserCachesAsync();
+    } catch (_) {
+      // A cache cleanup failure must not leave an invalid session visible.
+    } finally {
+      notifyListeners();
+    }
   }
 }

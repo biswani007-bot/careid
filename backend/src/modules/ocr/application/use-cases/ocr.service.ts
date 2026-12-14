@@ -608,6 +608,9 @@ export class OCRJobService {
   private mapJob(j: any): OCRJobResponseDto {
     let targetProfileId: string | undefined;
     let targetPatientName: string | undefined;
+    let recipientType: string | undefined;
+    let petId: string | undefined;
+    let familyMemberId: string | undefined;
     let documentSubjectName: string | undefined;
     let isIdentityMismatch: boolean | undefined;
     let autoApprovalBlockedReason: string | undefined;
@@ -621,6 +624,9 @@ export class OCRJobService {
           if (meta) {
             if (meta.targetProfileId) targetProfileId = meta.targetProfileId;
             if (meta.targetPatientName) targetPatientName = meta.targetPatientName;
+            if (meta.recipientType) recipientType = String(meta.recipientType);
+            if (meta.petId) petId = String(meta.petId);
+            if (meta.familyMemberId) familyMemberId = String(meta.familyMemberId);
             if (meta.documentSubjectName) documentSubjectName = meta.documentSubjectName;
             if (typeof meta.isIdentityMismatch === 'boolean') isIdentityMismatch = meta.isIdentityMismatch;
             if (meta.autoApprovalBlockedReason) autoApprovalBlockedReason = String(meta.autoApprovalBlockedReason);
@@ -694,6 +700,9 @@ export class OCRJobService {
       patientName: resolvedPatientName,
       targetProfileId: resolvedPatientId,
       targetPatientName: resolvedPatientName,
+      recipientType,
+      petId,
+      familyMemberId,
       documentSubjectName,
       isIdentityMismatch,
       autoApprovalBlockedReason,
@@ -765,6 +774,9 @@ export class OCRJobService {
     userId?: string;
     targetProfileId?: string;
     targetPatientName?: string;
+    recipientType?: string;
+    petId?: string;
+    familyMemberId?: string;
     documentType: string;
     fields: Array<{ label: string; value: string; confidence?: number; isSensitive?: boolean }>;
     overallConfidence: number;
@@ -834,23 +846,61 @@ export class OCRJobService {
       documentSubjectName = pField.value.trim();
     }
 
-    // Determine target profile and recipient name
+    // Determine target profile and clinical subject (SELF | FAMILY_MEMBER | PET)
     let targetProfileId = params.targetProfileId;
     let targetPatientName = params.targetPatientName;
+    const rawRecipientType = String(params.recipientType || '').trim().toUpperCase();
+    const rawPetId = params.petId ? String(params.petId).trim() : '';
+    const rawFamilyMemberId = params.familyMemberId ? String(params.familyMemberId).trim() : '';
+    let resolvedRecipientType: 'SELF' | 'FAMILY_MEMBER' | 'PET' =
+      rawRecipientType === 'PET' || rawPetId
+        ? 'PET'
+        : rawRecipientType === 'FAMILY_MEMBER' || rawFamilyMemberId
+          ? 'FAMILY_MEMBER'
+          : 'SELF';
+    let resolvedPetId: string | null = null;
+    let resolvedFamilyMemberId: string | null = null;
 
-    // 0. Resolve Patient Profile & Create Secure Medical Attachment if buffer provided
+    if (rawPetId && rawFamilyMemberId) {
+      throw new ForbiddenException('Cannot specify both petId and familyMemberId for OCR subject');
+    }
+
+    // 0. Resolve Patient Profile & Validate Subject Ownership
     let attachmentId = '00000000-0000-0000-0000-000000000000';
     let documentUrl: string | undefined;
 
     if (params.fileBuffer && params.fileBuffer.length > 0) {
-      // A caller-supplied profile is not authorization to attach clinical bytes.
-      // This legacy registration path supports only the authenticated patient's own profile.
       const profile = params.userId
         ? await this.ocrRepository.findPatientProfileByUserId(params.userId)
         : null;
       if (!profile || (targetProfileId && targetProfileId !== profile.id)) {
         throw new ForbiddenException('OCR attachment subject is not authorized');
       }
+
+      if (resolvedRecipientType === 'PET') {
+        if (!rawPetId) {
+          throw new ForbiddenException('petId is required for PET OCR uploads');
+        }
+        const pet = await this.ocrRepository.findPetById?.(rawPetId);
+        if (!pet || pet.ownerUserId !== params.userId) {
+          throw new ForbiddenException('OCR attachment pet subject is not authorized');
+        }
+        resolvedPetId = pet.id;
+        // Authoritatively match against the PET's name, never the guardian's human name.
+        targetPatientName = pet.name;
+      } else if (resolvedRecipientType === 'FAMILY_MEMBER') {
+        if (!rawFamilyMemberId) {
+          throw new ForbiddenException('familyMemberId is required for FAMILY_MEMBER OCR uploads');
+        }
+        const member = await this.ocrRepository.findFamilyMemberById?.(rawFamilyMemberId);
+        if (!member || member.patientProfileId !== profile.id || member.status !== 'ACTIVE') {
+          throw new ForbiddenException('OCR attachment family member subject is not authorized');
+        }
+        resolvedFamilyMemberId = member.id;
+        // Authoritatively match against the FAMILY MEMBER's name, never the primary account holder.
+        targetPatientName = member.fullName;
+      }
+
       try {
 
         if (profile) {
@@ -877,6 +927,7 @@ export class OCRJobService {
 
           const attachment = await this.ocrRepository.createMedicalAttachment({
             patientProfileId: profile.id,
+            familyMemberId: resolvedFamilyMemberId || undefined,
             fileName,
             originalName: params.filename || 'scanned_document',
             fileSize: params.fileBuffer.length,
@@ -975,6 +1026,9 @@ export class OCRJobService {
         originalFilename: params.filename,
         targetProfileId: targetProfileId || null,
         targetPatientName: targetPatientName || null,
+        recipientType: resolvedRecipientType,
+        petId: resolvedPetId,
+        familyMemberId: resolvedFamilyMemberId,
         documentSubjectName: documentSubjectName || null,
         isIdentityMismatch,
         approvalSource: shouldAutoApprove ? 'AUTO_APPROVAL' : null,
@@ -1016,6 +1070,159 @@ export class OCRJobService {
         action: 'OCR_AUTO_APPROVED',
         performedBy: 'SYSTEM_AUTO_APPROVAL',
         details: `${approvalReason} (approvedAt=${approvedAtIso})`,
+      });
+    }
+
+    const refreshed = await this.ocrRepository.findJobById(job.id);
+    return this.mapJob(refreshed || job);
+  }
+
+  async reevaluateJobSubjectIdentity(params: {
+    ocrJobId: string;
+    userId: string;
+    roles?: string[];
+    recipientType: string;
+    petId?: string;
+    familyMemberId?: string;
+  }): Promise<OCRJobResponseDto> {
+    const job = await this.ocrRepository.findJobById(params.ocrJobId);
+    if (!job) {
+      throw new NotFoundException(`OCR Job ${params.ocrJobId} not found`);
+    }
+
+    const isAdmin = (params.roles || []).some((r) =>
+      ['ADMIN', 'SUPER_ADMIN'].includes(String(r).toUpperCase()),
+    );
+    const profile = !isAdmin
+      ? await this.ocrRepository.findPatientProfileByUserId(params.userId)
+      : null;
+    const ownerProfileId = (job as any).attachment?.patientProfileId || (job as any).patientProfile?.id;
+
+    if (!isAdmin && (!profile || (ownerProfileId && ownerProfileId !== profile.id))) {
+      throw new ForbiddenException('Not authorized to update subject identity for this OCR job');
+    }
+
+    const rawRecipient = String(params.recipientType || '').trim().toUpperCase();
+    const rawPetId = params.petId ? String(params.petId).trim() : '';
+    const rawFamilyMemberId = params.familyMemberId ? String(params.familyMemberId).trim() : '';
+    if (rawPetId && rawFamilyMemberId) {
+      throw new ForbiddenException('Cannot specify both petId and familyMemberId');
+    }
+
+    let resolvedRecipientType: 'SELF' | 'FAMILY_MEMBER' | 'PET' =
+      rawRecipient === 'PET' || rawPetId
+        ? 'PET'
+        : rawRecipient === 'FAMILY_MEMBER' || rawFamilyMemberId
+          ? 'FAMILY_MEMBER'
+          : 'SELF';
+    let targetPatientName: string | undefined;
+    let resolvedPetId: string | null = null;
+    let resolvedFamilyMemberId: string | null = null;
+
+    if (resolvedRecipientType === 'PET') {
+      if (!rawPetId) throw new ForbiddenException('petId is required for PET subject');
+      const pet = await this.ocrRepository.findPetById?.(rawPetId);
+      if (!pet || (!isAdmin && pet.ownerUserId !== params.userId)) {
+        throw new ForbiddenException('Pet subject is not authorized for this account');
+      }
+      resolvedPetId = pet.id;
+      targetPatientName = pet.name;
+    } else if (resolvedRecipientType === 'FAMILY_MEMBER') {
+      if (!rawFamilyMemberId) throw new ForbiddenException('familyMemberId is required for FAMILY_MEMBER subject');
+      const member = await this.ocrRepository.findFamilyMemberById?.(rawFamilyMemberId);
+      const expectedProfileId = isAdmin ? ownerProfileId : profile?.id;
+      if (!member || (expectedProfileId && member.patientProfileId !== expectedProfileId) || member.status !== 'ACTIVE') {
+        throw new ForbiddenException('Family member subject is not authorized for this account');
+      }
+      resolvedFamilyMemberId = member.id;
+      targetPatientName = member.fullName;
+    } else {
+      const effectiveProfile = profile || (ownerProfileId ? await this.ocrRepository.findPatientProfileById(ownerProfileId) : null);
+      targetPatientName = effectiveProfile
+        ? [effectiveProfile.firstName, effectiveProfile.lastName].filter(Boolean).join(' ').trim() || effectiveProfile.fullName
+        : undefined;
+    }
+
+    const page = Array.isArray(job.pages) && job.pages.length > 0 ? job.pages[0] : null;
+    const prevMeta = page?.processingMetadata
+      ? (typeof page.processingMetadata === 'string'
+          ? (() => { try { return JSON.parse(page.processingMetadata); } catch { return {}; } })()
+          : { ...(page.processingMetadata as any) })
+      : {};
+
+    const pField = (job.extractedFields || []).find((f: any) =>
+      ['patient_name', 'patientName', 'memberName', 'petName'].includes(f.fieldName),
+    );
+    const documentSubjectName: string | undefined =
+      (typeof prevMeta.documentSubjectName === 'string' && prevMeta.documentSubjectName.trim()) ||
+      (typeof pField?.fieldValue === 'string' && pField.fieldValue.trim()) ||
+      undefined;
+
+    let isIdentityMismatch = false;
+    if (documentSubjectName && targetPatientName) {
+      const normDoc = documentSubjectName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const normTarget = targetPatientName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (normDoc && normTarget && !normTarget.includes(normDoc) && !normDoc.includes(normTarget)) {
+        isIdentityMismatch = true;
+      }
+    }
+
+    const overallConfidence = Number((job as any).overallConfidence || 0);
+    const hasQualityConfidence = overallConfidence >= 0.80 && (job.extractedFields || []).length >= 2;
+    const hasVerifiedIdentity = Boolean(documentSubjectName && targetPatientName && !isIdentityMismatch);
+    const hasNoSuspiciousData = !(job.extractedFields || []).some((f: any) =>
+      String(f.fieldValue || '').includes('?'),
+    );
+    const hasValidAttachment = Boolean(
+      job.medicalAttachmentId && job.medicalAttachmentId !== '00000000-0000-0000-0000-000000000000',
+    );
+
+    const autoApprovalBlockers: string[] = [];
+    if (!hasValidAttachment) autoApprovalBlockers.push('MISSING_VALID_ATTACHMENT');
+    if (!hasQualityConfidence) autoApprovalBlockers.push('INSUFFICIENT_OCR_QUALITY');
+    if (isIdentityMismatch) autoApprovalBlockers.push('IDENTITY_MISMATCH');
+    else if (!hasVerifiedIdentity) autoApprovalBlockers.push('UNVERIFIED_CLINICAL_IDENTITY');
+    if (!hasNoSuspiciousData) autoApprovalBlockers.push('SUSPICIOUS_EXTRACTED_DATA');
+
+    const shouldAutoApprove = autoApprovalBlockers.length === 0 && job.status === 'REVIEW_REQUIRED';
+    const approvedAtIso = shouldAutoApprove ? new Date().toISOString() : prevMeta.approvedAt || null;
+    const approvalReason = shouldAutoApprove
+      ? `Automatically approved after ${resolvedRecipientType} subject validation: identity matched ${targetPatientName}.`
+      : prevMeta.approvalReason || null;
+
+    if (page && this.ocrRepository.updatePageMetadata) {
+      await this.ocrRepository.updatePageMetadata(page.id, {
+        ...prevMeta,
+        recipientType: resolvedRecipientType,
+        petId: resolvedPetId,
+        familyMemberId: resolvedFamilyMemberId,
+        targetPatientName: targetPatientName || prevMeta.targetPatientName || null,
+        documentSubjectName: documentSubjectName || null,
+        isIdentityMismatch,
+        approvalSource: shouldAutoApprove ? 'AUTO_APPROVAL' : prevMeta.approvalSource || null,
+        approvedAt: approvedAtIso,
+        approvalReason,
+        autoApprovalBlockedReason: autoApprovalBlockers.length > 0 ? autoApprovalBlockers.join(', ') : null,
+      });
+    }
+
+    if (shouldAutoApprove) {
+      await this.ocrRepository.submitVerificationTransaction(job.id, 'SYSTEM_AUTO_APPROVAL', {
+        reviewStatus: 'APPROVED',
+        reviewNotes: approvalReason!,
+      });
+      await this.ocrRepository.createAuditLog({
+        ocrJobId: job.id,
+        action: 'OCR_AUTO_APPROVED',
+        performedBy: 'SYSTEM_AUTO_APPROVAL',
+        details: `${approvalReason} (approvedAt=${approvedAtIso})`,
+      });
+    } else {
+      await this.ocrRepository.createAuditLog({
+        ocrJobId: job.id,
+        action: 'OCR_SUBJECT_REEVALUATED',
+        performedBy: params.userId,
+        details: `Subject re-evaluated as ${resolvedRecipientType} (${targetPatientName || 'unknown'}), mismatch=${isIdentityMismatch}, blockers=${autoApprovalBlockers.join(',') || 'NONE'}`,
       });
     }
 

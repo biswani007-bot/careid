@@ -110,7 +110,7 @@ describe('AuthService', () => {
       expect(result.challengeId).toBe('challenge-789');
     });
 
-    it('should use test OTP bypass when explicitly enabled in non-production for whitelisted phone', async () => {
+    it('ignores the legacy fixed OTP flag and allowlist outside authorized local mode', async () => {
       mockConfigService.get = jest.fn().mockImplementation((key: string) => {
         if (key === 'NODE_ENV') return 'development';
         if (key === 'ENABLE_TEST_OTP') return 'true';
@@ -126,7 +126,7 @@ describe('AuthService', () => {
 
       const savedOtpHash = mockAuthRepository.createOtp.mock.calls[0][1];
       const matchesTestOtp = await bcrypt.compare('654321', savedOtpHash);
-      expect(matchesTestOtp).toBe(true);
+      expect(matchesTestOtp).toBe(false);
     });
 
     it('should NOT use test OTP in production by default (ENABLE_TEST_OTP unset)', async () => {
@@ -147,7 +147,7 @@ describe('AuthService', () => {
       expect(matchesHardcoded).toBe(false);
     });
 
-    it('should allow test OTP in production for controlled testing when explicitly enabled and phone is in approved test list', async () => {
+    it('generates a random OTP in production for an allowlisted account', async () => {
       mockConfigService.get = jest.fn().mockImplementation((key: string) => {
         if (key === 'NODE_ENV') return 'production';
         if (key === 'ENABLE_TEST_OTP') return 'true';
@@ -163,7 +163,7 @@ describe('AuthService', () => {
 
       const savedOtpHash = mockAuthRepository.createOtp.mock.calls[0][1];
       const matchesHardcoded = await bcrypt.compare('123456', savedOtpHash);
-      expect(matchesHardcoded).toBe(true);
+      expect(matchesHardcoded).toBe(false);
     });
 
     it('should NOT use test OTP in production for non-approved phone even if ENABLE_TEST_OTP is true', async () => {
@@ -185,7 +185,7 @@ describe('AuthService', () => {
       expect(matchesHardcoded).toBe(false);
     });
 
-    it('should use test OTP in staging deployment when NODE_ENV=production but APP_ENV=staging for allowlisted phone', async () => {
+    it('generates a random OTP for allowlisted accounts in shared staging', async () => {
       mockConfigService.get = jest.fn().mockImplementation((key: string) => {
         if (key === 'NODE_ENV') return 'production';
         if (key === 'APP_ENV') return 'staging';
@@ -202,7 +202,7 @@ describe('AuthService', () => {
 
       const savedOtpHash = mockAuthRepository.createOtp.mock.calls[0][1];
       const matchesTestOtp = await bcrypt.compare('123456', savedOtpHash);
-      expect(matchesTestOtp).toBe(true);
+      expect(matchesTestOtp).toBe(false);
     });
 
     it('should NOT use test OTP in staging deployment for non-allowlisted phone number', async () => {
@@ -225,7 +225,7 @@ describe('AuthService', () => {
       expect(matchesTestOtp).toBe(false);
     });
 
-    it('should NOT use test OTP in APP_ENV=production if phone is unlisted, but allow listed test account', async () => {
+    it('generates random OTPs for listed and unlisted accounts in production', async () => {
       mockConfigService.get = jest.fn().mockImplementation((key: string) => {
         if (key === 'NODE_ENV') return 'development';
         if (key === 'APP_ENV') return 'production';
@@ -235,13 +235,13 @@ describe('AuthService', () => {
         return null;
       });
 
-      // Listed phone receives test OTP
+      // Listed phones still receive a challenge-specific OTP
       mockAuthRepository.findUserByPhone.mockResolvedValue({ id: 'user-prod', phone: '+16505550001' });
       mockAuthRepository.createOtp.mockResolvedValue({ id: 'challenge-prod' });
       await service.requestOtp({ phone: '+16505550001' });
       const savedOtpHash = mockAuthRepository.createOtp.mock.calls[0][1];
       const matchesTestOtp = await bcrypt.compare('123456', savedOtpHash);
-      expect(matchesTestOtp).toBe(true);
+      expect(matchesTestOtp).toBe(false);
 
       // Unlisted phone does NOT receive test OTP
       mockAuthRepository.createOtp.mockClear();
@@ -273,7 +273,7 @@ describe('AuthService', () => {
       expect(matchesTestOtp).toBe(false);
     });
 
-    it('should allow test OTP for isolated NANP 555-01xx demo phone when ENABLE_DEMO_TESTING=true without allowlist entry', async () => {
+    it('generates a random OTP for fictional numbers in shared staging', async () => {
       mockConfigService.get = jest.fn().mockImplementation((key: string) => {
         if (key === 'NODE_ENV') return 'production';
         if (key === 'APP_ENV') return 'staging';
@@ -289,7 +289,7 @@ describe('AuthService', () => {
       await service.requestOtp({ phone: '+16505550142' });
 
       const savedOtpHash = mockAuthRepository.createOtp.mock.calls[0][1];
-      expect(await bcrypt.compare('123456', savedOtpHash)).toBe(true);
+      expect(await bcrypt.compare('123456', savedOtpHash)).toBe(false);
     });
 
     it('should reject test OTP for existing patient with clinicalRecords even in demo namespace', async () => {
@@ -315,7 +315,7 @@ describe('AuthService', () => {
       expect(await bcrypt.compare('123456', savedOtpHash)).toBe(false);
     });
 
-    it('should register and issue common OTP 123456 for Indian +91 and international demo numbers under isolated demo: namespace', async () => {
+    it('registers isolated demo identities without issuing a fixed OTP outside local patient mode', async () => {
       mockConfigService.get = jest.fn().mockImplementation((key: string) => {
         if (key === 'NODE_ENV') return 'production';
         if (key === 'APP_ENV') return 'staging';
@@ -336,14 +336,14 @@ describe('AuthService', () => {
 
       await service.requestOtp({ phone: '+919876543210', isDemo: true });
       const inHash = mockAuthRepository.createOtp.mock.calls[0][1];
-      expect(await bcrypt.compare('123456', inHash)).toBe(true);
+      expect(await bcrypt.compare('123456', inHash)).toBe(false);
 
       // International +44 demo number
       mockAuthRepository.createOtp.mockClear();
       mockAuthRepository.findUserByPhone.mockResolvedValue({ id: 'demo-uk-1', phone: 'demo:+447911123456' });
       await service.requestOtp({ phone: '+447911123456', isDemo: true });
       const ukHash = mockAuthRepository.createOtp.mock.calls[0][1];
-      expect(await bcrypt.compare('123456', ukHash)).toBe(true);
+      expect(await bcrypt.compare('123456', ukHash)).toBe(false);
     });
 
     it('should reject unregistered demo identity on requestOtp(isDemo: true)', async () => {
@@ -412,7 +412,7 @@ describe('AuthService', () => {
       expect(matchesTestOtp).toBe(false);
     });
 
-    it('should use test OTP when both APP_ENV and DEPLOYMENT_ENV are staging and phone is allowlisted', async () => {
+    it('generates a random OTP with matching shared staging environments', async () => {
       mockConfigService.get = jest.fn().mockImplementation((key: string) => {
         if (key === 'NODE_ENV') return 'production';
         if (key === 'APP_ENV') return 'staging';
@@ -430,7 +430,7 @@ describe('AuthService', () => {
 
       const savedOtpHash = mockAuthRepository.createOtp.mock.calls[0][1];
       const matchesTestOtp = await bcrypt.compare('123456', savedOtpHash);
-      expect(matchesTestOtp).toBe(true);
+      expect(matchesTestOtp).toBe(false);
     });
 
     it('should throw HttpException(429) when rate limit is exceeded', async () => {
@@ -936,6 +936,126 @@ describe('AuthService', () => {
 
       expect(mockAuthRepository.revokeAllUserTokens).not.toHaveBeenCalled();
       expect(mockAuthRepository.invalidateAllSessions).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('DEMO_AUTH_ENABLED pre-launch international OTP workflow', () => {
+    const intlNumbers = [
+      '+919876543210',
+      '+14155552671',
+      '+447700900123',
+      '+971501234567',
+    ];
+
+    it.each(intlNumbers)(
+      'uses the dispatched challenge code for %s even when DEMO_AUTH_ENABLED is accidentally set',
+      async (phone) => {
+        const mockSmsGateway = { sendOtpSms: jest.fn().mockResolvedValue(undefined) } as any;
+        mockConfigService.get = jest.fn().mockImplementation((key: string) => {
+          if (key === 'NODE_ENV') return 'staging';
+          if (key === 'APP_ENV') return 'staging';
+          if (key === 'DEPLOYMENT_ENV') return 'staging';
+          if (key === 'DEMO_AUTH_ENABLED') return 'true';
+          if (key === 'TEST_OTP_CODE') return '123456';
+          if (key === 'JWT_SECRET') return 'test-secret';
+          return null;
+        });
+        const svc = new AuthService(
+          mockAuthRepository,
+          mockJwtService,
+          mockConfigService,
+          mockRateLimiter,
+          mockSmsGateway,
+        );
+
+        const user = { id: `user-${phone}`, phone, status: 'ACTIVE', roles: ['PATIENT'] };
+        mockAuthRepository.findUserByPhone.mockResolvedValueOnce(null);
+        mockAuthRepository.createUser.mockResolvedValueOnce(user);
+        mockAuthRepository.createOtp.mockResolvedValueOnce({ id: 'ch-1' });
+
+        const reqRes = await svc.requestOtp({ phone, role: 'PATIENT' });
+        expect(reqRes.challengeId).toBe('ch-1');
+        expect(mockSmsGateway.sendOtpSms).toHaveBeenCalledTimes(1);
+        const deliveredCode = mockSmsGateway.sendOtpSms.mock.calls[0][1];
+
+        const savedHash = mockAuthRepository.createOtp.mock.calls[0][1];
+        expect(await bcrypt.compare('123456', savedHash)).toBe(false);
+        expect(await bcrypt.compare(deliveredCode, savedHash)).toBe(true);
+
+        mockAuthRepository.findOtpByChallengeId.mockResolvedValueOnce({
+          id: 'ch-1',
+          userId: user.id,
+          otpHash: savedHash,
+          attempts: 0,
+          isVerified: false,
+          expiresAt: new Date(Date.now() + 60000),
+        });
+        mockAuthRepository.db.user.findUnique.mockResolvedValueOnce(user);
+        mockAuthRepository.findUserWithProfiles = jest.fn().mockResolvedValueOnce({
+          ...user,
+          patientProfile: { id: 'pat-1' },
+        });
+        mockAuthRepository.findUserRoles.mockResolvedValueOnce(['PATIENT']);
+
+        const verifyRes = await svc.verifyOtp({
+          challengeId: 'ch-1',
+          otpCode: deliveredCode,
+          phone,
+        });
+        expect(verifyRes.accessToken).toBeDefined();
+      },
+    );
+
+    it('rejects the public fixed code even when DEMO_AUTH_ENABLED=true', async () => {
+      mockConfigService.get = jest.fn().mockImplementation((key: string) => {
+        if (key === 'DEMO_AUTH_ENABLED') return 'true';
+        if (key === 'TEST_OTP_CODE') return '123456';
+        return null;
+      });
+
+      const otpHash = await bcrypt.hash('654321', 10);
+      mockAuthRepository.findOtpByChallengeId.mockResolvedValueOnce({
+        id: 'ch-wrong',
+        userId: 'u-1',
+        otpHash,
+        attempts: 0,
+        isVerified: false,
+        expiresAt: new Date(Date.now() + 60000),
+      });
+      mockAuthRepository.db.user.findUnique.mockResolvedValueOnce({
+        id: 'u-1',
+        phone: '+919876543210',
+        status: 'ACTIVE',
+      });
+
+      await expect(
+        service.verifyOtp({ challengeId: 'ch-wrong', otpCode: '123456' }),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mockAuthRepository.incrementOtpAttempts).toHaveBeenCalledWith('ch-wrong');
+    });
+
+    it('restores real random OTP and SMS dispatch when DEMO_AUTH_ENABLED=false', async () => {
+      const mockSmsGateway = { sendOtpSms: jest.fn().mockResolvedValue(undefined) } as any;
+      mockConfigService.get = jest.fn().mockImplementation((key: string) => {
+        if (key === 'NODE_ENV') return 'production';
+        if (key === 'DEMO_AUTH_ENABLED') return 'false';
+        if (key === 'ENABLE_TEST_OTP') return 'false';
+        return null;
+      });
+      const svc = new AuthService(
+        mockAuthRepository,
+        mockJwtService,
+        mockConfigService,
+        mockRateLimiter,
+        mockSmsGateway,
+      );
+
+      const user = { id: 'u-prod', phone: '+919876543210', status: 'ACTIVE' };
+      mockAuthRepository.findUserByPhone.mockResolvedValueOnce(user);
+      mockAuthRepository.createOtp.mockResolvedValueOnce({ id: 'ch-prod' });
+
+      await svc.requestOtp({ phone: '+919876543210', role: 'PATIENT' });
+      expect(mockSmsGateway.sendOtpSms).toHaveBeenCalledTimes(1);
     });
   });
 });

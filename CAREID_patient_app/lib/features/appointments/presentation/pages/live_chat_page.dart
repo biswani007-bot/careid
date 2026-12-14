@@ -738,11 +738,7 @@ class _LiveChatPageState extends State<LiveChatPage> {
                                 radius: 22,
                                 backgroundColor: const Color(0xFFEDE9FE),
                                 child: Text(
-                                  conv.doctorName.isNotEmpty
-                                      ? conv.doctorName
-                                          .replaceFirst('Dr. ', '')[0]
-                                          .toUpperCase()
-                                      : 'D',
+                                  doctorAvatarInitial(conv.doctorName),
                                   style: GoogleFonts.plusJakartaSans(
                                     fontWeight: FontWeight.w700,
                                     color: const Color(0xFF28006D),
@@ -755,13 +751,15 @@ class _LiveChatPageState extends State<LiveChatPage> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       mainAxisAlignment:
                                           MainAxisAlignment.spaceBetween,
                                       children: [
                                         Expanded(
                                           child: Text(
                                             conv.doctorName,
-                                            maxLines: 1,
+                                            maxLines: 2,
                                             overflow: TextOverflow.ellipsis,
                                             style: GoogleFonts.plusJakartaSans(
                                               fontSize: 15,
@@ -770,6 +768,7 @@ class _LiveChatPageState extends State<LiveChatPage> {
                                             ),
                                           ),
                                         ),
+                                        const SizedBox(width: 8),
                                         Text(
                                           _formatConversationTime(
                                               conv.lastMessageAt),

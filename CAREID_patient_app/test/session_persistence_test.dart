@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:care_id_patient_app/core/session/session_manager.dart';
 
 String createTestJwt(int expTimestamp) {
@@ -52,6 +53,33 @@ void main() {
       expect(sm.isAuthenticated, isFalse);
       expect(sm.accessToken, isNull);
       expect(sm.refreshToken, isNull);
+    });
+
+    test('invalid-session cleanup is shared and preserves unrelated storage',
+        () async {
+      const storage = FlutterSecureStorage();
+      FlutterSecureStorage.setMockInitialValues({
+        'careid_access_token': 'previous-access',
+        'careid_refresh_token': 'previous-refresh',
+        'careid_patient_id': 'synthetic-patient',
+        'unrelated-setting': 'keep',
+      });
+      final session = SessionManager.instance;
+      await session.init();
+      expect(session.isAuthenticated, isTrue);
+      expect(session.patientId, 'synthetic-patient');
+
+      final first = session.clearSession(revokeDeviceToken: false);
+      final second = session.clearSession();
+      expect(identical(first, second), isTrue);
+      await first;
+      expect(session.isAuthenticated, isFalse);
+      expect(session.patientId, isEmpty);
+      expect(await storage.read(key: 'unrelated-setting'), 'keep');
+
+      await session.init();
+      expect(session.isAuthenticated, isFalse);
+      expect(session.refreshToken, isNull);
     });
   });
 }

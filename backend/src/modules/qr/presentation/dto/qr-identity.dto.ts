@@ -51,21 +51,24 @@ export class QrIdentityMeResponseDto {
   @ApiProperty({ nullable: true }) id!: string | null;
   @ApiProperty({ enum: ['ACTIVE', 'EXPIRED', 'REVOKED', 'DISABLED', 'NONE'] }) status!: QrIdentityStatus;
   @ApiProperty({ enum: ['LOCAL', 'LIVE'] }) environment!: 'LOCAL' | 'LIVE';
-  @ApiProperty({ enum: ['PATIENT_IDENTITY_QR', 'DEPENDENT_IDENTITY_QR'] })
-  qrType!: 'PATIENT_IDENTITY_QR' | 'DEPENDENT_IDENTITY_QR';
+  @ApiProperty({ enum: ['PATIENT_IDENTITY_QR', 'DEPENDENT_IDENTITY_QR', 'PET_IDENTITY_QR'] })
+  qrType!: 'PATIENT_IDENTITY_QR' | 'DEPENDENT_IDENTITY_QR' | 'PET_IDENTITY_QR';
   @ApiProperty({ nullable: true, example: 'CAREID-QR-V1:<opaque-token>' }) qrPayload!: string | null;
   @ApiProperty({ nullable: true, example: 'CAREID-QR-V1' })
-  tokenFormat!: 'CAREID-QR-V1' | 'CAREID-DEP-QR-V1' | null;
+  tokenFormat!: 'CAREID-QR-V1' | 'CAREID-DEP-QR-V1' | 'CAREID-PET-QR-V1' | null;
   @ApiProperty({ nullable: true, deprecated: true }) qrUrl!: string | null;
   @ApiProperty() qrSharingEnabled!: boolean;
   @ApiProperty({ nullable: true }) issuedAt!: string | null;
   @ApiProperty({ nullable: true }) expiresAt!: string | null;
   @ApiProperty({ nullable: true }) revokedAt!: string | null;
   @ApiProperty({ nullable: true }) tokenPreview!: string | null;
-  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER'] })
-  clinicalSubjectType!: 'SELF' | 'FAMILY_MEMBER';
+  @ApiProperty({ enum: ['SELF', 'FAMILY_MEMBER', 'PET'] })
+  clinicalSubjectType!: 'SELF' | 'FAMILY_MEMBER' | 'PET';
   @ApiProperty() clinicalSubjectId!: string;
   @ApiProperty({ nullable: true }) familyMemberId!: string | null;
+  @ApiPropertyOptional({ nullable: true }) petId?: string | null;
+  @ApiPropertyOptional({ nullable: true }) petSpecies?: string | null;
+  @ApiPropertyOptional({ nullable: true }) petBreed?: string | null;
   @ApiProperty() bookingAccountId!: string;
   @ApiProperty() patientName!: string;
   @ApiProperty({ nullable: true }) guardianName!: string | null;

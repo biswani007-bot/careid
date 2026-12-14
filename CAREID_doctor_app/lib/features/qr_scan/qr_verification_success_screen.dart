@@ -12,6 +12,24 @@ class QrVerificationSuccessScreen extends StatelessWidget {
 
   const QrVerificationSuccessScreen({super.key, this.patientArg});
 
+  String _formatSpecies(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return 'Not specified';
+    return trimmed
+        .split(RegExp(r'[\s_]+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
+        .join(' ');
+  }
+
+  String _formatWeight(double? weightKg) {
+    if (weightKg == null || weightKg <= 0) return 'Not recorded';
+    final formatted = weightKg % 1 == 0
+        ? weightKg.toInt().toString()
+        : weightKg.toStringAsFixed(1);
+    return '$formatted kg';
+  }
+
   String _formatBloodGroup(String bg) {
     if (bg.trim().isEmpty) return 'Not Specified';
     final upper = bg.toUpperCase().trim();
@@ -46,6 +64,33 @@ class QrVerificationSuccessScreen extends StatelessWidget {
     }
     if (arg is QrVerificationResult) {
       if (!arg.isValid) return null;
+      if (arg.isPet) {
+        final petMap = arg.pet ?? const <String, dynamic>{};
+        final petId = arg.petId ?? arg.clinicalSubjectId ?? petMap['id']?.toString() ?? arg.entityId;
+        final petName = (petMap['name'] ?? 'Verified Pet').toString().trim();
+        final petSpecies = (petMap['species'] ?? 'Pet').toString().trim();
+        final petBreed = (petMap['breed'] ?? '').toString().trim();
+        final rawWeight = petMap['weight'] ?? petMap['weightKg'];
+        final weightKg = rawWeight is num
+            ? rawWeight.toDouble()
+            : double.tryParse(rawWeight?.toString() ?? '');
+        if (petId.isEmpty && petName.isEmpty) return null;
+        return Patient(
+          id: petId,
+          name: petName.isNotEmpty ? petName : 'Verified Pet',
+          age: PatientAvatarHelper.calculateAge(petMap['age'], petMap['dateOfBirth']),
+          gender: PatientAvatarHelper.formatGender(petMap['gender']?.toString()),
+          bloodGroup: petSpecies,
+          careId: petSpecies,
+          avatarUrl: petMap['photoUrl']?.toString(),
+          clinicalSubjectType: 'PET',
+          clinicalSubjectId: petId,
+          bookingAccountId: arg.bookingAccountId ?? arg.ownerId,
+          guardianName: arg.guardian?['fullName']?.toString(),
+          relationship: petBreed.isNotEmpty ? '$petSpecies • $petBreed' : petSpecies,
+          weightKg: weightKg,
+        );
+      }
       final isFamily = arg.isFamilyMember;
       final subjectMap = isFamily ? (arg.familyMember ?? const <String, dynamic>{}) : (arg.patient ?? const <String, dynamic>{});
       final subjectId = isFamily
@@ -231,7 +276,7 @@ class QrVerificationSuccessScreen extends StatelessWidget {
               children: [
                 // 1. Success Header Area (Node 10:747)
                 const SizedBox(height: 12),
-                _buildSuccessHeader(),
+                _buildSuccessHeader(isPet: rawPatient.clinicalSubjectType.toUpperCase() == 'PET'),
                 const SizedBox(height: 28),
 
                 // 2. Central Verification Card (Node 10:759)
@@ -333,7 +378,7 @@ class QrVerificationSuccessScreen extends StatelessWidget {
   }
 
   // --- 1. Success Header (Node 10:747) ---
-  Widget _buildSuccessHeader() {
+  Widget _buildSuccessHeader({bool isPet = false}) {
     return Column(
       children: [
         // Verified Success Icon Badge (Node 10:750)
@@ -372,9 +417,9 @@ class QrVerificationSuccessScreen extends StatelessWidget {
             end: Alignment.bottomCenter,
             colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
           ).createShader(bounds),
-          child: const Text(
-            'Patient Verified',
-            style: TextStyle(
+          child: Text(
+            isPet ? 'Pet Identified' : 'Patient Verified',
+            style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 32,
               fontWeight: FontWeight.w600,
@@ -387,9 +432,11 @@ class QrVerificationSuccessScreen extends StatelessWidget {
         const SizedBox(height: 10),
 
         // Subtitle (Node 10:758)
-        const Text(
-          'Secure identity check complete. Encrypted\nhealth records are now accessible for your\nclinical review.',
-          style: TextStyle(
+        Text(
+          isPet
+              ? 'Veterinary identity check complete. Authorized\npet clinical records are now accessible for\nyour review.'
+              : 'Secure identity check complete. Encrypted\nhealth records are now accessible for your\nclinical review.',
+          style: const TextStyle(
             fontFamily: 'Plus Jakarta Sans',
             fontSize: 16,
             fontWeight: FontWeight.w400,
@@ -499,7 +546,9 @@ class QrVerificationSuccessScreen extends StatelessWidget {
 
           // HV-ID (Node 10:764)
           Text(
-            hvId,
+            patient.clinicalSubjectType.toUpperCase() == 'PET'
+                ? (patient.relationship ?? patient.careId)
+                : hvId,
             style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
               fontSize: 12,
@@ -509,6 +558,45 @@ class QrVerificationSuccessScreen extends StatelessWidget {
             ),
             textAlign: TextAlign.center,
           ),
+          if (patient.clinicalSubjectType.toUpperCase() == 'PET') ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              alignment: WrapAlignment.center,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8DDFF),
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                  child: const Text(
+                    'VETERINARY PATIENT',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF4B2AAD),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (patient.guardianName != null &&
+                patient.guardianName!.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Guardian: ${patient.guardianName}',
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 12,
+                  color: Color(0xFF494552),
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ],
           if (patient.isFamilyMember) ...[
             const SizedBox(height: 10),
             Wrap(
@@ -575,7 +663,7 @@ class QrVerificationSuccessScreen extends StatelessWidget {
           // Clinical Quick Info Grid (Node 10:770)
           Row(
             children: [
-              // Blood Group Tile (Node 10:771)
+              // Left Tile: Species (for Pet) / Blood Group (for Human)
               Expanded(
                 child: Container(
                   padding: const EdgeInsets.all(16),
@@ -586,9 +674,11 @@ class QrVerificationSuccessScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Blood Group',
-                        style: TextStyle(
+                      Text(
+                        patient.clinicalSubjectType.toUpperCase() == 'PET'
+                            ? 'Species'
+                            : 'Blood Group',
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 14,
                           fontWeight: FontWeight.w400,
@@ -598,15 +688,21 @@ class QrVerificationSuccessScreen extends StatelessWidget {
                       const SizedBox(height: 6),
                       Row(
                         children: [
-                          const Icon(
-                            Icons.water_drop_rounded,
+                          Icon(
+                            patient.clinicalSubjectType.toUpperCase() == 'PET'
+                                ? Icons.pets_rounded
+                                : Icons.water_drop_rounded,
                             size: 16,
-                            color: Color(0xFFBA1A1A),
+                            color: patient.clinicalSubjectType.toUpperCase() == 'PET'
+                                ? const Color(0xFF28006D)
+                                : const Color(0xFFBA1A1A),
                           ),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              bloodGroup,
+                              patient.clinicalSubjectType.toUpperCase() == 'PET'
+                                  ? _formatSpecies(patient.bloodGroup)
+                                  : bloodGroup,
                               style: const TextStyle(
                                 fontFamily: 'Plus Jakarta Sans',
                                 fontSize: 16,
@@ -625,7 +721,7 @@ class QrVerificationSuccessScreen extends StatelessWidget {
               ),
               const SizedBox(width: 16),
 
-              // Patient Age Tile (Node 10:778)
+              // Right Tile: Weight (for Pet) / Patient Age (for Human)
               Expanded(
                 child: Container(
                   padding: const EdgeInsets.all(16),
@@ -636,9 +732,11 @@ class QrVerificationSuccessScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Patient Age',
-                        style: TextStyle(
+                      Text(
+                        patient.clinicalSubjectType.toUpperCase() == 'PET'
+                            ? 'Weight'
+                            : 'Patient Age',
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 14,
                           fontWeight: FontWeight.w400,
@@ -648,15 +746,19 @@ class QrVerificationSuccessScreen extends StatelessWidget {
                       const SizedBox(height: 6),
                       Row(
                         children: [
-                          const Icon(
-                            Icons.calendar_today_rounded,
+                          Icon(
+                            patient.clinicalSubjectType.toUpperCase() == 'PET'
+                                ? Icons.monitor_weight_outlined
+                                : Icons.calendar_today_rounded,
                             size: 15,
-                            color: Color(0xFF006971),
+                            color: const Color(0xFF006971),
                           ),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              patientAge,
+                              patient.clinicalSubjectType.toUpperCase() == 'PET'
+                                  ? _formatWeight(patient.weightKg)
+                                  : patientAge,
                               style: const TextStyle(
                                 fontFamily: 'Plus Jakarta Sans',
                                 fontSize: 16,
@@ -767,6 +869,19 @@ class QrVerificationSuccessScreen extends StatelessWidget {
               child: InkWell(
                 borderRadius: BorderRadius.circular(9999),
                 onTap: () {
+                  if (patient.clinicalSubjectType.toUpperCase() == 'PET') {
+                    Navigator.pushReplacementNamed(
+                      context,
+                      AppRoutes.petRecords,
+                      arguments: {
+                        'petId': patient.id,
+                        'patient': patient,
+                        'source': 'qr_scan',
+                        'lockedToPet': true,
+                      },
+                    );
+                    return;
+                  }
                   showDialog<void>(
                     context: context,
                     builder: (dialogContext) => AlertDialog(
@@ -841,18 +956,20 @@ class QrVerificationSuccessScreen extends StatelessWidget {
                 },
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
-                  children: const [
+                  children: [
                     Text(
-                      'Open Patient Profile',
-                      style: TextStyle(
+                      patient.clinicalSubjectType.toUpperCase() == 'PET'
+                          ? 'View Profile'
+                          : 'Open Patient Profile',
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
                         color: Colors.white,
                       ),
                     ),
-                    SizedBox(width: 8),
-                    Icon(
+                    const SizedBox(width: 8),
+                    const Icon(
                       Icons.arrow_forward_rounded,
                       size: 18,
                       color: Colors.white,

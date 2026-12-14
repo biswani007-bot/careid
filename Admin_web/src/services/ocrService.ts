@@ -406,13 +406,13 @@ function mapRawOcrJob(
   // Parse Identity dimensions
   const targetPatientName = raw.targetPatientName || raw.pages?.[0]?.processingMetadata?.targetPatientName;
   const targetProfileId = raw.targetProfileId || raw.pages?.[0]?.processingMetadata?.targetProfileId;
+  const recipientType = raw.recipientType || raw.pages?.[0]?.processingMetadata?.recipientType;
   const documentSubjectName = raw.documentSubjectName || raw.pages?.[0]?.processingMetadata?.documentSubjectName || extractedFields.patient_name || extractedFields.patientName || extractedFields.memberName;
   let isIdentityMismatch = raw.isIdentityMismatch ?? raw.pages?.[0]?.processingMetadata?.isIdentityMismatch;
 
-  if (typeof isIdentityMismatch !== 'boolean' && documentSubjectName && (targetPatientName || patientName)) {
-    const compareTo = targetPatientName || patientName;
+  if (typeof isIdentityMismatch !== 'boolean' && documentSubjectName && targetPatientName && String(recipientType || '').toUpperCase() !== 'PET') {
     const normDoc = String(documentSubjectName).toLowerCase().replace(/[^a-z0-9]/g, '');
-    const normTarget = String(compareTo).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const normTarget = String(targetPatientName).toLowerCase().replace(/[^a-z0-9]/g, '');
     if (normDoc && normTarget && !normTarget.includes(normDoc) && !normDoc.includes(normTarget)) {
       isIdentityMismatch = true;
     }

@@ -21,6 +21,8 @@ import { UpdateMeDto } from '../../presentation/dto/update-me.dto';
 import { ChangePasswordDto } from '../../presentation/dto/change-password.dto';
 import { parseDurationToMs } from '@common/utils/duration.util';
 
+import { isLocalFictionalPatientPhone, LOCAL_PATIENT_OTP_CODE } from '../services/local-patient-otp';
+
 type JwtStringValue = `${number}${'m' | 'h' | 'd'}`;
 
 @Injectable()
@@ -59,90 +61,40 @@ export class AuthService {
     private readonly smsGateway?: SmsGatewayService,
   ) {}
 
-  /**
-   * Checks whether a phone number belongs to the isolated demo testing namespace
-   * (reserved NANP 555-01xx fictional exchange or explicit DEMO_PHONE_PREFIXES)
-   * and does not belong to a patient with existing clinical records.
-   */
-  private isDemoTestingIdentity(phone: string, dbUser?: any): boolean {
-    if (!phone || typeof phone !== 'string') return false;
-    const p = phone.trim();
-
-    // Protection against modifying or accessing real patients with clinical records
-    if (dbUser?.patientProfile?.clinicalRecords && dbUser.patientProfile.clinicalRecords.length > 0) {
-      return false;
-    }
-
-    // Explicitly registered isolated demo accounts (demo:<E.164>)
-    if (p.startsWith('demo:') && /^\+[1-9]\d{6,14}$/.test(p.slice(5))) {
-      return true;
-    }
-
-    if (!/^\+[1-9]\d{6,14}$/.test(p)) return false;
-
-    // Official NANP reserved fictional 555-01xx range (+1 NPA 555-0100 to 555-0199)
-    if (/^\+1\d{3}55501\d{2}$/.test(p)) return true;
-
-    const rawPrefixes = this.configService.get<string>('DEMO_PHONE_PREFIXES') || '';
-    const prefixes = rawPrefixes.split(',').map((s) => s.trim()).filter(Boolean);
-    if (prefixes.some((prefix) => prefix.startsWith('+') && prefix.length >= 6 && p.startsWith(prefix))) {
-      return true;
-    }
-
-    return false;
+  private getDevelopmentTestOtpCode(): string | null {
+    const nodeEnv = this.configService.get<string>('NODE_ENV')?.trim().toLowerCase();
+    const appEnv = this.configService.get<string>('APP_ENV')?.trim().toLowerCase();
+    const depEnv = this.configService.get<string>('DEPLOYMENT_ENV')?.trim().toLowerCase();
+    if (nodeEnv !== 'development') return null;
+    if (appEnv !== 'development' || depEnv !== 'development') return null;
+    if (this.configService.get<string>('LOCAL_DOCKER_FIXED_OTP') !== 'true') return null;
+    if (this.configService.get<string>('ENABLE_TEST_OTP') !== 'true') return null;
+    const code = this.configService.get<string>('TEST_OTP_CODE')?.trim();
+    return code === LOCAL_PATIENT_OTP_CODE ? code : null;
   }
 
-  /**
-   * Generates a 6-digit numeric OTP.
-   * By default generates a cryptographically random code.
-   * Allows test OTP only when explicitly enabled for:
-   * - Explicit TEST_PHONE_NUMBERS allowlist (never wildcard '*' in production)
-   * - Isolated demo namespace identities when ENABLE_DEMO_TESTING=true
-   */
-  private generateSecureOtp(phone: string, dbUser?: any): string {
-    const rawAppEnv = this.configService.get<string>('APP_ENV')?.trim().toLowerCase();
-    const rawDepEnv = this.configService.get<string>('DEPLOYMENT_ENV')?.trim().toLowerCase();
-    const rawNodeEnv = (this.configService.get<string>('NODE_ENV') || 'development').trim().toLowerCase();
+  private generateSecureOtp(localPatientOtp: boolean): string {
+    if (localPatientOtp) return LOCAL_PATIENT_OTP_CODE;
+    const devTestOtp = this.getDevelopmentTestOtpCode();
+    if (devTestOtp) return devTestOtp;
+    let code: string;
+    do {
+      code = crypto.randomInt(100000, 1000000).toString();
+    } while (code === LOCAL_PATIENT_OTP_CODE);
+    return code;
+  }
 
-    // 1. Reject conflicting environment declarations
-    if (rawAppEnv && rawDepEnv && rawAppEnv !== rawDepEnv) {
-      return crypto.randomInt(100000, 1000000).toString();
+  private async assertFictionalPatient(phone: string, user?: any): Promise<void> {
+    if (!isLocalFictionalPatientPhone(phone) || user?.doctorProfile
+      || user?.patientProfile?.clinicalRecords?.length) {
+      throw new ForbiddenException('Local OTP is restricted to fictional patient accounts');
     }
-
-    const resolvedAppEnv = rawAppEnv || rawDepEnv;
-    const eitherIsProduction = rawAppEnv === 'production' || rawDepEnv === 'production';
-    const isExplicitStagingOrTest = !eitherIsProduction && (resolvedAppEnv === 'staging' || resolvedAppEnv === 'test');
-
-    const isProduction = eitherIsProduction || (!isExplicitStagingOrTest && rawNodeEnv === 'production');
-    const isTestOrStagingOrDev = isExplicitStagingOrTest || (!eitherIsProduction && ['staging', 'test', 'development'].includes(rawNodeEnv));
-    const enableTestOtp = this.configService.get<string>('ENABLE_TEST_OTP') === 'true';
-    const enableDemoTesting = this.configService.get<string>('ENABLE_DEMO_TESTING') === 'true';
-
-    // Test OTP handling: disabled by default; strictly isolated to allowlisted or demo-namespace identities
-    if (enableTestOtp) {
-      if (dbUser?.patientProfile?.clinicalRecords && dbUser.patientProfile.clinicalRecords.length > 0) {
-        return crypto.randomInt(100000, 1000000).toString();
-      }
-
-      const rawWhitelist = this.configService.get<string>('TEST_PHONE_NUMBERS') || '';
-      const whitelist = rawWhitelist.split(',').map((p) => p.trim()).filter(Boolean);
-      const inExplicitWhitelist = whitelist.includes(phone);
-      const inDemoNamespace = enableDemoTesting && this.isDemoTestingIdentity(phone, dbUser);
-
-      if (isProduction) {
-        // Production only permits explicit allowlist or explicit isolated demo namespace (never wildcard '*')
-        if (inExplicitWhitelist || inDemoNamespace) {
-          return this.configService.get<string>('TEST_OTP_CODE') || '123456';
-        }
-      } else if (isTestOrStagingOrDev) {
-        if (inExplicitWhitelist || inDemoNamespace || whitelist.includes('*')) {
-          return this.configService.get<string>('TEST_OTP_CODE') || '123456';
-        }
+    if (user) {
+      const roles = await this.authRepository.findUserRoles(user.id);
+      if (roles.some((role) => role !== 'PATIENT')) {
+        throw new ForbiddenException('Local OTP is restricted to fictional patient accounts');
       }
     }
-
-    // Cryptographically secure 6-digit numeric OTP (100000 - 999999)
-    return crypto.randomInt(100000, 1000000).toString();
   }
 
   private isDemoModeActive(): boolean {
@@ -200,8 +152,11 @@ export class AuthService {
     };
   }
 
-  async requestOtp(dto: RequestOtpDto, ipAddress?: string): Promise<RequestOtpResponseDto> {
+  async requestOtp(dto: RequestOtpDto, ipAddress?: string, localPatientOtp = false): Promise<RequestOtpResponseDto> {
     const isDemoRequest = dto.isDemo === true;
+    if (localPatientOtp && (isDemoRequest || dto.role?.toUpperCase() !== 'PATIENT')) {
+      throw new ForbiddenException('Local OTP requires a fictional patient');
+    }
     if (isDemoRequest && !this.isDemoModeActive()) {
       throw new ForbiddenException('Demo testing mode is not enabled on this server');
     }
@@ -219,8 +174,27 @@ export class AuthService {
       user = await this.authRepository.findUserByPhone(lookupPhone);
     }
 
+    if (localPatientOtp) await this.assertFictionalPatient(lookupPhone, user);
     if (isDemoRequest && !user) {
       throw new NotFoundException('Demo account not registered. Please register a demo account first.');
+    }
+
+    if (user) {
+      let existingRoles: string[] = Array.isArray(user.userRoles)
+        ? user.userRoles.map((ur: any) => ur.role?.name || ur.roleId).filter(Boolean)
+        : [];
+      if (existingRoles.length === 0 && typeof this.authRepository.findUserRoles === 'function') {
+        existingRoles = await this.authRepository.findUserRoles(user.id);
+      }
+      if (existingRoles.some((r) => r === 'ADMIN' || r === 'SUPER_ADMIN')) {
+        await this.authRepository.createAuditLog(
+          user.id,
+          'ADMIN_OTP_BLOCKED',
+          'Blocked OTP login attempt for administrator account',
+          ipAddress,
+        );
+        throw new ForbiddenException('Administrator accounts must sign in with email and password');
+      }
     }
 
     const requestedRole = dto.role?.toUpperCase();
@@ -250,7 +224,7 @@ export class AuthService {
     }
 
     // 3. Cryptographically secure random OTP generation (with controlled test/demo OTP when explicitly enabled)
-    const rawOtp = this.generateSecureOtp(lookupPhone, user);
+    const rawOtp = this.generateSecureOtp(localPatientOtp);
     const otpHash = await bcrypt.hash(rawOtp, 10);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
@@ -258,9 +232,9 @@ export class AuthService {
     const otpEntity = await this.authRepository.createOtp(user.id, otpHash, expiresAt);
     await this.authRepository.createAuditLog(user.id, 'OTP_REQUESTED', `OTP requested for phone: ${lookupPhone}`, ipAddress);
 
-    // 5. Dispatch SMS via gateway provider / local test sandbox
-    if (this.smsGateway && !isDemoRequest) {
-      await this.smsGateway.sendOtpSms(dto.phone, rawOtp);
+    if (!localPatientOtp) {
+      if (isDemoRequest) this.smsGateway?.recordInTestInbox(dto.phone, rawOtp, 'Demo OTP challenge');
+      else await this.smsGateway?.sendOtpSms(dto.phone, rawOtp);
     }
 
     return {
@@ -269,7 +243,7 @@ export class AuthService {
     };
   }
 
-  async resendOtp(dto: ResendOtpDto, ipAddress?: string): Promise<ResendOtpResponseDto> {
+  async resendOtp(dto: ResendOtpDto, ipAddress?: string, localPatientOtp = false): Promise<ResendOtpResponseDto> {
     // 1. Enforce 60-second cooldown between resends for the same challenge
     this.rateLimiter.checkResendOtpCooldown(dto.challengeId);
 
@@ -287,16 +261,20 @@ export class AuthService {
     }
 
     const dbUser = await this.dbUserFetch(otpRecord.userId);
-    const rawOtp = this.generateSecureOtp(dbUser?.phone || '', dbUser);
+    if (localPatientOtp) await this.assertFictionalPatient(dbUser?.phone ?? '', dbUser);
+    const rawOtp = this.generateSecureOtp(localPatientOtp);
     const otpHash = await bcrypt.hash(rawOtp, 10);
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     await this.authRepository.incrementOtpResends(otpRecord.id, otpHash, expiresAt);
     await this.authRepository.createAuditLog(otpRecord.userId, 'OTP_RESENT', `OTP resent count: ${otpRecord.resendCount + 1}`, ipAddress);
 
-    // Dispatch resent SMS
-    if (this.smsGateway && dbUser?.phone) {
-      await this.smsGateway.sendOtpSms(dbUser.phone, rawOtp);
+    if (!localPatientOtp && dbUser?.phone) {
+      if (dbUser.phone.startsWith('demo:')) {
+        this.smsGateway?.recordInTestInbox(dbUser.phone.slice(5), rawOtp, 'Demo OTP challenge');
+      } else {
+        await this.smsGateway?.sendOtpSms(dbUser.phone, rawOtp);
+      }
     }
 
     return {
@@ -305,7 +283,7 @@ export class AuthService {
     };
   }
 
-  async verifyOtp(dto: VerifyOtpDto, ipAddress?: string, userAgent?: string): Promise<VerifyOtpResponseDto> {
+  async verifyOtp(dto: VerifyOtpDto, ipAddress?: string, userAgent?: string, localPatientOtp = false): Promise<VerifyOtpResponseDto> {
     // 1. Enforce IP verification attempt frequency limit
     this.rateLimiter.checkVerifyOtpLimit(ipAddress);
 
@@ -351,45 +329,12 @@ export class AuthService {
       throw new UnauthorizedException('Challenge does not match phone number');
     }
 
-    // 3. Cryptographic hash comparison with staging test fallback
-    let isValid = await bcrypt.compare(dto.otpCode, otpRecord.otpHash);
-    if (!isValid) {
-      const rawAppEnv = this.configService.get<string>('APP_ENV')?.trim().toLowerCase();
-      const rawDepEnv = this.configService.get<string>('DEPLOYMENT_ENV')?.trim().toLowerCase();
-      const rawNodeEnv = (this.configService.get<string>('NODE_ENV') || 'development').trim().toLowerCase();
-      const resolvedAppEnv = rawAppEnv || rawDepEnv;
-      const eitherIsProduction = rawAppEnv === 'production' || rawDepEnv === 'production';
-      const isExplicitStagingOrTest = !eitherIsProduction && (resolvedAppEnv === 'staging' || resolvedAppEnv === 'test');
-      const isProduction = eitherIsProduction || (!isExplicitStagingOrTest && rawNodeEnv === 'production');
-      const isTestOrStagingOrDev = isExplicitStagingOrTest || (!eitherIsProduction && ['staging', 'test', 'development'].includes(rawNodeEnv));
-      const enableTestOtp = this.configService.get<string>('ENABLE_TEST_OTP') === 'true';
+    if (localPatientOtp) await this.assertFictionalPatient(dbUser.phone, dbUser);
 
-      if (enableTestOtp && !(rawAppEnv && rawDepEnv && rawAppEnv !== rawDepEnv)) {
-        const testCode = this.configService.get<string>('TEST_OTP_CODE') || '123456';
-        const enableDemoTesting = this.configService.get<string>('ENABLE_DEMO_TESTING') === 'true';
-        const hasClinicalRecords = Boolean(
-          dbUser?.patientProfile?.clinicalRecords && dbUser.patientProfile.clinicalRecords.length > 0,
-        );
-        if (dto.otpCode === testCode && !hasClinicalRecords) {
-          const rawWhitelist = this.configService.get<string>('TEST_PHONE_NUMBERS') || '';
-          const whitelist = rawWhitelist.split(',').map((p) => p.trim()).filter(Boolean);
-          const inExplicitWhitelist = whitelist.includes(dbUser.phone);
-          const inDemoNamespace = enableDemoTesting && this.isDemoTestingIdentity(dbUser.phone, dbUser);
-
-          if (isProduction) {
-            if (inExplicitWhitelist || inDemoNamespace) {
-              isValid = true;
-            }
-          } else if (isTestOrStagingOrDev) {
-            if (inExplicitWhitelist || inDemoNamespace || whitelist.includes('*')) {
-              isValid = true;
-            }
-          }
-        }
-      }
-    }
-
-    if (!isValid) {
+    // Every mode verifies the stored hash for this one challenge.
+    const allowFixedTestOtp = localPatientOtp || Boolean(this.getDevelopmentTestOtpCode());
+    if (!await bcrypt.compare(dto.otpCode, otpRecord.otpHash)
+      || (!allowFixedTestOtp && dto.otpCode === LOCAL_PATIENT_OTP_CODE)) {
       await this.authRepository.incrementOtpAttempts(otpRecord.id);
       await this.authRepository.createAuditLog(otpRecord.userId, 'OTP_VERIFICATION_FAILED', 'Incorrect OTP entered', ipAddress);
       throw new UnauthorizedException('Invalid OTP code');
@@ -413,6 +358,15 @@ export class AuthService {
     const session = await this.authRepository.createSession(otpRecord.userId, ipAddress, userAgent);
 
     const roles = await this.authRepository.findUserRoles(otpRecord.userId);
+    if (roles.includes('ADMIN') || roles.includes('SUPER_ADMIN')) {
+      await this.authRepository.createAuditLog(
+        otpRecord.userId,
+        'ADMIN_OTP_BLOCKED',
+        'Blocked OTP verification for administrator account',
+        ipAddress,
+      );
+      throw new ForbiddenException('Administrator accounts must sign in with email and password');
+    }
     const permissions = Array.from(
       new Set(roles.flatMap(role => this.permissionMap[role] || [])),
     );

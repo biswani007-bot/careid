@@ -3,13 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../data/pet_service.dart';
 import '../../../appointments/data/appointments_repository.dart';
+import 'pet_profile_page.dart';
 
 class PetRecordsPage extends StatefulWidget {
-  const PetRecordsPage({super.key});
+  final Future<ApiResponse<List<Map<String, dynamic>>>> Function()?
+      loadPetsOverride;
+
+  const PetRecordsPage({super.key, this.loadPetsOverride});
 
   @override
   State<PetRecordsPage> createState() => _PetRecordsPageState();
@@ -18,6 +23,7 @@ class PetRecordsPage extends StatefulWidget {
 class _PetRecordsPageState extends State<PetRecordsPage> {
   List<Map<String, dynamic>> _pets = [];
   bool _isLoading = true;
+  bool _isUnauthorized = false;
   String? _errorMessage;
   bool _isNavigatingToBooking = false;
 
@@ -32,6 +38,14 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
         setState(() => _isNavigatingToBooking = false);
       }
     });
+  }
+
+  void _openPetProfile(Map<String, dynamic> pet) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PetProfilePage(initialPet: pet),
+      ),
+    );
   }
 
   void _showPetDetailsDialog(Map<String, dynamic> pet) {
@@ -253,16 +267,21 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
   Future<void> _loadPets() async {
     setState(() {
       _isLoading = true;
+      _isUnauthorized = false;
       _errorMessage = null;
     });
 
-    final res = await PetService.instance.getPets();
+    final res = widget.loadPetsOverride != null
+        ? await widget.loadPetsOverride!()
+        : await PetService.instance.getPets();
     if (!mounted) return;
 
     setState(() {
       _isLoading = false;
-      if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
-        _pets = res.data!;
+      if (res.isSuccess) {
+        _pets = res.data ?? [];
+        _errorMessage = null;
+        _isUnauthorized = false;
       } else if (AppointmentsRepository.isTestMode) {
         _pets = [
           {
@@ -276,8 +295,13 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
             'isSynced': true,
           },
         ];
+      } else if (res.statusCode == 401) {
+        _isUnauthorized = true;
+        _errorMessage =
+            res.errorMessage ?? 'Your session has expired. Please sign in again.';
       } else {
-        _errorMessage = res.errorMessage ?? 'Unable to connect to Pet Health Vault';
+        _errorMessage =
+            res.errorMessage ?? 'Unable to connect to Pet Health Vault';
       }
     });
   }
@@ -475,19 +499,31 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
               ),
               const SizedBox(height: 4),
               Text(
-                _pets.length.toString().padLeft(2, '0'),
+                _errorMessage != null
+                    ? '--'
+                    : (_isLoading && _pets.isEmpty
+                        ? '--'
+                        : _pets.length.toString().padLeft(2, '0')),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 28,
                   fontWeight: FontWeight.w800,
-                  color: const Color(0xFF28006D),
+                  color: _errorMessage != null
+                      ? const Color(0xFFBA1A1A)
+                      : const Color(0xFF28006D),
                 ),
               ),
               const SizedBox(height: 2),
               Text(
-                'Stored in PostgreSQL DB',
+                _errorMessage != null
+                    ? 'Connection unavailable'
+                    : (_isLoading && _pets.isEmpty
+                        ? 'Syncing with PostgreSQL DB'
+                        : 'Stored in PostgreSQL DB'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 12,
-                  color: const Color(0xFF00696B),
+                  color: _errorMessage != null
+                      ? const Color(0xFFBA1A1A)
+                      : const Color(0xFF00696B),
                   fontWeight: FontWeight.w500,
                 ),
               ),
@@ -604,16 +640,35 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
             ),
           ),
           const SizedBox(height: 14),
-          TextButton(
-            onPressed: _loadPets,
-            child: Text(
-              'Retry Connection',
-              style: GoogleFonts.plusJakartaSans(
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF28006D),
+          if (_isUnauthorized)
+            ElevatedButton(
+              onPressed: () => Navigator.of(context).pushNamedAndRemoveUntil(
+                AppRoutes.login,
+                (route) => false,
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF28006D),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: Text(
+                'Sign In Again',
+                style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
+              ),
+            )
+          else
+            TextButton(
+              onPressed: _loadPets,
+              child: Text(
+                'Retry Connection',
+                style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF28006D),
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -648,7 +703,7 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(18),
-          onTap: () => _showPetDetailsDialog(pet),
+          onTap: () => _openPetProfile(pet),
           child: Padding(
             padding: const EdgeInsets.all(18),
             child: Column(
@@ -797,7 +852,7 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
             children: [
               Expanded(
                 child: OutlinedButton(
-                  onPressed: () => _showPetDetailsDialog(pet),
+                  onPressed: () => _openPetProfile(pet),
                   style: OutlinedButton.styleFrom(
                     side: const BorderSide(color: Color(0xFFCBC4D4)),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),

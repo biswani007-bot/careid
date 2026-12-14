@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/services/session_service.dart';
 import '../../data/services/careid_api_services.dart';
 
 /// Doctor Notification Center Screen
@@ -218,7 +219,7 @@ class _DoctorNotificationCenterScreenState
     } catch (_) {}
   }
 
-  void _handleCardTap(_NotificationItemData item) {
+  Future<void> _handleCardTap(_NotificationItemData item) async {
     _markAsRead(item);
     final cashDiscountId =
         item.metadata?['cashDiscountRequestId']?.toString() ??
@@ -236,16 +237,26 @@ class _DoctorNotificationCenterScreenState
     final isOfferNotif =
         (item.notificationType ?? '').toUpperCase().contains('TREATMENT_OFFER') ||
             item.category == _NotificationCategory.offers;
-    if (isOfferNotif && offerId != null && offerId.isNotEmpty) {
-      Navigator.pushNamed(
-        context,
-        AppRoutes.treatmentOfferDetail,
-        arguments: {'offerId': offerId},
-      );
-      return;
-    }
     if (isOfferNotif) {
-      Navigator.pushNamed(context, AppRoutes.treatmentOffers);
+      final isVet = await SessionService().isVeterinarianSession();
+      if (!mounted) return;
+      if (isVet) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Treatment Offer workflows are not available for veterinary accounts.'),
+          ),
+        );
+        return;
+      }
+      if (offerId != null && offerId.isNotEmpty) {
+        Navigator.pushNamed(
+          context,
+          AppRoutes.treatmentOfferDetail,
+          arguments: {'offerId': offerId},
+        );
+      } else {
+        Navigator.pushNamed(context, AppRoutes.treatmentOffers);
+      }
       return;
     }
     if (item.isCritical) {

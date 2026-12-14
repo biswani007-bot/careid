@@ -127,6 +127,29 @@ describe('AppointmentService - Consultation Service & Security', () => {
     ).rejects.toThrow(BadRequestException);
   });
 
+  it.each([
+    { user: { status: 'INACTIVE' }, registrationExpiryDate: null },
+    { user: { status: 'ACTIVE' }, registrationExpiryDate: new Date(0) },
+  ])('rejects ineligible veterinary profiles before changing booking state (%j)', async (eligibility) => {
+    mockRepo.findDoctorProfileById.mockResolvedValue({
+      id: 'doc-vet-1',
+      verificationStatus: 'VERIFIED',
+      clinicalPracticeType: 'VETERINARY_MEDICINE',
+      isDeleted: false,
+      ...eligibility,
+    });
+
+    await expect(service.bookAppointment('user-pat-1', ['PATIENT'], {
+      doctorProfileId: 'doc-vet-1',
+      petId: 'pet-1',
+      slotId: 'slot-1',
+      appointmentDate: futureDateStr,
+      startTime: '10:00',
+    })).rejects.toThrow('An active, verified veterinarian with a current registration is required');
+    expect(mockRepo.reserveSlotAtomic).not.toHaveBeenCalled();
+    expect(mockRepo.create).not.toHaveBeenCalled();
+  });
+
   it('rejects expired/past slots', async () => {
     mockRepo.findSlotById.mockResolvedValue({
       id: 'slot-past',

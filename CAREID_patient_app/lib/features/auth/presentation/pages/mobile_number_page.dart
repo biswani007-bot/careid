@@ -194,9 +194,9 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
         final regRes = await ApiClient.instance.post('/patients/register', body: {});
         if (regRes.isSuccess && regRes.data is Map) {
           final regData = regRes.data as Map;
-          final patientNumber = regData['patientNumber']?.toString() ?? regData['data']?['patientNumber']?.toString();
-          if (patientNumber != null && patientNumber.isNotEmpty) {
-            SessionManager.instance.updatePatientId(patientNumber);
+          final profileId = regData['profileId']?.toString() ?? regData['data']?['profileId']?.toString();
+          if (profileId != null && profileId.isNotEmpty) {
+            await SessionManager.instance.updatePatientId(profileId);
           }
         }
       } catch (_) {}

@@ -28,6 +28,7 @@ import {
   CreateAppointmentDto,
   RescheduleAppointmentDto,
   CancelAppointmentDto,
+  CancelAppointmentResponseDto,
   UpdateAppointmentStatusDto,
   AppointmentQueryDto,
   AppointmentResponseDto,
@@ -41,6 +42,11 @@ import {
   CheckInAppointmentQrDto,
 } from '../dto/appointment.dto';
 import { PaginatedResponseDto } from '@common/dto/pagination.dto';
+
+const APPOINTMENT_CHANGE_ROLES = [
+  'PATIENT', 'USER', 'DOCTOR', 'VETERINARIAN', 'DOCTOR_VET',
+  'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN',
+];
 
 @ApiTags('Appointments')
 @Controller('appointments')
@@ -119,8 +125,7 @@ export class AppointmentController {
   }
 
   @Put(':id/reschedule')
-  @Patch(':id/reschedule')
-  @Roles('PATIENT', 'USER', 'DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
+  @Roles(...APPOINTMENT_CHANGE_ROLES)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Reschedule an existing appointment' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
@@ -133,9 +138,20 @@ export class AppointmentController {
     return this.appointmentService.rescheduleAppointment(req.user.userId, req.user.roles || [], id, dto);
   }
 
+  @Patch(':id/reschedule')
+  @Roles(...APPOINTMENT_CHANGE_ROLES)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Reschedule an existing appointment' })
+  rescheduleAppointmentPatch(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() dto: RescheduleAppointmentDto,
+  ): Promise<AppointmentResponseDto> {
+    return this.rescheduleAppointment(req, id, dto);
+  }
+
   @Put(':id/cancel')
-  @Patch(':id/cancel')
-  @Roles('PATIENT', 'USER', 'DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
+  @Roles(...APPOINTMENT_CHANGE_ROLES)
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Cancel an appointment' })
   @ApiParam({ name: 'id', description: 'Appointment UUID' })
@@ -144,8 +160,20 @@ export class AppointmentController {
     @Req() req: any,
     @Param('id') id: string,
     @Body() dto: CancelAppointmentDto,
-  ): Promise<any> {
+  ): Promise<CancelAppointmentResponseDto> {
     return this.appointmentService.cancelAppointment(req.user.userId, req.user.roles || [], id, dto);
+  }
+
+  @Patch(':id/cancel')
+  @Roles(...APPOINTMENT_CHANGE_ROLES)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cancel an existing appointment' })
+  cancelAppointmentPatch(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body() dto: CancelAppointmentDto,
+  ): Promise<CancelAppointmentResponseDto> {
+    return this.cancelAppointment(req, id, dto);
   }
 
   @Put(':id/status')

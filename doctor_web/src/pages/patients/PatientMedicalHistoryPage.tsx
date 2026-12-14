@@ -21,6 +21,7 @@ import {
   resolveProfileRoute,
   resolveSubjectFromSearchParams,
 } from '@/utils/clinicalSubject';
+import { formatClinicalNotesAsText } from '@/utils/clinicalNotesFormatter';
 
 export const PatientMedicalHistoryPage: React.FC = () => {
   const { id, familyMemberId } = useParams<{ id?: string; familyMemberId?: string }>();
@@ -383,7 +384,9 @@ export const PatientMedicalHistoryPage: React.FC = () => {
                   </p>
                 )}
                 {rec.clinicalNotes && (
-                  <p className="text-xs text-[#716d7a] whitespace-pre-wrap">{rec.clinicalNotes}</p>
+                  <p className="text-xs text-[#716d7a] whitespace-pre-wrap">
+                    {formatClinicalNotesAsText(rec.clinicalNotes) || rec.clinicalNotes}
+                  </p>
                 )}
 
                 {rec.diagnoses && rec.diagnoses.length > 0 && (

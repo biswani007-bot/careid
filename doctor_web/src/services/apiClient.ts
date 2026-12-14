@@ -5,7 +5,7 @@
  */
 
 const getBaseUrl = (): string => {
-  const envUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || 'https://360api.vnvision.in';
+  const envUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || 'https://careapi.vnvision.in';
   return envUrl.replace(/\/+$/, '');
 };
 

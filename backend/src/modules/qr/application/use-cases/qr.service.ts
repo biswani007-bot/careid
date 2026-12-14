@@ -190,17 +190,17 @@ export class QrService {
     roles: string[] = [],
   ): Promise<{
     isAdmin: boolean;
+    isVeterinarian: boolean;
     doctorId?: string;
     doctorFullName?: string;
     activeFacilityIds: string[];
   }> {
     const normalizedRoles = this.normalizeRoles(roles);
-    if (normalizedRoles.some((r) => VET_ROLES.includes(r))) {
-      throw new ForbiddenException('Veterinary accounts are not authorized to verify patient QR codes');
-    }
+    const hasVetRole = normalizedRoles.some((r) => VET_ROLES.includes(r));
 
     if (
       normalizedRoles.length > 0 &&
+      !hasVetRole &&
       !normalizedRoles.some((r) => ['DOCTOR', 'ADMIN', 'SUPER_ADMIN'].includes(r))
     ) {
       throw new ForbiddenException('Only authorized doctors or administrators can verify QR codes');
@@ -226,7 +226,7 @@ export class QrService {
     }
 
     if (isAdmin) {
-      return { isAdmin: true, activeFacilityIds: [] };
+      return { isAdmin: true, isVeterinarian: false, activeFacilityIds: [] };
     }
 
     const doctor = await (this.db as any).doctorProfile.findUnique({
@@ -261,9 +261,7 @@ export class QrService {
       throw new ForbiddenException('Verified doctor profile is required');
     }
 
-    if (this.isPureVeterinarian(doctor)) {
-      throw new ForbiddenException('Veterinary practitioners cannot verify human patient QR codes');
-    }
+    const isVeterinarian = hasVetRole || this.isPureVeterinarian(doctor);
 
     if (doctor.verificationStatus !== 'VERIFIED') {
       throw new ForbiddenException('Doctor profile must be VERIFIED to scan patient QR codes');
@@ -280,12 +278,13 @@ export class QrService {
       .map((df: any) => df.facilityId || df.facility.id)
       .filter(Boolean) as string[];
 
-    if (activeFacilityIds.length === 0) {
+    if (!isVeterinarian && activeFacilityIds.length === 0) {
       throw new ForbiddenException('Doctor must be affiliated with at least one active verified facility');
     }
 
     return {
       isAdmin: false,
+      isVeterinarian,
       doctorId: doctor.id,
       doctorFullName: doctor.fullName,
       activeFacilityIds,
@@ -828,9 +827,10 @@ export class QrService {
             : '';
     const parsed = parseVerifyQrInput(rawInput, cfg);
 
-    // For PATIENT_IDENTITY / DEPENDENT_IDENTITY / APPOINTMENT_QR inputs, or whenever db/roles are provided:
+    // For PATIENT_IDENTITY / DEPENDENT_IDENTITY / PET_IDENTITY / APPOINTMENT_QR inputs, or whenever db/roles are provided:
     let callerContext: {
       isAdmin: boolean;
+      isVeterinarian: boolean;
       doctorId?: string;
       doctorFullName?: string;
       activeFacilityIds: string[];
@@ -839,12 +839,48 @@ export class QrService {
     if (
       parsed.kind === 'CANONICAL_V1' ||
       parsed.kind === 'DEPENDENT_V1' ||
+      parsed.kind === 'PET_V1' ||
       parsed.kind === 'LEGACY_CAREID_URL' ||
       parsed.kind === 'APPOINTMENT_QR' ||
       this.db ||
       roles.length > 0
     ) {
       callerContext = await this.verifyCallerEligibility(verifierUserId, roles);
+    }
+
+    if (callerContext && !callerContext.isAdmin) {
+      if (parsed.kind === 'PET_V1' && !callerContext.isVeterinarian) {
+        throw new ForbiddenException({
+          code: 'VET_PATIENT_QR_FORBIDDEN',
+          errorCode: 'VET_PATIENT_QR_FORBIDDEN',
+          message: 'This QR code belongs to a veterinary patient.',
+        });
+      }
+      if (
+        callerContext.isVeterinarian &&
+        (parsed.kind === 'CANONICAL_V1' ||
+          parsed.kind === 'DEPENDENT_V1' ||
+          parsed.kind === 'LEGACY_CAREID_URL' ||
+          parsed.kind === 'APPOINTMENT_QR')
+      ) {
+        throw new ForbiddenException({
+          code: 'HUMAN_PATIENT_QR_FORBIDDEN',
+          errorCode: 'HUMAN_PATIENT_QR_FORBIDDEN',
+          message: 'This QR code belongs to a human patient.',
+        });
+      }
+    }
+
+    if (parsed.kind === 'PET_V1') {
+      return this.verifyPetIdentityQrPayload({
+        rawToken: parsed.rawToken,
+        dto,
+        cfg,
+        verifierUserId,
+        callerContext,
+        ipAddress,
+        scannedAt,
+      });
     }
 
     const viewerIdentity = callerContext?.doctorFullName
@@ -1622,6 +1658,232 @@ export class QrService {
       familyMember: null,
       guardian: null,
       clinicalAccess,
+    };
+  }
+
+  private async verifyPetIdentityQrPayload(params: {
+    rawToken: string;
+    dto: VerifyQrPayloadDto;
+    cfg: ReturnType<typeof resolveQrRuntimeConfig>;
+    verifierUserId?: string;
+    callerContext: {
+      isAdmin: boolean;
+      isVeterinarian: boolean;
+      doctorId?: string;
+      doctorFullName?: string;
+      activeFacilityIds: string[];
+    } | null;
+    ipAddress?: string;
+    scannedAt: string;
+  }): Promise<QrVerificationResultDto> {
+    const { rawToken, dto, cfg, verifierUserId, callerContext, ipAddress, scannedAt } = params;
+    const viewerIdentity = callerContext?.doctorFullName
+      ? `Dr. ${callerContext.doctorFullName}`
+      : callerContext?.isAdmin
+        ? 'Admin'
+        : 'Veterinarian';
+
+    const tokenHash = hashQrToken(rawToken, cfg.pepper);
+    const qr = this.repository.findQrByTokenHash
+      ? await this.repository.findQrByTokenHash(tokenHash)
+      : null;
+
+    if (!qr || qr.isDeleted) {
+      await this.repository.createScanLog({
+        entityId: 'UNKNOWN',
+        entityType: 'PET_IDENTITY',
+        verifierUserId,
+        validationResult: 'INVALID',
+        accessOutcome: 'DENIED_INVALID',
+        disclosedFields: [],
+        viewerIdentity,
+        failureReason: 'Pet QR token not found',
+        deviceInfo: dto.deviceInfo,
+        ipAddress,
+        location: dto.location,
+        platform: 'DOCTOR_APP',
+      });
+      return {
+        isValid: false,
+        valid: false,
+        status: 'INVALID',
+        errorCode: 'QR_INVALID',
+        entityType: 'PET_IDENTITY',
+        entityId: 'UNKNOWN',
+        ownerId: 'UNKNOWN',
+        failureReason: 'Invalid or non-existing pet QR token',
+        scannedAt,
+      };
+    }
+
+    const expectedSignature = `sha256:${tokenHash}`;
+    const validIntegrity =
+      constantTimeEqual(qr.signature || '', expectedSignature) &&
+      (!qr.checksum || constantTimeEqual(qr.checksum, tokenHash));
+
+    if (!validIntegrity || qr.entityType !== 'PET_IDENTITY' || (qr.environment || 'LOCAL') !== cfg.mode) {
+      await this.repository.createScanLog({
+        qrCodeId: qr.id,
+        entityId: qr.entityId,
+        entityType: 'PET_IDENTITY',
+        verifierUserId,
+        validationResult: 'INVALID',
+        accessOutcome: 'DENIED_INVALID',
+        disclosedFields: [],
+        viewerIdentity,
+        failureReason: 'Pet QR integrity, type, or environment check failed',
+        deviceInfo: dto.deviceInfo,
+        ipAddress,
+        location: dto.location,
+        platform: 'DOCTOR_APP',
+      });
+      return {
+        isValid: false,
+        valid: false,
+        status: 'INVALID',
+        errorCode: 'QR_INVALID',
+        entityType: qr.entityType,
+        entityId: qr.entityId,
+        ownerId: qr.ownerId,
+        failureReason: 'Invalid pet QR token',
+        scannedAt,
+      };
+    }
+
+    if (qr.status === 'REVOKED' || qr.status === 'ROTATED') {
+      return {
+        isValid: false,
+        valid: false,
+        status: qr.status,
+        errorCode: qr.status === 'ROTATED' ? 'QR_ROTATED' : 'QR_REVOKED',
+        entityType: qr.entityType,
+        entityId: qr.entityId,
+        ownerId: qr.ownerId,
+        failureReason: 'Pet QR token is no longer active',
+        scannedAt,
+      };
+    }
+
+    if (qr.status === 'EXPIRED' || new Date(qr.expiresAt) <= new Date()) {
+      return {
+        isValid: false,
+        valid: false,
+        status: 'EXPIRED',
+        errorCode: 'QR_EXPIRED',
+        entityType: qr.entityType,
+        entityId: qr.entityId,
+        ownerId: qr.ownerId,
+        failureReason: 'Pet QR token has expired',
+        scannedAt,
+      };
+    }
+
+    const petId = qr.petId || qr.entityId;
+    const pet = this.repository.findPetById ? await this.repository.findPetById(petId) : null;
+    if (!pet) {
+      return {
+        isValid: false,
+        valid: false,
+        status: 'INVALID',
+        errorCode: 'QR_INVALID',
+        entityType: qr.entityType,
+        entityId: qr.entityId,
+        ownerId: qr.ownerId,
+        failureReason: 'Pet profile is unavailable',
+        scannedAt,
+      };
+    }
+
+    const isAdmin = Boolean(callerContext?.isAdmin);
+    const hasAccess = isAdmin
+      ? true
+      : this.repository.hasVeterinaryPetAccess && verifierUserId
+        ? await this.repository.hasVeterinaryPetAccess(verifierUserId, pet.id)
+        : false;
+
+    if (!hasAccess) {
+      await this.repository.createScanLog({
+        qrCodeId: qr.id,
+        entityId: pet.id,
+        entityType: 'PET_IDENTITY',
+        verifierUserId,
+        validationResult: 'VALID',
+        accessOutcome: 'DENIED_UNAUTHORIZED',
+        disclosedFields: [],
+        viewerIdentity,
+        failureReason: 'Veterinarian is not authorized for this pet',
+        deviceInfo: dto.deviceInfo,
+        ipAddress,
+        location: dto.location,
+        platform: 'DOCTOR_APP',
+      });
+      throw new ForbiddenException({
+        code: 'VET_CLINICAL_ACCESS_DENIED',
+        errorCode: 'VET_CLINICAL_ACCESS_DENIED',
+        message: 'Access denied: you are not authorized to view clinical records for this pet.',
+      });
+    }
+
+    await this.repository.createScanLog({
+      qrCodeId: qr.id,
+      entityId: pet.id,
+      entityType: 'PET_IDENTITY',
+      verifierUserId,
+      validationResult: 'VALID',
+      accessOutcome: 'ALLOWED',
+      disclosedFields: ['id', 'name', 'species', 'breed', 'gender', 'dateOfBirth', 'weight'],
+      viewerIdentity,
+      deviceInfo: dto.deviceInfo,
+      ipAddress,
+      location: dto.location,
+      platform: 'DOCTOR_APP',
+    });
+
+    const ownerProfile = pet.owner?.patientProfile;
+    const guardianName = ownerProfile
+      ? [ownerProfile.firstName, ownerProfile.lastName].filter(Boolean).join(' ').trim() || 'Pet Guardian'
+      : 'Pet Guardian';
+
+    return {
+      isValid: true,
+      valid: true,
+      status: 'VALID',
+      tokenFormat: 'PET_V1',
+      qrType: 'PET_IDENTITY_QR',
+      clinicalSubjectType: 'PET',
+      clinicalSubjectId: pet.id,
+      petId: pet.id,
+      familyMemberId: null,
+      bookingAccountId: ownerProfile?.id || pet.ownerUserId,
+      entityType: 'PET_IDENTITY',
+      entityId: pet.id,
+      ownerId: qr.ownerId,
+      scannedAt,
+      pet: {
+        id: pet.id,
+        name: pet.name,
+        species: pet.species,
+        breed: pet.breed ?? null,
+        gender: pet.gender ?? null,
+        dateOfBirth: pet.dob ?? null,
+        weight: pet.weight ?? null,
+        photoUrl: null,
+        microchipId: pet.microchipId ?? null,
+      },
+      guardian: ownerProfile
+        ? {
+            id: ownerProfile.id,
+            fullName: guardianName,
+          }
+        : null,
+      clinicalAccess: {
+        hasRecordAccess: true,
+        hasProfileAccess: true,
+        accessSource: isAdmin ? 'ADMIN' : 'VETERINARY_CARE_RELATIONSHIP',
+        consentStatus: 'GRANTED',
+        granted: true,
+        accessLevel: 'FULL_CLINICAL',
+      },
     };
   }
 

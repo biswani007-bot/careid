@@ -15,12 +15,23 @@ class AuthService {
   AuthService._internal();
 
   final ApiClient _client = ApiClient.instance;
+  Map<String, String>? get _localOtpHeaders {
+    const key = String.fromEnvironment('CAREID_LOCAL_PATIENT_OTP_KEY');
+    const configuredApi = String.fromEnvironment('API_BASE_URL');
+    final api = Uri.tryParse(configuredApi);
+    if (!kDebugMode || key.isEmpty || api?.host != '127.0.0.1' ||
+        api?.scheme != 'http' || configuredApi != ApiConstants.baseUrl) {
+      return null;
+    }
+    return {'x-careid-local-otp-key': key};
+  }
+
   bool _activeDemoFlow = false;
 
   bool get isDemoFlow => _activeDemoFlow;
   void setDemoFlow(bool value) => _activeDemoFlow = value;
 
-  /// Explicitly registers an isolated demo testing account (demo:<phone>)
+  /// Explicitly registers an isolated demo testing account (`demo:<phone>`).
   Future<ApiResponse<Map<String, dynamic>>> registerDemoAccount({
     required String phone,
     String role = 'PATIENT',
@@ -61,6 +72,7 @@ class AuthService {
     final response = await _client.post(
       '/auth/otp/request',
       body: body,
+      headers: _localOtpHeaders,
       retryOn401: false,
     );
 
@@ -98,6 +110,7 @@ class AuthService {
     final response = await _client.post(
       '/auth/otp/verify',
       body: body,
+      headers: _localOtpHeaders,
       retryOn401: false,
     );
 
@@ -132,34 +145,6 @@ class AuthService {
       response.statusCode,
       response.errorMessage ?? 'Failed to verify OTP code',
     );
-  }
-
-  /// Ensures an active authenticated session for the app in debug mode only.
-  Future<bool> ensureAuthenticatedSession() async {
-    if (!kDebugMode) {
-      return false;
-    }
-    if (SessionManager.instance.isAuthenticated) {
-      return true;
-    }
-
-    try {
-      final reqRes = await requestOtp(ApiConstants.defaultPhone, role: 'PATIENT');
-      if (!reqRes.isSuccess || reqRes.data == null) {
-        return false;
-      }
-
-      final verRes = await verifyOtp(
-        challengeId: reqRes.data!,
-        otpCode: ApiConstants.defaultOtp,
-        phone: ApiConstants.defaultPhone,
-        role: 'PATIENT',
-      );
-
-      return verRes.isSuccess;
-    } catch (_) {
-      return false;
-    }
   }
 
   /// Lists active user sessions from GET /auth/sessions

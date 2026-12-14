@@ -82,6 +82,18 @@ export class QrVerifiedGuardianSummaryDto {
   @ApiProperty() fullName!: string;
 }
 
+export class QrVerifiedPetSummaryDto {
+  @ApiProperty() id!: string;
+  @ApiProperty() name!: string;
+  @ApiProperty() species!: string;
+  @ApiProperty({ nullable: true }) breed!: string | null;
+  @ApiProperty({ nullable: true }) gender!: string | null;
+  @ApiProperty({ nullable: true }) dateOfBirth!: string | null;
+  @ApiProperty({ nullable: true }) weight?: number | null;
+  @ApiProperty({ nullable: true }) photoUrl!: string | null;
+  @ApiProperty({ nullable: true }) microchipId!: string | null;
+}
+
 export class QrClinicalAccessSummaryDto {
   @ApiProperty() hasRecordAccess!: boolean;
   @ApiProperty() hasProfileAccess!: boolean;
@@ -99,9 +111,10 @@ export class QrVerificationResultDto {
   @ApiPropertyOptional({ example: 'QR_EXPIRED', nullable: true }) errorCode?: string;
   @ApiPropertyOptional({ example: 'CANONICAL_V1', nullable: true }) tokenFormat?: string;
   @ApiPropertyOptional({ example: 'PATIENT_IDENTITY_QR' }) qrType?: string;
-  @ApiPropertyOptional({ example: 'SELF' }) clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
+  @ApiPropertyOptional({ example: 'SELF' }) clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER' | 'PET';
   @ApiPropertyOptional({ example: 'entity-uuid-123' }) clinicalSubjectId?: string;
   @ApiPropertyOptional({ nullable: true }) familyMemberId?: string | null;
+  @ApiPropertyOptional({ nullable: true }) petId?: string | null;
   @ApiPropertyOptional({ example: 'owner-uuid-456' }) bookingAccountId?: string;
   @ApiProperty({ example: 'PATIENT_IDENTITY' }) entityType!: string;
   @ApiProperty({ example: 'entity-uuid-123' }) entityId!: string;
@@ -113,6 +126,8 @@ export class QrVerificationResultDto {
   familyMember?: QrVerifiedFamilyMemberSummaryDto | null;
   @ApiPropertyOptional({ type: QrVerifiedGuardianSummaryDto, nullable: true })
   guardian?: QrVerifiedGuardianSummaryDto | null;
+  @ApiPropertyOptional({ type: QrVerifiedPetSummaryDto, nullable: true })
+  pet?: QrVerifiedPetSummaryDto | null;
   @ApiPropertyOptional({ type: QrClinicalAccessSummaryDto }) clinicalAccess?: QrClinicalAccessSummaryDto;
 }
 

@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   PawPrint,
   Search,
@@ -33,6 +34,11 @@ import {
 
 export const VeterinaryPetPage: React.FC = () => {
   const { user } = useAuth();
+  const location = useLocation();
+  const requestedPetId = new URLSearchParams(location.search).get('petId');
+  const requestedSearch = new URLSearchParams(location.search).get('search') ?? '';
+  const activePetId = useRef<string | null>(null);
+  const [chartError, setChartError] = useState(false);
 
   // Role verification: Allow only accredited veterinarians (VETERINARIAN, DOCTOR_VET, ADMIN, SUPER_ADMIN)
   // Strict Option A separation: Human healthcare DOCTOR and ATTENDING are barred from companion animal records.
@@ -47,12 +53,23 @@ export const VeterinaryPetPage: React.FC = () => {
   const [pets, setPets] = useState<PetRecord[]>([]);
   const [selectedPet, setSelectedPet] = useState<PetRecord | null>(null);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(requestedSearch);
+  const [submittedSearch, setSubmittedSearch] = useState(requestedSearch);
+  const [directoryRevision, setDirectoryRevision] = useState(0);
+  const [directoryError, setDirectoryError] = useState(false);
   const [speciesFilter, setSpeciesFilter] = useState('ALL');
   const [clinicalRecords, setClinicalRecords] = useState<PetClinicalRecord[]>([]);
   const [vaccinations, setVaccinations] = useState<PetVaccination[]>([]);
   const [timelineItems, setTimelineItems] = useState<PetTimelineItem[]>([]);
   const [activeTab, setActiveTab] = useState<'encounters' | 'vaccinations' | 'timeline'>('encounters');
+
+  useEffect(() => {
+    const requestedTab = new URLSearchParams(location.search).get('tab');
+    setActiveTab(requestedTab === 'vaccinations' ? 'vaccinations' : 'encounters');
+  }, [location.key, location.search]);
+
+  const encounterPending = useRef(false);
+  const vaccinationPending = useRef(false);
 
   // Modal State - Encounter
   const [isEncounterModalOpen, setIsEncounterModalOpen] = useState(false);
@@ -88,64 +105,93 @@ export const VeterinaryPetPage: React.FC = () => {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const loadPets = async () => {
+  useEffect(() => {
+    setSearch(requestedSearch);
+    setSubmittedSearch(requestedSearch);
+  }, [requestedSearch]);
+
+  useEffect(() => {
+    let active = true;
     setLoading(true);
-    try {
-      const res = await doctorPetService.getAllPets({
-        search: search || undefined,
-        species: speciesFilter !== 'ALL' ? speciesFilter : undefined,
-      });
-      setPets(res.data || []);
-      if (res.data?.length && !selectedPet) {
-        setSelectedPet(res.data[0]);
-      }
-    } catch (err) {
-      console.error('Failed to load veterinary companion records:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    setDirectoryError(false);
+    doctorPetService.getAllPets({
+      search: submittedSearch || undefined,
+      species: speciesFilter !== 'ALL' ? speciesFilter : undefined,
+    }).then(({ data }) => {
+      if (!active) return;
+      setPets(data);
+      if (!requestedPetId && data.length) setSelectedPet((current) => current ?? data[0]);
+    }).catch(() => {
+      if (!active) return;
+      setPets([]);
+      setDirectoryError(true);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [directoryRevision, requestedPetId, speciesFilter, submittedSearch]);
 
   useEffect(() => {
-    loadPets();
-  }, [speciesFilter]);
+    if (!requestedPetId || !isVeterinaryAuthorized) return;
+    let active = true;
+    activePetId.current = null;
+    setSelectedPet(null);
+    setChartError(false);
+    doctorPetService.getPetById(requestedPetId).then(
+      (pet) => { if (active && pet.id === requestedPetId) setSelectedPet(pet); },
+      () => { if (active) setChartError(true); },
+    );
+    return () => { active = false; };
+  }, [requestedPetId, isVeterinaryAuthorized]);
 
+  activePetId.current = selectedPet?.id ?? null;
   useEffect(() => {
+    let active = true;
+    setClinicalRecords([]);
+    setVaccinations([]);
+    setTimelineItems([]);
     if (selectedPet) {
-      doctorPetService
-        .getClinicalRecords(selectedPet.id)
-        .then((records) => setClinicalRecords(records || []))
-        .catch(() => setClinicalRecords(selectedPet.clinicalRecords || []));
-
-      doctorPetService
-        .getVaccinations(selectedPet.id)
-        .then((vaxes) => setVaccinations(vaxes || []))
-        .catch(() => setVaccinations(selectedPet.vaccinations || []));
-
-      doctorPetService
-        .getPetTimeline(selectedPet.id)
-        .then((timeline) => setTimelineItems(timeline || []))
-        .catch(() => setTimelineItems([]));
+      doctorPetService.getClinicalRecords(selectedPet.id)
+        .then((records) => { if (active) setClinicalRecords(records); })
+        .catch(() => { if (active) setClinicalRecords(selectedPet.clinicalRecords || []); });
+      doctorPetService.getVaccinations(selectedPet.id)
+        .then((records) => { if (active) setVaccinations(records); })
+        .catch(() => { if (active) setVaccinations(selectedPet.vaccinations || []); });
+      doctorPetService.getPetTimeline(selectedPet.id)
+        .then((records) => { if (active) setTimelineItems(records); })
+        .catch(() => { if (active) setTimelineItems([]); });
     }
+    return () => { active = false; };
   }, [selectedPet]);
 
   const handleSelectPet = (pet: PetRecord) => {
+    if (pet.id === activePetId.current) return;
+    activePetId.current = pet.id;
+    setChartError(false);
+    setClinicalRecords([]);
+    setVaccinations([]);
+    setTimelineItems([]);
     setSelectedPet(pet);
   };
 
   const handleCreateEncounter = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (encounterPending.current) return;
     if (!selectedPet || !encounterForm.diagnosis.trim()) {
       setModalError('Clinical diagnosis is required.');
       return;
     }
 
+    encounterPending.current = true;
     setIsSubmitting(true);
     setModalError(null);
     try {
       const rec = await doctorPetService.addClinicalRecord(selectedPet.id, encounterForm);
-      setClinicalRecords([rec, ...clinicalRecords]);
-      doctorPetService.getPetTimeline(selectedPet.id).then(setTimelineItems).catch(() => {});
+      if (activePetId.current !== selectedPet.id) return;
+      setClinicalRecords((current) => [rec, ...current]);
+      doctorPetService.getPetTimeline(selectedPet.id).then((records) => {
+        if (activePetId.current === selectedPet.id) setTimelineItems(records);
+      }).catch(() => {});
       setIsEncounterModalOpen(false);
       setEncounterForm({
         diagnosis: '',
@@ -155,27 +201,33 @@ export const VeterinaryPetPage: React.FC = () => {
         temperatureC: undefined,
       });
       triggerToast('Veterinary clinical encounter documented successfully.');
-    } catch (err: any) {
-      setModalError(err?.message || 'Failed to document clinical encounter.');
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Failed to document clinical encounter.');
     } finally {
+      encounterPending.current = false;
       setIsSubmitting(false);
     }
   };
 
   const handleCreateVaccination = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (vaccinationPending.current) return;
     if (!selectedPet || !vaccinationForm.vaccineName.trim() || !vaccinationForm.administeredDate) {
       setVaccinationModalError('Vaccine name and administration date are required.');
       return;
     }
 
+    vaccinationPending.current = true;
     setIsSubmittingVaccination(true);
     setVaccinationModalError(null);
     try {
       const vac = await doctorPetService.addVaccination(selectedPet.id, vaccinationForm);
+      if (activePetId.current !== selectedPet.id) return;
       setVaccinations((prev) => [vac, ...prev]);
       setSelectedPet((prev) => (prev ? { ...prev, vaccinations: [vac, ...(prev.vaccinations || [])] } : null));
-      doctorPetService.getPetTimeline(selectedPet.id).then(setTimelineItems).catch(() => {});
+      doctorPetService.getPetTimeline(selectedPet.id).then((records) => {
+        if (activePetId.current === selectedPet.id) setTimelineItems(records);
+      }).catch(() => {});
       setIsVaccinationModalOpen(false);
       setVaccinationForm({
         vaccineName: '',
@@ -187,9 +239,10 @@ export const VeterinaryPetPage: React.FC = () => {
         notes: '',
       });
       triggerToast('Veterinary vaccination administered & recorded successfully.');
-    } catch (err: any) {
-      setVaccinationModalError(err?.message || 'Failed to record veterinary vaccination.');
+    } catch (err) {
+      setVaccinationModalError(err instanceof Error ? err.message : 'Failed to record veterinary vaccination.');
     } finally {
+      vaccinationPending.current = false;
       setIsSubmittingVaccination(false);
     }
   };
@@ -210,12 +263,12 @@ export const VeterinaryPetPage: React.FC = () => {
   }
 
   return (
-    <div className="w-full space-y-6">
+    <div className="min-w-0 w-full space-y-4 sm:space-y-6 [overflow-wrap:anywhere]">
       {/* Top Banner */}
-      <div className="bg-white border border-[#cbc4d4] rounded-xl p-6 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+      <div className="bg-white border border-[#cbc4d4] rounded-xl p-4 sm:p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <div className="p-2 rounded-xl bg-purple-50 text-[#3f1d8b]">
+            <div className="shrink-0 p-2 rounded-xl bg-purple-50 text-[#3f1d8b]">
               <PawPrint className="size-6" />
             </div>
             <div>
@@ -242,10 +295,10 @@ export const VeterinaryPetPage: React.FC = () => {
         )}
       </div>
 
-      {/* Main Grid: Left Pet Directory (Span 4), Right Clinical Chart (Span 8) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Pet directory and clinical chart */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(16rem,1fr)_minmax(0,2fr)] gap-4 sm:gap-6 items-start">
         {/* Left Column: Pet List */}
-        <div className="lg:col-span-4 bg-white border border-[#cbc4d4] rounded-xl p-4 shadow-sm space-y-4">
+        <div className="min-w-0 bg-white border border-[#cbc4d4] rounded-xl p-4 shadow-sm space-y-4">
           <div className="space-y-2">
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-slate-400" />
@@ -255,18 +308,22 @@ export const VeterinaryPetPage: React.FC = () => {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') loadPets();
+                  if (e.key !== 'Enter') return;
+                  const term = search.trim();
+                  if (term === submittedSearch) setDirectoryRevision((revision) => revision + 1);
+                  else setSubmittedSearch(term);
                 }}
                 className="w-full pl-9 pr-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#3f1d8b]"
               />
             </div>
 
-            <div className="flex gap-1.5 overflow-x-auto pb-1 text-[11px]">
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
               {['ALL', 'DOG', 'CAT', 'BIRD', 'OTHER'].map((spec) => (
                 <button
                   key={spec}
                   type="button"
                   onClick={() => setSpeciesFilter(spec)}
+                  aria-pressed={speciesFilter === spec}
                   className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
                     speciesFilter === spec
                       ? 'bg-[#3f1d8b] text-white'
@@ -279,11 +336,18 @@ export const VeterinaryPetPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="divide-y divide-slate-100 max-h-[600px] overflow-y-auto">
+          <div className="space-y-1 max-h-64 lg:max-h-[600px] overflow-y-auto">
             {loading ? (
               <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400">
                 <Loader2 className="size-6 animate-spin" />
                 <span className="text-xs">Loading companion records...</span>
+              </div>
+            ) : directoryError ? (
+              <div role="alert" className="py-6 text-center text-xs text-slate-600">
+                <p>Could not load companion animals.</p>
+                <button type="button" className="mt-2 font-semibold text-[#3f1d8b] underline" onClick={() => setDirectoryRevision((revision) => revision + 1)}>
+                  Retry
+                </button>
               </div>
             ) : pets.length === 0 ? (
               <div className="py-12 text-center text-xs text-slate-400">
@@ -293,30 +357,32 @@ export const VeterinaryPetPage: React.FC = () => {
               pets.map((pet) => {
                 const isSelected = selectedPet?.id === pet.id;
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={pet.id}
+                    aria-pressed={isSelected}
                     onClick={() => handleSelectPet(pet)}
-                    className={`p-3 rounded-lg cursor-pointer transition-all flex items-center justify-between ${
+                    className={`w-full p-3 rounded-lg border border-transparent text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#3f1d8b] transition-colors flex items-center justify-between gap-2 ${
                       isSelected
-                        ? 'bg-purple-50/80 border border-purple-200'
+                        ? 'bg-purple-50/80 !border-purple-200'
                         : 'hover:bg-slate-50'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5">
-                      <div className="size-8 rounded-full bg-purple-100 text-[#3f1d8b] flex items-center justify-center font-bold text-xs shrink-0">
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <span className="size-8 rounded-full bg-purple-100 text-[#3f1d8b] flex items-center justify-center font-bold text-xs shrink-0">
                         <PawPrint className="size-4" />
-                      </div>
-                      <div>
-                        <p className="font-semibold text-xs text-slate-900">{pet.name}</p>
-                        <p className="text-[10px] text-slate-500">
+                      </span>
+                      <span>
+                        <span className="block font-semibold text-xs text-slate-900">{pet.name}</span>
+                        <span className="block text-[10px] text-slate-500">
                           {pet.species} {pet.breed ? `• ${pet.breed}` : ''}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
+                        </span>
+                      </span>
+                    </span>
+                    <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700">
                       {pet.vaccinations?.length || 0} vax
                     </span>
-                  </div>
+                  </button>
                 );
               })
             )}
@@ -324,14 +390,14 @@ export const VeterinaryPetPage: React.FC = () => {
         </div>
 
         {/* Right Column: Selected Pet Clinical Chart */}
-        <div className="lg:col-span-8 space-y-6">
+        <div className="min-w-0 space-y-4 sm:space-y-6">
           {selectedPet ? (
             <>
               {/* Pet Demographic & Vitals Summary */}
-              <div className="bg-white border border-[#cbc4d4] rounded-xl p-6 shadow-sm space-y-4">
-                <div className="flex items-start justify-between">
+              <div className="bg-white border border-[#cbc4d4] rounded-xl p-4 sm:p-6 shadow-sm space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+                    <h2 className="text-2xl font-bold text-slate-900 flex flex-wrap items-center gap-2">
                       {selectedPet.name}
                       <span className="text-xs px-2.5 py-0.5 rounded-full bg-purple-100 text-[#3f1d8b] font-semibold">
                         {selectedPet.species}
@@ -342,7 +408,7 @@ export const VeterinaryPetPage: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="text-right">
+                  <div>
                     <span className="text-[11px] text-slate-400 uppercase font-semibold">Microchip ID</span>
                     <p className="font-mono text-xs font-bold text-slate-800">
                       {selectedPet.microchipId || 'NOT CHIPPED'}
@@ -351,7 +417,7 @@ export const VeterinaryPetPage: React.FC = () => {
                 </div>
 
                 {/* Vitals Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7.5rem),1fr))] gap-2 sm:gap-3 pt-2">
                   <div className="p-3 bg-slate-50 border border-slate-100 rounded-lg">
                     <span className="text-[10px] text-slate-500 uppercase font-semibold flex items-center gap-1">
                       <Scale className="size-3 text-slate-400" />
@@ -395,7 +461,7 @@ export const VeterinaryPetPage: React.FC = () => {
 
                 {/* Owner / Guardian Contact Details Card */}
                 <div className="p-3.5 bg-purple-50/70 border border-purple-200/80 rounded-xl space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-[11px] font-bold text-[#3f1d8b] uppercase tracking-wider flex items-center gap-1.5">
                       <UserCheck className="size-3.5 text-[#3f1d8b]" />
                       Owner / Guardian Contact Information
@@ -404,7 +470,7 @@ export const VeterinaryPetPage: React.FC = () => {
                       Account UID: {selectedPet.ownerUserId ? `${selectedPet.ownerUserId.slice(0, 10)}...` : 'Linked'}
                     </span>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 text-xs">
+                  <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,9rem),1fr))] gap-3 pt-1 text-xs">
                     <div className="flex items-center gap-2">
                       <User className="size-3.5 text-purple-600 shrink-0" />
                       <div>
@@ -423,7 +489,7 @@ export const VeterinaryPetPage: React.FC = () => {
                       <Mail className="size-3.5 text-purple-600 shrink-0" />
                       <div>
                         <span className="text-[10px] text-slate-500 block">Email</span>
-                        <p className="font-semibold text-slate-900 truncate">{selectedPet.ownerEmail || '—'}</p>
+                        <p className="font-semibold text-slate-900">{selectedPet.ownerEmail || '—'}</p>
                       </div>
                     </div>
                   </div>
@@ -438,8 +504,8 @@ export const VeterinaryPetPage: React.FC = () => {
               </div>
 
               {/* Tab Navigation for Clinical Sections */}
-              <div className="flex items-center justify-between border-b border-[#cbc4d4]/60 bg-white px-6 pt-3 rounded-xl shadow-sm">
-                <div className="flex gap-4">
+              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-[#cbc4d4]/60 bg-white px-4 sm:px-6 pt-3 rounded-xl shadow-sm">
+                <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
                   <button
                     type="button"
                     onClick={() => setActiveTab('encounters')}
@@ -478,7 +544,7 @@ export const VeterinaryPetPage: React.FC = () => {
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2 pb-3">
+                <div className="flex min-w-0 flex-wrap items-center gap-2 pb-3">
                   {activeTab === 'vaccinations' && (
                     <button
                       type="button"
@@ -510,8 +576,8 @@ export const VeterinaryPetPage: React.FC = () => {
 
               {/* Tab Content: Clinical Encounters */}
               {activeTab === 'encounters' && (
-                <div className="bg-white border border-[#cbc4d4] rounded-xl p-6 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between">
+                <div className="bg-white border border-[#cbc4d4] rounded-xl p-4 sm:p-6 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Activity className="size-4 text-[#3f1d8b]" />
                       Clinical Encounters &amp; Treatment Plans
@@ -531,7 +597,7 @@ export const VeterinaryPetPage: React.FC = () => {
                           key={rec.id}
                           className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs"
                         >
-                          <div className="flex items-center justify-between">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="font-bold text-slate-900 text-sm">{rec.diagnosis}</p>
                             <span className="text-[11px] text-slate-400">
                               {new Date(rec.createdAt).toLocaleDateString()}
@@ -552,9 +618,9 @@ export const VeterinaryPetPage: React.FC = () => {
                             </div>
                           )}
 
-                          <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-500 border-t border-slate-200/60">
-                            {rec.weightKg && <span>Weight: {rec.weightKg} kg</span>}
-                            {rec.temperatureC && <span>Temp: {rec.temperatureC} °C</span>}
+                          <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-500 border-t border-slate-200/60">
+                            {rec.weightKg != null && <span>Weight: {rec.weightKg} kg</span>}
+                            {rec.temperatureC != null && <span>Temp: {rec.temperatureC} °C</span>}
                             {rec.doctorName && (
                               <span>
                                 Clinician: {rec.doctorName.startsWith('Dr.') ? rec.doctorName : `Dr. ${rec.doctorName}`}
@@ -570,8 +636,8 @@ export const VeterinaryPetPage: React.FC = () => {
 
               {/* Tab Content: Immunizations */}
               {activeTab === 'vaccinations' && (
-                <div className="bg-white border border-[#cbc4d4] rounded-xl p-6 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between">
+                <div className="bg-white border border-[#cbc4d4] rounded-xl p-4 sm:p-6 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Syringe className="size-4 text-emerald-600" />
                       Immunization History &amp; Vaccinations
@@ -596,7 +662,7 @@ export const VeterinaryPetPage: React.FC = () => {
                           key={vac.id}
                           className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5"
                         >
-                          <div className="flex items-center justify-between">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="font-bold text-slate-900 text-sm">{vac.vaccineName}</p>
                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold">
                               Administered
@@ -604,7 +670,7 @@ export const VeterinaryPetPage: React.FC = () => {
                           </div>
                           <p className="text-[11px] text-slate-600">
                             Administered: <span className="font-medium text-slate-800">{vac.administeredDate}</span>
-                            {vac.dueDate ? ` • Due: ${vac.dueDate}` : ''}
+                            {vac.dueDate ? ` • Due: ${vac.dueDate}` : ' • No due date recorded'}
                           </p>
                           {vac.clinicName && (
                             <p className="text-[11px] text-slate-500">Clinic: {vac.clinicName}</p>
@@ -629,8 +695,8 @@ export const VeterinaryPetPage: React.FC = () => {
 
               {/* Tab Content: Longitudinal Timeline */}
               {activeTab === 'timeline' && (
-                <div className="bg-white border border-[#cbc4d4] rounded-xl p-6 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between">
+                <div className="bg-white border border-[#cbc4d4] rounded-xl p-4 sm:p-6 shadow-sm space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <Clock className="size-4 text-blue-600" />
                       Longitudinal Veterinary Timeline
@@ -656,7 +722,7 @@ export const VeterinaryPetPage: React.FC = () => {
                               }`}
                             />
                             <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5 text-xs">
-                              <div className="flex items-center justify-between">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
                                 <span
                                   className={`text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full ${
                                     isVaccination
@@ -700,7 +766,7 @@ export const VeterinaryPetPage: React.FC = () => {
             <div className="bg-white border border-[#cbc4d4] rounded-xl p-12 text-center text-slate-400 space-y-2">
               <PawPrint className="size-10 mx-auto text-slate-300" />
               <p className="text-sm font-semibold text-slate-600">Select a companion animal</p>
-              <p className="text-xs">Choose a pet from the directory on the left to review the medical chart.</p>
+              <p className="text-xs">{chartError ? 'This animal chart is unavailable to your account.' : 'Choose a pet from the directory to review its chart.'}</p>
             </div>
           )}
         </div>
@@ -709,7 +775,7 @@ export const VeterinaryPetPage: React.FC = () => {
       {/* Document Clinical Encounter Modal */}
       {isEncounterModalOpen && selectedPet && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto text-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full min-w-0 p-4 sm:p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto text-xs">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
                 <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -747,7 +813,7 @@ export const VeterinaryPetPage: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-slate-700 flex items-center gap-1">
                     <Scale className="size-3.5 text-slate-400" />
@@ -757,7 +823,7 @@ export const VeterinaryPetPage: React.FC = () => {
                     type="number"
                     step="0.1"
                     placeholder="e.g. 15.2"
-                    value={encounterForm.weightKg || ''}
+                    value={encounterForm.weightKg ?? ''}
                     onChange={(e) =>
                       setEncounterForm({
                         ...encounterForm,
@@ -777,7 +843,7 @@ export const VeterinaryPetPage: React.FC = () => {
                     type="number"
                     step="0.1"
                     placeholder="e.g. 38.6"
-                    value={encounterForm.temperatureC || ''}
+                    value={encounterForm.temperatureC ?? ''}
                     onChange={(e) =>
                       setEncounterForm({
                         ...encounterForm,
@@ -836,7 +902,7 @@ export const VeterinaryPetPage: React.FC = () => {
       {/* Add Vaccination Modal */}
       {isVaccinationModalOpen && selectedPet && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto text-xs">
+          <div className="bg-white rounded-2xl max-w-lg w-full min-w-0 p-4 sm:p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 max-h-[90vh] overflow-y-auto text-xs">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
                 <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -874,7 +940,7 @@ export const VeterinaryPetPage: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-slate-700">Administered Date *</label>
                   <input
@@ -897,7 +963,7 @@ export const VeterinaryPetPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="font-semibold text-slate-700">Batch / Lot Number</label>
                   <input
@@ -956,7 +1022,7 @@ export const VeterinaryPetPage: React.FC = () => {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-white shadow-xl animate-in fade-in slide-in-from-bottom-2 text-xs font-semibold">
+        <div className="fixed bottom-4 inset-x-4 sm:left-auto sm:bottom-6 sm:right-6 z-50 flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-3 text-white shadow-xl animate-in fade-in slide-in-from-bottom-2 text-xs font-semibold">
           <Check className="size-4 text-emerald-400" />
           <span>{toastMessage}</span>
           <button

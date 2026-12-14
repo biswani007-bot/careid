@@ -28,6 +28,11 @@ import {
   resolveProfileRoute,
   resolveSubjectFromSearchParams,
 } from '@/utils/clinicalSubject';
+import {
+  detectClassificationMismatch,
+  formatCategoryDisplayName,
+  parseClinicalNotes,
+} from '@/utils/clinicalNotesFormatter';
 
 export const LabReportPage: React.FC = () => {
   const navigate = useNavigate();
@@ -44,6 +49,9 @@ export const LabReportPage: React.FC = () => {
   const returnTo = getSafeReturnTo(searchParams);
 
   const [clinicalNotes, setClinicalNotes] = useState('');
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [noteSaveStatus, setNoteSaveStatus] = useState<string | null>(null);
+  const [noteSaveError, setNoteSaveError] = useState<string | null>(null);
   const [zoomLevel, setZoomLevel] = useState(100);
   const [record, setRecord] = useState<MedicalRecord | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<MedicalAttachment | null>(null);
@@ -158,10 +166,57 @@ export const LabReportPage: React.FC = () => {
   }, [fetchLabData, awaitingListResolution]);
 
   useEffect(() => {
-    if (record?.clinicalNotes) {
-      setClinicalNotes(record.clinicalNotes);
+    const parsed = parseClinicalNotes(record?.clinicalNotes);
+    if (parsed.kind === 'plain' && parsed.plainText) {
+      setClinicalNotes(parsed.plainText);
+    } else {
+      setClinicalNotes('');
     }
+    setNoteSaveStatus(null);
+    setNoteSaveError(null);
   }, [record?.id, record?.clinicalNotes]);
+
+  const handleSavePhysicianNote = async () => {
+    if (!record || isSavingNote) return;
+    const trimmed = clinicalNotes.trim();
+    if (!trimmed) {
+      setNoteSaveError('Please enter a physician clinical note before saving.');
+      return;
+    }
+
+    setIsSavingNote(true);
+    setNoteSaveError(null);
+    setNoteSaveStatus(null);
+    try {
+      const parsed = parseClinicalNotes(record.clinicalNotes);
+      if (parsed.isOcrDerived || parsed.kind === 'structured') {
+        await patientService.appendMedicalRecordAddendum(record.id, trimmed);
+        setNoteSaveStatus('Physician addendum saved without modifying OCR document data.');
+        setClinicalNotes('');
+      } else {
+        const targetPatientId = record.patientProfileId || activePatientId;
+        if (!targetPatientId) {
+          throw new Error('Patient identifier is required to save physician notes.');
+        }
+        const updated = await patientService.updateMedicalRecord(targetPatientId, record.id, {
+          clinicalNotes: trimmed,
+        });
+        setRecord((prev) =>
+          prev
+            ? {
+                ...prev,
+                clinicalNotes: updated?.clinicalNotes ?? trimmed,
+              }
+            : prev
+        );
+        setNoteSaveStatus('Physician clinical note saved.');
+      }
+    } catch (err: unknown) {
+      setNoteSaveError(err instanceof Error ? err.message : 'Failed to save physician note.');
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
 
   const handleDownload = async () => {
     if (!record) return;
@@ -340,6 +395,20 @@ export const LabReportPage: React.FC = () => {
     record.patientProfileId ||
     '';
   const reportDate = record.createdAt ? new Date(record.createdAt).toLocaleDateString() : 'Recent';
+  const parsedNotes = parseClinicalNotes(record.clinicalNotes);
+  const displayDocType =
+    parsedNotes.documentTypeLabel ||
+    (record.reportType ? formatCategoryDisplayName(record.reportType) : 'Laboratory Report');
+  const displayFacility =
+    parsedNotes.facilityName ||
+    record.facilityName ||
+    record.providerName ||
+    'Clinical Facility';
+  const classificationWarning = detectClassificationMismatch(
+    record.reportType || 'LAB_REPORT',
+    parsedNotes.documentTypeLabel,
+    parsedNotes.documentTitle || record.title
+  );
 
   return (
     <div className="w-full space-y-4" data-node-id="1:2908">
@@ -455,21 +524,43 @@ export const LabReportPage: React.FC = () => {
             {/* Header info bar */}
             <div className="flex items-center justify-between pb-3 border-b border-[#e1e3e4] text-xs">
               <div>
-                <span className="font-bold text-[#191c1d] text-sm">CareID Clinical Laboratory Report</span>
-                <div className="text-[11px] text-[#7a7583]">Central Clinical Diagnostics • Certified Facility</div>
+                <span className="font-bold text-[#191c1d] text-sm">CareID {displayDocType}</span>
+                <div className="text-[11px] text-[#7a7583]">
+                  {displayFacility}
+                  {parsedNotes.attendingDoctor ? ` • ${parsedNotes.attendingDoctor}` : ''}
+                </div>
               </div>
               <div className="text-right">
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#e0f7fa] text-[#00838f]">
                   <Check className="size-3 stroke-[3]" />
                   <span>{record.status}</span>
                 </span>
-                <div className="text-[11px] text-[#7a7583]">Date: {reportDate}</div>
+                <div className="text-[11px] text-[#7a7583]">Date: {parsedNotes.documentDate || reportDate}</div>
               </div>
             </div>
 
+            {classificationWarning && (
+              <div className="p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 flex items-start gap-2 text-xs">
+                <AlertCircle className="size-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold">Document Classification Notice</div>
+                  <p className="mt-0.5 leading-relaxed">{classificationWarning}</p>
+                </div>
+              </div>
+            )}
+
             {/* Findings & Notes */}
             <div className="space-y-3 py-2">
-              <h3 className="text-sm font-bold text-[#5b14b8]">Clinical Summary &amp; Findings</h3>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h3 className="text-sm font-bold text-[#5b14b8]">Clinical Summary &amp; Findings</h3>
+                {parsedNotes.isOcrDerived && (
+                  <span className="px-2 py-0.5 rounded-full bg-purple-50 border border-purple-200 text-[#5b14b8] text-[10px] font-semibold">
+                    {parsedNotes.verifiedByClinician === false
+                      ? 'OCR Extracted (Unverified)'
+                      : 'OCR Extracted Document'}
+                  </span>
+                )}
+              </div>
 
               {record.chiefComplaint && (
                 <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
@@ -478,10 +569,125 @@ export const LabReportPage: React.FC = () => {
                 </div>
               )}
 
-              {record.clinicalNotes && (
+              {parsedNotes.kind === 'plain' && parsedNotes.plainText && (
                 <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
                   <span className="font-bold text-slate-700">Diagnostic Findings:</span>
-                  <p className="mt-0.5 text-slate-800 whitespace-pre-line leading-relaxed">{record.clinicalNotes}</p>
+                  <p className="mt-0.5 text-slate-800 whitespace-pre-line leading-relaxed">{parsedNotes.plainText}</p>
+                </div>
+              )}
+
+              {parsedNotes.kind === 'structured' && (
+                <div className="space-y-3">
+                  {/* Structured Document Metadata */}
+                  {(parsedNotes.documentTypeLabel || parsedNotes.facilityName || parsedNotes.attendingDoctor || parsedNotes.documentDate) && (
+                    <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {parsedNotes.documentTypeLabel && (
+                        <div>
+                          <span className="text-[11px] font-semibold text-slate-500">Document Type</span>
+                          <p className="text-slate-900 font-semibold">{parsedNotes.documentTypeLabel}</p>
+                        </div>
+                      )}
+                      {parsedNotes.facilityName && (
+                        <div>
+                          <span className="text-[11px] font-semibold text-slate-500">Facility</span>
+                          <p className="text-slate-900 font-semibold">{parsedNotes.facilityName}</p>
+                        </div>
+                      )}
+                      {parsedNotes.attendingDoctor && (
+                        <div>
+                          <span className="text-[11px] font-semibold text-slate-500">Clinician</span>
+                          <p className="text-slate-900">{parsedNotes.attendingDoctor}</p>
+                        </div>
+                      )}
+                      {parsedNotes.documentDate && (
+                        <div>
+                          <span className="text-[11px] font-semibold text-slate-500">Document Date</span>
+                          <p className="text-slate-900">{parsedNotes.documentDate}</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Structured Medications */}
+                  {parsedNotes.medications.length > 0 && (
+                    <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">
+                      <span className="font-bold text-slate-800 block">Medications</span>
+                      <div className="space-y-2">
+                        {parsedNotes.medications.map((med, idx) => (
+                          <div key={idx} className="bg-white p-2.5 rounded-md border border-slate-200 space-y-1">
+                            <div className="font-semibold text-[#191c1d]">
+                              {med.name}
+                              {med.strength ? <span className="ml-1.5 text-[#5b14b8]">({med.strength})</span> : null}
+                            </div>
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                              {med.dosage && <span><strong>Dosage:</strong> {med.dosage}</span>}
+                              {med.frequency && <span><strong>Frequency:</strong> {med.frequency}</span>}
+                              {med.duration && <span><strong>Duration:</strong> {med.duration}</span>}
+                            </div>
+                            {med.instructions && (
+                              <p className="text-[11px] text-slate-700">
+                                <strong>Instructions:</strong> {med.instructions}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Structured Lab Results */}
+                  {parsedNotes.labResults.length > 0 && (
+                    <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-2">
+                      <span className="font-bold text-slate-800 block">Laboratory Test Results</span>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-[11px]">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-500">
+                              <th className="py-1.5 pr-2 font-semibold">Test</th>
+                              <th className="py-1.5 px-2 font-semibold">Result</th>
+                              <th className="py-1.5 px-2 font-semibold">Reference Range</th>
+                              <th className="py-1.5 pl-2 font-semibold">Flag</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {parsedNotes.labResults.map((lab, idx) => (
+                              <tr key={idx}>
+                                <td className="py-1.5 pr-2 font-medium text-slate-900">{lab.test}</td>
+                                <td className="py-1.5 px-2 font-semibold text-slate-900">
+                                  {[lab.value, lab.unit].filter(Boolean).join(' ') || '—'}
+                                </td>
+                                <td className="py-1.5 px-2 text-slate-600">{lab.referenceRange || '—'}</td>
+                                <td className="py-1.5 pl-2">
+                                  {lab.abnormalFlag ? (
+                                    <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 font-semibold">
+                                      {lab.abnormalFlag}
+                                    </span>
+                                  ) : (
+                                    <span className="text-slate-400">Normal</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Other Structured Sections (Findings, Vitals, Extracted Details) */}
+                  {parsedNotes.sections
+                    .filter((sec) => sec.title !== 'Document Summary' && sec.title !== 'Medications & Investigations')
+                    .map((sec) => (
+                      <div key={sec.title} className="bg-slate-50 p-3 rounded-lg border border-slate-100 space-y-1.5">
+                        <span className="font-bold text-slate-700 block">{sec.title}</span>
+                        {sec.items.map((item, idx) => (
+                          <div key={idx} className="text-slate-800 leading-relaxed">
+                            <span className="font-semibold text-slate-700">{item.label}: </span>
+                            <span className="whitespace-pre-line">{item.value}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ))}
                 </div>
               )}
 
@@ -549,21 +755,49 @@ export const LabReportPage: React.FC = () => {
                 <Edit2 className="size-4 text-[#5b14b8]" />
                 <h2 className="text-sm font-bold text-[#191c1d]">Physician Clinical Notes</h2>
               </div>
+              {parsedNotes.isOcrDerived && (
+                <span className="text-[10px] font-semibold text-[#5b14b8] bg-purple-50 px-2 py-0.5 rounded-full">
+                  Addendum Mode
+                </span>
+              )}
             </div>
+
+            {parsedNotes.isOcrDerived && (
+              <p className="text-[11px] text-[#494552] bg-slate-50 border border-slate-200 rounded-lg p-2.5 leading-relaxed">
+                OCR-extracted document content is shown in the read-only report panel. Enter physician-authored observations below to save a separate clinical addendum.
+              </p>
+            )}
 
             <textarea
               rows={4}
               value={clinicalNotes}
-              onChange={(e) => setClinicalNotes(e.target.value)}
+              onChange={(e) => {
+                setClinicalNotes(e.target.value);
+                if (noteSaveError) setNoteSaveError(null);
+                if (noteSaveStatus) setNoteSaveStatus(null);
+              }}
               placeholder="Enter clinical observations or sign-off remarks..."
               className="w-full p-3 rounded-xl border border-[#cbc4d4] text-xs text-[#191c1d] placeholder:text-[#7a7583] focus:outline-none focus:ring-2 focus:ring-[#5b14b8] resize-none"
             />
 
+            {noteSaveError && (
+              <p className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5">
+                {noteSaveError}
+              </p>
+            )}
+            {noteSaveStatus && (
+              <p className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                {noteSaveStatus}
+              </p>
+            )}
+
             <button
               type="button"
-              className="w-full py-2.5 rounded-xl bg-[#28006d] hover:bg-[#3f1d8b] text-white text-xs font-semibold transition-colors focus:outline-none cursor-pointer"
+              onClick={handleSavePhysicianNote}
+              disabled={isSavingNote}
+              className="w-full py-2.5 rounded-xl bg-[#28006d] hover:bg-[#3f1d8b] disabled:opacity-60 text-white text-xs font-semibold transition-colors focus:outline-none cursor-pointer"
             >
-              Save Physician Note
+              {isSavingNote ? 'Saving Note...' : 'Save Physician Note'}
             </button>
           </div>
         </div>

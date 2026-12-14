@@ -845,8 +845,12 @@ export class ReportService {
     category?: string,
     subject?: { familyMemberId?: string; recipientType?: string },
   ): Promise<{ buffer?: Buffer; csv?: string }> {
-    const isDoctorOrAdmin = (caller.roles || []).some((r) =>
-      ['DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(r.toUpperCase()),
+    const upperRoles = (caller.roles || []).map((r) => r.toUpperCase());
+    if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
+      throw new ForbiddenException('Veterinary clinicians cannot access human diagnostic report exports');
+    }
+    const isDoctorOrAdmin = upperRoles.some((r) =>
+      ['DOCTOR', 'STAFF', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN'].includes(r),
     );
 
     let rawReports: any[] = [];

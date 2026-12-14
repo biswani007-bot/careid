@@ -643,7 +643,7 @@ class ApiClient {
     bool retryOn401 = true,
   }) async {
     final bool canRetry = _canRetryTransient(method, body, headers);
-    const int maxTransientRetries = 3;
+    const int maxTransientRetries = 1;
 
     for (int attempt = 0; attempt <= maxTransientRetries; attempt++) {
       final String attemptBaseUrl = ApiConstants.baseUrl;
@@ -901,6 +901,8 @@ class ApiClient {
           .join()
           .timeout(ApiConstants.receiveTimeout);
 
+      if (SessionManager.instance.refreshToken != refreshToken) return false;
+
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final decoded = jsonDecode(body);
         Map<String, dynamic>? dataMap;
@@ -924,7 +926,7 @@ class ApiClient {
         }
       } else if (response.statusCode == 401 || response.statusCode == 403) {
         // Refresh token genuinely revoked, invalid, or session terminated on backend
-        await SessionManager.instance.clearSession();
+        await SessionManager.instance.clearSession(revokeDeviceToken: false);
         return false;
       }
       // On 500, 429, or network errors, DO NOT clear the session!

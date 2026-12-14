@@ -30,7 +30,16 @@ describe('AppointmentController', () => {
       getMyAppointmentsForPatient: jest.fn().mockResolvedValue({ data: [sampleResponse], meta: { total: 1, page: 1, limit: 20, totalPages: 1 } }),
       getAppointmentById: jest.fn().mockResolvedValue(sampleResponse),
       rescheduleAppointment: jest.fn().mockResolvedValue({ ...sampleResponse, status: AppointmentStatus.RESCHEDULED }),
-      cancelAppointment: jest.fn().mockResolvedValue({ ...sampleResponse, status: AppointmentStatus.CANCELLED }),
+      cancelAppointment: jest.fn().mockResolvedValue({
+        appointment: { ...sampleResponse, status: AppointmentStatus.CANCELLED },
+        dispatchStatus: {
+          appointmentCancelled: true,
+          slotReleased: false,
+          patientNotified: false,
+          referralReturned: false,
+          notificationsSent: [],
+        },
+      }),
       updateAppointmentStatus: jest.fn().mockResolvedValue({ ...sampleResponse, status: AppointmentStatus.CONFIRMED }),
     };
 
@@ -94,7 +103,7 @@ describe('AppointmentController', () => {
     const result = await controller.cancelAppointment(req, 'appt-1', {
       cancellationReason: 'Conflict',
     });
-    expect(result.status).toBe(AppointmentStatus.CANCELLED);
+    expect(result.appointment.status).toBe(AppointmentStatus.CANCELLED);
   });
 
   it('should update appointment status', async () => {

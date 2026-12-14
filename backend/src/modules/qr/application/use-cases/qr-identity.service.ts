@@ -16,6 +16,7 @@ import { IQrRepository } from '../../domain/repositories/qr.repository.interface
 import {
   FamilyMemberIdentityEntity,
   PatientIdentityProfileEntity,
+  PetIdentityEntity,
   QrCodeEntity,
   QrSharedFieldsConfig,
 } from '../../domain/entities/qr.entity';
@@ -32,6 +33,7 @@ import {
 import {
   buildCanonicalQrPayload,
   buildDependentQrPayload,
+  buildPetQrPayload,
   buildTokenPreview,
   decryptQrToken,
   encryptQrToken,
@@ -686,6 +688,163 @@ export class QrIdentityService {
 
   private dependentAadOwnerId(profileId: string, familyMemberId: string): string {
     return `${profileId}:fm:${familyMemberId}`;
+  }
+
+  private petAadOwnerId(ownerUserId: string, petId: string): string {
+    return `pet:${ownerUserId}:${petId}`;
+  }
+
+  private buildPetMeResponse(params: {
+    pet: PetIdentityEntity;
+    qr: QrCodeEntity;
+    rawToken: string;
+    cfg: QrRuntimeConfig;
+    regenerated?: boolean;
+  }): QrIdentityMeResponseDto {
+    const { pet, qr, rawToken, cfg, regenerated } = params;
+    const ownerProfile = pet.owner?.patientProfile;
+    const guardianName = ownerProfile
+      ? [ownerProfile.firstName, ownerProfile.lastName].filter(Boolean).join(' ').trim() || 'Pet Guardian'
+      : 'Pet Guardian';
+
+    return {
+      id: qr.id,
+      status: 'ACTIVE',
+      environment: cfg.mode,
+      qrType: 'PET_IDENTITY_QR',
+      qrPayload: buildPetQrPayload(rawToken),
+      tokenFormat: 'CAREID-PET-QR-V1',
+      qrUrl: null,
+      qrSharingEnabled: true,
+      issuedAt: qr.issuedAt ? new Date(qr.issuedAt).toISOString() : null,
+      expiresAt: qr.expiresAt ? new Date(qr.expiresAt).toISOString() : null,
+      revokedAt: qr.revokedAt ? new Date(qr.revokedAt).toISOString() : null,
+      tokenPreview: qr.tokenPreview ?? null,
+      clinicalSubjectType: 'PET',
+      clinicalSubjectId: pet.id,
+      familyMemberId: null,
+      petId: pet.id,
+      petSpecies: pet.species,
+      petBreed: pet.breed ?? null,
+      bookingAccountId: ownerProfile?.id || pet.ownerUserId,
+      patientName: pet.name,
+      guardianName,
+      relationship: 'PET',
+      careIdNumber: `PET-${pet.id.slice(0, 8).toUpperCase()}`,
+      regenerated: Boolean(regenerated),
+    };
+  }
+
+  private async issueNewPetQr(
+    repo: IQrRepository,
+    pet: PetIdentityEntity,
+    userId: string,
+    cfg: QrRuntimeConfig,
+  ): Promise<{ qr: QrCodeEntity; rawToken: string }> {
+    const rawToken = generateOpaqueQrToken();
+    const tokenHash = hashQrToken(rawToken, cfg.pepper);
+    const tokenPreview = buildTokenPreview(rawToken);
+    const encryptedToken = encryptQrToken(
+      rawToken,
+      cfg.encryptionKeyHex,
+      this.petAadOwnerId(pet.ownerUserId, pet.id),
+      cfg.mode,
+    );
+    const expiresAt = new Date(Date.now() + cfg.defaultTtlHours * 60 * 60 * 1000);
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const ownerProfileId = pet.owner?.patientProfile?.id || pet.ownerUserId;
+
+    const qr = await repo.createQr({
+      entityId: pet.id,
+      entityType: 'PET_IDENTITY',
+      ownerId: ownerProfileId,
+      petId: pet.id,
+      token: `sha256:${tokenHash}`,
+      tokenHash,
+      encryptedToken,
+      tokenPreview,
+      environment: cfg.mode,
+      signature: `sha256:${tokenHash}`,
+      nonce,
+      checksum: tokenHash,
+      expiresAt,
+      skipHistoryToken: true,
+      performedBy: userId,
+      historyReason: 'Pet identity QR generated',
+    });
+
+    await repo.createAuditLog({
+      qrCodeId: qr.id,
+      action: 'GENERATED',
+      performedBy: userId,
+      details: `GENERATED PET_IDENTITY QR (${cfg.mode}) pet=${pet.id} preview=${tokenPreview}`,
+    });
+
+    return { qr, rawToken };
+  }
+
+  async getOrEnsurePetIdentityQr(userId: string, petId: string): Promise<QrIdentityMeResponseDto> {
+    if (!petId || !UUID_REGEX.test(petId)) {
+      throw new BadRequestException('Invalid petId format. Must be a valid UUID');
+    }
+    const cfg = this.getConfig();
+
+    const execute = async (txRepo: IQrRepository): Promise<QrIdentityMeResponseDto> => {
+      if (!txRepo.findPetById) {
+        throw new InternalServerErrorException('Repository does not support pet lookup');
+      }
+      const pet = await txRepo.findPetById(petId);
+      if (!pet) {
+        throw new NotFoundException('Pet not found');
+      }
+      if (pet.ownerUserId !== userId) {
+        throw new ForbiddenException('Access denied: pet does not belong to your account');
+      }
+
+      const active = txRepo.findActivePetQr
+        ? await txRepo.findActivePetQr(pet.id, cfg.mode)
+        : null;
+      const now = new Date();
+
+      if (active && new Date(active.expiresAt) > now) {
+        const rawToken = this.tryDecryptQrToken(
+          active.encryptedToken,
+          cfg.encryptionKeyHex,
+          this.petAadOwnerId(pet.ownerUserId, pet.id),
+          cfg.mode,
+        );
+        if (rawToken) {
+          return this.buildPetMeResponse({
+            pet,
+            qr: active,
+            rawToken,
+            cfg,
+            regenerated: false,
+          });
+        }
+        await txRepo.updateQr(active.id, {
+          status: 'ROTATED',
+          rotatedAt: now,
+          revocationReason: 'AUTO_REPAIRED_UNDECRYPTABLE',
+        });
+      } else if (active && new Date(active.expiresAt) <= now) {
+        await txRepo.updateQr(active.id, { status: 'EXPIRED' });
+      }
+
+      const { qr, rawToken } = await this.issueNewPetQr(txRepo, pet, userId, cfg);
+      return this.buildPetMeResponse({
+        pet,
+        qr,
+        rawToken,
+        cfg,
+        regenerated: true,
+      });
+    };
+
+    if (this.repository.runInTransaction) {
+      return this.repository.runInTransaction(execute, petId);
+    }
+    return execute(this.repository);
   }
 
   private async issueNewDependentQr(

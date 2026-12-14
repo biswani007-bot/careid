@@ -81,11 +81,8 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
               ),
             ),
             onPressed: () async {
-              await SessionManager.instance.clearSession();
-              if (!mounted) return;
               Navigator.of(ctx).pop();
-              Navigator.of(context)
-                  .pushNamedAndRemoveUntil(AppRoutes.login, (route) => false);
+              await SessionManager.instance.clearSession();
             },
             child: Text(
               context.tr('logout'),

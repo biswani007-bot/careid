@@ -170,10 +170,14 @@ class FcmService {
     if (!_sessionManager.isAuthenticated) return false;
     final targetToken = token ?? _currentToken;
     if (targetToken == null || targetToken.isEmpty) return false;
+    final accessToken = _sessionManager.accessToken;
+    if (accessToken == null || accessToken.isEmpty) return false;
 
     final response = await _apiClient.delete(
       '/notifications/device-token',
       body: {'token': targetToken},
+      headers: {HttpHeaders.authorizationHeader: 'Bearer $accessToken'},
+      retryOn401: false,
     );
     return response.isSuccess;
   }

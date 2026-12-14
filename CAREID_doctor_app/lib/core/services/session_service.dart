@@ -113,13 +113,15 @@ class SessionService {
     final roles = await getRoles();
     final upperRoles = roles.map((r) => r.trim().toUpperCase()).toList();
     final practiceType = (await getDoctorPracticeType()).trim().toUpperCase();
-    final hasVetRole =
-        upperRoles.contains('VETERINARIAN') || upperRoles.contains('VET');
-    final hasHumanRole = upperRoles.contains('DOCTOR') ||
-        upperRoles.contains('PHYSICIAN') ||
-        upperRoles.contains('SURGEON');
-    if (hasVetRole && !hasHumanRole) return true;
-    return practiceType == 'VETERINARY_MEDICINE' && !hasHumanRole;
+    if (practiceType == 'VETERINARY_MEDICINE' || practiceType.contains('VET')) {
+      return true;
+    }
+    if (practiceType == 'HUMAN_HEALTHCARE') {
+      return false;
+    }
+    return upperRoles.contains('VETERINARIAN') ||
+        upperRoles.contains('VET') ||
+        upperRoles.contains('DOCTOR_VET');
   }
 
   Future<void> recordViewedPatient(String patientId) async {

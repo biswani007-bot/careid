@@ -34,6 +34,32 @@ class PetService {
     return _parseListResponse(response);
   }
 
+  Future<ApiResponse<Map<String, dynamic>>> getPetById(String petId) async {
+    final response = await _client.get('/pets/${Uri.encodeComponent(petId)}');
+    if (response.isSuccess) {
+      dynamic payload = response.data;
+      if (payload is Map && payload['data'] is Map) {
+        payload = payload['data'];
+      }
+      if (payload is Map) {
+        return ApiResponse.success(
+          response.statusCode,
+          Map<String, dynamic>.from(payload),
+        );
+      }
+      return ApiResponse.error(
+        response.statusCode,
+        'Unexpected pet profile response',
+        const {},
+      );
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to load pet profile',
+      const {},
+    );
+  }
+
   Future<ApiResponse<List<Map<String, dynamic>>>> getActiveSpecies() async {
     final response = await _client.get('/pets/species');
     return _parseListResponse(response);
@@ -56,6 +82,32 @@ class PetService {
       if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
     };
     return await _client.post('/pets', body: body);
+  }
+
+  Future<ApiResponse<dynamic>> updatePet({
+    required String petId,
+    String? name,
+    String? species,
+    String? breed,
+    String? gender,
+    String? dob,
+    double? weight,
+    String? microchipId,
+    String? notes,
+  }) async {
+    final body = <String, dynamic>{
+      if (name != null && name.trim().isNotEmpty) 'name': name.trim(),
+      if (species != null && species.trim().isNotEmpty)
+        'species': species.trim().toUpperCase(),
+      if (breed != null) 'breed': breed.trim(),
+      if (gender != null && gender.trim().isNotEmpty)
+        'gender': gender.trim().toUpperCase(),
+      if (dob != null) 'dob': dob.trim(),
+      if (weight != null) 'weight': weight,
+      if (microchipId != null) 'microchipId': microchipId.trim(),
+      if (notes != null) 'notes': notes.trim(),
+    };
+    return await _client.put('/pets/${Uri.encodeComponent(petId)}', body: body);
   }
 
   ApiResponse<List<Map<String, dynamic>>> _parseListResponse(ApiResponse<dynamic> response) {

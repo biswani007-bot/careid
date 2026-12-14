@@ -31,7 +31,7 @@ class ApiConstants {
   }
 
   static bool get isUsingLocalBackend {
-    if (kReleaseMode) return false;
+    if (kReleaseMode && !_explicitLocal) return false;
     const String custom = String.fromEnvironment('API_BASE_URL');
     if (custom.isNotEmpty) {
       return _isLocalHostUri(Uri.tryParse(custom));
@@ -44,7 +44,7 @@ class ApiConstants {
     const String custom = String.fromEnvironment('API_BASE_URL');
     if (custom.isNotEmpty) {
       final parsed = Uri.tryParse(custom);
-      if (kReleaseMode) {
+      if (kReleaseMode && !_explicitLocal) {
         if (parsed == null ||
             parsed.scheme.toLowerCase() != 'https' ||
             _isLocalHostUri(parsed)) {

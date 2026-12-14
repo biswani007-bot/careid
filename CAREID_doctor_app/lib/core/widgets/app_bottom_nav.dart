@@ -141,7 +141,7 @@ class _AppBottomNavState extends State<AppBottomNav> {
                     inactiveIcon: _effectiveIsVet
                         ? Icons.pets_outlined
                         : Icons.people_outline_rounded,
-                    label: _effectiveIsVet ? 'Pet Patients' : 'Patients',
+                    label: 'Patients',
                   ),
                 ),
 
@@ -155,7 +155,7 @@ class _AppBottomNavState extends State<AppBottomNav> {
                     index: 2,
                     activeIcon: Icons.calendar_today_rounded,
                     inactiveIcon: Icons.calendar_today_outlined,
-                    label: _effectiveIsVet ? 'Pet Visits' : 'Schedule',
+                    label: _effectiveIsVet ? 'Visits' : 'Schedule',
                   ),
                 ),
 

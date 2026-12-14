@@ -8,7 +8,6 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
-import '../../../qr/data/qr_service.dart';
 import '../../data/insurance_share_service.dart';
 import '../../data/mock_insurance_repository.dart';
 import '../../domain/models/insurance_models.dart';
@@ -183,8 +182,6 @@ class InsuranceCardDetailsPage extends StatelessWidget {
                           _buildStatusHealthGauge(activePolicy),
                           const SizedBox(height: 22),
                           _buildQuickActionsGrid(context, activePolicy),
-                          const SizedBox(height: 20),
-                          _buildRemoveRecordAction(context, activePolicy),
                         ],
                       ),
                     ),
@@ -508,28 +505,6 @@ class InsuranceCardDetailsPage extends StatelessWidget {
                     ),
                   ),
                 ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: isVerified
-                      ? const Color(0xFFE6F4F1)
-                      : const Color(0xFFFFF4E5),
-                  borderRadius: BorderRadius.circular(9999),
-                ),
-                child: Text(
-                  'Insurance Verification: ${policy.policyVerificationLabel}',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: isVerified
-                        ? const Color(0xFF006971)
-                        : const Color(0xFF92400E),
-                  ),
-                ),
-              ),
             ],
           ),
           const SizedBox(height: 10),
@@ -537,8 +512,8 @@ class InsuranceCardDetailsPage extends StatelessWidget {
             isVerified
                 ? 'Insurer verification confirmed by CareID Network.'
                 : (policy.ocrStatusLabel == 'Approved'
-                      ? 'Document OCR has been approved. Policy-level insurer verification remains ${policy.policyVerificationLabel.toLowerCase()}.'
-                      : 'Card uploaded. Insurer verification status: ${policy.policyVerificationLabel}.'),
+                      ? 'Document OCR has been approved. Policy details are active in your vault.'
+                      : 'Insurance card uploaded. Document OCR status: ${policy.ocrStatusLabel}.'),
             textAlign: TextAlign.center,
             style: GoogleFonts.plusJakartaSans(
               fontSize: 13,
@@ -634,128 +609,42 @@ Shared via CareID Mobile
               ),
             ),
 
-            // 2. Digital QR (Insurance-Specific)
+            // 2. Remove Insurance Record
             GestureDetector(
-              onTap: () async {
-                showDialog(
-                  context: context,
-                  barrierDismissible: false,
-                  builder: (_) => const Center(
-                    child: CircularProgressIndicator(color: Color(0xFF28006D)),
-                  ),
-                );
-                final res = await QrService.instance.generateEntityQr(
-                  entityId: policy.id,
-                  entityType: 'INSURANCE',
-                  validityDays: 30,
-                );
-                if (!context.mounted) return;
-                Navigator.of(context).pop(); // Close loading
-
-                if (res.isSuccess && res.data != null) {
-                  showDialog(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      title: Text(
-                        'Insurance Verification QR',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontWeight: FontWeight.bold,
-                          color: const Color(0xFF28006D),
-                        ),
-                      ),
-                      content: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(16),
-                              border: Border.all(
-                                color: const Color(0xFFCBC4D4).withOpacity(0.5),
-                              ),
-                            ),
-                            child: Icon(
-                              Icons.qr_code_2,
-                              size: 160,
-                              color: const Color(0xFF28006D),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            policy.providerName,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 16,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Policy: ${policy.maskedPolicyNumber}',
-                            style: GoogleFonts.robotoMono(
-                              fontSize: 13,
-                              color: const Color(0xFF494552),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'Scan with any CareID authorized scanner to verify coverage.',
-                            textAlign: TextAlign.center,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              color: const Color(0xFF757575),
-                            ),
-                          ),
-                        ],
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          child: const Text('Close'),
-                        ),
-                      ],
-                    ),
-                  );
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        res.errorMessage ?? 'Failed to generate insurance QR',
-                      ),
-                      backgroundColor: const Color(0xFFBA1A1A),
-                    ),
-                  );
-                }
-              },
+              onTap: () => _confirmAndDeletePolicy(context, policy),
               behavior: HitTestBehavior.opaque,
               child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFD3E4FE),
+                  color: const Color(0xFFFFDAD6).withOpacity(0.55),
                   borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: const Color(0xFFBA1A1A).withOpacity(0.25),
+                  ),
                 ),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     SvgPicture.asset(
-                      InsuranceAssets.qrPolicyIcon,
+                      InsuranceAssets.deleteTrashIcon,
                       width: 22,
-                      height: 20,
+                      height: 22,
                       errorBuilder: (_, __, ___) => const Icon(
-                        Icons.qr_code,
-                        color: Color(0xFF0B1C30),
+                        Icons.delete_outline,
+                        color: Color(0xFFBA1A1A),
                         size: 22,
                       ),
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Digital QR',
+                      'Remove Insurance Record',
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.plusJakartaSans(
-                        fontSize: 14,
+                        fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: const Color(0xFF0B1C30),
+                        color: const Color(0xFFBA1A1A),
                       ),
                     ),
                   ],
@@ -1003,47 +892,6 @@ Shared via CareID Mobile
     );
   }
 
-  Widget _buildRemoveRecordAction(
-    BuildContext context,
-    InsurancePolicy policy,
-  ) {
-    return Center(
-      child: GestureDetector(
-        onTap: () => _confirmAndDeletePolicy(context, policy),
-        behavior: HitTestBehavior.opaque,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SvgPicture.asset(
-                  InsuranceAssets.deleteTrashIcon,
-                  width: 18,
-                  height: 18,
-                  errorBuilder: (_, __, ___) => const Icon(
-                    Icons.delete_outline,
-                    color: Color(0xFFBA1A1A),
-                    size: 18,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'Remove Insurance Record',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFFBA1A1A),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _InsuranceCardVisualPreview extends StatefulWidget {

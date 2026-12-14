@@ -1,6 +1,7 @@
 import { IsEnum, IsNumber, IsOptional, IsString, Max, Min, validateSync } from 'class-validator';
 import { plainToInstance, Transform } from 'class-transformer';
 import { isPrivateOrReservedIp } from '../common/utils/file-security.util';
+import { validateLocalPatientOtp } from '../modules/auth/application/services/local-patient-otp';
 
 export enum Environment {
   Development = 'development',
@@ -100,6 +101,10 @@ export class EnvironmentVariablesDto {
 
   @IsOptional()
   @IsString()
+  DEMO_AUTH_ENABLED?: string;
+
+  @IsOptional()
+  @IsString()
   ENABLE_DEMO_TESTING?: string;
 
   @IsOptional()
@@ -113,6 +118,14 @@ export class EnvironmentVariablesDto {
   @IsOptional()
   @IsString()
   TEST_OTP_CODE?: string;
+
+  @IsOptional()
+  @IsString()
+  SUPER_ADMIN_EMAIL?: string;
+
+  @IsOptional()
+  @IsString()
+  SUPER_ADMIN_PASSWORD?: string;
 
   @IsString()
   GLOBAL_PREFIX!: string;
@@ -225,6 +238,7 @@ export class EnvironmentVariablesDto {
 }
 
 export function validateEnvironment(config: Record<string, unknown>) {
+  validateLocalPatientOtp(config);
   const validatedConfig = plainToInstance(EnvironmentVariablesDto, config, {
     enableImplicitConversion: true,
   });
@@ -269,6 +283,16 @@ export function validateEnvironment(config: Record<string, unknown>) {
 
   const isProduction = eitherIsProduction || (!isExplicitStagingOrTest && rawNodeEnv === Environment.Production);
   const isStaging = isExplicitStagingOrTest || (!eitherIsProduction && (rawNodeEnv === Environment.Staging || rawNodeEnv === Environment.Test));
+
+  const demoAuthEnabled = config.DEMO_AUTH_ENABLED === 'true' || config.DEMO_AUTH_ENABLED === true;
+  if (demoAuthEnabled && config.TEST_OTP_CODE !== undefined) {
+    const rawDemoOtp = String(config.TEST_OTP_CODE || '').trim();
+    if (!/^\d{6}$/.test(rawDemoOtp)) {
+      throw new Error(
+        'Environment Validation Error: When DEMO_AUTH_ENABLED is true, TEST_OTP_CODE must be a valid 6-digit numeric string.',
+      );
+    }
+  }
 
   // Test OTP validation: disabled by default; when enabled, strictly validated across all environments
   if (enableTestOtp) {

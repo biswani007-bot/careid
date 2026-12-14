@@ -338,6 +338,23 @@ class DoctorService {
     return response.data ?? [];
   }
 
+  /// Fetch all pages of dependent clinical subject medical records (up to [maxPages]).
+  Future<List<Map<String, dynamic>>> getAllFamilyClinicalSubjectMedicalRecords(
+    String familyMemberId, {
+    int pageSize = 100,
+    int maxPages = 10,
+  }) async {
+    return _fetchAllRecordPages(
+      (page, limit) => _client.get<Map<String, dynamic>>(
+        ApiConstants.doctorFamilyClinicalSubjectMedicalRecords(familyMemberId),
+        queryParameters: {'page': page, 'limit': limit},
+        fromJsonT: DoctorService.parsePaginatedRecordsResponse,
+      ),
+      pageSize: pageSize,
+      maxPages: maxPages,
+    );
+  }
+
   /// Get dependent clinical subject vitals
   /// GET /api/v1/doctors/clinical-subjects/family/:familyMemberId/vitals
   Future<List<Map<String, dynamic>>> getFamilyClinicalSubjectVitals(
@@ -564,6 +581,108 @@ class DoctorService {
       },
     );
     return response.data ?? [];
+  }
+
+  /// Fetch all pages of patient medical records (up to [maxPages]) so
+  /// Medical, Vision, and Dental categories on page 2+ are not truncated.
+  Future<List<Map<String, dynamic>>> getAllPatientMedicalRecords(
+    String patientProfileId, {
+    String? familyMemberId,
+    String? recipientType,
+    int pageSize = 100,
+    int maxPages = 10,
+  }) async {
+    if (familyMemberId != null && familyMemberId.isNotEmpty && patientProfileId.isEmpty) {
+      return getAllFamilyClinicalSubjectMedicalRecords(
+        familyMemberId,
+        pageSize: pageSize,
+        maxPages: maxPages,
+      );
+    }
+    return _fetchAllRecordPages(
+      (page, limit) {
+        final query = <String, dynamic>{
+          'page': page,
+          'limit': limit,
+          if (familyMemberId != null && familyMemberId.isNotEmpty)
+            'familyMemberId': familyMemberId,
+          if (recipientType != null && recipientType.isNotEmpty)
+            'recipientType': recipientType
+          else if (familyMemberId != null && familyMemberId.isNotEmpty)
+            'recipientType': 'FAMILY_MEMBER',
+        };
+        return _client.get<Map<String, dynamic>>(
+          ApiConstants.doctorPatientMedicalRecords(patientProfileId),
+          queryParameters: query,
+          fromJsonT: DoctorService.parsePaginatedRecordsResponse,
+        );
+      },
+      pageSize: pageSize,
+      maxPages: maxPages,
+    );
+  }
+
+  static Map<String, dynamic> parsePaginatedRecordsResponse(dynamic json) {
+    if (json is List) {
+      return <String, dynamic>{
+        'items': json.whereType<Map<String, dynamic>>().toList(),
+        'hasNextPage': false,
+      };
+    }
+    if (json is Map<String, dynamic>) {
+      final rawList = (json['data'] is List)
+          ? json['data'] as List
+          : (json['items'] is List ? json['items'] as List : const []);
+      final items = rawList.whereType<Map<String, dynamic>>().toList();
+      final meta = json['meta'] is Map<String, dynamic>
+          ? json['meta'] as Map<String, dynamic>
+          : null;
+      final bool? hasNext = meta?['hasNextPage'] as bool?;
+      final int? page = (meta?['page'] as num?)?.toInt();
+      final int? totalPages = (meta?['totalPages'] as num?)?.toInt();
+      final computedHasNext = hasNext ??
+          (page != null && totalPages != null ? page < totalPages : null);
+      return <String, dynamic>{
+        'items': items,
+        'hasNextPage': computedHasNext,
+      };
+    }
+    return <String, dynamic>{'items': <Map<String, dynamic>>[], 'hasNextPage': false};
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchAllRecordPages(
+    Future<ApiResponse<Map<String, dynamic>>> Function(int page, int limit) fetchPage, {
+    int pageSize = 100,
+    int maxPages = 10,
+  }) async {
+    final all = <Map<String, dynamic>>[];
+    final seenIds = <String>{};
+    for (var page = 1; page <= maxPages; page++) {
+      final res = await fetchPage(page, pageSize);
+      final payload = res.data;
+      if (payload == null) break;
+      final items = (payload['items'] as List?)?.whereType<Map<String, dynamic>>().toList() ??
+          const <Map<String, dynamic>>[];
+      if (items.isEmpty) break;
+      var added = 0;
+      for (final item in items) {
+        final id = item['id']?.toString();
+        if (id != null && id.isNotEmpty) {
+          if (seenIds.add(id)) {
+            all.add(item);
+            added++;
+          }
+        } else {
+          all.add(item);
+          added++;
+        }
+      }
+      final hasNext = payload['hasNextPage'] as bool?;
+      if (hasNext == false || (hasNext == null && items.length < pageSize) || added == 0) {
+        break;
+      }
+    }
+    return all;
   }
 
   /// Get patient medical records timeline
@@ -1374,15 +1493,159 @@ class PetService {
     return response.data ?? [];
   }
 
-  Future<List<PetItem>> getVeterinaryPetsDirectory({int page = 1, int limit = 50}) async {
+  Future<List<PetItem>> getVeterinaryPetsDirectory({
+    int page = 1,
+    int limit = 50,
+    String? search,
+    String? species,
+  }) async {
+    final qp = <String, dynamic>{'page': page, 'limit': limit};
+    if (search != null && search.trim().isNotEmpty) qp['search'] = search.trim();
+    if (species != null && species.trim().isNotEmpty && species.toUpperCase() != 'ALL') {
+      qp['species'] = species.trim().toUpperCase();
+    }
     final response = await _client.get<List<PetItem>>(
       ApiConstants.doctorPetsDirectory,
-      queryParameters: {'page': page, 'limit': limit},
+      queryParameters: qp,
       fromJsonT: (json) {
         if (json is Map && json['data'] is List) {
           return (json['data'] as List).map((e) => PetItem.fromJson(e as Map<String, dynamic>)).toList();
         } else if (json is List) {
           return json.map((e) => PetItem.fromJson(e as Map<String, dynamic>)).toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
+
+  Future<List<VeterinaryAppointmentItem>> getAssignedPetAppointments({
+    int page = 1,
+    int limit = 50,
+    String? date,
+  }) async {
+    final qp = <String, dynamic>{'page': page, 'limit': limit};
+    if (date != null && date.trim().isNotEmpty) qp['date'] = date.trim();
+    final response = await _client.get<List<VeterinaryAppointmentItem>>(
+      ApiConstants.doctorPetAppointments,
+      queryParameters: qp,
+      fromJsonT: (json) {
+        dynamic list;
+        if (json is Map) {
+          final inner = json['data'];
+          if (inner is Map) {
+            list = inner['items'] ?? inner['data'];
+          } else {
+            list = json['items'] ?? inner;
+          }
+        } else if (json is List) {
+          list = json;
+        }
+        if (list is List) {
+          return list
+              .whereType<Map<String, dynamic>>()
+              .map(VeterinaryAppointmentItem.fromJson)
+              .toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
+
+  Future<PetItem?> getPetById(String petId) async {
+    final response = await _client.get<PetItem>(
+      ApiConstants.doctorPetById(petId),
+      fromJsonT: (json) {
+        if (json is Map<String, dynamic>) {
+          final payload = (json['data'] is Map<String, dynamic>) ? json['data'] as Map<String, dynamic> : json;
+          return PetItem.fromJson(payload);
+        }
+        throw StateError('Invalid pet payload');
+      },
+    );
+    return response.data;
+  }
+
+  Future<List<PetClinicalRecordItem>> getPetClinicalRecords(String petId) async {
+    final response = await _client.get<List<PetClinicalRecordItem>>(
+      ApiConstants.doctorPetRecords(petId),
+      fromJsonT: (json) {
+        final list = json is List ? json : (json is Map ? json['data'] : null);
+        if (list is List) {
+          return list
+              .whereType<Map<String, dynamic>>()
+              .map(PetClinicalRecordItem.fromJson)
+              .toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
+
+  Future<PetClinicalRecordItem?> addPetClinicalRecord({
+    required String petId,
+    required String diagnosis,
+    String? treatmentPlan,
+    String? notes,
+    double? weightKg,
+    double? temperatureC,
+  }) async {
+    final body = <String, dynamic>{
+      'diagnosis': diagnosis.trim(),
+      if (treatmentPlan != null && treatmentPlan.trim().isNotEmpty) 'treatmentPlan': treatmentPlan.trim(),
+      if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      if (weightKg != null) 'weightKg': weightKg,
+      if (temperatureC != null) 'temperatureC': temperatureC,
+    };
+    final response = await _client.post<PetClinicalRecordItem>(
+      ApiConstants.doctorPetRecords(petId),
+      body: body,
+      fromJsonT: (json) {
+        if (json is Map<String, dynamic>) {
+          final payload = (json['data'] is Map<String, dynamic>) ? json['data'] as Map<String, dynamic> : json;
+          return PetClinicalRecordItem.fromJson(payload);
+        }
+        throw StateError('Invalid clinical record payload');
+      },
+    );
+    return response.data;
+  }
+
+  Future<List<Map<String, dynamic>>> getPetDocuments(
+    String petId, {
+    String? category,
+  }) async {
+    final query = (category != null && category.trim().isNotEmpty)
+        ? '?category=${Uri.encodeQueryComponent(category.trim().toUpperCase())}'
+        : '';
+    final response = await _client.get<List<Map<String, dynamic>>>(
+      '${ApiConstants.doctorPetDocuments(petId)}$query',
+      fromJsonT: (json) {
+        final list = json is List ? json : (json is Map ? json['data'] : null);
+        if (list is List) {
+          return list
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+        }
+        return [];
+      },
+    );
+    return response.data ?? [];
+  }
+
+  Future<List<PetVaccinationItem>> getPetVaccinations(String petId) async {
+    final response = await _client.get<List<PetVaccinationItem>>(
+      ApiConstants.doctorPetVaccinations(petId),
+      fromJsonT: (json) {
+        final list = json is List ? json : (json is Map ? json['data'] : null);
+        if (list is List) {
+          return list
+              .whereType<Map<String, dynamic>>()
+              .map(PetVaccinationItem.fromJson)
+              .toList();
         }
         return [];
       },

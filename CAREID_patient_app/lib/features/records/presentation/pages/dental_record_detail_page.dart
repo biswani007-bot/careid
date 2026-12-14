@@ -1874,40 +1874,142 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
 
   /// Patient Notes Card: Doctor's Observations (Figma node 20:25833)
   Widget _buildDoctorObservationsCard() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0xFFE7ECF6),
-          width: 1,
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0D000000),
-            blurRadius: 1,
-            offset: Offset(0, 1),
+    final rawObs = _data.doctorObservations.trim();
+    final isOcrDerived = StructuredClinicalNotesView.isOcrDerivedContent(rawObs);
+    final hasGenuineObservations =
+        !isOcrDerived &&
+        rawObs.isNotEmpty &&
+        rawObs.toLowerCase() != 'not recorded';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: const Color(0xFFE7ECF6),
+              width: 1,
+            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0D000000),
+                blurRadius: 1,
+                offset: Offset(0, 1),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    const Icon(Icons.comment_outlined, color: Color(0xFF28006D), size: 18),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        "Doctor's Observations",
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Row(
+                      children: [
+                        const Icon(Icons.comment_outlined, color: Color(0xFF28006D), size: 18),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            "Doctor's Observations",
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0B1C30),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Icon(Icons.lock_outline_rounded, color: Color(0xFF7A7583), size: 18),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF4FF),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: hasGenuineObservations
+                    ? StructuredClinicalNotesView(
+                        rawText: rawObs,
+                        plainTextStyle: GoogleFonts.plusJakartaSans(
+                          fontSize: 15,
+                          fontStyle: FontStyle.italic,
+                          color: const Color(0xFF494552),
+                          height: 1.5,
+                        ),
+                      )
+                    : Text(
+                        'No doctor observations recorded',
                         style: GoogleFonts.plusJakartaSans(
-                          fontSize: 20,
+                          fontSize: 14,
+                          fontStyle: FontStyle.italic,
+                          color: const Color(0xFF64748B),
+                          height: 1.5,
+                        ),
+                      ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Icon(Icons.access_time_rounded, size: 14, color: Color(0xFF7A7583)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Last updated: ${_data.observationsDate}',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF7A7583),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        if (isOcrDerived) ...[
+          const SizedBox(height: 16),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: const Color(0xFFE7ECF6),
+                width: 1,
+              ),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x0D000000),
+                  blurRadius: 1,
+                  offset: Offset(0, 1),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.document_scanner_outlined, color: Color(0xFF006971), size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Extracted Document Information',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 18,
                           fontWeight: FontWeight.w700,
                           color: const Color(0xFF0B1C30),
                         ),
@@ -1915,52 +2017,22 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 8),
-              const Icon(Icons.lock_outline_rounded, color: Color(0xFF7A7583), size: 18),
-            ],
-          ),
-
-          const SizedBox(height: 12),
-
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF4FF),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: StructuredClinicalNotesView(
-              rawText: _data.doctorObservations,
-              plainTextStyle: GoogleFonts.plusJakartaSans(
-                fontSize: 15,
-                fontStyle: FontStyle.italic,
-                color: const Color(0xFF494552),
-                height: 1.5,
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 12),
-
-          Row(
-            children: [
-              const Icon(Icons.access_time_rounded, size: 14, color: Color(0xFF7A7583)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  'Last updated: ${_data.observationsDate}',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF7A7583),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
                   ),
+                  child: StructuredClinicalNotesView(rawText: rawObs),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
-      ),
+      ],
     );
   }
 }

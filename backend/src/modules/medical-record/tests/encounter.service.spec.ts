@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { MedicalRecordService } from '../application/use-cases/medical-record.service';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { QrService } from '@modules/qr/application/use-cases/qr.service';
 
 describe('MedicalRecordService - Stages 17 & 18 (Encounters)', () => {
@@ -10,7 +10,13 @@ describe('MedicalRecordService - Stages 17 & 18 (Encounters)', () => {
   beforeEach(async () => {
     mockRepo = {
       findEncounterById: jest.fn(),
-      findRecordById: jest.fn(),
+      findRecordById: jest.fn().mockResolvedValue({
+        id: 'med-rec-1',
+        patientProfileId: 'pat-1',
+        petId: null,
+      }),
+      verifyDoctorAccessToPatient: jest.fn().mockResolvedValue(true),
+      findPetById: jest.fn(),
       addProcedureToRecord: jest.fn().mockImplementation((recId, data) =>
         Promise.resolve({ id: 'proc-uuid-1', medicalRecordId: recId, ...data }),
       ),

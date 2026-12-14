@@ -381,7 +381,7 @@ export const RadiologyViewerPage: React.FC = () => {
     setIsAttachmentLoading(true);
     const envUrl =
       (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
-      'http://localhost:3001';
+      'https://careapi.vnvision.in';
     const baseUrl = envUrl.replace(/\/+$/, '');
     const cleanPath = storageUrl.replace(/^\/+/, '');
     const fullUrl = storageUrl.startsWith('http') ? storageUrl : `${baseUrl}/${cleanPath}`;
@@ -465,7 +465,7 @@ export const RadiologyViewerPage: React.FC = () => {
     try {
       const envUrl =
         (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
-        'http://localhost:3001';
+        'https://careapi.vnvision.in';
       const baseUrl = envUrl.replace(/\/+$/, '');
       const fullUrl = `${baseUrl}/api/v1/attachments/file/${encodeURIComponent(activeAttachment.fileName)}`;
 

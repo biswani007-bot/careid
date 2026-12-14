@@ -15,6 +15,7 @@ import { AdminLoginDto, AdminLoginResponseDto } from '../dto/admin-login.dto';
 import { PasswordLoginDto, PasswordLoginResponseEnvelopeDto } from '../dto/password-login.dto';
 import { UpdateMeDto } from '../dto/update-me.dto';
 import { ChangePasswordDto } from '../dto/change-password.dto';
+import { authorizeLocalPatientOtp } from '../../application/services/local-patient-otp';
 
 @ApiTags('Authentication & Identity')
 @Controller('auth')
@@ -62,7 +63,7 @@ export class AuthController {
   @SwaggerResponse({ status: 200, description: 'OTP challenge generated', type: RequestOtpResponseDto })
   async requestOtp(@Req() req: any, @Body() dto: RequestOtpDto): Promise<RequestOtpResponseDto> {
     const ipAddress = req.ip || '';
-    return this.authService.requestOtp(dto, String(ipAddress));
+    return this.authService.requestOtp(dto, String(ipAddress), authorizeLocalPatientOtp(req));
   }
 
   @HttpCode(HttpStatus.OK)
@@ -72,7 +73,7 @@ export class AuthController {
   async verifyOtp(@Req() req: any, @Body() dto: VerifyOtpDto): Promise<VerifyOtpResponseDto> {
     const ipAddress = req.ip || '';
     const userAgent = req.headers['user-agent'] || '';
-    return this.authService.verifyOtp(dto, String(ipAddress), String(userAgent));
+    return this.authService.verifyOtp(dto, String(ipAddress), String(userAgent), authorizeLocalPatientOtp(req));
   }
 
   @HttpCode(HttpStatus.OK)
@@ -81,7 +82,7 @@ export class AuthController {
   @SwaggerResponse({ status: 200, description: 'OTP challenge updated and resent', type: ResendOtpResponseDto })
   async resendOtp(@Req() req: any, @Body() dto: ResendOtpDto): Promise<ResendOtpResponseDto> {
     const ipAddress = req.ip || '';
-    return this.authService.resendOtp(dto, String(ipAddress));
+    return this.authService.resendOtp(dto, String(ipAddress), authorizeLocalPatientOtp(req));
   }
 
   @HttpCode(HttpStatus.OK)

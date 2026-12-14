@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:care_id_patient_app/core/network/api_client.dart';
 import 'package:care_id_patient_app/core/routing/app_routes.dart';
 import 'package:care_id_patient_app/core/state/app_data_sync_manager.dart';
 import 'package:care_id_patient_app/features/family/data/family_service.dart';
@@ -54,7 +55,9 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
         _data = Map<String, dynamic>.from(widget.initialData!);
       }
 
-      _resolvedCategory = _normalizePreservedCategory(_data['category']?.toString());
+      _resolvedCategory = _normalizePreservedCategory(
+        (_data['petCategory'] ?? _data['recordCategory'] ?? _data['category'])?.toString(),
+      );
       final preselectedDest = (_data['recipientType']?.toString() ?? '').trim().toUpperCase();
       if (preselectedDest == 'FAMILY_MEMBER' || (_data['familyMemberId']?.toString().isNotEmpty ?? false)) {
         _selectedDestination = 'FAMILY_MEMBER';
@@ -72,6 +75,15 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
 
   String _normalizePreservedCategory(String? raw) {
     final token = (raw ?? '').trim().toUpperCase();
+    if (token == 'VACCINATION' || token == 'VACCINE' || token == 'IMMUNIZATION') {
+      return 'VACCINATION';
+    }
+    if (token == 'CLINICAL_RECORD' || token == 'CLINICAL RECORD') {
+      return 'CLINICAL_RECORD';
+    }
+    if (token == 'MEDICAL_RECORD' || token == 'MEDICAL RECORD') {
+      return 'MEDICAL_RECORD';
+    }
     if (token == 'LAB_REPORT' || token == 'LAB_RESULT' || token == 'LABORATORY') {
       return 'LAB_REPORT';
     }
@@ -95,6 +107,12 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
 
   String _categoryDisplayLabel(String cat) {
     switch (cat) {
+      case 'VACCINATION':
+        return 'Pet Record • Vaccination';
+      case 'CLINICAL_RECORD':
+        return 'Pet Record • Clinical Record';
+      case 'MEDICAL_RECORD':
+        return 'Pet Record • Medical Record';
       case 'LAB_REPORT':
         return 'Record • Report • Lab Report';
       case 'CLINICAL_REPORT':
@@ -236,6 +254,44 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
 
     setState(() => _isSaving = true);
 
+    if (_selectedDestination == 'PET') {
+      final explicitPetCat = [
+        _data['petCategory'],
+        _data['recordCategory'],
+        _data['documentCategory'],
+        _data['subCategory'],
+        _resolvedCategory,
+      ]
+          .where((e) => e != null && e.toString().trim().isNotEmpty)
+          .map((e) => e.toString().trim().toUpperCase())
+          .firstWhere(
+            (token) =>
+                token == 'VACCINATION' ||
+                token == 'CLINICAL_RECORD' ||
+                token == 'MEDICAL_RECORD' ||
+                token.contains('VACCIN') ||
+                token.contains('IMMUNIZ') ||
+                token.contains('CLINICAL RECORD') ||
+                token.contains('MEDICAL RECORD'),
+            orElse: () => '',
+          );
+
+      String? normalizedPetCategory;
+      if (explicitPetCat.contains('VACCIN') || explicitPetCat.contains('IMMUNIZ')) {
+        normalizedPetCategory = 'VACCINATION';
+      } else if (explicitPetCat.contains('CLINICAL')) {
+        normalizedPetCategory = 'CLINICAL_RECORD';
+      } else if (explicitPetCat.contains('MEDICAL')) {
+        normalizedPetCategory = 'MEDICAL_RECORD';
+      }
+
+      if (normalizedPetCategory != null) {
+        _data['petCategory'] = normalizedPetCategory;
+        _data['recordCategory'] = normalizedPetCategory;
+        _data['documentCategory'] = normalizedPetCategory;
+      }
+    }
+
     final title = _data['title']?.toString() ?? 'Clinical Health Document';
     final doctor = _data['attendingDoctor']?.toString() ?? '';
     final facility = _data['facilityName']?.toString() ?? '';
@@ -289,6 +345,21 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
       if (!mounted) return;
 
       if (response.isSuccess) {
+        final ocrJobId = _data['ocrJobId']?.toString().trim();
+        if (ocrJobId != null && ocrJobId.isNotEmpty) {
+          try {
+            await ApiClient.instance.post(
+              '/ocr/jobs/${Uri.encodeComponent(ocrJobId)}/reevaluate-subject',
+              body: {
+                'recipientType': _selectedDestination,
+                if (petId != null) 'petId': petId,
+                if (familyMemberId != null) 'familyMemberId': familyMemberId,
+              },
+            );
+          } catch (_) {
+            // Do not fail record filing if OCR re-evaluation call hiccups
+          }
+        }
         AppDataSyncManager.instance.notifyRecordsUpdated();
         Navigator.of(context).pushNamedAndRemoveUntil(
           AppRoutes.recordSavedSuccess,

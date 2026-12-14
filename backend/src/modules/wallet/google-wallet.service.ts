@@ -32,7 +32,34 @@ export class GoogleWalletService {
   }
 
   private get environment(): 'TEST' | 'PRODUCTION' {
-    return (process.env.GOOGLE_WALLET_ENVIRONMENT as 'TEST' | 'PRODUCTION') || 'TEST';
+    const raw = process.env.GOOGLE_WALLET_ENVIRONMENT?.trim().toUpperCase();
+    if (raw === 'PRODUCTION') {
+      return 'PRODUCTION';
+    }
+    if (raw && raw !== 'TEST') {
+      this.logger.warn(
+        `Unrecognized GOOGLE_WALLET_ENVIRONMENT value; defaulting to TEST.`,
+      );
+    }
+    return 'TEST';
+  }
+
+  private get logoUrl(): string | undefined {
+    const raw = process.env.GOOGLE_WALLET_LOGO_URL?.trim();
+    if (!raw) {
+      return undefined;
+    }
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:') {
+        return raw;
+      }
+      this.logger.warn('GOOGLE_WALLET_LOGO_URL must use HTTPS; omitting logo.');
+      return undefined;
+    } catch {
+      this.logger.warn('GOOGLE_WALLET_LOGO_URL is not a valid URL; omitting logo.');
+      return undefined;
+    }
   }
 
   private get credentialsPath(): string {
@@ -383,15 +410,10 @@ export class GoogleWalletService {
         cardTemplateOverride: {
           cardRowTemplateInfos: [
             {
-              twoItems: {
-                startItem: {
+              oneItem: {
+                item: {
                   firstValue: {
                     fields: [{ fieldPath: "object.textModulesData['subject_scope']" }],
-                  },
-                },
-                endItem: {
-                  firstValue: {
-                    fields: [{ fieldPath: "object.textModulesData['environment']" }],
                   },
                 },
               },
@@ -401,15 +423,33 @@ export class GoogleWalletService {
       },
     };
 
+    const logoUrl = this.logoUrl;
+
     // Minimal non-PHI display identity only — zero diagnoses, prescriptions, lab data, or raw auth secrets
     const genericObject: Record<string, unknown> = {
       id: objectId,
       classId,
       state: 'ACTIVE',
+      hexBackgroundColor: '#5B14B8',
+      ...(logoUrl
+        ? {
+            logo: {
+              sourceUri: {
+                uri: logoUrl,
+              },
+              contentDescription: {
+                defaultValue: {
+                  language: 'en-US',
+                  value: 'CareID Logo',
+                },
+              },
+            },
+          }
+        : {}),
       cardTitle: {
         defaultValue: {
           language: 'en-US',
-          value: 'CareID Digital Health ID (TEST MODE)',
+          value: 'CareID Digital Health ID',
         },
       },
       header: {
@@ -421,7 +461,7 @@ export class GoogleWalletService {
       subheader: {
         defaultValue: {
           language: 'en-US',
-          value: `${careIdNumber} • TEST MODE`,
+          value: careIdNumber,
         },
       },
       textModulesData: [
@@ -429,11 +469,6 @@ export class GoogleWalletService {
           id: 'subject_scope',
           header: 'SCOPE',
           body: subjectScopeLabel,
-        },
-        {
-          id: 'environment',
-          header: 'MODE',
-          body: environment,
         },
       ],
       barcode: {

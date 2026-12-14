@@ -275,8 +275,8 @@ const RecordDetailContent: React.FC = () => {
 
     const envUrl =
       (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
-      'http://localhost:3001/api/v1';
-    const baseUrl = envUrl.replace(/\/+$/, '');
+      'https://careapi.vnvision.in';
+    const baseUrl = envUrl.replace(/\/+$/, '').replace(/\/api\/v1$/, '');
     const fullUrl = storageUrl.startsWith('http')
       ? storageUrl
       : `${baseUrl}/${storageUrl.replace(/^\/+/, '')}`;

@@ -19,7 +19,6 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
   final AuthService _authService = AuthService();
   CountryDialCode _selectedCountry = defaultCountryDialCode();
   bool _isLoading = false;
-  bool _isDemoTestingMode = false;
 
   @override
   void dispose() {
@@ -49,7 +48,7 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
     });
 
     try {
-      final result = await _authService.requestOtp(phone, isDemo: _isDemoTestingMode);
+      final result = await _authService.requestOtp(phone);
       if (!mounted) return;
       setState(() {
         _isLoading = false;
@@ -60,7 +59,6 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
         arguments: {
           'phone': phone,
           'challengeId': result.challengeId,
-          'isDemo': _isDemoTestingMode,
         },
       );
     } on ApiException catch (e) {
@@ -478,39 +476,7 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
 
                           const SizedBox(height: 16),
 
-                          Material(
-                            color: const Color(0xFFF3E8FF),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              side: BorderSide(
-                                color: const Color(0xFF5B14B8).withValues(alpha: 0.25),
-                              ),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: SwitchListTile.adaptive(
-                              dense: true,
-                              value: _isDemoTestingMode,
-                              onChanged: (v) => setState(() => _isDemoTestingMode = v),
-                              activeTrackColor: const Color(0xFF5B14B8),
-                              title: Text(
-                                'Demo Testing Mode',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF28006D),
-                                ),
-                              ),
-                              subtitle: Text(
-                                'Use registered demo doctor ID with OTP 123456',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 11,
-                                  color: const Color(0xFF494552),
-                                ),
-                              ),
-                            ),
-                          ),
-
-                          const SizedBox(height: 24),
+                          const SizedBox(height: 16),
 
                           // Security Badge Footer (Node 10:135, 10:136)
                           Center(

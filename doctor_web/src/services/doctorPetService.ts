@@ -1,5 +1,34 @@
 import { apiClient } from './apiClient';
 
+export interface VeterinaryAppointment {
+  id: string;
+  petId: string;
+  petName: string;
+  species: string;
+  guardianName: string | null;
+  appointmentDate: string;
+  startTime: string;
+  endTime: string;
+  timezone: string | null;
+  reason: string | null;
+  status: string;
+}
+
+interface VeterinaryAppointmentList {
+  items: VeterinaryAppointment[];
+  hasMore: boolean;
+  total: number;
+  remaining: number;
+}
+
+export interface VeterinaryPetOwner {
+  id: string;
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+  animals: Pick<PetRecord, 'id' | 'name' | 'species'>[];
+}
+
 export interface PetVaccination {
   id: string;
   petId: string;
@@ -74,6 +103,25 @@ export interface CreatePetClinicalRecordDto {
 }
 
 export const doctorPetService = {
+  async getVeterinaryPetOwners(page: number): Promise<{ items: VeterinaryPetOwner[]; hasMore: boolean }> {
+    const query = new URLSearchParams({ page: String(page) });
+    const result = await apiClient.get<{ items: VeterinaryPetOwner[]; hasMore: boolean }>(
+      `/api/v1/doctors/pets/owners?${query}`,
+    );
+    return result.data;
+  },
+
+  async getAssignedAppointments({ page = 1, limit = 20, date }: {
+    page?: number;
+    limit?: number;
+    date?: string;
+  } = {}): Promise<VeterinaryAppointmentList> {
+    const query = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (date) query.set('date', date);
+    const result = await apiClient.get<VeterinaryAppointmentList>(`/api/v1/doctors/pets/appointments?${query}`);
+    return result.data;
+  },
+
   async getPatientPets(patientProfileId: string): Promise<PetRecord[]> {
     const res = await apiClient.get<PetRecord[] | { data: PetRecord[] }>(
       `/api/v1/doctors/patients/${encodeURIComponent(patientProfileId)}/pets`

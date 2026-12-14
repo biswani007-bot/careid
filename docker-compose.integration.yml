@@ -10,7 +10,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-684d2f2cc7f34c932c20816e945bddd4}
       POSTGRES_DB: ${POSTGRES_DB:-careid_integration_db}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - careid_integration_postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -37,7 +37,10 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-careid_test_user}:${POSTGRES_PASSWORD:-684d2f2cc7f34c932c20816e945bddd4}@postgres:5432/${POSTGRES_DB:-careid_integration_db}?schema=public
       PORT: 3000
       HOST: 0.0.0.0
-      NODE_ENV: staging
+      NODE_ENV: development
+      APP_ENV: development
+      DEPLOYMENT_ENV: development
+      LOCAL_DOCKER_FIXED_OTP: "true"
       GLOBAL_PREFIX: api
       SWAGGER_PATH: docs
       ENABLE_SWAGGER: "true"
@@ -67,7 +70,7 @@ services:
       GOOGLE_WALLET_ENVIRONMENT: ${GOOGLE_WALLET_ENVIRONMENT:-TEST}
       FIREBASE_CREDENTIALS_PATH: /app/firebase-secrets/careid-6bee5-firebase-adminsdk-fbsvc-a46953d21c.json
     ports:
-      - "3001:3000"
+      - "127.0.0.1:3001:3000"
     volumes:
       - careid_integration_uploads:/app/data/uploads
       - ./backend/secrets:/app/secrets:ro
@@ -93,7 +96,7 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
       interval: 10s
@@ -114,7 +117,7 @@ services:
       backend:
         condition: service_healthy
     ports:
-      - "5174:80"
+      - "127.0.0.1:5174:80"
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
       interval: 10s

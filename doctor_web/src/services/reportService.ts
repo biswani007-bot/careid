@@ -31,6 +31,11 @@
 import { apiClient, ApiResponse, ApiError, ApiDownloadResult, triggerBrowserDownload } from './apiClient';
 import { authService } from './authService';
 import { patientService, MedicalRecord } from './patientService';
+import {
+  detectClassificationMismatch,
+  formatClinicalSummarySnippet,
+  parseClinicalNotes,
+} from '@/utils/clinicalNotesFormatter';
 
 interface DoctorPatientSummary {
   id: string;
@@ -68,7 +73,7 @@ const inflightReportsRequests = new Map<
 >();
 const inflightReportByIdRequests = new Map<string, Promise<ReportItemDTO>>();
 
-export type DiagnosticCategory = 'LAB' | 'RADIOLOGY' | 'CLINICAL' | 'PATHOLOGY' | 'OTHER';
+export type DiagnosticCategory = 'LAB' | 'RADIOLOGY' | 'CLINICAL' | 'PATHOLOGY' | 'PRESCRIPTION' | 'OTHER';
 export type ReportStatus = 'verified' | 'pending' | 'critical';
 export type ReportPriority = 'routine' | 'urgent' | 'stat';
 
@@ -89,6 +94,8 @@ export interface ReportItemDTO {
   storageUrl?: string;
   storageKey?: string;
   category: string;
+  ocrDocumentType?: string | null;
+  classificationWarning?: string | null;
   reportType?: 'IMAGING' | 'CLINICAL_REPORT' | 'LAB_REPORT' | string;
   reportDate?: string;
   providerName?: string;
@@ -195,6 +202,26 @@ export function mapMedicalRecordToReport(
     else if (attachmentCategory === 'LAB_RESULT') category = 'LAB';
     else if (attachmentCategory === 'CLINICAL_NOTE' || attachmentCategory === 'GENERAL_MEDICAL_REPORT') category = 'CLINICAL';
   }
+
+  const parsedNotes = parseClinicalNotes(rec.clinicalNotes);
+  const classificationWarning = detectClassificationMismatch(
+    category,
+    parsedNotes.documentTypeLabel,
+    parsedNotes.documentTitle || rec.title
+  );
+
+  // Do not silently label an OCR-identified prescription as a lab report
+  if (parsedNotes.inferredCategory === 'PRESCRIPTION') {
+    category = 'PRESCRIPTION';
+  } else if (
+    !persistedReportType &&
+    parsedNotes.inferredCategory &&
+    parsedNotes.inferredCategory !== 'OTHER' &&
+    !attachmentCategory
+  ) {
+    category = parsedNotes.inferredCategory;
+  }
+
   const rawStatus = String(rec.status || '').toUpperCase();
   const mappedStatus: ReportStatus =
     rec.isVerified === true && rec.verificationStatus === 'VERIFIED'
@@ -202,6 +229,10 @@ export function mapMedicalRecordToReport(
       : rawStatus === 'CRITICAL'
       ? 'critical'
       : 'pending';
+
+  const cleanSummary = rec.chiefComplaint
+    ? rec.chiefComplaint
+    : formatClinicalSummarySnippet(rec.clinicalNotes, rec.title);
 
   return {
     id: rec.id,
@@ -211,20 +242,24 @@ export function mapMedicalRecordToReport(
     mimeType: primaryAttachment?.mimeType,
     storageUrl: primaryAttachment?.storageUrl,
     category,
+    ocrDocumentType: parsedNotes.documentTypeLabel,
+    classificationWarning,
     reportType: rec.reportType,
     reportDate: rec.createdAt,
     providerName:
+      parsedNotes.facilityName ||
       rec.encounters?.[0]?.facilityName ||
       rec.facilityName ||
       rec.providerName ||
       (rec as unknown as { facility?: { name?: string } }).facility?.name ||
       undefined,
     doctorName:
+      parsedNotes.attendingDoctor ||
       rec.encounters?.[0]?.providerName ||
       rec.doctorName ||
       (rec as unknown as { doctor?: { fullName?: string } }).doctor?.fullName ||
       undefined,
-    description: rec.chiefComplaint || rec.clinicalNotes || rec.title,
+    description: cleanSummary,
     tags: [category.toLowerCase(), 'diagnostic'],
     status: mappedStatus,
     isVerified: mappedStatus === 'verified',

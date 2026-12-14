@@ -66,6 +66,9 @@ export class OCRJobResponseDto {
   @ApiPropertyOptional({ nullable: true }) patientName?: string;
   @ApiPropertyOptional({ nullable: true }) targetProfileId?: string;
   @ApiPropertyOptional({ nullable: true }) targetPatientName?: string;
+  @ApiPropertyOptional({ nullable: true }) recipientType?: string;
+  @ApiPropertyOptional({ nullable: true }) petId?: string;
+  @ApiPropertyOptional({ nullable: true }) familyMemberId?: string;
   @ApiPropertyOptional({ nullable: true }) documentSubjectName?: string;
   @ApiPropertyOptional() isIdentityMismatch?: boolean;
   @ApiPropertyOptional({ nullable: true }) autoApprovalBlockedReason?: string;

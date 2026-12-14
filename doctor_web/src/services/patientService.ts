@@ -62,7 +62,7 @@ export function resolvePatientPhotoUrl(rawUrl?: string | null): string | null {
     if (trimmed.includes('storage.healthvault360.com')) return null;
     return trimmed;
   }
-  const baseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || 'https://360api.vnvision.in';
+  const baseUrl = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || 'https://careapi.vnvision.in';
   const cleanBase = baseUrl.replace(/\/+$/, '');
   const cleanPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   return `${cleanBase}${cleanPath}`;
@@ -81,7 +81,7 @@ export async function loadAuthenticatedPhotoUrl(photoUrl?: string | null): Promi
     return resolved;
   }
 
-  const apiBase = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || 'https://360api.vnvision.in';
+  const apiBase = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) || 'https://careapi.vnvision.in';
   const isBackendProtected = resolved.includes('/api/v1/') || resolved.startsWith(apiBase);
 
   if (!isBackendProtected) {

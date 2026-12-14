@@ -44,11 +44,29 @@ class CareIDPatientApp extends StatefulWidget {
 class _CareIDPatientAppState extends State<CareIDPatientApp> {
   StreamSubscription<RemoteMessage>? _openedAppSub;
   StreamSubscription<RemoteMessage>? _foregroundSub;
+  late bool _wasAuthenticated;
 
   @override
   void initState() {
     super.initState();
+    _wasAuthenticated = SessionManager.instance.isAuthenticated;
+    SessionManager.instance.addListener(_onSessionChanged);
     _initNotificationDeepLinking();
+  }
+
+  void _onSessionChanged() {
+    final authenticated = SessionManager.instance.isAuthenticated;
+    final signedOut = _wasAuthenticated && !authenticated;
+    _wasAuthenticated = authenticated;
+    if (!signedOut) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || SessionManager.instance.isAuthenticated) return;
+      appNavigatorKey.currentState?.pushNamedAndRemoveUntil(
+        AppRoutes.login,
+        (route) => false,
+      );
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   Future<void> _initNotificationDeepLinking() async {
@@ -185,6 +203,7 @@ class _CareIDPatientAppState extends State<CareIDPatientApp> {
 
   @override
   void dispose() {
+    SessionManager.instance.removeListener(_onSessionChanged);
     _openedAppSub?.cancel();
     _foregroundSub?.cancel();
     super.dispose();

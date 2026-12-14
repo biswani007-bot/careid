@@ -78,7 +78,7 @@ class _SplashPageState extends State<SplashPage> {
             await ApiClient.instance.refreshToken().timeout(const Duration(seconds: 4));
           } else {
             // Both access and refresh tokens expired -> clear invalid session
-            await SessionManager.instance.clearSession();
+            await SessionManager.instance.clearSession(revokeDeviceToken: false);
           }
         }
 
@@ -102,7 +102,7 @@ class _SplashPageState extends State<SplashPage> {
   }
 
   void _navigateToNext() async {
-    if (!mounted || !_canNavigate) return;
+    if (!mounted || !_canNavigate || ModalRoute.of(context)?.isCurrent == false) return;
 
     if (SessionManager.instance.isAuthenticated) {
       const String customRoute = String.fromEnvironment('INITIAL_ROUTE');

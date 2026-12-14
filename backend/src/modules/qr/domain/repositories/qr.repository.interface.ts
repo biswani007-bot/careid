@@ -5,6 +5,7 @@ import {
   QrAuditLogEntity,
   PatientIdentityProfileEntity,
   FamilyMemberIdentityEntity,
+  PetIdentityEntity,
   QrSharedFieldsConfig,
 } from '../entities/qr.entity';
 
@@ -13,6 +14,8 @@ export interface IQrRepository {
   findPatientIdentityProfileByUserId?(userId: string): Promise<PatientIdentityProfileEntity | null>;
   findPatientIdentityProfileById?(profileId: string): Promise<PatientIdentityProfileEntity | null>;
   findFamilyMemberForGuardian?(familyMemberId: string): Promise<FamilyMemberIdentityEntity | null>;
+  findPetById?(petId: string): Promise<PetIdentityEntity | null>;
+  hasVeterinaryPetAccess?(doctorUserId: string, petId: string): Promise<boolean>;
   updatePatientQrPreferences?(
     profileId: string,
     data: {
@@ -45,6 +48,8 @@ export interface IQrRepository {
     familyMemberId: string,
     entityType?: string,
   ): Promise<QrCodeEntity[]>;
+  findActivePetQr?(petId: string, environment: 'LOCAL' | 'LIVE'): Promise<QrCodeEntity | null>;
+  findLatestPetQr?(petId: string, environment: 'LOCAL' | 'LIVE'): Promise<QrCodeEntity | null>;
   updateQr(id: string, data: any): Promise<QrCodeEntity>;
   softDeleteQr(id: string): Promise<void>;
   searchQrs(query: string): Promise<QrCodeEntity[]>;

@@ -88,6 +88,19 @@ export class QrController {
     return this.qrIdentityService!.getFamilyIdentityQr(this.extractUserId(req), familyMemberId);
   }
 
+  @Get('pets/:petId')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get or ensure active CareID identity QR for an owned pet' })
+  @ApiParam({ name: 'petId', description: 'Pet UUID' })
+  @SwaggerResponse({ status: 200, type: QrIdentityMeResponseDto })
+  async getPetIdentityQr(
+    @Req() req: any,
+    @Param('petId') petId: string,
+  ): Promise<QrIdentityMeResponseDto> {
+    return this.qrIdentityService!.getOrEnsurePetIdentityQr(this.extractUserId(req), petId);
+  }
+
   @Post('family/:familyMemberId/ensure')
   @Roles('PATIENT')
   @HttpCode(HttpStatus.OK)

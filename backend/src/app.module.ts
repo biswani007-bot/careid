@@ -73,6 +73,7 @@ import { MessagingModule } from '@modules/messaging/messaging.module';
             'req.headers.authorization',
             'req.headers.cookie',
             'req.headers["x-api-key"]',
+            'req.headers["x-careid-local-otp-key"]',
             'req.headers["set-cookie"]',
             'req.params.token',
           ],
@@ -95,7 +96,7 @@ import { MessagingModule } from '@modules/messaging/messaging.module';
     VisionModule, // Placed before DoctorModule so specific /doctors/patients/:patientProfileId/vision-records precedes wildcard
     LaboratoryModule, // Placed before DoctorModule so specific /doctors/patients/:patientProfileId/lab-results precedes wildcard
     PrescriptionModule, // Placed before DoctorModule so specific /doctors/patients/:patientProfileId/prescriptions precedes wildcard
-    PetModule, // Placed before DoctorModule so specific /doctors/pets precedes wildcard /doctors/:id
+    PetModule,
     DoctorModule,
     FacilityModule,
     HealthCardModule,

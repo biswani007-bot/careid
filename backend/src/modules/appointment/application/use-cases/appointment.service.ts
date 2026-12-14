@@ -253,6 +253,34 @@ export class AppointmentService {
       throw new ForbiddenException(`You do not have permission to ${actionDescription}`);
     }
 
+    if (appt.petId) {
+      if (appt.isDeleted || appt.familyMemberId || !['SELF', 'PET'].includes(appt.recipientType)) {
+        throw new ForbiddenException('Veterinary appointment subject cannot be verified');
+      }
+      const [pet, booking] = await Promise.all([
+        this.db?.pet?.findUnique({ where: { id: appt.petId }, select: { ownerUserId: true } }),
+        this.repository.findPatientProfileById(appt.patientProfileId),
+      ]);
+      if (!pet || !booking || pet.ownerUserId !== booking.userId) {
+        throw new ForbiddenException('Veterinary appointment guardian cannot be verified');
+      }
+      if (isDoctor && !isAdmin && !isStaff) {
+        const clinician = await this.db?.doctorProfile.findFirst({
+          where: {
+            id: appt.doctorProfileId,
+            userId: callerUserId,
+            isDeleted: false,
+            verificationStatus: 'VERIFIED',
+            clinicalPracticeType: 'VETERINARY_MEDICINE',
+            user: { status: 'ACTIVE' },
+            OR: [{ registrationExpiryDate: null }, { registrationExpiryDate: { gte: new Date() } }],
+          },
+          select: { id: true },
+        });
+        if (!clinician) throw new ForbiddenException('Only the assigned verified veterinarian may access this appointment');
+      }
+    }
+
     if (isAdmin) {
       return { isAdmin, isStaff, isDoctor, isPatient };
     }
@@ -545,10 +573,20 @@ export class AppointmentService {
       (doctor as any).clinicalPracticeType === 'VETERINARY_MEDICINE' ||
       /veterin/i.test(`${(doctor as any).primarySpecialization || ''} ${(doctor as any).medicalCouncil || ''}`);
     if (isVeterinarian) {
+      if (dto.familyMemberId || dto.recipientType === 'FAMILY_MEMBER') {
+        throw new BadRequestException('A veterinary booking requires an animal subject without human family context');
+      }
       if (!dto.petId) {
         throw new BadRequestException(
           'Veterinary appointments require a registered pet patient context and supported veterinary booking workflow',
         );
+      }
+      if (
+        doctor.verificationStatus !== 'VERIFIED' ||
+        doctor.user?.status !== 'ACTIVE' ||
+        (doctor.registrationExpiryDate && doctor.registrationExpiryDate < new Date())
+      ) {
+        throw new BadRequestException('An active, verified veterinarian with a current registration is required');
       }
       if (!this.db) {
         throw new BadRequestException('Pet validation requires database connection');
@@ -558,6 +596,9 @@ export class AppointmentService {
       });
       if (!pet) {
         throw new NotFoundException(`Pet '${dto.petId}' not found`);
+      }
+      if (pet.ownerUserId !== patient.userId) {
+        throw new ForbiddenException('The animal must belong to the selected booking account');
       }
       if (pet.ownerUserId !== callerUserId && !isStaffOrAdmin) {
         throw new ForbiddenException('Cannot book appointment for a pet not owned by the authenticated user');
@@ -1313,6 +1354,10 @@ export class AppointmentService {
       throw new BadRequestException(`Cannot reschedule an appointment in '${appt.status}' status`);
     }
 
+    if (appt.petId && !VALID_STATUS_TRANSITIONS[appt.status]?.includes(AppointmentStatus.RESCHEDULED)) {
+      throw new BadRequestException('The veterinary appointment cannot be rescheduled in its current status');
+    }
+
     const { isAdmin, isStaff, isDoctor, isPatient } = await this.assertAppointmentAccess(
       appt,
       callerUserId,
@@ -1392,23 +1437,91 @@ export class AppointmentService {
       throw new ConflictException('Patient has an appointment conflict in the new time window');
     }
 
-    // Release old slot if changing slot
-    if (appt.slotId && appt.slotId !== dto.slotId) {
-      await this.repository.updateSlotStatus(appt.slotId, 'AVAILABLE');
-    }
-    if (dto.slotId && dto.slotId !== appt.slotId) {
-      await this.repository.updateSlotStatus(dto.slotId, 'BOOKED');
-    }
-
-    const updated = await this.repository.update(appt.id, {
+    const reschedule = {
       appointmentDate: newDate,
       startTime: newStartTime,
       endTime: newEndTime,
       durationMinutes: newDuration,
-      slotId: dto.slotId !== undefined ? dto.slotId : appt.slotId,
       status: AppointmentStatus.RESCHEDULED,
       notes: dto.reason ? `${appt.notes || ''} [Rescheduled: ${dto.reason}]`.trim() : appt.notes,
-    });
+    };
+
+    let updated: AppointmentEntity;
+    if (appt.petId) {
+      if (!this.db || !Number.isFinite(newDate.getTime()) || newStartTime >= newEndTime
+        || this.zonedDateTimeToUtc(newDate.toISOString().slice(0, 10), newStartTime, appt.timezone || 'UTC').getTime() <= Date.now()) {
+        throw new BadRequestException('A valid future veterinary appointment time is required');
+      }
+      const db = this.db;
+      const startOfDay = new Date(newDate);
+      startOfDay.setUTCHours(0, 0, 0, 0);
+      const endOfDay = new Date(newDate);
+      endOfDay.setUTCHours(23, 59, 59, 999);
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT id FROM doctor_profiles WHERE id = ${appt.doctorProfileId} FOR UPDATE`;
+        const overlap = await tx.appointment.findFirst({
+          where: {
+            id: { not: appt.id },
+            OR: [{ doctorProfileId: appt.doctorProfileId }, { patientProfileId: appt.patientProfileId }, { petId: appt.petId }],
+            appointmentDate: { gte: startOfDay, lte: endOfDay },
+            status: { notIn: ['CANCELLED', 'NO_SHOW'] },
+            isDeleted: false,
+            startTime: { lt: newEndTime },
+            endTime: { gt: newStartTime },
+          },
+          select: { id: true },
+        });
+        if (overlap) throw new ConflictException('The veterinarian, guardian, or animal already has an overlapping appointment');
+        const slot = dto.slotId ? await tx.generatedSlot.findUnique({
+          where: { id: dto.slotId }, include: { schedule: true },
+        }) : null;
+        if (dto.slotId && (!slot || slot.schedule.doctorProfileId !== appt.doctorProfileId
+          || slot.schedule.facilityId !== (appt.facilityId ?? null)
+          || slot.slotDate.getTime() !== newDate.getTime()
+          || slot.startTime !== newStartTime || slot.endTime !== newEndTime)) {
+          throw new BadRequestException('The slot is not available for the assigned veterinarian and facility');
+        }
+        const changed = await tx.appointment.updateMany({
+          where: {
+            id: appt.id, petId: appt.petId, patientProfileId: appt.patientProfileId,
+            doctorProfileId: appt.doctorProfileId, status: appt.status, updatedAt: appt.updatedAt, isDeleted: false,
+          },
+          data: {
+            ...reschedule,
+            slotId: dto.slotId ?? null,
+            scheduleId: slot?.scheduleId ?? null,
+            timezone: slot?.schedule.timezone ?? appt.timezone,
+          },
+        });
+        if (changed.count !== 1) throw new ConflictException('The appointment changed. Refresh before rescheduling.');
+        if (dto.slotId && dto.slotId !== appt.slotId) {
+          const claim = await tx.generatedSlot.updateMany({
+            where: { id: dto.slotId, status: 'AVAILABLE' }, data: { status: 'BOOKED' },
+          });
+          if (claim.count !== 1) throw new ConflictException('The selected slot is no longer available');
+        }
+        if (appt.slotId && appt.slotId !== dto.slotId) {
+          await tx.generatedSlot.update({ where: { id: appt.slotId }, data: { status: 'AVAILABLE' } });
+        }
+        await tx.auditLog.create({
+          data: { userId: callerUserId, action: 'VETERINARY_APPOINTMENT_RESCHEDULED', details: appt.id },
+        });
+      });
+      const current = await this.repository.findById(appt.id);
+      if (!current) throw new NotFoundException('Appointment no longer available');
+      updated = current;
+    } else {
+      if (appt.slotId && appt.slotId !== dto.slotId) {
+        await this.repository.updateSlotStatus(appt.slotId, 'AVAILABLE');
+      }
+      if (dto.slotId && dto.slotId !== appt.slotId) {
+        await this.repository.updateSlotStatus(dto.slotId, 'BOOKED');
+      }
+      updated = await this.repository.update(appt.id, {
+        ...reschedule,
+        slotId: dto.slotId !== undefined ? dto.slotId : appt.slotId,
+      });
+    }
 
     const recipientUserId = (appt as any).patientProfile?.userId;
     if (this.notificationService && recipientUserId) {
@@ -1532,24 +1645,56 @@ export class AppointmentService {
       }
     }
 
-    let slotReleased = false;
-    if (appt.slotId) {
-      await this.repository.updateSlotStatus(appt.slotId, 'AVAILABLE');
-      slotReleased = true;
-    }
-
     const trimmedRemarks = typeof dto?.remarks === 'string' ? dto.remarks.trim() : '';
     const updatedNotes = trimmedRemarks
       ? `${appt.notes ? appt.notes + ' | ' : ''}[Cancellation Remarks: ${trimmedRemarks}]`
       : appt.notes;
 
-    const updated = await this.repository.update(appt.id, {
+    const cancellation = {
       status: AppointmentStatus.CANCELLED,
       cancelledAt: new Date(),
       cancellationReason: reasonTrimmed,
       cancelledBy: callerUserId,
       notes: updatedNotes,
-    });
+    };
+    let slotReleased = false;
+    let updated: AppointmentEntity;
+    if (appt.petId) {
+      if (!this.db || dto.returnReferral) {
+        throw new BadRequestException('Veterinary cancellation is unavailable through the referral workflow');
+      }
+      await this.db.$transaction(async (tx) => {
+        const changed = await tx.appointment.updateMany({
+          where: {
+            id: appt.id,
+            petId: appt.petId,
+            patientProfileId: appt.patientProfileId,
+            doctorProfileId: appt.doctorProfileId,
+            status: appt.status,
+            updatedAt: appt.updatedAt,
+            isDeleted: false,
+          },
+          data: cancellation,
+        });
+        if (changed.count !== 1) throw new ConflictException('The appointment changed. Refresh before cancelling.');
+        if (appt.slotId) {
+          await tx.generatedSlot.update({ where: { id: appt.slotId }, data: { status: 'AVAILABLE' } });
+          slotReleased = true;
+        }
+        await tx.auditLog.create({
+          data: { userId: callerUserId, action: 'VETERINARY_APPOINTMENT_CANCELLED', details: appt.id },
+        });
+      });
+      const current = await this.repository.findById(appt.id);
+      if (!current) throw new NotFoundException('Appointment no longer available');
+      updated = current;
+    } else {
+      if (appt.slotId) {
+        await this.repository.updateSlotStatus(appt.slotId, 'AVAILABLE');
+        slotReleased = true;
+      }
+      updated = await this.repository.update(appt.id, cancellation);
+    }
 
     const notificationsSent: string[] = [];
     let patientNotified = false;
@@ -1667,6 +1812,16 @@ export class AppointmentService {
     const appt = await this.repository.findById(id);
     if (!appt) {
       throw new NotFoundException(`Appointment '${id}' not found`);
+    }
+
+    if (appt.petId) {
+      await this.assertAppointmentAccess(appt, callerUserId, callerRoles, false, 'update this veterinary appointment');
+      if ([AppointmentStatus.IN_PROGRESS, AppointmentStatus.COMPLETED].includes(dto.status)) {
+        throw new BadRequestException('Veterinary consultation start and completion require animal-specific clinical documentation');
+      }
+      if (dto.status === AppointmentStatus.CANCELLED || dto.status === AppointmentStatus.RESCHEDULED) {
+        throw new BadRequestException('Use the appointment cancellation or rescheduling endpoint');
+      }
     }
 
     const isAdmin = callerRoles.includes('ADMIN') || callerRoles.includes('SUPER_ADMIN');
@@ -2668,6 +2823,8 @@ export class AppointmentService {
     if (!appointment) {
       throw new NotFoundException(`Appointment '${appointmentId}' not found`);
     }
+
+    if (appointment.petId) throw new BadRequestException('Veterinary visits cannot use the human consultation workflow');
 
     await this.assertAppointmentAccess(
       appointment,

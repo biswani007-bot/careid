@@ -6,6 +6,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthController } from './presentation/controllers/auth.controller';
 import { TestInboxController } from './presentation/controllers/test-inbox.controller';
 import { AuthService } from './application/use-cases/auth.service';
+import { SuperAdminBootstrapService } from './application/services/super-admin-bootstrap.service';
 import { AuthRepository } from './infrastructure/database/auth.repository';
 import { JwtStrategy } from './infrastructure/validators/jwt.strategy';
 import { AuthRateLimiterService } from './infrastructure/services/auth-rate-limiter.service';
@@ -30,6 +31,7 @@ import { DatabaseModule } from '@database/database.module';
   controllers: [AuthController, TestInboxController],
   providers: [
     AuthService,
+    SuperAdminBootstrapService,
     JwtStrategy,
     AuthRateLimiterService,
     SmsGatewayService,

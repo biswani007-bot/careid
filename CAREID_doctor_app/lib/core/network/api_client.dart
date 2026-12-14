@@ -73,7 +73,7 @@ class ApiClient {
   static http.Client _createHttpClient() {
     final ioClient = HttpClient()
       ..connectionTimeout = const Duration(seconds: 6)
-      ..idleTimeout = const Duration(seconds: 30);
+      ..idleTimeout = const Duration(seconds: 5);
     return IOClient(ioClient);
   }
 
@@ -140,7 +140,7 @@ class ApiClient {
       );
     }
 
-    const int maxTransientRetries = 3;
+    const int maxTransientRetries = 1;
     for (int attempt = 0; attempt <= maxTransientRetries; attempt++) {
       final String attemptBaseUrl = ApiConstants.baseUrl;
       try {

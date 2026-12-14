@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
 import '../../core/theme/app_responsive.dart';
+import '../../core/utils/appointment_metrics.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/widgets/patient_avatar_helper.dart';
@@ -116,12 +117,102 @@ class _AppointmentsOverviewScreenState
       });
     }
     if (isVet) {
-      // Strictly isolated: never query human patient appointments for veterinarians
-      if (mounted) {
-        setState(() {
-          _allItems = [];
-          _isLoading = false;
-        });
+      try {
+        final vetApts = await PetService().getAssignedPetAppointments(limit: 50);
+        final mappedVet = vetApts.map((a) {
+          final shortId = a.petId.length >= 4
+              ? a.petId.substring(0, 4).toUpperCase()
+              : '0000';
+          final petCode = '#PET-$shortId';
+          final statusNorm = a.status.trim().toUpperCase();
+          final isCompleted = statusNorm == 'COMPLETED';
+          final isCancelled = statusNorm == 'CANCELLED' || statusNorm == 'NO_SHOW';
+          final guardianText = (a.guardianName ?? '').trim().isNotEmpty
+              ? 'Guardian: ${a.guardianName}'
+              : 'Veterinary Companion';
+          final reasonText = (a.reason ?? '').trim().isNotEmpty
+              ? a.reason!
+              : 'Veterinary Consultation';
+
+          return _OverviewAppointmentItem(
+            id: a.id,
+            patientName: '${a.petName} (${a.species})',
+            patientAge: a.species,
+            patientId: petCode,
+            photoUrl: null,
+            status: a.status.isNotEmpty ? a.status : 'SCHEDULED',
+            statusBg: isCompleted
+                ? const Color(0xFFE1E3E4)
+                : (isCancelled ? const Color(0xFFFFDAD6) : const Color(0xFF87F3FF)),
+            statusTextColor: isCancelled
+                ? const Color(0xFFBA1A1A)
+                : const Color(0xFF001F23),
+            leftBarColor: isCancelled
+                ? const Color(0xFFBA1A1A)
+                : (isCompleted ? const Color(0xFF494552) : const Color(0xFF006971)),
+            timeAndType: '${a.appointmentDate} • ${a.startTime}–${a.endTime}',
+            facility: guardianText,
+            complaintPrefix: 'Reason: ',
+            complaintText: reasonText,
+            complaintIcon: Icons.pets_rounded,
+            tags: const [
+              _AppointmentTag(
+                label: 'Veterinary Patient',
+                bg: Color(0xFFEDEEEF),
+                textColor: Color(0xFF494552),
+                icon: Icons.verified_user_outlined,
+              ),
+            ],
+            secondaryActionLabel: 'Reschedule',
+            secondaryActionColor: const Color(0xFF006971),
+            rawAppointment: Appointment(
+              id: a.id,
+              patient: Patient(
+                id: a.petId,
+                name: a.petName,
+                age: 0,
+                gender: a.species,
+                bloodGroup: a.species,
+                careId: petCode,
+                clinicalSubjectType: 'PET',
+              ),
+              date: a.appointmentDate,
+              time: a.startTime,
+              type: 'Veterinary Visit',
+              status: a.status,
+              notes: a.reason ?? '',
+            ),
+          );
+        }).toList();
+
+        final todayStr = formatLocalCalendarDate(DateTime.now());
+        final upcomingCount = mappedVet
+            .where((i) =>
+                isOnOrAfterCalendarDate(i.rawAppointment.date, todayStr) &&
+                isUpcomingStatus(i.status))
+            .length;
+        final completedCount =
+            mappedVet.where((i) => isCompletedStatus(i.status)).length;
+        final cancelledCount =
+            mappedVet.where((i) => isCancelledStatus(i.status)).length;
+
+        if (mounted) {
+          setState(() {
+            _allItems = mappedVet;
+            _statusTabs[0]['count'] = upcomingCount;
+            _statusTabs[1]['count'] = completedCount;
+            _statusTabs[2]['count'] = cancelledCount;
+            _isLoading = false;
+          });
+        }
+      } catch (e) {
+        if (mounted) {
+          setState(() {
+            _errorMessage = 'Unable to load veterinary appointments.';
+            _allItems = [];
+            _isLoading = false;
+          });
+        }
       }
       return;
     }
@@ -140,7 +231,7 @@ class _AppointmentsOverviewScreenState
             allLive.add(apt);
           }
         }
-        if (pageList.length < 50 || page >= 20) break;
+        if (pageList.length < 50 || page >= 100) break;
         page++;
       }
 
@@ -276,19 +367,16 @@ class _AppointmentsOverviewScreenState
         );
       }).toList();
 
+      final todayStr = formatLocalCalendarDate(DateTime.now());
       final upcomingCount = mapped
-          .where((i) {
-            final s = i.status.toUpperCase();
-            return s != 'COMPLETED' && s != 'CANCELLED' && s != 'NO_SHOW';
-          })
+          .where((i) =>
+              isOnOrAfterCalendarDate(i.rawAppointment.date, todayStr) &&
+              isUpcomingStatus(i.status))
           .length;
-      final completedCount = mapped.where((i) => i.status.toUpperCase() == 'COMPLETED').length;
-      final cancelledCount = mapped
-          .where((i) {
-            final s = i.status.toUpperCase();
-            return s == 'CANCELLED' || s == 'NO_SHOW';
-          })
-          .length;
+      final completedCount =
+          mapped.where((i) => isCompletedStatus(i.status)).length;
+      final cancelledCount =
+          mapped.where((i) => isCancelledStatus(i.status)).length;
 
       setState(() {
         _allItems = mapped;
@@ -325,22 +413,24 @@ class _AppointmentsOverviewScreenState
   }
 
   List<_OverviewAppointmentItem> get _filteredItems {
-    final selectedDateStr = '${_currentDate.year.toString().padLeft(4, '0')}-${_currentDate.month.toString().padLeft(2, '0')}-${_currentDate.day.toString().padLeft(2, '0')}';
-    
-    // Status filter: 0: Upcoming, 1: Completed, 2: Cancelled
+    final selectedDateStr = formatLocalCalendarDate(_currentDate);
+    final todayStr = formatLocalCalendarDate(DateTime.now());
+
+    // Status filter: 0: Upcoming (>= today, non-terminal), 1: Completed, 2: Cancelled
     Iterable<_OverviewAppointmentItem> items = _allItems;
     if (_selectedStatusTab == 0) {
-      items = items.where((i) => i.status.toLowerCase() != 'completed' && i.status.toLowerCase() != 'cancelled');
+      items = items.where((i) =>
+          isOnOrAfterCalendarDate(i.rawAppointment.date, todayStr) &&
+          isUpcomingStatus(i.status));
     } else if (_selectedStatusTab == 1) {
-      items = items.where((i) => i.status.toLowerCase() == 'completed');
+      items = items.where((i) => isCompletedStatus(i.status));
     } else if (_selectedStatusTab == 2) {
-      items = items.where((i) => i.status.toLowerCase() == 'cancelled');
+      items = items.where((i) => isCancelledStatus(i.status));
     }
 
     // Filter by selected date
     final dateFiltered = items.where((item) {
-      final d = item.rawAppointment.date;
-      return d.startsWith(selectedDateStr);
+      return extractCalendarDate(item.rawAppointment.date) == selectedDateStr;
     }).toList();
 
     // Strictly show only appointments matching the selected date
@@ -1337,11 +1427,19 @@ class _AppointmentsOverviewScreenState
                         Expanded(
                           child: GestureDetector(
                             onTap: () {
-                              Navigator.pushNamed(
-                                context,
-                                AppRoutes.appointmentDetails,
-                                arguments: item.rawAppointment,
-                              );
+                              if (_isVeterinarian) {
+                                Navigator.pushNamed(
+                                  context,
+                                  AppRoutes.petRecords,
+                                  arguments: {'petId': item.rawAppointment.patient.id},
+                                );
+                              } else {
+                                Navigator.pushNamed(
+                                  context,
+                                  AppRoutes.appointmentDetails,
+                                  arguments: item.rawAppointment,
+                                );
+                              }
                             },
                             child: Container(
                               height: 40,
@@ -1434,34 +1532,52 @@ class _AppointmentsOverviewScreenState
               ),
               const SizedBox(width: 10),
 
-              // Title and Subtitle
+              // Title and Subtitle (Dynamic caseload for selected date)
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
-                      "Today's Caseload",
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        height: 1.25,
-                        color: Color(0xFF191C1D),
-                      ),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      '4 scheduled visits • 1 pending triage review',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        height: 1.33,
-                        letterSpacing: 0.5,
-                        color: Color(0xFF494552),
-                      ),
-                    ),
-                  ],
+                child: Builder(
+                  builder: (context) {
+                    final selectedDateStr = formatLocalCalendarDate(_currentDate);
+                    final caseloadCount = _allItems
+                        .where(
+                          (i) =>
+                              extractCalendarDate(i.rawAppointment.date) ==
+                                  selectedDateStr &&
+                              isEligibleDailyStatus(i.status),
+                        )
+                        .length;
+                    final caseloadSubtitle = _isLoading
+                        ? 'Loading scheduled visits...'
+                        : (_errorMessage != null
+                            ? 'Caseload unavailable'
+                            : formatCaseloadSummary(caseloadCount));
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          "Today's Caseload",
+                          style: TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            height: 1.25,
+                            color: Color(0xFF191C1D),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          caseloadSubtitle,
+                          style: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            height: 1.33,
+                            letterSpacing: 0.5,
+                            color: Color(0xFF494552),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ),
 

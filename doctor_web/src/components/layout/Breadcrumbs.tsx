@@ -31,6 +31,7 @@ const ROUTE_LABEL_MAP: Record<string, string> = {
   notifications: 'Notification Center',
   veterinary: 'Veterinary Workspace',
   pets: 'Companion Animals',
+  owners: 'Pet Owners',
 };
 
 export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items }) => {

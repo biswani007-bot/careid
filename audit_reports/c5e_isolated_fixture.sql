@@ -1,0 +1,20 @@
+-- Synthetic dependency fixture, isolated server only. No clinical data copied.
+DO $$ BEGIN IF current_database() <> 'careid_c5e_isolated' AND current_database() <> 'careid_c5e_rollback' THEN RAISE EXCEPTION 'Wrong database'; END IF; END $$;
+CREATE TABLE users(id text PRIMARY KEY);
+CREATE TABLE patient_profiles(id text PRIMARY KEY, user_id text REFERENCES users(id));
+CREATE TABLE doctor_profiles(id text PRIMARY KEY, user_id text NOT NULL REFERENCES users(id));
+CREATE TABLE facilities(id text PRIMARY KEY);
+CREATE TABLE family_members(id text PRIMARY KEY, patient_profile_id text NOT NULL REFERENCES patient_profiles(id));
+CREATE TABLE prescriptions(id text PRIMARY KEY, patient_profile_id text NOT NULL REFERENCES patient_profiles(id), family_member_id text REFERENCES family_members(id), doctor_id text REFERENCES doctor_profiles(id), status text, is_verified boolean, appointment_id text, encounter_id text);
+CREATE TABLE medical_records(id text PRIMARY KEY, patient_profile_id text NOT NULL REFERENCES patient_profiles(id), family_member_id text REFERENCES family_members(id), status text NOT NULL, is_deleted boolean NOT NULL DEFAULT false);
+CREATE TABLE medical_attachments(id text PRIMARY KEY, patient_profile_id text NOT NULL REFERENCES patient_profiles(id), family_member_id text REFERENCES family_members(id), is_deleted boolean NOT NULL DEFAULT false, virus_scan_status text NOT NULL, medical_record_id text REFERENCES medical_records(id));
+CREATE TABLE attachment_versions(id text PRIMARY KEY, attachment_id text NOT NULL REFERENCES medical_attachments(id));
+INSERT INTO users VALUES ('patient-user'),('other-user'),('opener-user'),('reviewer-user'),('reviewer-two-user');
+INSERT INTO patient_profiles VALUES ('account','patient-user'),('other-account','other-user');
+INSERT INTO doctor_profiles VALUES ('opening-doctor','opener-user'),('reviewing-doctor','reviewer-user'),('reviewing-doctor-two','reviewer-two-user');
+INSERT INTO facilities VALUES ('test-facility');
+INSERT INTO family_members VALUES ('family-a','account'),('family-b','account'),('foreign-family','other-account');
+INSERT INTO prescriptions VALUES ('rx-self','account',NULL,'opening-doctor','ACTIVE',true,NULL,NULL),('rx-a','account','family-a','opening-doctor','ACTIVE',true,NULL,NULL),('rx-b','account','family-b','opening-doctor','DRAFT',false,NULL,NULL);
+INSERT INTO medical_records VALUES ('record-self','account',NULL,'FINAL',false),('record-a','account','family-a','FINAL',false),('record-b','account','family-b','FINAL',false),('record-foreign','other-account','foreign-family','FINAL',false);
+INSERT INTO medical_attachments VALUES ('attachment-a','account','family-a',false,'CLEAN','record-a'),('attachment-b','account','family-b',false,'CLEAN','record-b');
+INSERT INTO attachment_versions VALUES ('version-a','attachment-a'),('version-b','attachment-b');

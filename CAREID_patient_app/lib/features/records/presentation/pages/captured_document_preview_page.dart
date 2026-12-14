@@ -34,6 +34,7 @@ class _CapturedDocumentPreviewPageState extends State<CapturedDocumentPreviewPag
   String? _mimeType;
   String _category = 'GENERAL_MEDICAL';
   String? _subcategory;
+  String? _petCategory;
   bool _isLoading = true;
 
   @override
@@ -61,6 +62,7 @@ class _CapturedDocumentPreviewPageState extends State<CapturedDocumentPreviewPag
         _mimeType = args['mimeType'] as String? ?? 'image/jpeg';
         _category = args['category'] as String? ?? 'GENERAL_MEDICAL';
         _subcategory = args['subcategory'] as String? ?? args['subCategory'] as String?;
+        _petCategory = args['petCategory'] as String?;
       }
     }
 
@@ -135,6 +137,7 @@ class _CapturedDocumentPreviewPageState extends State<CapturedDocumentPreviewPag
           'mimeType': _mimeType ?? 'image/jpeg',
           'category': _category,
           'subCategory': _subcategory,
+          if (_petCategory != null && _petCategory!.trim().isNotEmpty) 'petCategory': _petCategory,
           'isDirectScan': true,
         },
       );

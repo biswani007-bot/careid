@@ -177,6 +177,22 @@ export class PrismaOcrRepository implements IOcrRepository {
     }) as any;
   }
 
+  async findPetById(petId: string): Promise<{ id: string; name: string; ownerUserId: string; species?: string | null } | null> {
+    if (!petId) return null;
+    return (this.db as any).pet.findFirst({
+      where: { id: petId },
+      select: { id: true, name: true, ownerUserId: true, species: true },
+    });
+  }
+
+  async findFamilyMemberById(familyMemberId: string): Promise<{ id: string; fullName: string; patientProfileId: string; status: string } | null> {
+    if (!familyMemberId) return null;
+    return (this.db as any).familyMember.findFirst({
+      where: { id: familyMemberId },
+      select: { id: true, fullName: true, patientProfileId: true, status: true },
+    });
+  }
+
   async findFirstPatientProfile(): Promise<{ id: string } | null> {
     return this.db.patientProfile.findFirst({
       select: { id: true },
@@ -187,6 +203,7 @@ export class PrismaOcrRepository implements IOcrRepository {
     return this.db.medicalAttachment.create({
       data: {
         patientProfileId: data.patientProfileId,
+        ...(data.familyMemberId ? { familyMemberId: data.familyMemberId } : {}),
         fileName: data.fileName,
         originalName: data.originalName,
         fileSize: data.fileSize,
@@ -485,6 +502,15 @@ export class PrismaOcrRepository implements IOcrRepository {
         processingMetadata: data.processingMetadata ? JSON.stringify(data.processingMetadata) : null,
       },
     })) as unknown as OCRPageEntity;
+  }
+
+  async updatePageMetadata(pageId: string, processingMetadata: any): Promise<void> {
+    await this.db.oCRPage.update({
+      where: { id: pageId },
+      data: {
+        processingMetadata: processingMetadata ? JSON.stringify(processingMetadata) : null,
+      },
+    });
   }
 
   async createExtractedField(data: any): Promise<ExtractedFieldEntity> {

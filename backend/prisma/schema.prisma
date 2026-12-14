@@ -610,6 +610,7 @@ enum QrEntityType {
   CUSTOM
   PATIENT_IDENTITY
   DEPENDENT_IDENTITY
+  PET_IDENTITY
   APPOINTMENT
 }
 
@@ -632,6 +633,7 @@ model QrCode {
   entityType       QrEntityType  @map("entity_type")
   ownerId          String        @map("owner_id")
   familyMemberId   String?       @map("family_member_id")
+  petId            String?       @map("pet_id")
   token            String        @unique
   tokenHash        String?       @unique @map("token_hash")
   encryptedToken   String?       @map("encrypted_token")
@@ -653,6 +655,7 @@ model QrCode {
   updatedAt        DateTime      @updatedAt @map("updated_at")
 
   familyMember FamilyMember? @relation(fields: [familyMemberId], references: [id], onDelete: SetNull)
+  pet          Pet?          @relation(fields: [petId], references: [id], onDelete: Cascade)
   history      QrHistory[]
   scanLogs     QrScanLog[]
   auditLogs    QrAuditLog[]
@@ -660,6 +663,7 @@ model QrCode {
   @@index([entityId, entityType])
   @@index([ownerId])
   @@index([familyMemberId])
+  @@index([petId])
   @@index([ownerId, entityType, environment, status])
   @@index([ownerId, familyMemberId, entityType, environment, status])
   @@map("qr_codes")
@@ -3881,6 +3885,7 @@ model Pet {
   clinicalRecords PetClinicalRecord[]
   appointments    Appointment[]
   medicalRecords  MedicalRecord[]
+  qrCodes         QrCode[]
 
   @@index([ownerUserId])
   @@index([species])

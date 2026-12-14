@@ -48,6 +48,8 @@ describe('PetService', () => {
         page: 1,
         limit: 20,
       }),
+      findVeterinaryPetOwners: jest.fn().mockResolvedValue({ items: [], hasMore: false }),
+      hasVeterinaryPetAccess: jest.fn().mockResolvedValue(false),
       findPetsForVeterinarian: jest.fn().mockResolvedValue({
         data: [mockPet],
         total: 1,
@@ -176,7 +178,7 @@ describe('PetService', () => {
       await expect(
         service.getPetById('pet-1', 'human-cardiologist-1', ['DOCTOR']),
       ).rejects.toThrow(
-        /Ordinary human healthcare providers are not authorized for veterinary records without veterinary clinical accreditation/,
+        /active, verified veterinary profile/,
       );
     });
 
@@ -188,143 +190,50 @@ describe('PetService', () => {
           diagnosis: 'Suspected Arrhythmia',
         }),
       ).rejects.toThrow(
-        /Ordinary human healthcare providers are not authorized for veterinary records without veterinary clinical accreditation/,
+        /active, verified veterinary profile/,
       );
     });
 
-    it('should strictly deny ordinary human-health doctor even if an active appointment exists with the pet owner for human care', async () => {
-      const mockDb = {
-        doctorProfile: {
-          findFirst: jest.fn().mockResolvedValue({
-            id: 'doc-prof-cardio',
-            primarySpecialization: 'Cardiology',
-            department: 'Adult Cardiovascular Services',
-            facilities: [{ facilityId: 'fac-hospital-1' }],
-          }),
-        },
-        appointment: {
-          findFirst: jest.fn().mockResolvedValue({
-            id: 'appt-human-1',
-            doctorId: 'doc-prof-cardio',
-            facilityId: 'fac-hospital-1',
-          }),
-        },
-      };
+    function withVerifiedProfile(fullName = 'Fictional Veterinarian') {
+      return new PetService(mockRepo, {
+        doctorProfile: { findFirst: jest.fn().mockResolvedValue({ fullName }) },
+        patientProfile: { findUnique: jest.fn().mockResolvedValue({ userId: mockPet.ownerUserId }) },
+      } as unknown as DatabaseService);
+    }
 
-      const module: TestingModule = await Test.createTestingModule({
-        providers: [
-          PetService,
-          {
-            provide: 'IPetRepository',
-            useValue: mockRepo,
-          },
-          {
-            provide: DatabaseService,
-            useValue: mockDb,
-          },
-        ],
-      }).compile();
-
-      const serviceWithDb = module.get<PetService>(PetService);
-      mockRepo.findPetById.mockResolvedValueOnce(mockPet);
-
-      await expect(
-        serviceWithDb.getPetById('pet-1', 'human-cardiologist-1', ['DOCTOR']),
-      ).rejects.toThrow(
-        /Ordinary human healthcare providers are not authorized for veterinary records without veterinary clinical accreditation/,
-      );
-      // Verify appointment check was NOT even consulted for non-veterinary clinician
-      expect(mockDb.appointment.findFirst).not.toHaveBeenCalled();
+    it('checks an exact animal grant and denies another animal with the same guardian', async () => {
+      const scopedService = withVerifiedProfile();
+      mockRepo.hasVeterinaryPetAccess.mockImplementation(async (_id: string, petId: string) => petId === mockPet.id);
+      await expect(scopedService.getPetById(mockPet.id, 'vet-user', ['VETERINARIAN']))
+        .resolves.toMatchObject({ id: mockPet.id });
+      mockRepo.findPetById.mockResolvedValueOnce({ ...mockPet, id: 'sibling-pet' });
+      await expect(scopedService.getPetById('sibling-pet', 'vet-user', ['VETERINARIAN']))
+        .rejects.toThrow(ForbiddenException);
+      expect(mockRepo.hasVeterinaryPetAccess).toHaveBeenCalledWith('vet-user', 'sibling-pet');
     });
 
-    it('should allow accredited veterinary doctor (DOCTOR role with Veterinary Medicine specialization) when active appointment exists', async () => {
-      const mockDb = {
-        doctorProfile: {
-          findFirst: jest.fn().mockResolvedValue({
-            id: 'doc-prof-vet',
-            primarySpecialization: 'Veterinary Medicine & Surgery',
-            department: 'Companion Animal Veterinary Clinic',
-            facilities: [{ facilityId: 'fac-vet-clinic-1' }],
-          }),
-        },
-        appointment: {
-          findFirst: jest.fn().mockResolvedValue({
-            id: 'appt-vet-1',
-            doctorId: 'doc-prof-vet',
-            facilityId: 'fac-vet-clinic-1',
-          }),
-        },
-      };
-
-      const module: TestingModule = await Test.createTestingModule({
-        providers: [
-          PetService,
-          {
-            provide: 'IPetRepository',
-            useValue: mockRepo,
-          },
-          {
-            provide: DatabaseService,
-            useValue: mockDb,
-          },
-        ],
-      }).compile();
-
-      const serviceWithDb = module.get<PetService>(PetService);
-      mockRepo.findPetById.mockResolvedValueOnce(mockPet);
-
-      const res = await serviceWithDb.getPetById('pet-1', 'accredited-vet-doc-1', ['DOCTOR']);
-      expect(res.id).toBe('pet-1');
-      expect(mockDb.appointment.findFirst).toHaveBeenCalled();
+    it('queries the guardian directory only as a verified veterinarian using the authenticated identity', async () => {
+      await expect(service.getVeterinaryPetOwners(undefined, {})).rejects.toThrow(ForbiddenException);
+      await expect(service.getVeterinaryPetOwners('unverified-user', {})).rejects.toThrow(ForbiddenException);
+      expect(mockRepo.findVeterinaryPetOwners).not.toHaveBeenCalled();
+      await expect(withVerifiedProfile().getVeterinaryPetOwners('vet-user', { page: 2, limit: 5 }))
+        .resolves.toEqual({ items: [], hasMore: false });
+      expect(mockRepo.findVeterinaryPetOwners).toHaveBeenCalledWith('vet-user', 2, 5);
     });
 
-    it('should allow authorized veterinarian who authored a prior clinical record on the pet', async () => {
-      const petWithPriorRecord: PetRecord = {
+    it('does not authorize care using only vaccination display text', async () => {
+      mockRepo.findPetById.mockResolvedValueOnce({
         ...mockPet,
-        clinicalRecords: [
-          {
-            id: 'clin-99',
-            petId: 'pet-1',
-            doctorId: 'vet-treating-1',
-            doctorName: 'Dr. Jane Vet',
-            diagnosis: 'Otitis Externa',
-            treatmentPlan: 'Ear drops 7 days',
-            notes: 'Followup in 2 weeks',
-            weightKg: 25.0,
-            temperatureC: 38.2,
-            createdAt: new Date(),
-          },
-        ],
-      };
-      mockRepo.findPetById.mockResolvedValueOnce(petWithPriorRecord);
-
-      const res = await service.getPetById('pet-1', 'vet-treating-1', ['VETERINARIAN']);
-      expect(res.id).toBe('pet-1');
-      expect(res.name).toBe('Max');
+        vaccinations: [{ ...mockVaccination, veterinarian: 'vet-user' }],
+      });
+      await expect(withVerifiedProfile().getVaccinations(mockPet.id, 'vet-user', ['VETERINARIAN']))
+        .rejects.toThrow(ForbiddenException);
     });
 
-    it('should allow authorized veterinarian who administered a prior vaccination on the pet', async () => {
-      const petWithVaccine: PetRecord = {
-        ...mockPet,
-        vaccinations: [
-          {
-            id: 'vac-99',
-            petId: 'pet-1',
-            vaccineName: 'DHPP Core Vaccine',
-            administeredDate: '2026-03-01',
-            dueDate: '2027-03-01',
-            batchNumber: 'VET-88',
-            veterinarian: 'vet-vaccinator-2',
-            clinicName: 'CareID Vet Clinic',
-            notes: 'Administered sub-Q',
-            createdAt: new Date(),
-          },
-        ],
-      };
-      mockRepo.findPetById.mockResolvedValueOnce(petWithVaccine);
-
-      const res = await service.getPetById('pet-1', 'vet-vaccinator-2', ['DOCTOR_VET']);
-      expect(res.id).toBe('pet-1');
+    it('uses scoped listing even when a veterinarian requests an owner profile', async () => {
+      await withVerifiedProfile().getPetsByPatientProfile('patient-profile', 'vet-user', ['VETERINARIAN']);
+      expect(mockRepo.findPetsForVeterinarian).toHaveBeenCalledWith('vet-user', { ownerUserId: mockPet.ownerUserId, limit: 100 });
+      expect(mockRepo.findPets).not.toHaveBeenCalled();
     });
 
     it('should strictly deny unauthorized veterinarian with no prior record, vaccination, or appointment relationship', async () => {
@@ -357,35 +266,59 @@ describe('PetService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('should allow authorized veterinarian to add clinical record when legitimately assigned', async () => {
-      const petWithPriorRecord: PetRecord = {
-        ...mockPet,
-        clinicalRecords: [
-          {
-            id: 'rec-1',
-            petId: 'pet-1',
-            doctorId: 'vet-authorized-1',
-            doctorName: 'Dr. Jane Vet',
-            diagnosis: 'Prior Checkup',
-            treatmentPlan: 'None',
-            notes: 'Healthy',
-            weightKg: 25.0,
-            temperatureC: 38.0,
-            createdAt: new Date(),
-          },
-        ],
-      };
-      mockRepo.findPetById.mockResolvedValueOnce(petWithPriorRecord);
+    it('does not treat ownership as authority to document a veterinary encounter', async () => {
+      await expect(service.addClinicalRecord(mockPet.id, mockPet.ownerUserId, ['DOCTOR'], {
+        diagnosis: 'Fictional exam',
+      })).rejects.toThrow(ForbiddenException);
+      expect(mockRepo.addClinicalRecord).not.toHaveBeenCalled();
+    });
 
-      const record = await service.addClinicalRecord('pet-1', 'vet-authorized-1', ['VETERINARIAN'], {
-        diagnosis: 'Dermatitis',
-        treatmentPlan: 'Medicated shampoo',
-        weightKg: 25.2,
+    it('rejects a whitespace-only diagnosis and preserves supplied numeric values', async () => {
+      const scoped = withVerifiedProfile();
+      mockRepo.hasVeterinaryPetAccess.mockResolvedValue(true);
+      await expect(scoped.addClinicalRecord(mockPet.id, 'vet-user', ['VETERINARIAN'], {
+        diagnosis: '   ',
+      })).rejects.toThrow('Clinical diagnosis is required');
+      expect(mockRepo.addClinicalRecord).not.toHaveBeenCalled();
+      await scoped.addClinicalRecord(mockPet.id, 'vet-user', ['VETERINARIAN'], {
+        diagnosis: ' Fictional exam ', weightKg: 0, temperatureC: 0,
       });
+      expect(mockRepo.addClinicalRecord).toHaveBeenCalledWith(mockPet.id, expect.objectContaining({
+        diagnosis: 'Fictional exam', weightKg: 0, temperatureC: 0, doctorId: 'vet-user',
+      }));
+    });
 
-      expect(record).toBeDefined();
-      expect(record.diagnosis).toBe('Healthy Checkup'); // mockRepo mock value
-      expect(mockRepo.addClinicalRecord).toHaveBeenCalled();
+    it('persists and returns the verified veterinarian identity from the authenticated profile', async () => {
+      mockRepo.hasVeterinaryPetAccess.mockResolvedValueOnce(true);
+      mockRepo.addClinicalRecord.mockImplementationOnce(async (_petId, input) => ({
+        ...input, id: 'clin-new', createdAt: new Date(),
+      }));
+      const clientPayload = {
+        diagnosis: 'Fictional exam',
+        doctorId: 'different-user',
+        doctorName: 'Untrusted name',
+      };
+      const record = await withVerifiedProfile(' Fictional Veterinarian ').addClinicalRecord(
+        mockPet.id, 'vet-user', ['VETERINARIAN'], clientPayload,
+      );
+      const identity = { doctorId: 'vet-user', doctorName: 'Fictional Veterinarian' };
+      expect(mockRepo.addClinicalRecord).toHaveBeenCalledWith(mockPet.id, expect.objectContaining(identity));
+      expect(record).toMatchObject(identity);
+    });
+
+    it('leaves the display name absent when the verified profile name is blank', async () => {
+      mockRepo.hasVeterinaryPetAccess.mockResolvedValueOnce(true);
+      mockRepo.addClinicalRecord.mockImplementationOnce(async (_petId, input) => ({
+        ...input, id: 'clin-new', createdAt: new Date(),
+      }));
+      const record = await withVerifiedProfile('   ').addClinicalRecord(
+        mockPet.id, 'vet-user', ['VETERINARIAN'], { diagnosis: 'Fictional exam' },
+      );
+      expect(record.doctorId).toBe('vet-user');
+      expect(record.doctorName).toBeUndefined();
+      expect(mockRepo.addClinicalRecord).toHaveBeenCalledWith(
+        mockPet.id, expect.objectContaining({ doctorId: 'vet-user', doctorName: undefined }),
+      );
     });
 
     it('should reject non-veterinary human doctor from calling getPets with 403 Forbidden', async () => {
@@ -397,18 +330,16 @@ describe('PetService', () => {
     });
 
     it('should allow accredited veterinarian to list practice companion animals via getPetsForVeterinarian', async () => {
-      const res = await service.getPetsForVeterinarian('vet-1', ['VETERINARIAN'], { species: 'DOG' });
+      const res = await withVerifiedProfile().getPetsForVeterinarian('vet-1', ['VETERINARIAN'], { species: 'DOG' });
       expect(res.data).toHaveLength(1);
       expect(res.data[0].id).toBe('pet-1');
       expect(mockRepo.findPetsForVeterinarian).toHaveBeenCalled();
     });
 
-    it('should reject non-veterinary doctor from getPetsByPatientProfile', async () => {
-      await expect(
-        service.getPetsByPatientProfile('patient-prof-1', 'human-doc-1', ['DOCTOR']),
-      ).rejects.toThrow(
-        /Veterinary clinical access denied: Ordinary human healthcare providers are not authorized for veterinary records/,
-      );
+    it('does not fall back from a missing profile to an owner identifier', async () => {
+      await expect(service.getPetsByPatientProfile('patient-prof-1', 'human-doc-1', ['DOCTOR']))
+        .rejects.toThrow('Patient profile not found');
+      expect(mockRepo.findPets).not.toHaveBeenCalled();
     });
   });
 });

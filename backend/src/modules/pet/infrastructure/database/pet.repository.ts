@@ -1,8 +1,17 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
-import { IPetRepository, PetFilterOptions, PetSpeciesRecord } from '../../domain/repositories/pet.repository.interface';
+import {
+  IPetRepository,
+  PetFilterOptions,
+  PetSpeciesRecord,
+  VeterinaryPetOwner,
+  VeterinaryPetOwnerPage,
+  PetDocumentRecord,
+  PetDocumentAttachmentFileRecord,
+} from '../../domain/repositories/pet.repository.interface';
 import { PetRecord, PetVaccination, PetClinicalRecord } from '../../domain/entities/pet.entity';
 import { DatabaseService } from '@database/database.service';
 
@@ -279,126 +288,118 @@ export class PetRepository implements IPetRepository {
     return { data, total, page, limit };
   }
 
+  private veterinaryPetIdsQuery(
+    doctorUserId: string,
+    scope: { petId?: string; ownerUserId?: string } = {},
+  ): Prisma.Sql {
+    const pet = scope.petId ? Prisma.sql`AND p.id = ${scope.petId}` : Prisma.empty;
+    const owner = scope.ownerUserId ? Prisma.sql`AND p.owner_user_id = ${scope.ownerUserId}` : Prisma.empty;
+    return Prisma.sql`
+      SELECT p.id
+      FROM pets p
+      JOIN doctor_profiles d ON d.user_id = ${doctorUserId}
+      JOIN users clinician ON clinician.id = d.user_id
+      WHERE NOT d.is_deleted AND d.verification_status = 'VERIFIED'
+        AND d.clinical_practice_type = 'VETERINARY_MEDICINE' AND clinician.status = 'ACTIVE'
+        AND (d.registration_expiry_date IS NULL OR d.registration_expiry_date >= NOW())
+        ${pet} ${owner}
+        AND (
+          EXISTS (
+            SELECT 1 FROM pet_clinical_records r
+            WHERE r.pet_id = p.id AND r.doctor_id = d.user_id
+          )
+          OR EXISTS (
+            SELECT 1 FROM appointments a
+            JOIN patient_profiles booking ON booking.id = a.patient_profile_id
+            WHERE a.pet_id = p.id AND booking.user_id = p.owner_user_id
+              AND a.family_member_id IS NULL AND a.recipient_type IN ('SELF', 'PET')
+              AND NOT a.is_deleted AND a.status NOT IN ('CANCELLED', 'NO_SHOW')
+              AND (a.doctor_profile_id = d.id OR EXISTS (
+                SELECT 1 FROM doctor_facilities f
+                WHERE f.doctor_id = d.id AND f.facility_id = a.facility_id AND f.is_active
+                  AND (f.start_date IS NULL OR f.start_date <= NOW())
+                  AND (f.end_date IS NULL OR f.end_date >= NOW())
+              ))
+          )
+        )
+    `;
+  }
+
+  private async findVeterinaryPetIds(
+    doctorUserId: string,
+    scope?: { petId?: string; ownerUserId?: string },
+  ): Promise<string[]> {
+    if (!this.db) return [];
+    const rows = await this.db.$queryRaw<{ id: string }[]>(this.veterinaryPetIdsQuery(doctorUserId, scope));
+    return rows.map(({ id }) => id);
+  }
+
+  async findVeterinaryPetOwners(doctorUserId: string, page: number, limit: number): Promise<VeterinaryPetOwnerPage> {
+    if (!this.db) return { items: [], hasMore: false };
+    // Build both groups and animal projections from the same authorized rows.
+    const owners = await this.db.$queryRaw<VeterinaryPetOwner[]>`
+      WITH authorized_pets AS (${this.veterinaryPetIdsQuery(doctorUserId)}),
+      owner_page AS (
+        SELECT DISTINCT pet.owner_user_id
+        FROM authorized_pets authorized
+        JOIN pets pet ON pet.id = authorized.id
+        ORDER BY pet.owner_user_id
+        LIMIT ${limit + 1} OFFSET ${(page - 1) * limit}
+      )
+      SELECT guardian.id,
+        NULLIF(TRIM(CONCAT_WS(' ', profile.first_name, profile.last_name)), '') AS name,
+        guardian.phone,
+        guardian.email,
+        JSON_AGG(JSON_BUILD_OBJECT('id', pet.id, 'name', pet.name, 'species', pet.species)
+          ORDER BY pet.name, pet.id) AS animals
+      FROM owner_page
+      JOIN users guardian ON guardian.id = owner_page.owner_user_id
+      LEFT JOIN patient_profiles profile ON profile.user_id = guardian.id
+      JOIN pets pet ON pet.owner_user_id = guardian.id
+      JOIN authorized_pets authorized ON authorized.id = pet.id
+      GROUP BY guardian.id, profile.first_name, profile.last_name
+      ORDER BY guardian.id
+    `;
+    return { items: owners.slice(0, limit), hasMore: owners.length > limit };
+  }
+
+  async hasVeterinaryPetAccess(doctorUserId: string, petId: string): Promise<boolean> {
+    return (await this.findVeterinaryPetIds(doctorUserId, { petId })).length > 0;
+  }
+
   async findPetsForVeterinarian(
-    doctorId: string,
-    facilityIds: string[] = [],
-    filters: Omit<PetFilterOptions, 'ownerUserId' | 'veterinarianId' | 'facilityIds'> = {},
+    doctorUserId: string,
+    filters: Omit<PetFilterOptions, 'veterinarianId' | 'facilityIds'> = {},
   ): Promise<{ data: PetRecord[]; total: number; page: number; limit: number }> {
-    const page = filters.page && filters.page > 0 ? filters.page : 1;
-    const limit = filters.limit && filters.limit > 0 ? filters.limit : 20;
-
-    if (this.db) {
-      try {
-        const relationshipConditions: any[] = [
-          { clinicalRecords: { some: { doctorId } } },
-          { vaccinations: { some: { veterinarian: doctorId } } },
-          {
-            owner: {
-              patientProfile: {
-                appointments: {
-                  some: {
-                    doctorProfile: { userId: doctorId },
-                  },
-                },
-              },
-            },
-          },
-        ];
-
-        if (facilityIds && facilityIds.length > 0) {
-          relationshipConditions.push({
-            owner: {
-              patientProfile: {
-                appointments: {
-                  some: {
-                    facilityId: { in: facilityIds },
-                  },
-                },
-              },
-            },
-          });
-        }
-
-        const where: any = {
-          OR: relationshipConditions,
-        };
-
-        if (filters.species) where.species = { equals: filters.species, mode: 'insensitive' };
-        if (filters.search) {
-          where.AND = [
-            {
-              OR: [
-                { name: { contains: filters.search, mode: 'insensitive' } },
-                { breed: { contains: filters.search, mode: 'insensitive' } },
-                { microchipId: { contains: filters.search, mode: 'insensitive' } },
-              ],
-            },
-          ];
-        }
-
-        const [items, total] = await Promise.all([
-          (this.db as any).pet.findMany({
-            where,
-            skip: (page - 1) * limit,
-            take: limit,
-            orderBy: { createdAt: 'desc' },
-            include: {
-              vaccinations: true,
-              clinicalRecords: true,
-              owner: { include: { patientProfile: true } },
-            },
-          }),
-          (this.db as any).pet.count({ where }),
-        ]);
-
-        return {
-          data: items.map((p: any) => this.mapPrismaPet(p)),
-          total,
-          page,
-          limit,
-        };
-      } catch (err: any) {
-        if (this.isStrictDatabasePersistence()) {
-          this.logger.error(`Postgres findPetsForVeterinarian failed in production: ${err.message}`, err.stack);
-          throw err;
-        }
-        this.logger.warn(`Postgres findPetsForVeterinarian failed, falling back to local store: ${err.message}`);
-      }
-    }
-
-    if (this.isStrictDatabasePersistence()) {
-      throw new Error('DatabaseService unavailable: Querying pets failed in production environment');
-    }
-
-    let items = Array.from(this.pets.values());
-    items = items.filter((p) => {
-      const hasClinical = (p.clinicalRecords || []).some((c) => c.doctorId === doctorId);
-      const hasVaccine = (p.vaccinations || []).some((v) => v.veterinarian === doctorId);
-      return hasClinical || hasVaccine;
-    });
-
-    if (filters.species) {
-      const s = filters.species.toUpperCase();
-      items = items.filter((p) => p.species.toUpperCase() === s);
-    }
-
-    if (filters.search) {
-      const q = filters.search.toLowerCase();
-      items = items.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          (p.breed && p.breed.toLowerCase().includes(q)) ||
-          (p.microchipId && p.microchipId.toLowerCase().includes(q)),
-      );
-    }
-
-    items.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
-
-    const total = items.length;
-    const startIndex = (page - 1) * limit;
-    const data = items.slice(startIndex, startIndex + limit);
-
-    return { data, total, page, limit };
+    const page = Number.isSafeInteger(filters.page) && filters.page! > 0 ? filters.page! : 1;
+    const limit = Number.isSafeInteger(filters.limit) && filters.limit! > 0 ? Math.min(filters.limit!, 100) : 20;
+    const ids = await this.findVeterinaryPetIds(doctorUserId, { ownerUserId: filters.ownerUserId });
+    if (!this.db || !ids.length) return { data: [], total: 0, page, limit };
+    const where: Prisma.PetWhereInput = {
+      id: { in: ids },
+      ownerUserId: filters.ownerUserId,
+      species: filters.species ? { equals: filters.species, mode: 'insensitive' } : undefined,
+      OR: filters.search ? [
+        { name: { contains: filters.search, mode: 'insensitive' } },
+        { breed: { contains: filters.search, mode: 'insensitive' } },
+        { microchipId: { contains: filters.search, mode: 'insensitive' } },
+      ] : undefined,
+    };
+    const [items, total] = await Promise.all([
+      this.db.pet.findMany({
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        include: {
+          vaccinations: true,
+          clinicalRecords: true,
+          owner: { include: { patientProfile: true } },
+        },
+      }),
+      this.db.pet.count({ where }),
+    ]);
+    return { data: items.map((item) => this.mapPrismaPet(item)), total, page, limit };
   }
 
   async findPetById(id: string): Promise<PetRecord | null> {
@@ -784,6 +785,240 @@ export class PetRepository implements IPetRepository {
       }
     }
     throw new Error('DatabaseService unavailable for createSpecies');
+  }
+
+  async getPetDocuments(petId: string, category?: string): Promise<PetDocumentRecord[]> {
+    if (!this.db) return [];
+    const normalizedFilter = category ? category.trim().toUpperCase() : '';
+    const rows = await (this.db as any).medicalRecord.findMany({
+      where: {
+        petId,
+        isDeleted: false,
+      },
+      include: {
+        attachments: {
+          where: { isDeleted: false },
+          select: {
+            id: true,
+            fileName: true,
+            originalName: true,
+            mimeType: true,
+            fileSize: true,
+            category: true,
+            virusScanStatus: true,
+          },
+        },
+        encounters: {
+          select: {
+            providerName: true,
+            facilityName: true,
+            encounterType: true,
+            encounterDate: true,
+          },
+          orderBy: { encounterDate: 'desc' },
+          take: 1,
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const parseOcrPayload = (raw?: string | null): Record<string, any> | null => {
+      if (!raw || typeof raw !== 'string') return null;
+      const trimmed = raw.trim();
+      if (!trimmed.startsWith('{')) return null;
+      try {
+        const parsed = JSON.parse(trimmed);
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const matchExplicitCategory = (
+      raw: unknown,
+    ): 'CLINICAL_RECORD' | 'MEDICAL_RECORD' | 'VACCINATION' | null => {
+      if (typeof raw !== 'string') return null;
+      const value = raw.trim().toUpperCase();
+      if (!value || value === 'PET' || value === 'GENERAL_MEDICAL') return null;
+      if (value === 'VACCINATION' || value.includes('VACCIN') || value.includes('IMMUNIZ')) {
+        return 'VACCINATION';
+      }
+      if (value === 'CLINICAL_RECORD' || value === 'CLINICAL RECORD') {
+        return 'CLINICAL_RECORD';
+      }
+      if (value === 'MEDICAL_RECORD' || value === 'MEDICAL RECORD') {
+        return 'MEDICAL_RECORD';
+      }
+      return null;
+    };
+
+    const classifyCategory = (
+      row: any,
+      ocr: Record<string, any> | null,
+    ): 'CLINICAL_RECORD' | 'MEDICAL_RECORD' | 'VACCINATION' => {
+      // 1. Honor explicit user-selected category persisted at upload time.
+      // Never allow OCR documentType or free-text title to override it.
+      for (const candidate of [
+        ocr?.petCategory,
+        ocr?.recordCategory,
+        ocr?.documentCategory,
+        ocr?.category,
+      ]) {
+        const matched = matchExplicitCategory(candidate);
+        if (matched) return matched;
+      }
+
+      // 2. Fallback for legacy records without explicit persisted category.
+      const legacyCandidates = [
+        ocr?.documentType,
+        ...(row.attachments || []).map((a: any) => a?.category),
+        row.title,
+      ]
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .map((v) => v.toUpperCase());
+
+      for (const value of legacyCandidates) {
+        if (value.includes('VACCIN') || value.includes('IMMUNIZ')) {
+          return 'VACCINATION';
+        }
+      }
+      for (const value of legacyCandidates) {
+        if (
+          value.includes('CLINICAL_RECORD') ||
+          value.includes('CLINICAL RECORD') ||
+          value.includes('CONSULTATION') ||
+          value.includes('ENCOUNTER') ||
+          value.includes('VET_VISIT') ||
+          value.includes('VET VISIT') ||
+          value.includes('EXAMINATION')
+        ) {
+          return 'CLINICAL_RECORD';
+        }
+      }
+      return 'MEDICAL_RECORD';
+    };
+
+    const mapped: PetDocumentRecord[] = (rows || []).map((row: any) => {
+      const ocr = parseOcrPayload(row.clinicalNotes);
+      const encounter = Array.isArray(row.encounters) && row.encounters.length > 0
+        ? row.encounters[0]
+        : null;
+      const categoryValue = classifyCategory(row, ocr);
+      const docType =
+        (typeof ocr?.documentType === 'string' && ocr.documentType.trim()) ||
+        (typeof encounter?.encounterType === 'string' && encounter.encounterType.trim()) ||
+        row.sourceType ||
+        categoryValue;
+      const docDate =
+        (typeof ocr?.documentDate === 'string' && ocr.documentDate.trim()) ||
+        (encounter?.encounterDate instanceof Date
+          ? encounter.encounterDate.toISOString()
+          : null) ||
+        (row.createdAt instanceof Date ? row.createdAt.toISOString() : null);
+
+      return {
+        id: row.id,
+        petId: row.petId,
+        title: row.title || (typeof ocr?.title === 'string' ? ocr.title : null) || 'Pet Document',
+        category: categoryValue,
+        recordType: docType,
+        documentType: docType,
+        documentDate: docDate,
+        sourceType: row.sourceType ?? null,
+        status: row.status ?? null,
+        isVerified: row.isVerified ?? false,
+        description:
+          (typeof ocr?.clinicalNotes === 'string' && ocr.clinicalNotes.trim()) ||
+          row.chiefComplaint ||
+          null,
+        notes:
+          typeof ocr?.clinicalNotes === 'string'
+            ? ocr.clinicalNotes
+            : ocr
+              ? null
+              : (row.clinicalNotes ?? null),
+        clinicalNotes: row.clinicalNotes ?? null,
+        chiefComplaint: row.chiefComplaint ?? null,
+        treatmentPlan: row.treatmentPlan ?? null,
+        followUpInstructions: row.followUpInstructions ?? null,
+        recordDate: docDate,
+        facilityName:
+          (typeof ocr?.facilityName === 'string' && ocr.facilityName.trim()) ||
+          encounter?.facilityName ||
+          null,
+        doctorName:
+          (typeof ocr?.attendingDoctor === 'string' && ocr.attendingDoctor.trim()) ||
+          encounter?.providerName ||
+          null,
+        extractedData: ocr,
+        createdAt: row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt),
+        attachments: (row.attachments || []).map((att: any) => ({
+          id: att.id,
+          fileName: att.fileName || 'Attachment',
+          originalName: att.originalName || att.fileName || 'Attachment',
+          mimeType: att.mimeType || 'application/octet-stream',
+          fileSize: att.fileSize ?? null,
+          category: att.category ?? null,
+          virusScanStatus: att.virusScanStatus ?? null,
+        })),
+      };
+    });
+
+    if (!normalizedFilter || normalizedFilter === 'ALL' || normalizedFilter === 'ALL_RECORDS') {
+      return mapped;
+    }
+    const targetCategory =
+      normalizedFilter === 'MEDICAL' || normalizedFilter === 'GENERAL_MEDICAL' || normalizedFilter === 'PET'
+        ? 'MEDICAL_RECORD'
+        : normalizedFilter === 'CLINICAL'
+          ? 'CLINICAL_RECORD'
+          : normalizedFilter;
+    return mapped.filter((doc) => doc.category === targetCategory);
+  }
+
+  async findPetDocumentAttachment(
+    petId: string,
+    documentId: string,
+    attachmentId: string,
+  ): Promise<PetDocumentAttachmentFileRecord | null> {
+    if (!this.db) return null;
+    const attachment = await (this.db as any).medicalAttachment.findFirst({
+      where: {
+        id: attachmentId,
+        medicalRecordId: documentId,
+        isDeleted: false,
+        medicalRecord: {
+          id: documentId,
+          petId,
+          isDeleted: false,
+        },
+      },
+      select: {
+        id: true,
+        medicalRecordId: true,
+        fileName: true,
+        originalName: true,
+        mimeType: true,
+        fileSize: true,
+        storageKey: true,
+        medicalRecord: {
+          select: {
+            petId: true,
+          },
+        },
+      },
+    });
+    if (!attachment || !attachment.medicalRecord?.petId) return null;
+    return {
+      id: attachment.id,
+      medicalRecordId: attachment.medicalRecordId,
+      petId: attachment.medicalRecord.petId,
+      fileName: attachment.fileName,
+      originalName: attachment.originalName || attachment.fileName,
+      mimeType: attachment.mimeType || 'application/octet-stream',
+      fileSize: attachment.fileSize || 0,
+      storageKey: attachment.storageKey || '',
+    };
   }
 
   async updateSpecies(id: string, updates: { label?: string; isActive?: boolean }): Promise<PetSpeciesRecord | null> {

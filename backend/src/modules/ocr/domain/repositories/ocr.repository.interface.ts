@@ -13,6 +13,8 @@ export interface IOcrRepository {
   verifyJobAccess(jobId: string, userId: string, roles: string[]): Promise<boolean>;
   findPatientProfileByUserId(userId: string): Promise<{ id: string; firstName?: string; lastName?: string; fullName?: string } | null>;
   findPatientProfileById(profileId: string): Promise<{ id: string; firstName?: string; lastName?: string; fullName?: string } | null>;
+  findPetById?(petId: string): Promise<{ id: string; name: string; ownerUserId: string; species?: string | null } | null>;
+  findFamilyMemberById?(familyMemberId: string): Promise<{ id: string; fullName: string; patientProfileId: string; status: string } | null>;
   findFirstPatientProfile(): Promise<{ id: string } | null>;
   findDoctorProfileByUserId(userId: string): Promise<{ id: string } | null>;
   createMedicalAttachment(data: any): Promise<any>;
@@ -21,6 +23,7 @@ export interface IOcrRepository {
 
   // Pages & Fields
   createPage(data: any): Promise<OCRPageEntity>;
+  updatePageMetadata?(pageId: string, processingMetadata: any): Promise<void>;
   createExtractedField(data: any): Promise<ExtractedFieldEntity>;
   findExtractedFieldsByJobId(ocrJobId: string): Promise<ExtractedFieldEntity[]>;
   findPagesByJobId(ocrJobId: string): Promise<OCRPageEntity[]>;

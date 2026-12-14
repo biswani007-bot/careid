@@ -63,11 +63,11 @@ void main() {
             expect(tester.takeException(), isNull);
             expect(find.text('Home'), findsOneWidget);
             expect(
-              find.text(isVet ? 'Pet Patients' : 'Patients'),
+              find.text('Patients'),
               findsOneWidget,
             );
             expect(
-              find.text(isVet ? 'Pet Visits' : 'Schedule'),
+              find.text(isVet ? 'Visits' : 'Schedule'),
               findsOneWidget,
             );
             expect(find.text('Profile'), findsOneWidget);

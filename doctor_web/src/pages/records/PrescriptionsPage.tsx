@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useSearchParams, useLocation, Link } from 'react-router-dom';
+import { formatClinicalNotesAsText } from '@/utils/clinicalNotesFormatter';
 import {
   Clock,
   ChevronLeft,
@@ -1273,7 +1274,10 @@ export const PrescriptionsPage: React.FC = () => {
                               <p><strong className="text-[#191c1d]">S:</strong> {r.chiefComplaint}</p>
                             )}
                             {r.clinicalNotes && (
-                              <p><strong className="text-[#191c1d]">O:</strong> {r.clinicalNotes}</p>
+                              <p className="whitespace-pre-line">
+                                <strong className="text-[#191c1d]">O:</strong>{' '}
+                                {formatClinicalNotesAsText(r.clinicalNotes) || r.clinicalNotes}
+                              </p>
                             )}
                             {r.treatmentPlan && (
                               <p className="text-[#00838f] font-semibold">

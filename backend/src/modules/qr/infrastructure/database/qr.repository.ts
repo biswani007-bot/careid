@@ -8,6 +8,7 @@ import {
   QrAuditLogEntity,
   PatientIdentityProfileEntity,
   FamilyMemberIdentityEntity,
+  PetIdentityEntity,
   QrSharedFieldsConfig,
 } from '../../domain/entities/qr.entity';
 
@@ -24,6 +25,7 @@ const VALID_ENTITY_TYPES = [
   'CUSTOM',
   'PATIENT_IDENTITY',
   'DEPENDENT_IDENTITY',
+  'PET_IDENTITY',
   'APPOINTMENT',
 ];
 
@@ -142,6 +144,7 @@ export class QrRepository implements IQrRepository {
         entityType: data.entityType as any,
         ownerId: data.ownerId,
         ...(data.familyMemberId !== undefined ? { familyMemberId: data.familyMemberId } : {}),
+        ...(data.petId !== undefined ? { petId: data.petId } : {}),
         token: data.token,
         ...(data.tokenHash !== undefined ? { tokenHash: data.tokenHash } : {}),
         ...(data.encryptedToken !== undefined ? { encryptedToken: data.encryptedToken } : {}),
@@ -159,7 +162,8 @@ export class QrRepository implements IQrRepository {
     const isIdentityQr =
       data.skipHistoryToken === true ||
       data.entityType === 'PATIENT_IDENTITY' ||
-      data.entityType === 'DEPENDENT_IDENTITY';
+      data.entityType === 'DEPENDENT_IDENTITY' ||
+      data.entityType === 'PET_IDENTITY';
     await this.createHistory({
       qrCodeId: created.id,
       action: 'GENERATED',
@@ -295,6 +299,105 @@ export class QrRepository implements IQrRepository {
       },
       orderBy: { createdAt: 'desc' },
     })) as unknown as QrCodeEntity[];
+  }
+
+  async findPetById(petId: string): Promise<PetIdentityEntity | null> {
+    if (!petId || typeof petId !== 'string') return null;
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(petId);
+    if (!isUuid) return null;
+    return (await (this.db as any).pet.findFirst({
+      where: { id: petId },
+      select: {
+        id: true,
+        ownerUserId: true,
+        name: true,
+        species: true,
+        breed: true,
+        age: true,
+        dob: true,
+        gender: true,
+        weight: true,
+        microchipId: true,
+        owner: {
+          select: {
+            id: true,
+            phone: true,
+            email: true,
+            status: true,
+            patientProfile: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                patientNumber: true,
+              },
+            },
+          },
+        },
+      },
+    })) as unknown as PetIdentityEntity | null;
+  }
+
+  async findActivePetQr(petId: string, environment: 'LOCAL' | 'LIVE'): Promise<QrCodeEntity | null> {
+    return (await this.db.qrCode.findFirst({
+      where: {
+        petId,
+        entityType: 'PET_IDENTITY' as any,
+        environment: environment as any,
+        status: 'ACTIVE',
+        isDeleted: false,
+      },
+      orderBy: { createdAt: 'desc' },
+    })) as unknown as QrCodeEntity | null;
+  }
+
+  async findLatestPetQr(petId: string, environment: 'LOCAL' | 'LIVE'): Promise<QrCodeEntity | null> {
+    return (await this.db.qrCode.findFirst({
+      where: {
+        petId,
+        entityType: 'PET_IDENTITY' as any,
+        environment: environment as any,
+        isDeleted: false,
+      },
+      orderBy: { createdAt: 'desc' },
+    })) as unknown as QrCodeEntity | null;
+  }
+
+  async hasVeterinaryPetAccess(doctorUserId: string, petId: string): Promise<boolean> {
+    if (!doctorUserId || !petId) return false;
+    const rows = await this.db.$queryRaw<{ id: string }[]>`
+      SELECT DISTINCT p.id
+      FROM pets p
+      JOIN doctor_profiles d ON d.user_id = ${doctorUserId}
+      JOIN users clinician ON clinician.id = d.user_id
+      WHERE NOT d.is_deleted
+        AND d.verification_status = 'VERIFIED'
+        AND d.clinical_practice_type = 'VETERINARY_MEDICINE'
+        AND clinician.status = 'ACTIVE'
+        AND (d.registration_expiry_date IS NULL OR d.registration_expiry_date >= NOW())
+        AND p.id = ${petId}
+        AND (
+          EXISTS (
+            SELECT 1 FROM pet_clinical_records r
+            WHERE r.pet_id = p.id AND r.doctor_id = d.user_id
+          )
+          OR EXISTS (
+            SELECT 1 FROM appointments a
+            JOIN patient_profiles booking ON booking.id = a.patient_profile_id
+            WHERE a.pet_id = p.id AND booking.user_id = p.owner_user_id
+              AND a.family_member_id IS NULL AND a.recipient_type IN ('SELF', 'PET')
+              AND NOT a.is_deleted AND a.status NOT IN ('CANCELLED', 'NO_SHOW')
+              AND (a.doctor_profile_id = d.id OR EXISTS (
+                SELECT 1 FROM doctor_facilities f
+                WHERE f.doctor_id = d.id AND f.facility_id = a.facility_id AND f.is_active
+                  AND (f.start_date IS NULL OR f.start_date <= NOW())
+                  AND (f.end_date IS NULL OR f.end_date >= NOW())
+              ))
+          )
+        )
+      LIMIT 1
+    `;
+    return rows.length > 0;
   }
 
   async updateQr(id: string, data: any): Promise<QrCodeEntity> {

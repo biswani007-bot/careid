@@ -19,6 +19,114 @@ class PatientProfileScreen extends StatefulWidget {
 
   const PatientProfileScreen({super.key, this.patientArg});
 
+  /// Classifies a backend medical-record payload into `medical`, `vision`,
+  /// `dental`, or `other` without shifting Dental/Vision/Pet/Insurance records.
+  static String classifyRecordCategory(Map<String, dynamic> rec) {
+    final category = (rec['category'] ?? '').toString().trim().toUpperCase();
+    final subCategory = (rec['subCategory'] ?? '')
+        .toString()
+        .trim()
+        .toUpperCase();
+    final recordType = (rec['recordType'] ?? '')
+        .toString()
+        .trim()
+        .toUpperCase();
+    final sourceType = (rec['sourceType'] ?? '')
+        .toString()
+        .trim()
+        .toUpperCase();
+    final attachments = rec['attachments'] as List?;
+    final attCategories = <String>{
+      if (attachments != null)
+        for (final att in attachments)
+          if (att is Map && att['category'] != null)
+            att['category'].toString().trim().toUpperCase(),
+    };
+    final encounters = rec['encounters'] as List?;
+    final encTypes = <String>{
+      if (encounters != null)
+        for (final enc in encounters)
+          if (enc is Map && enc['encounterType'] != null)
+            enc['encounterType'].toString().trim().toUpperCase(),
+    };
+
+    if (category.contains('VISION') ||
+        category.contains('OPTICAL') ||
+        category.contains('OPHTHALM') ||
+        category == 'EYE_TEST_REPORT' ||
+        subCategory.contains('VISION') ||
+        subCategory.contains('OPTICAL') ||
+        recordType.contains('VISION') ||
+        recordType.contains('OPTICAL') ||
+        attCategories.any(
+          (c) =>
+              c.contains('VISION') ||
+              c.contains('OPTICAL') ||
+              c.contains('EYE_') ||
+              c.contains('RETINAL') ||
+              c.contains('CONTACT_LENS'),
+        ) ||
+        encTypes.any((t) => t.contains('VISION') || t.contains('OPTICAL'))) {
+      return 'vision';
+    }
+
+    if (category.contains('DENTAL') ||
+        category.contains('DENTISTRY') ||
+        category.contains('ORAL') ||
+        subCategory.contains('DENTAL') ||
+        recordType.contains('DENTAL') ||
+        attCategories.any((c) => c.contains('DENTAL')) ||
+        encTypes.any((t) => t.contains('DENTAL'))) {
+      return 'dental';
+    }
+
+    if (category.contains('INSURANCE') ||
+        category == 'PET' ||
+        category.contains('VETERINARY')) {
+      return 'other';
+    }
+
+    const medicalTokens = <String>{
+      'GENERAL_MEDICAL',
+      'MEDICAL',
+      'MEDICAL_RECORD',
+      'GENERAL_MEDICAL_REPORT',
+      'HEALTH_RECORD',
+      'CLINICAL_VISIT',
+      'CLINICAL_NOTE',
+      'CLINICAL_REPORT',
+      'IMAGING_RECORD',
+      'MEDICAL_CERTIFICATE',
+      'DISCHARGE_SUMMARY',
+      'SURGICAL_HISTORY',
+      'PROCEDURE',
+      'CONSULTATION',
+      'IMMUNIZATION',
+      'LAB_REPORT',
+      'LAB_RESULT',
+      'RADIOLOGY',
+      'PRESCRIPTION',
+      'SCANNED_DOC',
+      'OTHER_MEDICAL',
+    };
+
+    if (medicalTokens.contains(category) ||
+        medicalTokens.contains(subCategory) ||
+        medicalTokens.contains(recordType) ||
+        sourceType == 'APPOINTMENT' ||
+        sourceType == 'DOCTOR_CONSULTATION' ||
+        sourceType == 'PATIENT_UPLOAD' ||
+        sourceType == 'OCR_IMPORT' ||
+        sourceType == 'PRESCRIBED BY DOCTOR' ||
+        sourceType == 'UPLOADED BY PATIENT' ||
+        attCategories.any(medicalTokens.contains) ||
+        encTypes.isNotEmpty) {
+      return 'medical';
+    }
+
+    return 'other';
+  }
+
   @override
   State<PatientProfileScreen> createState() => _PatientProfileScreenState();
 }
@@ -195,10 +303,19 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
 
   List<Map<String, dynamic>> _recordsList = [];
   List<Map<String, dynamic>> _timelineEvents = [];
+  bool _isLoadingRecords = false;
+  String? _recordsLoadError;
 
   Future<void> _loadPatientData(Patient patient) async {
     final requestSubjectKey = _subjectKeyFor(patient);
     if (patient.id.isNotEmpty && !patient.id.startsWith('p-figma')) {
+      if (mounted) {
+        setState(() {
+          _isLoadingRecords = true;
+          _recordsLoadError = null;
+        });
+      }
+      var recordsFetchFailed = false;
       try {
         final docService = DoctorService();
         final token = await SessionService().getAccessToken();
@@ -224,8 +341,11 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 .getFamilyClinicalSubjectPrescriptions(fmId)
                 .catchError((_) => <Map<String, dynamic>>[]),
             docService
-                .getFamilyClinicalSubjectMedicalRecords(fmId)
-                .catchError((_) => <Map<String, dynamic>>[]),
+                .getAllFamilyClinicalSubjectMedicalRecords(fmId)
+                .catchError((_) {
+                  recordsFetchFailed = true;
+                  return <Map<String, dynamic>>[];
+                }),
           ]);
           detail = results[0] as Map<String, dynamic>;
           vitalsList = results[1] as List<Map<String, dynamic>>;
@@ -247,8 +367,11 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 .getPatientInsuranceCards(bookingId)
                 .catchError((_) => <Map<String, dynamic>>[]),
             docService
-                .getPatientMedicalRecords(bookingId)
-                .catchError((_) => <Map<String, dynamic>>[]),
+                .getAllPatientMedicalRecords(bookingId)
+                .catchError((_) {
+                  recordsFetchFailed = true;
+                  return <Map<String, dynamic>>[];
+                }),
             docService
                 .getPatientTimeline(bookingId)
                 .catchError((_) => <Map<String, dynamic>>[]),
@@ -387,19 +510,34 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                     _activePatient!.relationship,
               );
             }
+            _recordsLoadError = recordsFetchFailed && _recordsList.isEmpty
+                ? 'Unable to load records. Please try again.'
+                : null;
           });
         }
-      } catch (_) {}
+      } catch (_) {
+        if (mounted && _loadedSubjectKey == requestSubjectKey) {
+          setState(() {
+            _recordsLoadError = _recordsList.isEmpty
+                ? 'Unable to load records. Please try again.'
+                : null;
+          });
+        }
+      } finally {
+        if (mounted && _loadedSubjectKey == requestSubjectKey) {
+          setState(() {
+            _isLoadingRecords = false;
+          });
+        }
+      }
     }
   }
 
   static const List<String> _tabs = [
     'Overview',
     'Records',
-    'Labs',
-    'Prescriptions',
+    'Consultation',
     'Insurance',
-    'Timeline',
   ];
 
   String? _getAuthorizedPhotoUrl(Patient patient) {
@@ -1038,15 +1176,13 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
       decoration: const BoxDecoration(
         border: Border(bottom: BorderSide(color: Color(0xFFE1E3E4), width: 1)),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        physics: const BouncingScrollPhysics(),
-        child: Row(
-          children: List.generate(_tabs.length, (index) {
-            final tabTitle = _tabs[index];
-            final isSelected = _selectedTabIndex == index;
+      child: Row(
+        children: List.generate(_tabs.length, (index) {
+          final tabTitle = _tabs[index];
+          final isSelected = _selectedTabIndex == index;
 
-            return InkWell(
+          return Expanded(
+            child: InkWell(
               onTap: () {
                 setState(() {
                   _selectedTabIndex = index;
@@ -1056,11 +1192,8 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 top: Radius.circular(8),
               ),
               child: Container(
-                margin: EdgeInsets.only(
-                  right: index == _tabs.length - 1 ? 0 : 8,
-                ),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
+                  horizontal: 4,
                   vertical: 10,
                 ),
                 decoration: BoxDecoration(
@@ -1073,23 +1206,30 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                     ),
                   ),
                 ),
-                child: Text(
-                  tabTitle,
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 14,
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                    letterSpacing: 0.1,
-                    height: 20 / 14,
-                    color: isSelected
-                        ? const Color(0xFF28006D)
-                        : const Color(0xFF494552),
+                alignment: Alignment.center,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    tabTitle,
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 13.5,
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                      letterSpacing: 0.1,
+                      height: 20 / 13.5,
+                      color: isSelected
+                          ? const Color(0xFF28006D)
+                          : const Color(0xFF494552),
+                    ),
                   ),
                 ),
               ),
-            );
-          }),
-        ),
+            ),
+          );
+        }),
       ),
     );
   }
@@ -1098,14 +1238,10 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
     switch (_selectedTabIndex) {
       case 1: // Records
         return [_buildRecordsTabContent(context, patient)];
-      case 2: // Labs
-        return [_buildLabsTabContent(context, patient)];
-      case 3: // Prescriptions
+      case 2: // Consultation (preserves existing prescription content)
         return [_buildPrescriptionsTabContent(context, patient)];
-      case 4: // Insurance
+      case 3: // Insurance
         return [_buildInsuranceCard()];
-      case 5: // Timeline
-        return [_buildTimelineTabContent(context, patient)];
       case 0: // Overview
       default:
         return [
@@ -1132,98 +1268,69 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
     (id: 'dental', label: 'Dental'),
   ];
 
-  String _classifyRecordCategory(Map<String, dynamic> rec) {
-    final category = (rec['category'] ?? '').toString().trim().toUpperCase();
-    final subCategory = (rec['subCategory'] ?? '')
-        .toString()
-        .trim()
-        .toUpperCase();
-    final recordType = (rec['recordType'] ?? '')
-        .toString()
-        .trim()
-        .toUpperCase();
-    final sourceType = (rec['sourceType'] ?? '')
-        .toString()
-        .trim()
-        .toUpperCase();
-    final attachments = rec['attachments'] as List?;
-    final attCategories = <String>{
-      if (attachments != null)
-        for (final att in attachments)
-          if (att is Map && att['category'] != null)
-            att['category'].toString().trim().toUpperCase(),
-    };
-    final encounters = rec['encounters'] as List?;
-    final encTypes = <String>{
-      if (encounters != null)
-        for (final enc in encounters)
-          if (enc is Map && enc['encounterType'] != null)
-            enc['encounterType'].toString().trim().toUpperCase(),
-    };
-
-    if (category.contains('VISION') ||
-        category.contains('OPTICAL') ||
-        category.contains('OPHTHALM') ||
-        category == 'EYE_TEST_REPORT' ||
-        subCategory.contains('VISION') ||
-        subCategory.contains('OPTICAL') ||
-        recordType.contains('VISION') ||
-        recordType.contains('OPTICAL') ||
-        attCategories.contains('EYE_TEST_REPORT') ||
-        attCategories.contains('OPTICAL_PRESCRIPTION') ||
-        encTypes.any((t) => t.contains('VISION') || t.contains('OPTICAL'))) {
-      return 'vision';
-    }
-
-    if (category.contains('DENTAL') ||
-        category.contains('DENTISTRY') ||
-        category.contains('ORAL') ||
-        subCategory.contains('DENTAL') ||
-        recordType.contains('DENTAL') ||
-        attCategories.contains('DENTAL_REPORT') ||
-        attCategories.contains('DENTAL_PRESCRIPTION') ||
-        encTypes.any((t) => t.contains('DENTAL'))) {
-      return 'dental';
-    }
-
-    if (category == 'GENERAL_MEDICAL' ||
-        category == 'MEDICAL' ||
-        category == 'MEDICAL_RECORD' ||
-        category == 'GENERAL_MEDICAL_REPORT' ||
-        category == 'HEALTH_RECORD' ||
-        category == 'CLINICAL_VISIT' ||
-        category == 'CLINICAL_NOTE' ||
-        category == 'IMMUNIZATION' ||
-        category == 'LAB_REPORT' ||
-        category == 'LAB_RESULT' ||
-        category == 'RADIOLOGY' ||
-        category == 'PRESCRIPTION' ||
-        category == 'SCANNED_DOC' ||
-        recordType == 'GENERAL_MEDICAL' ||
-        recordType == 'MEDICAL' ||
-        recordType == 'MEDICAL_RECORD' ||
-        recordType == 'HEALTH_RECORD' ||
-        recordType == 'CLINICAL_VISIT' ||
-        recordType == 'LAB_REPORT' ||
-        recordType == 'LAB_RESULT' ||
-        recordType == 'RADIOLOGY' ||
-        recordType == 'PRESCRIPTION' ||
-        sourceType == 'APPOINTMENT' ||
-        sourceType == 'PRESCRIBED BY DOCTOR' ||
-        sourceType == 'UPLOADED BY PATIENT' ||
-        attCategories.contains('GENERAL_MEDICAL_REPORT') ||
-        attCategories.contains('CLINICAL_NOTE') ||
-        attCategories.contains('LAB_RESULT') ||
-        attCategories.contains('RADIOLOGY') ||
-        attCategories.contains('PRESCRIPTION') ||
-        attCategories.contains('SCANNED_DOC')) {
-      return 'medical';
-    }
-
-    return 'other';
-  }
+  String _classifyRecordCategory(Map<String, dynamic> rec) =>
+      PatientProfileScreen.classifyRecordCategory(rec);
 
   Widget _buildRecordsTabContent(BuildContext context, Patient patient) {
+    if (_isLoadingRecords && _recordsList.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+        ),
+        child: const Column(
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2.5,
+                color: Color(0xFF28006D),
+              ),
+            ),
+            SizedBox(height: 12),
+            Text(
+              'Loading medical records...',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                color: Color(0xFF7A7583),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_recordsLoadError != null && _recordsList.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+        ),
+        child: Column(
+          children: [
+            Text(
+              _recordsLoadError!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                color: Color(0xFF7A7583),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: () => _loadPatientData(patient),
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+
     if (_recordsList.isEmpty) {
       return Container(
         padding: const EdgeInsets.all(24),
@@ -3226,14 +3333,9 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
             Builder(
               builder: (_) {
                 final ocrRaw = (insuranceItem['ocrStatus'] ?? '')
-                    .toString()
-                    .trim()
-                    .toUpperCase();
-                final verRaw = (insuranceItem['verificationStatus'] ?? '')
                     .toString()
                     .trim()
                     .toUpperCase();
@@ -3245,66 +3347,34 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 } else if (ocrRaw.isNotEmpty) {
                   ocrLabel = 'Pending';
                 }
-                final verLabel = verRaw == 'VERIFIED'
-                    ? 'Verified'
-                    : (verRaw == 'REJECTED' || verRaw == 'DENIED')
-                    ? 'Rejected'
-                    : (verRaw == 'PENDING' || verRaw == 'IN_PROGRESS')
-                    ? 'Pending'
-                    : 'Not verified';
-                final isVer = verRaw == 'VERIFIED';
-                return Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    if (ocrLabel.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: ocrLabel == 'Approved'
-                              ? const Color(0xFFE6F4F1)
-                              : const Color(0xFFF3F4F5),
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: Text(
-                          'Document OCR: $ocrLabel',
-                          style: TextStyle(
-                            fontFamily: 'Plus Jakarta Sans',
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: ocrLabel == 'Approved'
-                                ? const Color(0xFF006971)
-                                : const Color(0xFF494552),
-                          ),
-                        ),
-                      ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isVer
-                            ? const Color(0xFFE6F4F1)
-                            : const Color(0xFFFFF4E5),
-                        borderRadius: BorderRadius.circular(9999),
-                      ),
-                      child: Text(
-                        'Insurance Verification: $verLabel',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: isVer
-                              ? const Color(0xFF006971)
-                              : const Color(0xFF92400E),
-                        ),
+                if (ocrLabel.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                return Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: ocrLabel == 'Approved'
+                          ? const Color(0xFFE6F4F1)
+                          : const Color(0xFFF3F4F5),
+                      borderRadius: BorderRadius.circular(9999),
+                    ),
+                    child: Text(
+                      'Document OCR: $ocrLabel',
+                      style: TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: ocrLabel == 'Approved'
+                            ? const Color(0xFF006971)
+                            : const Color(0xFF494552),
                       ),
                     ),
-                  ],
+                  ),
                 );
               },
             ),
@@ -3616,8 +3686,17 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        LayoutBuilder(
+        FutureBuilder<bool>(
+          future: SessionService().isVeterinarianSession(),
+          initialData: false,
+          builder: (context, snapshot) {
+            if (snapshot.data == true) {
+              return const SizedBox.shrink();
+            }
+            return Column(
+              children: [
+                const SizedBox(height: 12),
+                LayoutBuilder(
           builder: (context, constraints) {
             final stackVertically = constraints.maxWidth < 340;
             final createOfferBtn = OutlinedButton.icon(
@@ -3692,6 +3771,10 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 Expanded(child: createOfferBtn),
                 const SizedBox(width: 10),
                 Expanded(child: viewOffersBtn),
+              ],
+            );
+          },
+        ),
               ],
             );
           },

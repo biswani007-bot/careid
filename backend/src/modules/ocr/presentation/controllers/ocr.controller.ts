@@ -234,6 +234,28 @@ export class OCRController {
     return this.ocrJobService.getJobsRequiringReview(caller);
   }
 
+  @Post('jobs/:jobId/reevaluate-subject')
+  @HttpCode(HttpStatus.OK)
+  @Roles('PATIENT', 'ADMIN', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Re-evaluate OCR job identity against the selected PET or FAMILY_MEMBER subject' })
+  @ApiParam({ name: 'jobId', description: 'OCR Job ID' })
+  async reevaluateSubjectIdentity(
+    @Req() req: any,
+    @Param('jobId') jobId: string,
+    @Body() body: { recipientType?: string; petId?: string; familyMemberId?: string },
+  ): Promise<OCRJobResponseDto> {
+    const userId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.ocrJobService.reevaluateJobSubjectIdentity({
+      ocrJobId: jobId,
+      userId,
+      roles,
+      recipientType: body?.recipientType || 'SELF',
+      petId: body?.petId,
+      familyMemberId: body?.familyMemberId,
+    });
+  }
+
   @Post('review/:jobId')
   @HttpCode(HttpStatus.OK)
   @Roles('ADMIN', 'SUPER_ADMIN', 'DOCTOR', 'STAFF')
@@ -347,6 +369,9 @@ export class OCRController {
       userId: req?.user?.userId || req?.user?.id,
       targetProfileId: body?.targetProfileId || body?.patientProfileId,
       targetPatientName: body?.targetPatientName,
+      recipientType: body?.recipientType,
+      petId: body?.petId,
+      familyMemberId: body?.familyMemberId,
       documentType: 'HEALTH_RECORD',
       fields,
       overallConfidence: result.confidence ?? 0,
@@ -393,6 +418,9 @@ export class OCRController {
       userId: req?.user?.userId || req?.user?.id,
       targetProfileId: body?.targetProfileId || body?.patientProfileId,
       targetPatientName: body?.targetPatientName,
+      recipientType: body?.recipientType,
+      petId: body?.petId,
+      familyMemberId: body?.familyMemberId,
       documentType: 'DENTAL',
       fields,
       overallConfidence: result.confidence ?? 0,
@@ -440,6 +468,9 @@ export class OCRController {
       userId: req?.user?.userId || req?.user?.id,
       targetProfileId: body?.targetProfileId || body?.patientProfileId,
       targetPatientName: body?.targetPatientName,
+      recipientType: body?.recipientType,
+      petId: body?.petId,
+      familyMemberId: body?.familyMemberId,
       documentType: 'VISION',
       fields,
       overallConfidence: result.confidence ?? 0,
@@ -479,6 +510,9 @@ export class OCRController {
       userId: req?.user?.userId || req?.user?.id,
       targetProfileId: body?.targetProfileId || body?.patientProfileId,
       targetPatientName: body?.targetPatientName,
+      recipientType: body?.recipientType,
+      petId: body?.petId,
+      familyMemberId: body?.familyMemberId,
       documentType: result.documentCategory,
       fields: result.fields,
       overallConfidence: result.confidence ?? 0,

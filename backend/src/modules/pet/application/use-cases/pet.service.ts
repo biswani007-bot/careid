@@ -1,12 +1,32 @@
-import { Injectable, NotFoundException, ForbiddenException, ConflictException, Inject, Optional, Logger } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
+import { PaginationQueryDto } from '@common/dto/pagination.dto';
+import { BadRequestException, Injectable, NotFoundException, ForbiddenException, ConflictException, Inject, Optional, Logger } from '@nestjs/common';
+import { AppointmentStatus, Prisma } from '@prisma/client';
 import { IPetRepository } from '../../domain/repositories/pet.repository.interface';
 import { DatabaseService } from '../../../../database/database.service';
 import {
   CreatePetDto, UpdatePetDto, AddPetVaccinationDto, PetResponseDto, PetVaccinationResponseDto,
-  CreatePetClinicalRecordDto, PetClinicalRecordResponseDto, PetTimelineItemDto,
+  CreatePetClinicalRecordDto, PetClinicalRecordResponseDto, PetTimelineItemDto, VeterinaryAppointmentQueryDto,
 } from '../../presentation/dto/pet.dto';
 import { CreateSpeciesDto, PetSpeciesResponseDto } from '../../presentation/dto/species.dto';
 import { PetRecord, PetVaccination, PetClinicalRecord } from '../../domain/entities/pet.entity';
+
+interface VeterinaryAppointmentRow {
+  id: string;
+  petId: string;
+  petName: string;
+  species: string;
+  guardianName: string | null;
+  appointmentDate: string;
+  startTime: string;
+  endTime: string;
+  timezone: string | null;
+  reason: string | null;
+  status: AppointmentStatus;
+  total: number;
+  remaining: number;
+}
 
 @Injectable()
 export class PetService {
@@ -18,6 +38,56 @@ export class PetService {
     @Optional()
     private readonly db?: DatabaseService,
   ) {}
+
+  async getAssignedAppointments(userId: string | undefined, query: VeterinaryAppointmentQueryDto) {
+    if (!this.db || !userId) {
+      throw new ForbiddenException('Veterinary appointment authorization unavailable');
+    }
+    const doctor = await this.db.doctorProfile.findFirst({
+      where: {
+        userId,
+        isDeleted: false,
+        verificationStatus: 'VERIFIED',
+        clinicalPracticeType: 'VETERINARY_MEDICINE',
+        user: { status: 'ACTIVE' },
+        OR: [{ registrationExpiryDate: null }, { registrationExpiryDate: { gte: new Date() } }],
+      },
+      select: { id: true },
+    });
+    if (!doctor) {
+      throw new ForbiddenException('An active, verified veterinary profile is required');
+    }
+
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const dateFilter = query.date
+      ? Prisma.sql`AND a.appointment_date >= ${query.date}::date
+          AND a.appointment_date < ${query.date}::date + INTERVAL '1 day'`
+      : Prisma.empty;
+    // Compare the persisted booking account and pet owner before projecting guardian data.
+    const rows = await this.db.$queryRaw<VeterinaryAppointmentRow[]>(Prisma.sql`
+      SELECT a.id, p.id AS "petId", p.name AS "petName", p.species,
+        NULLIF(TRIM(CONCAT_WS(' ', pp.first_name, pp.last_name)), '') AS "guardianName",
+        TO_CHAR(a.appointment_date, 'YYYY-MM-DD') AS "appointmentDate",
+        a.start_time AS "startTime", a.end_time AS "endTime", a.timezone, a.reason, a.status,
+        COUNT(*) OVER ()::int AS total,
+        (COUNT(*) FILTER (WHERE a.status IN ('SCHEDULED', 'CONFIRMED', 'IN_PROGRESS', 'RESCHEDULED')) OVER ())::int AS remaining
+      FROM appointments a
+      JOIN pets p ON p.id = a.pet_id
+      JOIN patient_profiles pp ON pp.id = a.patient_profile_id AND pp.user_id = p.owner_user_id
+      WHERE a.doctor_profile_id = ${doctor.id} AND NOT a.is_deleted
+        AND a.family_member_id IS NULL AND a.recipient_type IN ('SELF', 'PET')
+        ${dateFilter}
+      ORDER BY a.appointment_date DESC, a.start_time ASC, a.id ASC
+      LIMIT ${limit + 1} OFFSET ${(page - 1) * limit}
+    `);
+    return {
+      items: rows.slice(0, limit).map(({ total: _total, remaining: _remaining, ...item }) => item),
+      hasMore: rows.length > limit,
+      total: rows[0]?.total ?? 0,
+      remaining: rows[0]?.remaining ?? 0,
+    };
+  }
 
   private isAdmin(roles: string[]): boolean {
     return (roles || []).some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r.toUpperCase()));
@@ -65,140 +135,41 @@ export class PetService {
     }
   }
 
-  async assertVeterinaryAccreditation(userId: string, roles: string[]): Promise<void> {
-    if (this.isAdmin(roles)) {
-      return;
-    }
-    const isVet = await this.isVeterinarian(userId, roles);
-    if (!isVet) {
-      throw new ForbiddenException(
-        'Veterinary clinical access denied: Ordinary human healthcare providers are not authorized for veterinary records without veterinary clinical accreditation and care relationship',
-      );
-    }
-    if (this.db) {
-      const doctorProfile = await (this.db as any).doctorProfile.findFirst({
-        where: { userId, isDeleted: false },
-        select: {
-          verificationStatus: true,
-          user: { select: { status: true } },
-        },
-      });
-      if (
-        doctorProfile &&
-        (doctorProfile.verificationStatus !== 'VERIFIED' ||
-          (doctorProfile.user?.status && doctorProfile.user.status !== 'ACTIVE'))
-      ) {
-        throw new ForbiddenException(
-          'Veterinary clinical access restricted: License verification and active account status are required.',
-        );
-      }
-    }
+  private async findAccreditedVeterinaryProfile(userId: string) {
+    return this.db?.doctorProfile.findFirst({
+      where: {
+        userId,
+        isDeleted: false,
+        verificationStatus: 'VERIFIED',
+        clinicalPracticeType: 'VETERINARY_MEDICINE',
+        user: { status: 'ACTIVE' },
+        OR: [{ registrationExpiryDate: null }, { registrationExpiryDate: { gte: new Date() } }],
+      },
+      select: { fullName: true },
+    });
   }
 
-  /**
-   * Verifies legitimate veterinary clinical authorization to access a pet's records.
-   * Strictly enforces veterinary accreditation and care-relationship boundaries:
-   * 1. Direct ownership (patient owns pet)
-   * 2. Administrative oversight (ADMIN / SUPER_ADMIN)
-   * 3. Prior clinical care (clinician authored prior clinical record for this pet)
-   * 4. Prior vaccination (clinician administered prior vaccination for this pet)
-   * 5. Ordinary human-health doctors (e.g. general medicine, cardiology) are strictly barred
-   *    from automatic access, even if they have an active appointment with the pet's human owner.
-   * 6. Accredited veterinary clinicians (explicit VET role or veterinary DoctorProfile) require
-   *    an active care assignment, appointment, or shared clinical facility.
-   */
-  async verifyPetAccess(pet: PetRecord, userId: string, roles: string[]): Promise<void> {
-    if (this.isAdmin(roles)) {
-      return;
+  async assertVeterinaryAccreditation(userId: string, roles: string[]) {
+    if (this.isAdmin(roles)) return;
+    const profile = await this.findAccreditedVeterinaryProfile(userId);
+    if (!profile) throw new ForbiddenException('An active, verified veterinary profile is required');
+    return profile;
+  }
+
+  async getVeterinaryPetOwners(userId: string | undefined, query: PaginationQueryDto) {
+    if (!userId) throw new ForbiddenException('Veterinary owner directory authorization unavailable');
+    // Existing administrative pet access does not confer access to this clinician directory.
+    await this.assertVeterinaryAccreditation(userId, []);
+    return this.petRepo.findVeterinaryPetOwners(userId, query.page ?? 1, query.limit ?? 20);
+  }
+
+  async verifyPetAccess(pet: PetRecord, userId: string, roles: string[]) {
+    if (this.isAdmin(roles) || pet.ownerUserId === userId) return;
+    const profile = await this.assertVeterinaryAccreditation(userId, roles);
+    if (!(await this.petRepo.hasVeterinaryPetAccess(userId, pet.id))) {
+      throw new ForbiddenException('No authorized veterinary care relationship with this animal');
     }
-
-    if (pet.ownerUserId === userId) {
-      return;
-    }
-
-    // 1. Prior clinical record authored by this clinician on this specific pet
-    const hasAuthoredRecord = (pet.clinicalRecords || []).some((c) => c.doctorId === userId);
-    if (hasAuthoredRecord) {
-      return;
-    }
-
-    // 2. Prior vaccination administered by this clinician on this specific pet
-    const hasAdministeredVaccine = (pet.vaccinations || []).some(
-      (v) => v.veterinarian === userId || (v as any).doctorId === userId,
-    );
-    if (hasAdministeredVaccine) {
-      return;
-    }
-
-    // 3. Verify veterinary clinical accreditation (distinct from human-health doctors)
-    const hasVetRole = this.isExplicitVeterinaryRole(roles);
-    let isVetAccredited = hasVetRole;
-    let doctorProfile: any = null;
-
-    if (this.db) {
-      try {
-        doctorProfile = await (this.db as any).doctorProfile.findFirst({
-          where: { userId },
-          select: {
-            id: true,
-            primarySpecialization: true,
-            department: true,
-            secondarySpecializations: true,
-            subSpecializations: true,
-            facilities: { select: { facilityId: true } },
-          },
-        });
-
-        if (doctorProfile && this.isVeterinarySpecialization(doctorProfile)) {
-          isVetAccredited = true;
-        }
-      } catch (e: any) {
-        this.logger.warn({ msg: 'doctorProfile lookup error during pet access check', err: e?.message });
-      }
-    }
-
-    // Ordinary human healthcare providers are strictly barred from automatic access to pet records
-    if (!isVetAccredited) {
-      throw new ForbiddenException(
-        'Veterinary clinical access denied: Ordinary human healthcare providers are not authorized for veterinary records without veterinary clinical accreditation and care relationship',
-      );
-    }
-
-    // 4. For accredited veterinary clinicians, verify active care assignment or facility relationship
-    if (this.db && doctorProfile) {
-      try {
-        const directAppointment = await (this.db as any).appointment.findFirst({
-          where: {
-            doctorProfileId: doctorProfile.id,
-            patientProfile: { userId: pet.ownerUserId },
-            isDeleted: false,
-          },
-        });
-        if (directAppointment) {
-          return;
-        }
-
-        const facilityIds = (doctorProfile.facilities || []).map((fd: any) => fd.facilityId);
-        if (facilityIds.length > 0) {
-          const sharedFacilityAppointment = await (this.db as any).appointment.findFirst({
-            where: {
-              facilityId: { in: facilityIds },
-              patientProfile: { userId: pet.ownerUserId },
-              isDeleted: false,
-            },
-          });
-          if (sharedFacilityAppointment) {
-            return;
-          }
-        }
-      } catch (e: any) {
-        this.logger.warn({ msg: 'Appointment lookup error during pet access check', err: e?.message });
-      }
-    }
-
-    throw new ForbiddenException(
-      'Veterinary clinical access denied: No authorized care assignment, prior treatment record, or facility relationship with this pet',
-    );
+    return profile;
   }
 
   private mapVaccinationToDto(v: PetVaccination): PetVaccinationResponseDto {
@@ -329,24 +300,7 @@ export class PetService {
       };
     }
 
-    let facilityIds: string[] = [];
-    if (this.db) {
-      try {
-        const doctorProfile = await (this.db as any).doctorProfile.findFirst({
-          where: { userId: doctorId },
-          select: {
-            facilities: { select: { facilityId: true } },
-          },
-        });
-        facilityIds = Array.from(
-          new Set<string>((doctorProfile?.facilities || []).map((f: any) => f.facilityId).filter(Boolean)),
-        );
-      } catch (err: any) {
-        this.logger.warn({ msg: 'Failed to resolve facility affiliations for veterinarian', err: err?.message });
-      }
-    }
-
-    const res = await this.petRepo.findPetsForVeterinarian(doctorId, facilityIds, query);
+    const res = await this.petRepo.findPetsForVeterinarian(doctorId, query);
     return {
       data: res.data.map((p) => this.mapPetToDto(p)),
       total: res.total,
@@ -468,17 +422,25 @@ export class PetService {
       throw new ForbiddenException('Only licensed veterinarians may add veterinary clinical records');
     }
 
-    await this.verifyPetAccess(pet, userId, roles);
+    // Ownership allows managing a pet profile, but does not confer clinical authoring privileges.
+    const profile = this.isAdmin(roles)
+      ? await this.findAccreditedVeterinaryProfile(userId)
+      : pet.ownerUserId === userId
+        ? await this.assertVeterinaryAccreditation(userId, roles)
+        : await this.verifyPetAccess(pet, userId, roles);
+
+    const diagnosis = dto.diagnosis.trim();
+    if (!diagnosis) throw new BadRequestException('Clinical diagnosis is required');
 
     const created = await this.petRepo.addClinicalRecord(petId, {
       petId,
       doctorId: userId,
-      doctorName: (dto as any).doctorName || 'Dr. Attending Clinician',
-      diagnosis: dto.diagnosis,
+      doctorName: profile?.fullName?.trim() || undefined,
+      diagnosis,
       treatmentPlan: dto.treatmentPlan || null,
       notes: dto.notes || null,
-      weightKg: dto.weightKg || null,
-      temperatureC: dto.temperatureC || null,
+      weightKg: dto.weightKg ?? null,
+      temperatureC: dto.temperatureC ?? null,
     });
 
     if (!created) {
@@ -520,6 +482,64 @@ export class PetService {
       temperatureC: c.temperatureC !== null ? c.temperatureC : undefined,
       createdAt: c.createdAt.toISOString(),
     }));
+  }
+
+  async getPetDocuments(petId: string, userId: string, roles: string[], category?: string) {
+    const pet = await this.petRepo.findPetById(petId);
+    if (!pet) {
+      throw new NotFoundException(`Pet with ID ${petId} not found`);
+    }
+    await this.verifyPetAccess(pet, userId, roles);
+    if (!this.petRepo.getPetDocuments) {
+      return [];
+    }
+    const docs = await this.petRepo.getPetDocuments(petId, category);
+    return docs.map((d) => ({
+      ...d,
+      createdAt: d.createdAt.toISOString(),
+    }));
+  }
+
+  async servePetDocumentAttachment(
+    petId: string,
+    documentId: string,
+    attachmentId: string,
+    userId: string,
+    roles: string[],
+    res: any,
+  ): Promise<void> {
+    const pet = await this.petRepo.findPetById(petId);
+    if (!pet) {
+      throw new NotFoundException(`Pet with ID ${petId} not found`);
+    }
+    await this.verifyPetAccess(pet, userId, roles);
+
+    if (!this.petRepo.findPetDocumentAttachment) {
+      throw new NotFoundException('Attachment retrieval is unavailable');
+    }
+    const attachment = await this.petRepo.findPetDocumentAttachment(petId, documentId, attachmentId);
+    if (!attachment || attachment.petId !== petId) {
+      throw new NotFoundException('Document attachment not found for this pet');
+    }
+
+    const safeName = path.basename(attachment.fileName);
+    if (!safeName || safeName.includes('..') || !/^att-[a-zA-Z0-9_.-]+$/i.test(safeName)) {
+      throw new BadRequestException('Invalid attachment file reference');
+    }
+    const uploadDir = path.resolve(process.cwd(), 'data', 'uploads', 'attachments');
+    const filePath = path.resolve(uploadDir, safeName);
+    if (!filePath.startsWith(uploadDir)) {
+      throw new BadRequestException('Invalid attachment file path');
+    }
+    if (!fs.existsSync(filePath)) {
+      throw new NotFoundException('Attachment file not found in storage');
+    }
+
+    res.setHeader('Content-Type', attachment.mimeType || 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${safeName.replace(/"/g, '')}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    fs.createReadStream(filePath).pipe(res);
   }
 
   async getPetTimeline(petId: string, userId: string, roles: string[]): Promise<PetTimelineItemDto[]> {
@@ -571,59 +591,18 @@ export class PetService {
     doctorId: string,
     roles: string[],
   ): Promise<PetResponseDto[]> {
-    let ownerUserId = patientProfileId;
-    if (this.db) {
-      try {
-        const profile = await (this.db as any).patientProfile.findUnique({
-          where: { id: patientProfileId },
-          select: { userId: true },
-        });
-        if (profile?.userId) {
-          ownerUserId = profile.userId;
-        }
-      } catch {
-        // Fallback to patientProfileId
-      }
+    const profile = await this.db?.patientProfile.findUnique({
+      where: { id: patientProfileId },
+      select: { userId: true },
+    });
+    if (!profile) throw new NotFoundException('Patient profile not found');
+    if (this.isAdmin(roles) || profile.userId === doctorId) {
+      const res = await this.petRepo.findPets({ ownerUserId: profile.userId, limit: 100 });
+      return res.data.map((pet) => this.mapPetToDto(pet));
     }
-
-    if (!this.isAdmin(roles)) {
-      await this.assertVeterinaryAccreditation(doctorId, roles);
-
-      if (this.db) {
-        try {
-          const doctorProfile = await (this.db as any).doctorProfile.findFirst({
-            where: { userId: doctorId },
-            select: { id: true, facilities: { select: { facilityId: true } } },
-          });
-          if (doctorProfile) {
-            const hasAppt = await (this.db as any).appointment.findFirst({
-              where: {
-                doctorProfileId: doctorProfile.id,
-                patientProfileId,
-                isDeleted: false,
-              },
-            });
-            const facilityIds = (doctorProfile.facilities || []).map((fd: any) => fd.facilityId);
-            const hasSharedFacility = facilityIds.length > 0 && await (this.db as any).appointment.findFirst({
-              where: {
-                facilityId: { in: facilityIds },
-                patientProfileId,
-                isDeleted: false,
-              },
-            });
-
-            if (!hasAppt && !hasSharedFacility) {
-              throw new ForbiddenException('Veterinary access denied: Doctor is not affiliated with this patient');
-            }
-          }
-        } catch (err: any) {
-          if (err instanceof ForbiddenException) throw err;
-        }
-      }
-    }
-
-    const res = await this.petRepo.findPets({ ownerUserId, limit: 100 });
-    return res.data.map((p) => this.mapPetToDto(p));
+    await this.assertVeterinaryAccreditation(doctorId, roles);
+    const res = await this.petRepo.findPetsForVeterinarian(doctorId, { ownerUserId: profile.userId, limit: 100 });
+    return res.data.map((pet) => this.mapPetToDto(pet));
   }
 
   // ─── Dynamic Species Methods ──────────────────────────────────────────────

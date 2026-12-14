@@ -56,6 +56,7 @@ describe('GoogleWalletService & Controller (R3)', () => {
     process.env.GOOGLE_WALLET_ISSUER_ID = '3388000000023253229';
     process.env.GOOGLE_WALLET_ENVIRONMENT = 'TEST';
     delete process.env.GOOGLE_WALLET_VERIFY_IN_TEST;
+    delete process.env.GOOGLE_WALLET_LOGO_URL;
     global.fetch = originalFetch;
 
     mockExistsSync.mockImplementation((p: any) => p === fakeCredPath);
@@ -102,13 +103,71 @@ describe('GoogleWalletService & Controller (R3)', () => {
     expect(payloadJson.payload.genericClasses).toHaveLength(1);
     expect(payloadJson.payload.genericObjects).toHaveLength(1);
     const obj = payloadJson.payload.genericObjects[0];
+    const cls = payloadJson.payload.genericClasses[0];
     expect(obj.classId).toBe(res.classId);
+    expect(obj.cardTitle.defaultValue.value).toBe('CareID Digital Health ID');
+    expect(obj.cardTitle.defaultValue.value).not.toContain('TEST MODE');
     expect(obj.header.defaultValue.value).toBe('Aarav Sharma');
-    expect(obj.subheader.defaultValue.value).toBe('CID-10001 • TEST MODE');
+    expect(obj.subheader.defaultValue.value).toBe('CID-10001');
+    expect(obj.subheader.defaultValue.value).not.toContain('TEST MODE');
+    expect(obj.hexBackgroundColor).toBe('#5B14B8');
+    expect(obj.logo).toBeUndefined();
+    expect(obj.textModulesData).toEqual([
+      { id: 'subject_scope', header: 'SCOPE', body: 'SELF' },
+    ]);
+    expect(obj.textModulesData.find((m: any) => m.header === 'MODE')).toBeUndefined();
+    expect(obj.barcode).toEqual({ type: 'QR_CODE', value: 'CID-10001' });
+    expect(cls.classTemplateInfo.cardTemplateOverride.cardRowTemplateInfos[0]).toEqual({
+      oneItem: {
+        item: {
+          firstValue: {
+            fields: [{ fieldPath: "object.textModulesData['subject_scope']" }],
+          },
+        },
+      },
+    });
     expect(JSON.stringify(payloadJson)).not.toContain('Test Patient');
     expect(JSON.stringify(payloadJson)).not.toContain('CAREID-TEST-001');
     expect(JSON.stringify(payloadJson)).not.toContain('private_key');
     expect(JSON.stringify(payloadJson)).not.toContain('diagnosis');
+  });
+
+  it('includes logo when GOOGLE_WALLET_LOGO_URL is a valid HTTPS URL and omits it for non-HTTPS URLs', async () => {
+    process.env.GOOGLE_WALLET_LOGO_URL = 'https://cdn.example.com/careid-logo.png';
+    const resWithLogo = await service.createSaveLink('user-1', {});
+    const jwtWithLogo = resWithLogo.saveUrl.replace('https://pay.google.com/gp/v/save/', '');
+    const payloadWithLogo = JSON.parse(
+      Buffer.from(jwtWithLogo.split('.')[1], 'base64url').toString('utf8'),
+    );
+    const objWithLogo = payloadWithLogo.payload.genericObjects[0];
+    expect(objWithLogo.logo).toEqual({
+      sourceUri: { uri: 'https://cdn.example.com/careid-logo.png' },
+      contentDescription: {
+        defaultValue: { language: 'en-US', value: 'CareID Logo' },
+      },
+    });
+    expect(objWithLogo.hexBackgroundColor).toBe('#5B14B8');
+
+    process.env.GOOGLE_WALLET_LOGO_URL = 'http://cdn.example.com/careid-logo.png';
+    const resHttpLogo = await service.createSaveLink('user-1', {});
+    const jwtHttpLogo = resHttpLogo.saveUrl.replace('https://pay.google.com/gp/v/save/', '');
+    const payloadHttpLogo = JSON.parse(
+      Buffer.from(jwtHttpLogo.split('.')[1], 'base64url').toString('utf8'),
+    );
+    expect(payloadHttpLogo.payload.genericObjects[0].logo).toBeUndefined();
+  });
+
+  it('normalizes GOOGLE_WALLET_ENVIRONMENT safely without changing classId or objectId', async () => {
+    process.env.GOOGLE_WALLET_ENVIRONMENT = 'Production';
+    const resProd = await service.createSaveLink('user-1', {});
+    expect(resProd.environment).toBe('PRODUCTION');
+    expect(resProd.classId).toBe('3388000000023253229.careid_health_id_test_v1');
+    expect(resProd.objectId).toBe('3388000000023253229.careid_self_pat-prof-1');
+
+    process.env.GOOGLE_WALLET_ENVIRONMENT = 'invalid-value';
+    const resInvalid = await service.createSaveLink('user-1', {});
+    expect(resInvalid.environment).toBe('TEST');
+    expect(resInvalid.classId).toBe('3388000000023253229.careid_health_id_test_v1');
   });
 
   it('generates shared classId and distinct FAMILY_MEMBER objectId with dependent name for owned active member', async () => {
@@ -133,9 +192,18 @@ describe('GoogleWalletService & Controller (R3)', () => {
     const jwt = res.saveUrl.replace('https://pay.google.com/gp/v/save/', '');
     const payloadJson = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'));
     const obj = payloadJson.payload.genericObjects[0];
+    expect(obj.cardTitle.defaultValue.value).toBe('CareID Digital Health ID');
     expect(obj.header.defaultValue.value).toBe('Riya Sharma');
     expect(obj.subheader.defaultValue.value).toContain('CID-10001-FM-');
-    expect(obj.textModulesData[0].body).toBe('FAMILY_MEMBER (DAUGHTER)');
+    expect(obj.subheader.defaultValue.value).not.toContain('TEST MODE');
+    expect(obj.hexBackgroundColor).toBe('#5B14B8');
+    expect(obj.textModulesData).toEqual([
+      { id: 'subject_scope', header: 'SCOPE', body: 'FAMILY_MEMBER (DAUGHTER)' },
+    ]);
+    expect(obj.barcode).toEqual({
+      type: 'QR_CODE',
+      value: obj.subheader.defaultValue.value,
+    });
   });
 
   it('rejects foreign familyMemberId with ForbiddenException and inactive with BadRequestException', async () => {

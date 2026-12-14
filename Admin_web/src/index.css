@@ -36,10 +36,12 @@
   --shadow-card: 0px 4px 12px 0px rgba(40, 0, 109, 0.05);
 }
 
-*, *::before, *::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
+@layer base {
+  *, *::before, *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
 }
 
 html, body {

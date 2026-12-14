@@ -61,10 +61,11 @@ void main() {
       await tester.pump();
 
       expect(find.text('Home'), findsOneWidget);
-      expect(find.text('Pet Patients'), findsOneWidget);
-      expect(find.text('Pet Visits'), findsOneWidget);
+      expect(find.text('Patients'), findsOneWidget);
+      expect(find.text('Visits'), findsOneWidget);
       expect(find.text('Profile'), findsOneWidget);
-      expect(find.text('Patients'), findsNothing);
+      expect(find.text('Pet Patients'), findsNothing);
+      expect(find.text('Pet Visits'), findsNothing);
 
       await tester.pumpWidget(
         const MaterialApp(
@@ -115,7 +116,9 @@ void main() {
       expect(find.text('PET PATIENTS'), findsOneWidget);
       expect(find.text('Find Pet Patient'), findsOneWidget);
       expect(find.text('Pet Patients'), findsWidgets);
-      expect(find.text('Pet Visits'), findsOneWidget);
+      expect(find.text('Patients'), findsOneWidget);
+      expect(find.text('Visits'), findsOneWidget);
+      expect(find.text('Pet Visits'), findsNothing);
       expect(find.text('Create Treatment Offer'), findsNothing);
     });
   });

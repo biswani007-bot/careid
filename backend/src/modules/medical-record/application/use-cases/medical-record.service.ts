@@ -32,6 +32,7 @@ import { B2StorageService } from '@modules/storage/infrastructure/b2-storage.ser
 import { ClinicalPdfBuilder } from '@common/utils/clinical-pdf.builder';
 import { Optional } from '@nestjs/common';
 import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
+import { MedicalAttachmentEntity, MedicalRecordEntity } from '../../domain/entities/medical-record.entity';
 import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
 @Injectable()
@@ -57,6 +58,25 @@ export class MedicalRecordService {
       throw new NotFoundException('Patient profile not found. Please complete registration first.');
     }
     return profile.id;
+  }
+
+  private async checkPetRecordBoundary(record: MedicalRecordEntity, userId: string, roles: string[]): Promise<void> {
+    if (!record.petId || roles.some((role) => ['ADMIN', 'SUPER_ADMIN'].includes(role))) return;
+    const pet = await this.repository.findPetById?.(record.petId);
+    if (pet?.ownerUserId !== userId || record.familyMemberId || await this.resolveProfile(userId) !== record.patientProfileId) {
+      throw new ForbiddenException('Animal record access requires the exact authorized animal and owner');
+    }
+  }
+
+  private async checkPetAttachmentBoundary(attachment: MedicalAttachmentEntity, userId: string, roles: string[]): Promise<void> {
+    if (!attachment.medicalRecordId) return;
+    const parent = await this.repository.findRecordById(attachment.medicalRecordId, true);
+    if (!parent) throw new ForbiddenException('Attachment record ownership unavailable');
+    if (!parent.petId) return;
+    if (parent.isDeleted || attachment.patientProfileId !== parent.patientProfileId || attachment.familyMemberId) {
+      throw new ForbiddenException('Animal attachment subject cannot be verified');
+    }
+    await this.checkPetRecordBoundary(parent, userId, roles);
   }
 
   private calculateBmi(heightCm?: number, weightKg?: number): number | undefined {
@@ -677,7 +697,13 @@ export class MedicalRecordService {
       let target: any = records[0];
       if (!target) {
         const direct = await this.repository.findRecordById(recordIds[0]);
-        if (direct && direct.patientProfileId === profile.id && !direct.isDeleted) {
+        if (
+          direct &&
+          direct.patientProfileId === profile.id &&
+          !direct.isDeleted &&
+          (direct.familyMemberId ?? null) === (resolvedSubject.familyMemberId ?? null) &&
+          (direct.petId ?? null) === (resolvedSubject.petId ?? null)
+        ) {
           target = direct;
         }
       }
@@ -758,6 +784,7 @@ export class MedicalRecordService {
     const record = await this.repository.findRecordById(recordId);
 
     if (!record) throw new NotFoundException('Medical record not found');
+    await this.checkPetRecordBoundary(record, userId, upperRoles);
 
     if (isAdmin) {
       return this.mapRecord(record, false);
@@ -1006,6 +1033,7 @@ export class MedicalRecordService {
     if (recordId) {
       existingRecord = await this.repository.findRecordById(recordId);
       if (!existingRecord) throw new NotFoundException('Target medical record not found');
+      await this.checkPetRecordBoundary(existingRecord, userId, upperRoles);
     }
 
     if (!isStaffOrDoctorOrAdmin) {
@@ -1256,6 +1284,7 @@ export class MedicalRecordService {
         : null;
 
     if (!attachment) throw new NotFoundException('Attachment not found');
+    await this.checkPetAttachmentBoundary(attachment, callerUserId, upperRoles);
     let effectiveScanStatus = attachment.virusScanStatus;
     if ((effectiveScanStatus === 'PENDING' || effectiveScanStatus === 'SCAN_FAILED') && this.antivirusScanner) {
       try {
@@ -1496,6 +1525,7 @@ export class MedicalRecordService {
 
     const record = await this.repository.findRecordById(recordId);
     if (!record) throw new NotFoundException('Medical record not found');
+    await this.checkPetRecordBoundary(record, userId, upperRoles);
 
     const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
     const isClinicianOrStaff = upperRoles.some((r) =>
@@ -1546,6 +1576,7 @@ export class MedicalRecordService {
     const attachment = await this.repository.findAttachmentById(attachmentId);
     if (!attachment) throw new NotFoundException('Attachment not found');
 
+    await this.checkPetAttachmentBoundary(attachment, userId, upperRoles);
     const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
     const isClinicianOrStaff = upperRoles.some((r) =>
       ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
@@ -1675,6 +1706,7 @@ export class MedicalRecordService {
     if (!attachment) {
       throw new NotFoundException('Attachment not found');
     }
+    await this.checkPetAttachmentBoundary(attachment, callerUserId, upperRoles);
     let effectiveScanStatus = attachment.virusScanStatus;
     if ((effectiveScanStatus === 'PENDING' || effectiveScanStatus === 'SCAN_FAILED') && this.antivirusScanner) {
       try {
@@ -1746,23 +1778,47 @@ export class MedicalRecordService {
     });
   }
 
-  // ─── Stage 17: Document Procedure Details (Cath Lab / Intra-Op) ────────────
-  async addEncounterProcedure(
+  private async resolveAndAuthorizeEncounterRecord(
     userId: string,
     encounterOrRecordId: string,
-    dto: ProcedureDto,
-  ): Promise<any> {
+    actionLabel: string,
+  ): Promise<{ targetRecordId: string; encounter: any }> {
     const encounter = await this.repository.findEncounterById(encounterOrRecordId);
     let targetRecordId: string;
+    let targetRecord: any;
     if (encounter) {
       targetRecordId = encounter.medicalRecordId;
+      targetRecord = await this.repository.findRecordById(targetRecordId);
     } else {
       const record = await this.repository.findRecordById(encounterOrRecordId);
       if (!record) {
         throw new NotFoundException(`Encounter or Medical Record '${encounterOrRecordId}' not found`);
       }
       targetRecordId = record.id;
+      targetRecord = record;
     }
+    if (!targetRecord) {
+      throw new NotFoundException(`Medical Record '${targetRecordId}' not found`);
+    }
+    await this.checkPetRecordBoundary(targetRecord, userId, ['DOCTOR']);
+    const hasAccess = await this.repository.verifyDoctorAccessToPatient(userId, targetRecord.patientProfileId);
+    if (!hasAccess) {
+      throw new ForbiddenException(`You are not authorized to ${actionLabel} on this clinical record`);
+    }
+    return { targetRecordId, encounter };
+  }
+
+  // ─── Stage 17: Document Procedure Details (Cath Lab / Intra-Op) ────────────
+  async addEncounterProcedure(
+    userId: string,
+    encounterOrRecordId: string,
+    dto: ProcedureDto,
+  ): Promise<any> {
+    const { targetRecordId, encounter } = await this.resolveAndAuthorizeEncounterRecord(
+      userId,
+      encounterOrRecordId,
+      'document procedures',
+    );
 
     const created = await this.repository.addProcedureToRecord(targetRecordId, dto);
 
@@ -1793,17 +1849,11 @@ export class MedicalRecordService {
     encounterOrRecordId: string,
     dto: VitalSignsDto,
   ): Promise<any> {
-    const encounter = await this.repository.findEncounterById(encounterOrRecordId);
-    let targetRecordId: string;
-    if (encounter) {
-      targetRecordId = encounter.medicalRecordId;
-    } else {
-      const record = await this.repository.findRecordById(encounterOrRecordId);
-      if (!record) {
-        throw new NotFoundException(`Encounter or Medical Record '${encounterOrRecordId}' not found`);
-      }
-      targetRecordId = record.id;
-    }
+    const { targetRecordId, encounter } = await this.resolveAndAuthorizeEncounterRecord(
+      userId,
+      encounterOrRecordId,
+      'record hemodynamics',
+    );
 
     const created = await this.repository.addVitalSignsToRecord(targetRecordId, dto);
 
@@ -1850,6 +1900,8 @@ export class MedicalRecordService {
     if (!record) {
       throw new NotFoundException(`Medical record '${recordId}' not found`);
     }
+    await this.checkPetRecordBoundary(record, userId, upperRoles);
+
 
     const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
     const isClinicianOrStaff = upperRoles.some((r) =>
@@ -1931,6 +1983,8 @@ export class MedicalRecordService {
     if (!record) {
       throw new NotFoundException(`Medical record '${recordId}' not found`);
     }
+    await this.checkPetRecordBoundary(record, userId, upperRoles);
+
 
     const isAdmin = upperRoles.some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r));
     const isClinicianOrStaff = upperRoles.some((r) =>
@@ -2030,6 +2084,8 @@ export class MedicalRecordService {
     if (!record) {
       throw new NotFoundException(`Medical record '${recordId}' not found`);
     }
+    await this.checkPetRecordBoundary(record, userId, upperRoles);
+
 
     await this.verifyRecordShareAccess(
       userId,
@@ -2088,6 +2144,8 @@ export class MedicalRecordService {
     if (!record) {
       throw new NotFoundException(`Medical record '${recordId}' not found`);
     }
+    await this.checkPetRecordBoundary(record, userId, upperRoles);
+
 
     await this.verifyRecordShareAccess(
       userId,
@@ -2130,6 +2188,8 @@ export class MedicalRecordService {
     if (!record) {
       throw new NotFoundException(`Medical record '${recordId}' not found`);
     }
+    await this.checkPetRecordBoundary(record, userId, upperRoles);
+
 
     await this.verifyRecordShareAccess(
       userId,

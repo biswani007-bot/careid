@@ -1,12 +1,13 @@
-import '../../data/services/careid_api_services.dart';
+import 'package:flutter/material.dart';
+import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
 import '../../core/theme/app_responsive.dart';
 import '../../core/widgets/app_bottom_nav.dart';
-import 'package:flutter/material.dart';
-import '../../core/routes/app_routes.dart';
-import '../../data/mock_data.dart';
+import '../../data/models/api_models.dart';
 import '../../data/models/clinical_models.dart';
+import '../../data/services/careid_api_services.dart';
 import 'filter_records_bottom_sheet.dart';
+import 'pet_document_detail_screen.dart';
 
 /// PET Records Screen
 /// Exact Figma Source of Truth: Node 10:7985 ("Pet Records - Timeline")
@@ -21,22 +22,42 @@ class PetRecordsScreen extends StatefulWidget {
 }
 
 class _PetRecordsScreenState extends State<PetRecordsScreen> {
-  int _selectedCategoryIndex = 2; // "Pets" is active (Node 10:8039)
+  // ignore: unused_field
+  static const int _defaultCategoryIndex = 0;
   late final TextEditingController _searchController;
   late final FocusNode _searchFocusNode;
   bool _isNavigating = false;
+  bool _didInitRoute = false;
+  bool _isLoading = true;
+  bool _isVetSession = false;
+  bool _lockedToPet = false;
+  bool _accessDenied = false;
+  String? _errorMessage;
+  List<PetItem> _pets = const [];
+  PetItem? _selectedPet;
+  List<PetClinicalRecordItem> _clinicalRecords = const [];
+  List<PetVaccinationItem> _vaccinations = const [];
+  List<Map<String, dynamic>> _petDocuments = const [];
 
-  /// Categories matching Figma node 10:8032:
-  /// All Records, Medical, Pets (active), Dental, Vision, Clinical Notes, Lab Reports
+  /// Categories matching Figma node 10:8032 (non-vet fallback unused in vet PetRecords)
+  // ignore: unused_field
   final List<String> _categories = [
     'All Records',
     'Medical',
-    'Pets',
     'Dental',
     'Vision',
-    'Clinical Notes',
-    'Lab Reports',
   ];
+
+  int _selectedCategoryIndex = 0; // "All Records"
+
+  static const List<String> _vetCategories = [
+    'All Records',
+    'Clinical Record',
+    'Medical Record',
+    'Vaccination',
+  ];
+
+  List<String> get _activeCategories => _vetCategories;
 
   @override
   void initState() {
@@ -46,18 +67,180 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
     _searchController.addListener(() {
       setState(() {});
     });
-    _loadLivePets();
   }
 
-  Future<void> _loadLivePets() async {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_didInitRoute) return;
+    _didInitRoute = true;
+    String? initialPetId;
+    if (widget.patientArg != null) {
+      initialPetId = widget.patientArg!.id;
+    } else {
+      final args = ModalRoute.of(context)?.settings.arguments;
+      if (args is Patient) {
+        initialPetId = args.id;
+      } else if (args is PetItem) {
+        initialPetId = args.id;
+      } else if (args is String) {
+        initialPetId = args;
+      } else if (args is Map<String, dynamic>) {
+        if (args['lockedToPet'] == true || args['source']?.toString() == 'qr_scan') {
+          _lockedToPet = true;
+          _selectedCategoryIndex = 0; // "Medical"
+        }
+        if (args['petId'] is String) {
+          initialPetId = args['petId'] as String;
+        } else if (args['patient'] is Patient) {
+          initialPetId = (args['patient'] as Patient).id;
+        } else if (args['patientId'] is String) {
+          initialPetId = args['patientId'] as String;
+        }
+      }
+    }
+    _loadLivePets(initialPetId: initialPetId);
+  }
+
+  Future<void> _loadLivePets({String? initialPetId}) async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+        _accessDenied = false;
+      });
+    }
     try {
       final isVet = await SessionService().isVeterinarianSession();
-      if (isVet) {
-        await PetService().getVeterinaryPetsDirectory(limit: 50);
-      } else {
-        await PetService().getPets();
+      if (_lockedToPet) {
+        if (initialPetId == null || initialPetId.trim().isEmpty) {
+          if (!mounted) return;
+          setState(() {
+            _isVetSession = isVet;
+            _pets = const [];
+            _selectedPet = null;
+            _clinicalRecords = const [];
+            _vaccinations = const [];
+            _petDocuments = const [];
+            _accessDenied = true;
+            _errorMessage = 'Verified pet identity is required.';
+            _isLoading = false;
+          });
+          return;
+        }
+        final scannedPet = await PetService().getPetById(initialPetId.trim());
+        if (scannedPet == null) {
+          if (!mounted) return;
+          setState(() {
+            _isVetSession = isVet;
+            _pets = const [];
+            _selectedPet = null;
+            _clinicalRecords = const [];
+            _vaccinations = const [];
+            _petDocuments = const [];
+            _accessDenied = true;
+            _errorMessage = 'Access denied or pet profile is unavailable.';
+            _isLoading = false;
+          });
+          return;
+        }
+        if (!mounted) return;
+        setState(() {
+          _isVetSession = isVet;
+          _pets = [scannedPet];
+          _selectedPet = scannedPet;
+        });
+        await _loadPetChart(scannedPet.id);
+        return;
       }
-    } catch (_) {}
+
+      final pets = isVet
+          ? await PetService().getVeterinaryPetsDirectory(limit: 100)
+          : await PetService().getPets();
+      PetItem? selected;
+      if (pets.isNotEmpty) {
+        if (initialPetId != null && initialPetId.isNotEmpty) {
+          for (final pet in pets) {
+            if (pet.id == initialPetId) {
+              selected = pet;
+              break;
+            }
+          }
+        }
+        selected ??= pets.first;
+      }
+      if (!mounted) return;
+      setState(() {
+        _isVetSession = isVet;
+        _pets = pets;
+        _selectedPet = selected;
+      });
+      if (selected != null) {
+        await _loadPetChart(selected.id);
+      } else if (mounted) {
+        setState(() {
+          _clinicalRecords = const [];
+          _vaccinations = const [];
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Unable to load pet records right now.';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _loadPetChart(String petId) async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+    }
+    try {
+      final petDetail = await PetService().getPetById(petId);
+      List<PetClinicalRecordItem> records =
+          petDetail?.clinicalRecords ?? const [];
+      List<PetVaccinationItem> vaccinations =
+          petDetail?.vaccinations ?? const [];
+      if (records.isEmpty || vaccinations.isEmpty) {
+        final results = await Future.wait([
+          if (records.isEmpty)
+            PetService().getPetClinicalRecords(petId)
+          else
+            Future.value(records),
+          if (vaccinations.isEmpty)
+            PetService().getPetVaccinations(petId)
+          else
+            Future.value(vaccinations),
+        ]);
+        records = results[0] as List<PetClinicalRecordItem>;
+        vaccinations = results[1] as List<PetVaccinationItem>;
+      }
+      final documentsFuture = PetService()
+          .getPetDocuments(petId)
+          .catchError((_) => <Map<String, dynamic>>[]);
+      final documents = await documentsFuture;
+      if (!mounted) return;
+      setState(() {
+        if (petDetail != null) {
+          _selectedPet = petDetail;
+        }
+        _clinicalRecords = records;
+        _vaccinations = vaccinations;
+        _petDocuments = documents;
+        _isLoading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Unable to load pet clinical chart.';
+        _isLoading = false;
+      });
+    }
   }
 
   @override
@@ -69,46 +252,195 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
 
   Patient _resolvePatient(BuildContext context) {
     if (widget.patientArg != null) return widget.patientArg!;
-    final args = ModalRoute.of(context)?.settings.arguments;
-    if (args is Patient) return args;
-    if (args is Map<String, dynamic>) {
-      if (args['patient'] is Patient) return args['patient'] as Patient;
-      if (args['patientId'] is String) {
-        final pid = args['patientId'] as String;
-        try {
-          return MockData.patients.firstWhere((p) => p.id == pid);
-        } catch (_) {}
-      }
-      if (args['record'] is MedicalRecordItem) {
-        final rec = args['record'] as MedicalRecordItem;
-        try {
-          return MockData.patients.firstWhere((p) => p.id == rec.patientId);
-        } catch (_) {}
-      }
+    final pet = _selectedPet;
+    if (pet != null) {
+      return Patient(
+        id: pet.id,
+        name: pet.name,
+        careId: pet.microchipNumber ?? pet.id,
+        age: pet.age ?? 0,
+        gender: pet.gender ?? 'Unknown',
+        bloodGroup: pet.species,
+        clinicalSubjectType: 'PET',
+        guardianName: pet.ownerName,
+      );
     }
-    if (args is MedicalRecordItem) {
-      try {
-        return MockData.patients.firstWhere((p) => p.id == args.patientId);
-      } catch (_) {}
-    }
-    if (args is String) {
-      try {
-        return MockData.patients.firstWhere(
-          (p) => p.id == args || p.careId == args,
-        );
-      } catch (_) {}
-    }
-    return MockData.patients.first;
+    return const Patient(
+      id: 'pet',
+      name: 'Pet Patient',
+      careId: '',
+      age: 0,
+      gender: 'Unknown',
+      bloodGroup: 'Pet',
+      clinicalSubjectType: 'PET',
+    );
+  }
+
+  String _formatDateLabel(DateTime? dt) {
+    if (dt == null) return 'Date unavailable';
+    final local = dt.toLocal();
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    return '${months[local.month - 1]} ${local.day}, ${local.year}';
   }
 
   List<_PetTimelineItem> _getPetTimelineItems(Patient patient) {
-    final List<_PetTimelineItem> defaultItems = [];
+    final activeCategories = _activeCategories;
+    final category = activeCategories[
+        _selectedCategoryIndex.clamp(0, activeCategories.length - 1)];
 
-    // If search is active, filter items
+    final List<_PetTimelineItem> items = [];
+    final includeEncounters =
+        category == 'All Records' || category == 'Clinical Record';
+    final includeVaccinations =
+        category == 'All Records' || category == 'Vaccination';
+
+    if (includeEncounters) {
+      for (int i = 0; i < _clinicalRecords.length; i++) {
+        final rec = _clinicalRecords[i];
+        final vitalsParts = <String>[];
+        if (rec.weightKg != null) vitalsParts.add('${rec.weightKg} kg');
+        if (rec.temperatureC != null) vitalsParts.add('${rec.temperatureC} °C');
+        final subtitleParts = <String>[
+          if (rec.treatmentPlan != null && rec.treatmentPlan!.trim().isNotEmpty)
+            rec.treatmentPlan!.trim(),
+          if (vitalsParts.isNotEmpty) vitalsParts.join(' • '),
+        ];
+        final notesText = [
+          if (rec.treatmentPlan != null && rec.treatmentPlan!.trim().isNotEmpty)
+            'Treatment Plan: ${rec.treatmentPlan!.trim()}',
+          if (rec.notes != null && rec.notes!.trim().isNotEmpty)
+            'Notes: ${rec.notes!.trim()}',
+          if (vitalsParts.isNotEmpty) 'Vitals: ${vitalsParts.join(', ')}',
+        ].join('\n');
+
+        items.add(
+          _PetTimelineItem(
+            record: MedicalRecordItem(
+              id: rec.id,
+              patientId: patient.id,
+              title: rec.diagnosis,
+              category: 'Veterinary Encounter',
+              date: _formatDateLabel(DateTime.tryParse(rec.createdAt)),
+              doctor: rec.doctorName ?? 'Veterinarian',
+              facility: 'CareID Veterinary Clinic',
+              summary: notesText.isNotEmpty ? notesText : rec.diagnosis,
+            ),
+            subtitle: subtitleParts.isNotEmpty
+                ? subtitleParts.join(' • ')
+                : 'Veterinary Clinical Encounter',
+            status: 'Encounter',
+            isVerified: true,
+            isLatest: i == 0,
+            iconData: Icons.medical_services_outlined,
+          ),
+        );
+      }
+    }
+
+    if (includeVaccinations) {
+      for (final vax in _vaccinations) {
+        final dueDate =
+            vax.dueDate != null ? DateTime.tryParse(vax.dueDate!) : null;
+        final dueLabel = dueDate != null
+            ? 'Next due: ${_formatDateLabel(dueDate)}'
+            : 'Next due: Not scheduled';
+        final administeredDate = DateTime.tryParse(vax.administeredDate);
+        items.add(
+          _PetTimelineItem(
+            record: MedicalRecordItem(
+              id: vax.id,
+              patientId: patient.id,
+              title: vax.vaccineName,
+              category: 'Vaccination',
+              date: _formatDateLabel(administeredDate),
+              doctor: vax.veterinarian ?? 'CareID Veterinary',
+              facility: vax.clinicName ?? 'CareID Veterinary Clinic',
+              summary: [
+                'Vaccine: ${vax.vaccineName}',
+                'Administered: ${_formatDateLabel(administeredDate)}',
+                dueLabel,
+                if (vax.batchNumber != null && vax.batchNumber!.isNotEmpty)
+                  'Batch: ${vax.batchNumber}',
+              ].join('\n'),
+            ),
+            subtitle: dueLabel,
+            status: 'Vaccination',
+            isVerified: true,
+            isLatest: items.isEmpty,
+            iconData: Icons.vaccines_outlined,
+          ),
+        );
+      }
+    }
+
+    for (final doc in _petDocuments) {
+      final docCat = (doc['category'] ?? 'MEDICAL_RECORD').toString().toUpperCase();
+      final normalizedDocCat = docCat == 'MEDICAL' ? 'MEDICAL_RECORD' : docCat;
+      final matchesCategory =
+          category == 'All Records' ||
+          (category == 'Clinical Record' && normalizedDocCat == 'CLINICAL_RECORD') ||
+          (category == 'Medical Record' && normalizedDocCat == 'MEDICAL_RECORD') ||
+          (category == 'Vaccination' && normalizedDocCat == 'VACCINATION');
+      if (!matchesCategory) continue;
+
+      final title = (doc['title'] ?? 'Uploaded Document').toString();
+      final dateStr = (doc['recordDate'] ?? doc['createdAt'])?.toString();
+      final parsedDate = dateStr != null ? DateTime.tryParse(dateStr) : null;
+      final attachments = doc['attachments'] is List
+          ? (doc['attachments'] as List).whereType<Map>().toList()
+          : const <Map>[];
+      final attachmentLabel = attachments.isNotEmpty
+          ? (attachments.first['originalName'] ?? attachments.first['fileName'] ?? 'Attached document').toString()
+          : normalizedDocCat.replaceAll('_', ' ');
+      final notes = (doc['description'] ?? doc['notes'] ?? '').toString().trim();
+
+      items.add(
+        _PetTimelineItem(
+          record: MedicalRecordItem(
+            id: (doc['id'] ?? '').toString(),
+            patientId: patient.id,
+            title: title,
+            category: normalizedDocCat.replaceAll('_', ' '),
+            date: _formatDateLabel(parsedDate),
+            doctor: (doc['doctorName'] ?? 'Guardian Upload').toString(),
+            facility: (doc['facilityName'] ?? 'Patient App Upload').toString(),
+            summary: notes.isNotEmpty ? notes : attachmentLabel,
+          ),
+          subtitle: attachmentLabel,
+          status: normalizedDocCat == 'VACCINATION'
+              ? 'Vaccination'
+              : (normalizedDocCat == 'CLINICAL_RECORD'
+                  ? 'Clinical Record'
+                  : 'Medical Record'),
+          isVerified: doc['isVerified'] == true,
+          isLatest: items.isEmpty,
+          iconData: normalizedDocCat == 'VACCINATION'
+              ? Icons.vaccines_outlined
+              : (normalizedDocCat == 'CLINICAL_RECORD'
+                  ? Icons.medical_services_outlined
+                  : Icons.description_outlined),
+          documentData: doc,
+        ),
+      );
+    }
+
     final query = _searchController.text.trim().toLowerCase();
-    if (query.isEmpty) return defaultItems;
+    if (query.isEmpty) return items;
 
-    return defaultItems.where((item) {
+    return items.where((item) {
       final r = item.record;
       return r.title.toLowerCase().contains(query) ||
           item.subtitle.toLowerCase().contains(query) ||
@@ -171,8 +503,31 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             // 2. Large Heading: "Pet Records" (Figma Node 10:8023)
-                            _buildHeading(),
-                            const SizedBox(height: 24),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Expanded(child: _buildHeading()),
+                                if (_isVetSession && _selectedPet != null)
+                                  FilledButton.icon(
+                                    onPressed: _openAddEncounterSheet,
+                                    icon: const Icon(Icons.add, size: 18),
+                                    label: const Text('Encounter'),
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: const Color(0xFF28006D),
+                                      foregroundColor: Colors.white,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                        vertical: 10,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+
+                            // Pet selector & summary card
+                            _buildPetSelectorAndSummary(),
+                            const SizedBox(height: 16),
 
                             // 3. Search Bar with Filter (Figma Node 10:8025)
                             _buildSearchBar(),
@@ -183,7 +538,52 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
                             const SizedBox(height: 32),
 
                             // 5. Timeline Section (Figma Node 10:8045)
-                            _buildTimelineSection(petItems),
+                            if (_isLoading)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 48),
+                                child: Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                              )
+                            else if (_errorMessage != null)
+                              Center(
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 32,
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      if (_accessDenied) ...[
+                                        const Icon(
+                                          Icons.lock_outline_rounded,
+                                          size: 40,
+                                          color: Color(0xFFBA1A1A),
+                                        ),
+                                        const SizedBox(height: 8),
+                                      ],
+                                      Text(
+                                        _errorMessage!,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontFamily: 'Plus Jakarta Sans',
+                                          color: Color(0xFFBA1A1A),
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 12),
+                                      OutlinedButton(
+                                        onPressed: () => _loadLivePets(
+                                          initialPetId: _selectedPet?.id,
+                                        ),
+                                        child: const Text('Retry'),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            else ...[
+                              _buildTimelineSection(petItems),
+                            ],
                           ],
                         ),
                       ),
@@ -417,19 +817,22 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
   // Height: 38px, Pets is Active (#006971)
   // ==========================================
   Widget _buildCategoryChips(BuildContext context, Patient patient) {
+    final activeCategories = _activeCategories;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       clipBehavior: Clip.none,
       child: Row(
-        children: List.generate(_categories.length, (index) {
+        children: List.generate(activeCategories.length, (index) {
           final isSelected = _selectedCategoryIndex == index;
-          final title = _categories[index];
+          final title = activeCategories[index];
 
           return Padding(
             padding: const EdgeInsets.only(right: 8),
             child: GestureDetector(
               onTap: () {
-                if (title == 'All Records' || title == 'Medical') {
+                if (!_lockedToPet &&
+                    !_isVetSession &&
+                    (title == 'All Records' || title == 'Medical')) {
                   if (_isNavigating) return;
                   _isNavigating = true;
                   Navigator.pushReplacementNamed(
@@ -437,7 +840,7 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
                     AppRoutes.medicalRecords,
                     arguments: patient,
                   );
-                } else if (title == 'Dental') {
+                } else if (!_lockedToPet && !_isVetSession && title == 'Dental') {
                   if (_isNavigating) return;
                   _isNavigating = true;
                   Navigator.pushReplacementNamed(
@@ -445,7 +848,7 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
                     AppRoutes.dentalRecords,
                     arguments: patient,
                   );
-                } else if (title == 'Vision') {
+                } else if (!_lockedToPet && !_isVetSession && title == 'Vision') {
                   if (_isNavigating) return;
                   _isNavigating = true;
                   Navigator.pushReplacementNamed(
@@ -513,25 +916,36 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
   // ==========================================
   Widget _buildTimelineSection(List<_PetTimelineItem> items) {
     if (items.isEmpty) {
+      final activeCategories = _activeCategories;
+      final selectedCategory = activeCategories[
+          _selectedCategoryIndex.clamp(0, activeCategories.length - 1)];
+      final emptyTitle = selectedCategory == 'Clinical Record'
+          ? 'No clinical records available for this pet.'
+          : (selectedCategory == 'Medical Record'
+              ? 'No medical records available for this pet.'
+              : (selectedCategory == 'Vaccination'
+                  ? 'No vaccination records available for this pet.'
+                  : 'No pet records found'));
       return Center(
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 48),
           child: Column(
-            children: const [
-              Icon(Icons.pets_outlined, size: 48, color: Color(0xFFCBC4D4)),
-              SizedBox(height: 12),
+            children: [
+              const Icon(Icons.pets_outlined, size: 48, color: Color(0xFFCBC4D4)),
+              const SizedBox(height: 12),
               Text(
-                'No pet records found',
-                style: TextStyle(
+                emptyTitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
                   fontFamily: 'Plus Jakarta Sans',
                   fontSize: 16,
                   fontWeight: FontWeight.w600,
                   color: Color(0xFF494552),
                 ),
               ),
-              SizedBox(height: 4),
-              Text(
-                'Try adjusting your search terms',
+              const SizedBox(height: 4),
+              const Text(
+                'Try adjusting your search terms or category filter',
                 style: TextStyle(
                   fontFamily: 'Plus Jakarta Sans',
                   fontSize: 13,
@@ -619,20 +1033,19 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
                         // Record Card (Node 10:8052 / 10:8093 / 10:8134)
                         GestureDetector(
                           onTap: () {
-                            if (_isNavigating) return;
-                            _isNavigating = true;
-                            final patient = _resolvePatient(context);
-                            Navigator.pushNamed(
-                              context,
-                              AppRoutes.medicalRecordDetails,
-                              arguments: {'patient': patient, 'record': record},
-                            ).then((_) {
-                              if (mounted) {
-                                setState(() {
-                                  _isNavigating = false;
-                                });
-                              }
-                            });
+                            if (item.documentData != null && _selectedPet != null) {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => PetDocumentDetailScreen(
+                                    petId: _selectedPet!.id,
+                                    petName: _selectedPet!.name,
+                                    document: item.documentData!,
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            _showRecordDetailModal(record, item.subtitle);
                           },
                           behavior: HitTestBehavior.opaque,
                           child: Container(
@@ -887,10 +1300,379 @@ class _PetRecordsScreenState extends State<PetRecordsScreen> {
     );
   }
 
-  // ==========================================
-  // 6. Floating Bottom Navigation Shell (Figma Node 10:7986)
-  // Width: 351px, Height: 64px, Rounded: 9999px
-  // ==========================================
+  Widget _buildPetSelectorAndSummary() {
+    if (_pets.isEmpty) return const SizedBox.shrink();
+    final pet = _selectedPet ?? _pets.first;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!_lockedToPet && _pets.length > 1)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: _pets.map((p) {
+                final isSelected = p.id == pet.id;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8, bottom: 12),
+                  child: ChoiceChip(
+                    label: Text('${p.name} (${p.species})'),
+                    selected: isSelected,
+                    onSelected: (_) {
+                      setState(() => _selectedPet = p);
+                      _loadPetChart(p.id);
+                    },
+                    selectedColor: const Color(0xFF28006D),
+                    labelStyle: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontWeight: FontWeight.w600,
+                      color: isSelected
+                          ? Colors.white
+                          : const Color(0xFF191C1D),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFFEAE7F2)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3E8FF),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(
+                      Icons.pets_rounded,
+                      color: Color(0xFF28006D),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          pet.name,
+                          style: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF191C1D),
+                          ),
+                        ),
+                        Text(
+                          [
+                            pet.species,
+                            if (pet.breed != null && pet.breed!.isNotEmpty)
+                              pet.breed!,
+                            if (pet.gender != null && pet.gender!.isNotEmpty)
+                              pet.gender!,
+                          ].join(' • '),
+                          style: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 13,
+                            color: Color(0xFF494552),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  if (pet.weight != null)
+                    _buildMetaPill('Weight: ${pet.weight} kg')
+                  else
+                    _buildMetaPill('Weight: Not recorded'),
+                  if (pet.microchipNumber != null &&
+                      pet.microchipNumber!.isNotEmpty)
+                    _buildMetaPill('Microchip: ${pet.microchipNumber}'),
+                  if (pet.ownerName != null && pet.ownerName!.isNotEmpty)
+                    _buildMetaPill('Guardian: ${pet.ownerName}'),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMetaPill(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F9FA),
+        borderRadius: BorderRadius.circular(9999),
+        border: Border.all(color: const Color(0xFFE2E0E9)),
+      ),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontFamily: 'Plus Jakarta Sans',
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFF494552),
+        ),
+      ),
+    );
+  }
+
+  void _showRecordDetailModal(MedicalRecordItem record, String subtitle) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            20,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 28,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                record.title,
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF191C1D),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '${record.category} • ${record.date}',
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF006971),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                record.summary.isNotEmpty ? record.summary : subtitle,
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 14,
+                  color: Color(0xFF494552),
+                  height: 1.45,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Clinician: ${record.doctor}',
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13,
+                  color: Color(0xFF494552),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openAddEncounterSheet() async {
+    final pet = _selectedPet;
+    if (pet == null) return;
+    final diagnosisCtrl = TextEditingController();
+    final treatmentCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    final weightCtrl = TextEditingController();
+    final tempCtrl = TextEditingController();
+    bool submitting = false;
+    String? formError;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                20,
+                20,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'New Veterinary Encounter — ${pet.name}',
+                      style: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF191C1D),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: diagnosisCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Diagnosis *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: treatmentCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Treatment Plan',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: weightCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'Weight (kg)',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: tempCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              labelText: 'Temp (°C)',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: notesCtrl,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: 'Clinical Notes',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    if (formError != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        formError!,
+                        style: const TextStyle(
+                          color: Color(0xFFBA1A1A),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: submitting
+                            ? null
+                            : () async {
+                                final diag = diagnosisCtrl.text.trim();
+                                if (diag.isEmpty) {
+                                  setModalState(
+                                    () => formError = 'Diagnosis is required.',
+                                  );
+                                  return;
+                                }
+                                setModalState(() {
+                                  submitting = true;
+                                  formError = null;
+                                });
+                                final created = await PetService()
+                                    .addPetClinicalRecord(
+                                      petId: pet.id,
+                                      diagnosis: diag,
+                                      treatmentPlan:
+                                          treatmentCtrl.text.trim().isNotEmpty
+                                          ? treatmentCtrl.text.trim()
+                                          : null,
+                                      notes: notesCtrl.text.trim().isNotEmpty
+                                          ? notesCtrl.text.trim()
+                                          : null,
+                                      weightKg: double.tryParse(
+                                        weightCtrl.text.trim(),
+                                      ),
+                                      temperatureC: double.tryParse(
+                                        tempCtrl.text.trim(),
+                                      ),
+                                    );
+                                if (!ctx.mounted) return;
+                                if (created != null) {
+                                  Navigator.pop(ctx);
+                                  _loadPetChart(pet.id);
+                                } else {
+                                  setModalState(() {
+                                    submitting = false;
+                                    formError =
+                                        'Failed to save encounter. Please verify your connection.';
+                                  });
+                                }
+                              },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF28006D),
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                        ),
+                        child: Text(
+                          submitting ? 'Saving...' : 'Save Encounter',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
 class _PetTimelineItem {
@@ -900,6 +1682,7 @@ class _PetTimelineItem {
   final bool isVerified;
   final bool isLatest;
   final IconData iconData;
+  final Map<String, dynamic>? documentData;
 
   const _PetTimelineItem({
     required this.record,
@@ -908,5 +1691,6 @@ class _PetTimelineItem {
     required this.isVerified,
     required this.isLatest,
     required this.iconData,
+    this.documentData,
   });
 }

@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
 import { PetRepository } from '../infrastructure/database/pet.repository';
 import { DatabaseService } from '@database/database.service';
 
@@ -155,7 +158,14 @@ describe('PetRepository (Production Persistence & Zero Silent Fallback - B2-02)'
     });
 
     it('should gracefully allow in-memory/JSON operations in test environment without DatabaseService', async () => {
-      const repo = new PetRepository(undefined);
+      const directory = mkdtempSync(join(tmpdir(), 'careid-pet-repository-'));
+      const workspace = jest.spyOn(process, 'cwd').mockReturnValue(directory);
+      let repo: PetRepository;
+      try {
+        repo = new PetRepository(undefined);
+      } finally {
+        workspace.mockRestore();
+      }
       const pet = await repo.createPet({
         ownerUserId: 'dev-user-1',
         name: 'Sandbox Dog',
@@ -169,6 +179,95 @@ describe('PetRepository (Production Persistence & Zero Silent Fallback - B2-02)'
       const found = await repo.findPetById(pet.id);
       expect(found).toBeDefined();
       expect(found?.name).toBe('Sandbox Dog');
+    });
+  });
+
+  describe('getPetDocuments category classification', () => {
+    it('preserves explicit petCategory=MEDICAL_RECORD even when OCR documentType says Clinical Consultation', async () => {
+      const mockDb = {
+        medicalRecord: {
+          findMany: jest.fn().mockResolvedValue([
+            {
+              id: 'rec-med-1',
+              petId: 'pet-1',
+              title: 'Summit Veterinary Hospital Record',
+              clinicalNotes: JSON.stringify({
+                schemaVersion: 'careid.ocr.v1',
+                petCategory: 'MEDICAL_RECORD',
+                recordCategory: 'MEDICAL_RECORD',
+                documentType: 'Clinical Consultation',
+              }),
+              sourceType: 'PATIENT_UPLOAD',
+              isVerified: false,
+              createdAt: new Date('2026-12-14T00:00:00Z'),
+              attachments: [],
+              encounters: [],
+            },
+            {
+              id: 'rec-clin-1',
+              petId: 'pet-1',
+              title: 'Checkup Note',
+              clinicalNotes: JSON.stringify({
+                schemaVersion: 'careid.ocr.v1',
+                petCategory: 'CLINICAL_RECORD',
+                documentType: 'Prescription',
+              }),
+              sourceType: 'PATIENT_UPLOAD',
+              isVerified: false,
+              createdAt: new Date('2026-12-14T00:01:00Z'),
+              attachments: [],
+              encounters: [],
+            },
+            {
+              id: 'rec-vax-1',
+              petId: 'pet-1',
+              title: 'Clinic Visit',
+              clinicalNotes: JSON.stringify({
+                schemaVersion: 'careid.ocr.v1',
+                petCategory: 'VACCINATION',
+                documentType: 'Clinical Consultation',
+              }),
+              sourceType: 'PATIENT_UPLOAD',
+              isVerified: false,
+              createdAt: new Date('2026-12-14T00:02:00Z'),
+              attachments: [],
+              encounters: [],
+            },
+            {
+              id: 'rec-legacy-1',
+              petId: 'pet-1',
+              title: 'Legacy Visit',
+              clinicalNotes: JSON.stringify({
+                schemaVersion: 'careid.ocr.v1',
+                documentType: 'Clinical Consultation',
+              }),
+              sourceType: 'PATIENT_UPLOAD',
+              isVerified: false,
+              createdAt: new Date('2026-12-13T00:00:00Z'),
+              attachments: [],
+              encounters: [],
+            },
+          ]),
+        },
+      } as unknown as DatabaseService;
+
+      const repo = new PetRepository(mockDb);
+
+      const all = await repo.getPetDocuments('pet-1');
+      expect(all).toHaveLength(4);
+      expect(all.find((d) => d.id === 'rec-med-1')?.category).toBe('MEDICAL_RECORD');
+      expect(all.find((d) => d.id === 'rec-clin-1')?.category).toBe('CLINICAL_RECORD');
+      expect(all.find((d) => d.id === 'rec-vax-1')?.category).toBe('VACCINATION');
+      expect(all.find((d) => d.id === 'rec-legacy-1')?.category).toBe('CLINICAL_RECORD');
+
+      const medicalOnly = await repo.getPetDocuments('pet-1', 'MEDICAL_RECORD');
+      expect(medicalOnly.map((d) => d.id)).toEqual(['rec-med-1']);
+
+      const clinicalOnly = await repo.getPetDocuments('pet-1', 'CLINICAL_RECORD');
+      expect(clinicalOnly.map((d) => d.id)).toEqual(['rec-clin-1', 'rec-legacy-1']);
+
+      const vaxOnly = await repo.getPetDocuments('pet-1', 'VACCINATION');
+      expect(vaxOnly.map((d) => d.id)).toEqual(['rec-vax-1']);
     });
   });
 });

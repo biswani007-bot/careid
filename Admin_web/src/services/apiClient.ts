@@ -39,7 +39,7 @@ export const getApiBaseUrl = (): string => {
   if (envUrl && typeof envUrl === 'string' && envUrl.trim() !== '') {
     return envUrl.trim().replace(/\/+$/, '');
   }
-  return 'https://360api.vnvision.in';
+  return 'https://careapi.vnvision.in';
 };
 
 // Token storage keys

@@ -2,6 +2,7 @@ export class MedicalRecordEntity {
   id!: string;
   patientProfileId!: string;
   familyMemberId?: string | null;
+  petId?: string | null;
   sourceType?: string | null;
   isVerified?: boolean;
   title!: string;

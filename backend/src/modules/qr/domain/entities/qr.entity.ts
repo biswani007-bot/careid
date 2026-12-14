@@ -51,12 +51,38 @@ export interface FamilyMemberIdentityEntity {
   patientProfile?: PatientIdentityProfileEntity | null;
 }
 
+export interface PetIdentityEntity {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  species: string;
+  breed?: string | null;
+  age?: number | null;
+  dob?: string | null;
+  gender?: string | null;
+  weight?: number | null;
+  microchipId?: string | null;
+  owner?: {
+    id: string;
+    phone?: string | null;
+    email?: string | null;
+    status?: string | null;
+    patientProfile?: {
+      id: string;
+      firstName?: string | null;
+      lastName?: string | null;
+      patientNumber?: string | null;
+    } | null;
+  } | null;
+}
+
 export class QrCodeEntity {
   id!: string;
   entityId!: string;
   entityType!: string;
   ownerId!: string;
   familyMemberId?: string | null;
+  petId?: string | null;
   token!: string;
   tokenHash?: string | null;
   encryptedToken?: string | null;

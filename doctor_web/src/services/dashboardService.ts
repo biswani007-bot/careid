@@ -120,6 +120,8 @@ export interface DiagnosticLabReport {
   title: string;
   description?: string;
   category: string;
+  ocrDocumentType?: string | null;
+  classificationWarning?: string | null;
   status: 'PENDING' | 'VERIFIED' | 'ARCHIVED' | string;
   reportDate?: string;
   prescribedBy?: string;
@@ -239,6 +241,35 @@ export const dashboardService = {
   },
 
   /**
+   * Fetch all pages of appointments for a date range / query without silently truncating at page 1.
+   */
+  async getAllDoctorAppointments(params: AppointmentQueryParams = {}): Promise<Appointment[]> {
+    const limit = params.limit ?? 50;
+    const all: Appointment[] = [];
+    const seenIds = new Set<string>();
+    let page = 1;
+    const maxPages = 100;
+
+    while (page <= maxPages) {
+      const res = await this.getDoctorAppointments({ ...params, page, limit });
+      const rows = Array.isArray(res?.data) ? res.data : [];
+      for (const row of rows) {
+        if (row?.id && !seenIds.has(row.id)) {
+          seenIds.add(row.id);
+          all.push(row);
+        }
+      }
+      const totalPages = res?.meta?.totalPages;
+      if (rows.length === 0) break;
+      if (typeof totalPages === 'number' && page >= totalPages) break;
+      if (typeof totalPages !== 'number' && rows.length < limit) break;
+      page += 1;
+    }
+
+    return all;
+  },
+
+  /**
    * Update appointment status (Start Consult, End Consult, Cancel, Arrived)
    * PUT /api/v1/appointments/:id/status (Postman folder: 10. Appointments, Schedules & Shifts)
    */
@@ -276,6 +307,8 @@ export const dashboardService = {
         title: r.title,
         description: r.description,
         category: r.category,
+        ocrDocumentType: r.ocrDocumentType,
+        classificationWarning: r.classificationWarning,
         status: mappedStatus,
         reportDate: r.reportDate || r.createdAt,
         providerName: r.providerName,

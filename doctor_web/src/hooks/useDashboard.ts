@@ -9,6 +9,11 @@ import {
 } from '@/services/dashboardService';
 import { authService } from '@/services/authService';
 import { appointmentService } from '@/services/appointmentService';
+import {
+  formatLocalCalendarDate,
+  isEligibleDailyAppointmentStatus,
+  isRemainingDailyAppointmentStatus,
+} from '@/utils/appointmentDateUtils';
 
 export interface ScheduleItem {
   id: string;
@@ -203,14 +208,14 @@ export function useDashboard(): UseDashboardReturn {
   const fetchAppointments = useCallback(async () => {
     setIsAppointmentsLoading(true);
     setAppointmentsError(null);
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = formatLocalCalendarDate();
     try {
-      const res = await dashboardService.getDoctorAppointments({
+      const allAppointments = await dashboardService.getAllDoctorAppointments({
         fromDate: todayStr,
         toDate: todayStr,
         limit: 50,
       });
-      setAppointments(res.data || []);
+      setAppointments(allAppointments);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Database error fetching appointments (HTTP 500)';
       setAppointmentsError(msg);
@@ -314,12 +319,16 @@ export function useDashboard(): UseDashboardReturn {
 
   // Derive Bento Grid Performance Metrics strictly from legitimate API data
   const metrics = useMemo<DashboardMetrics>(() => {
-    // 1. Appointments count
-    const todayAppointmentsCount = appointmentsError !== null ? null : appointments.length;
+    // 1. Appointments count (excludes CANCELLED and NO_SHOW to match Doctor App)
+    const eligibleTodayAppointments = appointments.filter((a) =>
+      isEligibleDailyAppointmentStatus(a.status)
+    );
+    const todayAppointmentsCount =
+      appointmentsError !== null ? null : eligibleTodayAppointments.length;
     const remainingAppointmentsCount =
       appointmentsError !== null
         ? null
-        : appointments.filter((a) => a.status !== 'COMPLETED' && a.status !== 'CANCELLED').length;
+        : appointments.filter((a) => isRemainingDailyAppointmentStatus(a.status)).length;
 
     // 2. Pending lab reviews count
     const pendingLabReviewsCount =

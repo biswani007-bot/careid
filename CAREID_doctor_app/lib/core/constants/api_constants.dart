@@ -4,7 +4,7 @@ class ApiConstants {
   static const String localBackendUrl = 'http://127.0.0.1:3001/api/v1';
   static const String lanBackendUrl = String.fromEnvironment(
     'LAN_BACKEND_URL',
-    defaultValue: 'http://10.209.119.109:3001/api/v1',
+    defaultValue: '',
   );
   static const String emulatorBackendUrl = 'http://10.0.2.2:3001/api/v1';
   static const String hostedBackendUrl = 'https://careapi.vnvision.in/api/v1';
@@ -20,7 +20,7 @@ class ApiConstants {
   }
 
   static bool get isUsingLocalBackend {
-    if (kReleaseMode) return false;
+    if (kReleaseMode && !_explicitLocal) return false;
     const String custom = String.fromEnvironment('API_BASE_URL');
     if (custom.isNotEmpty) {
       return _isLocalHostUri(Uri.tryParse(custom));
@@ -33,7 +33,7 @@ class ApiConstants {
     const String custom = String.fromEnvironment('API_BASE_URL');
     if (custom.isNotEmpty) {
       final parsed = Uri.tryParse(custom);
-      if (kReleaseMode) {
+      if (kReleaseMode && !_explicitLocal) {
         if (parsed == null || parsed.scheme.toLowerCase() != 'https' || _isLocalHostUri(parsed)) {
           return hostedBackendUrl;
         }
@@ -51,6 +51,8 @@ class ApiConstants {
 
   static bool switchToNextLocalFallback([String? failedBaseUrl]) {
     if (!isUsingLocalBackend) return false;
+    const String custom = String.fromEnvironment('API_BASE_URL');
+    if (custom.isNotEmpty) return false;
     if (failedBaseUrl != null && _activeLocalUrl != failedBaseUrl) {
       // Another parallel request already switched away from failedBaseUrl.
       return true;
@@ -66,6 +68,13 @@ class ApiConstants {
     _activeLocalUrl = candidates[nextIdx];
     debugPrint('[DoctorApiConstants] Switched local backend URL to $_activeLocalUrl');
     return true;
+  }
+
+  static void resetToPrimaryLocal() {
+    if (_activeLocalUrl != localBackendUrl) {
+      _activeLocalUrl = localBackendUrl;
+      debugPrint('[DoctorApiConstants] Reset local backend URL to $_activeLocalUrl');
+    }
   }
 
   // 01. Environment & Health
@@ -236,7 +245,14 @@ class ApiConstants {
   // 26. Pet Health Records
   static const String pets = '/pets';
   static const String doctorPetsDirectory = '/doctors/pets/directory';
+  static const String doctorPetAppointments = '/doctors/pets/appointments';
+  static const String doctorPetOwners = '/doctors/pets/owners';
   static String petById(String id) => '/pets/$id';
+  static String doctorPetById(String petId) => '/doctors/pets/$petId';
+  static String doctorPetRecords(String petId) => '/doctors/pets/$petId/records';
+  static String doctorPetVaccinations(String petId) => '/doctors/pets/$petId/vaccinations';
+  static String doctorPetDocuments(String petId) => '/doctors/pets/$petId/documents';
+  static String doctorPetTimeline(String petId) => '/doctors/pets/$petId/timeline';
 
   // 28. Treatment Offers (Doctor Subsystem)
   static const String doctorTreatmentOffers = '/doctors/treatment-offers';

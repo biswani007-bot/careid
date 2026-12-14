@@ -327,7 +327,7 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
   };
 
   return (
-    <div className="admin-dashboard-container">
+    <div className="careid-dashboard-shell">
       {toast && (
         <div
           className={`fixed top-5 right-5 z-50 px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 ${
@@ -359,25 +359,26 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
           onNavigate={onNavigate}
         />
 
-        <main className="p-6 max-w-[1380px] w-full mx-auto space-y-6">
+        <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6 lg:px-8">
+          <div className="max-w-[1440px] w-full mx-auto space-y-6">
           {/* Page Header */}
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#006a60]">
                 <Stethoscope size={14} />
                 <span>Isolated Veterinary Practice Registry</span>
               </div>
-              <h1 className="text-2xl font-extrabold text-[#191c1e] mt-1">Veterinary Doctors</h1>
-              <p className="text-sm text-[#494552] mt-0.5">
+              <h1 className="text-2xl font-extrabold text-[#191c1e] mt-1 tracking-tight">Veterinary Doctors</h1>
+              <p className="text-sm text-[#494552] mt-1">
                 Onboard, license-verify, and manage isolated VETERINARIAN accounts for Doctor Web and Doctor App.
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => refetch()}
-                className="px-4 py-2.5 rounded-full border border-[#cbc4d4] bg-white text-sm font-semibold text-[#494552] hover:bg-slate-50 inline-flex items-center gap-2 cursor-pointer"
+                className="px-4 py-2.5 rounded-full border border-[#cbc4d4] bg-white text-sm font-semibold text-[#494552] hover:bg-slate-50 inline-flex items-center gap-2 cursor-pointer transition-colors"
               >
                 <RefreshCw size={15} className={isFetching ? 'animate-spin text-[#28006d]' : ''} />
                 <span>Refresh</span>
@@ -386,7 +387,7 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
                 type="button"
                 id="add-veterinarian-btn"
                 onClick={() => setIsAddOpen(true)}
-                className="px-5 py-2.5 rounded-full bg-[#28006d] text-white text-sm font-bold hover:bg-[#3f1d8b] inline-flex items-center gap-2 shadow-sm cursor-pointer"
+                className="px-5 py-2.5 rounded-full bg-[#28006d] text-white text-sm font-bold hover:bg-[#3f1d8b] inline-flex items-center gap-2 shadow-sm cursor-pointer transition-colors"
               >
                 <Plus size={16} />
                 <span>Add Veterinary Doctor</span>
@@ -395,27 +396,27 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
           </div>
 
           {/* KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4">
-              <div className="text-xs font-semibold text-[#494552]">Total Veterinarians</div>
-              <div className="text-2xl font-extrabold text-[#191c1e] mt-1">{kpis.total}</div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white rounded-2xl border border-[#e2e8f0] p-5 shadow-2xs">
+              <div className="text-xs font-semibold uppercase tracking-wide text-[#494552]">Total Veterinarians</div>
+              <div className="text-2xl font-extrabold text-[#191c1e] mt-1.5">{kpis.total}</div>
             </div>
-            <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4">
-              <div className="text-xs font-semibold text-[#006a60]">Verified Licenses</div>
-              <div className="text-2xl font-extrabold text-[#006a60] mt-1">{kpis.verified}</div>
+            <div className="bg-white rounded-2xl border border-[#e2e8f0] p-5 shadow-2xs">
+              <div className="text-xs font-semibold uppercase tracking-wide text-[#006a60]">Verified Licenses</div>
+              <div className="text-2xl font-extrabold text-[#006a60] mt-1.5">{kpis.verified}</div>
             </div>
-            <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4">
-              <div className="text-xs font-semibold text-amber-700">Pending Verification</div>
-              <div className="text-2xl font-extrabold text-amber-700 mt-1">{kpis.pending}</div>
+            <div className="bg-white rounded-2xl border border-[#e2e8f0] p-5 shadow-2xs">
+              <div className="text-xs font-semibold uppercase tracking-wide text-amber-700">Pending Verification</div>
+              <div className="text-2xl font-extrabold text-amber-700 mt-1.5">{kpis.pending}</div>
             </div>
-            <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4">
-              <div className="text-xs font-semibold text-[#28006d]">Active Accounts</div>
-              <div className="text-2xl font-extrabold text-[#28006d] mt-1">{kpis.active}</div>
+            <div className="bg-white rounded-2xl border border-[#e2e8f0] p-5 shadow-2xs">
+              <div className="text-xs font-semibold uppercase tracking-wide text-[#28006d]">Active Accounts</div>
+              <div className="text-2xl font-extrabold text-[#28006d] mt-1.5">{kpis.active}</div>
             </div>
           </div>
 
           {/* Filters */}
-          <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-white rounded-2xl border border-[#e2e8f0] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
             <div className="relative flex-1 min-w-[240px]">
               <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[#7a7583]" />
               <input
@@ -423,7 +424,7 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search by veterinarian name, license number, or clinic..."
-                className="w-full pl-10 pr-4 py-2 rounded-xl border border-[#cbc4d4] text-sm focus:outline-none focus:border-[#28006d]"
+                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#cbc4d4] text-sm text-[#191c1e] focus:outline-none focus:border-[#28006d]"
               />
             </div>
 
@@ -433,7 +434,7 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
                   key={st}
                   type="button"
                   onClick={() => setVerificationFilter(st)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${
+                  className={`px-3.5 py-2 rounded-full text-xs font-bold cursor-pointer transition-colors ${
                     verificationFilter === st
                       ? 'bg-[#28006d] text-white'
                       : 'bg-[#f8f9fb] text-[#494552] border border-[#e2e8f0] hover:bg-slate-100'
@@ -447,17 +448,17 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
 
           {/* Table */}
           <div className="bg-white rounded-2xl border border-[#e2e8f0] overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full min-w-[960px] text-left border-collapse">
                 <thead>
                   <tr className="bg-[#f8f9fb] border-b border-[#e2e8f0] text-[11px] font-bold uppercase tracking-wider text-[#494552]">
-                    <th className="py-3.5 px-4">Veterinarian</th>
-                    <th className="py-3.5 px-4">License / Reg No</th>
-                    <th className="py-3.5 px-4">Specialization & Qualifications</th>
-                    <th className="py-3.5 px-4">Veterinary Clinic</th>
-                    <th className="py-3.5 px-4">License Status</th>
-                    <th className="py-3.5 px-4">Account</th>
-                    <th className="py-3.5 px-4 text-right">Actions</th>
+                    <th className="py-3.5 px-3.5 w-[210px]">Veterinarian</th>
+                    <th className="py-3.5 px-3.5 w-[135px] whitespace-nowrap">License / Reg No</th>
+                    <th className="py-3.5 px-3.5 w-[180px]">Specialization & Qualifications</th>
+                    <th className="py-3.5 px-3.5 w-[155px]">Veterinary Clinic</th>
+                    <th className="py-3.5 px-3.5 w-[115px] whitespace-nowrap">License Status</th>
+                    <th className="py-3.5 px-3.5 w-[90px] whitespace-nowrap">Account</th>
+                    <th className="py-3.5 px-3.5 w-[165px] text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#edf0f4] text-sm">
@@ -489,40 +490,44 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
                         'DVM';
 
                       return (
-                        <tr key={vet.id} className="hover:bg-[#fbf9ff]">
-                          <td className="py-3.5 px-4">
-                            <div className="font-bold text-[#191c1e]">{vet.fullName}</div>
-                            <div className="text-xs text-[#7a7583] flex items-center gap-2 mt-0.5">
+                        <tr key={vet.id} className="hover:bg-[#fbf9ff] transition-colors">
+                          <td className="py-4 px-3.5 align-middle max-w-[210px]">
+                            <div className="font-bold text-sm text-[#191c1e] leading-snug">{vet.fullName}</div>
+                            <div className="text-xs text-[#64748b] flex flex-col gap-0.5 mt-1">
                               {vet.phone && (
-                                <span className="inline-flex items-center gap-1">
-                                  <Phone size={11} /> {vet.phone}
+                                <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                                  <Phone size={12} className="text-[#7a7583] shrink-0" /> {vet.phone}
                                 </span>
                               )}
                               {vet.email && (
-                                <span className="inline-flex items-center gap-1">
-                                  <Mail size={11} /> {vet.email}
+                                <span className="inline-flex items-center gap-1.5 min-w-0" title={vet.email}>
+                                  <Mail size={12} className="text-[#7a7583] shrink-0" />
+                                  <span className="truncate">{vet.email}</span>
                                 </span>
                               )}
                             </div>
                           </td>
-                          <td className="py-3.5 px-4 font-mono text-xs font-semibold text-[#28006d] whitespace-nowrap">
-                            {vet.licenseNumber || vet.registrationNumber || '—'}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <div className="font-semibold text-xs text-[#191c1e]">
-                              {vet.primarySpecialization || 'Veterinary Medicine'}
-                            </div>
-                            <div className="text-xs text-[#7a7583] inline-flex items-center gap-1 mt-0.5">
-                              <Award size={11} /> {qualDisplay}
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-xs text-[#494552]">
-                            <span className="inline-flex items-center gap-1.5">
-                              <Building2 size={13} className="text-[#006a60] shrink-0" />
-                              <span>{clinicDisplay}</span>
+                          <td className="py-4 px-3.5 align-middle whitespace-nowrap">
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#f4f0ff] border border-[#e3d7ff] font-mono text-xs font-semibold text-[#28006d]">
+                              {vet.licenseNumber || vet.registrationNumber || '—'}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap">
+                          <td className="py-4 px-3.5 align-middle max-w-[180px]">
+                            <div className="font-semibold text-sm text-[#191c1e] leading-snug">
+                              {vet.primarySpecialization || 'Veterinary Medicine'}
+                            </div>
+                            <div className="text-xs text-[#64748b] inline-flex items-center gap-1.5 mt-1">
+                              <Award size={12} className="text-[#7a7583] shrink-0" />
+                              <span className="truncate" title={qualDisplay}>{qualDisplay}</span>
+                            </div>
+                          </td>
+                          <td className="py-4 px-3.5 align-middle max-w-[155px] text-xs font-medium text-[#334155]">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Building2 size={14} className="text-[#006a60] shrink-0" />
+                              <span className="leading-snug">{clinicDisplay}</span>
+                            </span>
+                          </td>
+                          <td className="py-4 px-3.5 align-middle whitespace-nowrap">
                             <span
                               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${
                                 vet.verificationStatus === 'VERIFIED'
@@ -540,7 +545,7 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
                               {vet.verificationStatus}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 whitespace-nowrap">
+                          <td className="py-4 px-3.5 align-middle whitespace-nowrap">
                             <span
                               className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold ${
                                 vet.status === 'ACTIVE'
@@ -551,22 +556,22 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
                               {vet.status}
                             </span>
                           </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            <div className="inline-flex items-center gap-1.5">
+                          <td className="py-4 px-3.5 align-middle text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1.5">
                               <button
                                 type="button"
                                 title="View / Edit Profile"
                                 onClick={() => openEditModal(vet)}
-                                className="p-2 rounded-lg border border-[#e2e8f0] text-[#494552] hover:text-[#28006d] hover:bg-slate-50 cursor-pointer"
+                                className="p-2 rounded-lg border border-[#e2e8f0] text-[#494552] hover:text-[#28006d] hover:bg-slate-50 cursor-pointer transition-colors"
                               >
-                                <Edit3 size={14} />
+                                <Edit3 size={15} />
                               </button>
                               {vet.verificationStatus !== 'VERIFIED' ? (
                                 <button
                                   type="button"
                                   title="Verify License"
                                   onClick={() => handleVerifyLicense(vet, true)}
-                                  className="px-2.5 py-1.5 rounded-lg bg-[#006a60] text-white text-xs font-bold hover:bg-[#00554d] cursor-pointer"
+                                  className="px-3 py-1.5 rounded-lg bg-[#006a60] text-white text-xs font-bold hover:bg-[#00554d] cursor-pointer transition-colors"
                                 >
                                   Verify
                                 </button>
@@ -575,30 +580,30 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
                                   type="button"
                                   title="Reject / Revoke License"
                                   onClick={() => handleVerifyLicense(vet, false)}
-                                  className="p-2 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer"
+                                  className="p-2 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 cursor-pointer transition-colors"
                                 >
-                                  <XCircle size={14} />
+                                  <XCircle size={15} />
                                 </button>
                               )}
                               <button
                                 type="button"
                                 title={vet.status === 'ACTIVE' ? 'Deactivate Account' : 'Activate Account'}
                                 onClick={() => handleToggleAccountStatus(vet)}
-                                className={`p-2 rounded-lg border cursor-pointer ${
+                                className={`p-2 rounded-lg border cursor-pointer transition-colors ${
                                   vet.status === 'ACTIVE'
                                     ? 'border-amber-200 text-amber-700 hover:bg-amber-50'
                                     : 'border-emerald-200 text-emerald-700 hover:bg-emerald-50'
                                 }`}
                               >
-                                <Power size={14} />
+                                <Power size={15} />
                               </button>
                               <button
                                 type="button"
                                 title="Audit History"
                                 onClick={() => setHistoryVet(vet)}
-                                className="p-2 rounded-lg border border-[#e2e8f0] text-[#494552] hover:text-[#28006d] hover:bg-slate-50 cursor-pointer"
+                                className="p-2 rounded-lg border border-[#e2e8f0] text-[#494552] hover:text-[#28006d] hover:bg-slate-50 cursor-pointer transition-colors"
                               >
-                                <History size={14} />
+                                <History size={15} />
                               </button>
                             </div>
                           </td>
@@ -609,6 +614,7 @@ export const AdminVeterinaryDoctors: React.FC<AdminVeterinaryDoctorsProps> = ({
                 </tbody>
               </table>
             </div>
+          </div>
           </div>
         </main>
       </div>

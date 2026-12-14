@@ -76,7 +76,13 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
           args['filename']?.toString() ?? 'report.png',
           resolvedDocType,
           explicitCategory: explicitCat,
+          subCategory: args['subCategory']?.toString(),
+          petCategory: args['petCategory']?.toString(),
           mimeType: args['mimeType']?.toString(),
+          recipientType: args['recipientType']?.toString(),
+          petId: args['petId']?.toString(),
+          familyMemberId: args['familyMemberId']?.toString(),
+          targetPatientName: args['targetPatientName']?.toString(),
         );
       } else {
         setState(() {
@@ -92,10 +98,28 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
     String filename,
     String docType, {
     String? explicitCategory,
+    String? subCategory,
+    String? petCategory,
     String? mimeType,
+    String? recipientType,
+    String? petId,
+    String? familyMemberId,
+    String? targetPatientName,
   }) async {
     if (_isProcessing || _extracted) return;
-    _retryExtraction = () => _processMedicalFileBytes(bytes, filename, docType, explicitCategory: explicitCategory, mimeType: mimeType);
+    _retryExtraction = () => _processMedicalFileBytes(
+          bytes,
+          filename,
+          docType,
+          explicitCategory: explicitCategory,
+          subCategory: subCategory,
+          petCategory: petCategory,
+          mimeType: mimeType,
+          recipientType: recipientType,
+          petId: petId,
+          familyMemberId: familyMemberId,
+          targetPatientName: targetPatientName,
+        );
     setState(() {
       _isProcessing = true;
       _pollErrorMessage = null;
@@ -179,17 +203,29 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
               fileBytes: bytes,
               fileName: filename,
               mimeType: mimeType,
+              recipientType: recipientType,
+              petId: petId,
+              familyMemberId: familyMemberId,
+              targetPatientName: targetPatientName,
             )
           : (isVision
               ? await HealthRecordsService.instance.extractVisionRecordOcr(
                   fileBytes: bytes,
                   fileName: filename,
                   mimeType: mimeType,
+                  recipientType: recipientType,
+                  petId: petId,
+                  familyMemberId: familyMemberId,
+                  targetPatientName: targetPatientName,
                 )
               : await HealthRecordsService.instance.extractHealthRecordOcr(
                   fileBytes: bytes,
                   fileName: filename,
                   mimeType: mimeType,
+                  recipientType: recipientType,
+                  petId: petId,
+                  familyMemberId: familyMemberId,
+                  targetPatientName: targetPatientName,
                 ));
 
       if (!mounted) return;
@@ -237,9 +273,24 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
           }
         }
 
+        String? resolvedPetCategory;
+        if (isPet) {
+          final petToken = (petCategory ?? subCategory ?? docType).trim().toUpperCase();
+          if (petToken.contains('VACCIN') || petToken.contains('IMMUNIZ')) {
+            resolvedPetCategory = 'VACCINATION';
+          } else if (petToken.contains('CLINICAL')) {
+            resolvedPetCategory = 'CLINICAL_RECORD';
+          } else if (petToken.contains('MEDICAL')) {
+            resolvedPetCategory = 'MEDICAL_RECORD';
+          }
+        }
+
         final Map<String, dynamic> extractedData = {
           'documentType': data['documentType'] ?? docType,
           'category': resolvedCategory,
+          if (subCategory != null && subCategory.trim().isNotEmpty) 'subCategory': subCategory.trim(),
+          if (resolvedPetCategory != null) 'petCategory': resolvedPetCategory,
+          if (resolvedPetCategory != null) 'recordCategory': resolvedPetCategory,
           'confidence': data['confidence'],
           'engine': raw['engine'] ?? 'Google-Gemini-AI',
           'isSimulated': false,

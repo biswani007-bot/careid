@@ -12,7 +12,9 @@ import { VeterinaryLayout } from '@/components/layout/VeterinaryLayout';
 import { RoleRouteGuard } from '@/components/shared/RoleRouteGuard';
 import { AuthLayout } from '@/components/layout/AuthLayout';
 import { DashboardPage } from '@/pages/DashboardPage';
+import { VeterinaryPetOwnersPage } from '@/pages/veterinary/VeterinaryPetOwnersPage';
 import { VeterinaryDashboardPage } from '@/pages/veterinary/VeterinaryDashboardPage';
+import { VeterinaryAppointmentsPage } from '@/pages/veterinary/VeterinaryAppointmentsPage';
 import { VeterinaryModuleEmptyPage } from '@/pages/veterinary/VeterinaryModuleEmptyPage';
 import { PatientDirectoryPage } from '@/pages/patients/PatientDirectoryPage';
 import { PatientProfilePage } from '@/pages/patients/PatientProfilePage';
@@ -236,7 +238,11 @@ const router = createBrowserRouter([
       },
       {
         path: 'appointments',
-        element: <VeterinaryModuleEmptyPage mode="appointments" />,
+        element: <VeterinaryAppointmentsPage />,
+      },
+      {
+        path: 'owners',
+        element: <VeterinaryPetOwnersPage />,
       },
       {
         path: 'prescriptions',

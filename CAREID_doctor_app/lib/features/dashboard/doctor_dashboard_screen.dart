@@ -1,5 +1,6 @@
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_responsive.dart';
+import '../../core/utils/appointment_metrics.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/widgets/doctor_avatar_widget.dart';
 import 'package:flutter/material.dart';
@@ -34,6 +35,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   bool _isLoading = true;
   bool _isVeterinarian = false;
   String? _dashboardError;
+  String? _appointmentsError;
 
   @override
   void initState() {
@@ -98,6 +100,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       String? loadErr;
 
       if (isVetSession) {
+        List<VeterinaryAppointmentItem>? vetAptsRes;
         await Future.wait([
           DoctorService().getMyProfile().then((v) {
             profileRes = v;
@@ -107,8 +110,14 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
             } else if (e is ApiException && e.statusCode == 403) {
               loadErr ??=
                   'Account access restricted (${e.message}). Please check approval status.';
+            } else if (e is ApiException && e.statusCode == 0) {
+              loadErr ??= 'Network unavailable: ${e.message}';
+            } else if (e is ApiException && e.statusCode == 408) {
+              loadErr ??= 'Request timeout (408): ${e.message}';
+            } else if (e is ApiException && e.statusCode >= 500) {
+              loadErr ??= 'Server unavailable (${e.statusCode}): ${e.message}';
             } else if (e is ApiException) {
-              loadErr ??= 'Server error (${e.statusCode}): ${e.message}';
+              loadErr ??= 'Request error (${e.statusCode}): ${e.message}';
             } else {
               loadErr ??=
                   'Unable to connect to CareID server. Check connection and retry.';
@@ -125,6 +134,9 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                   'Veterinary license verification required before accessing pet records.';
             }
           }),
+          PetService().getAssignedPetAppointments(limit: 50).then((v) {
+            vetAptsRes = v;
+          }).catchError((_) {}),
         ]);
 
         int unread = _unreadNotifications;
@@ -155,6 +167,35 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           );
         }).toList();
 
+        final activeApts = (vetAptsRes ?? []).where((a) {
+          final st = a.status.trim().toUpperCase();
+          return st != 'CANCELLED' && st != 'NO_SHOW';
+        }).toList();
+
+        final mappedQueue = activeApts.map((a) {
+          final shortId = a.petId.length >= 4
+              ? a.petId.substring(0, 4).toUpperCase()
+              : '0000';
+          final st = a.status.trim().toUpperCase();
+          final qStatus = st == 'COMPLETED'
+              ? 'done'
+              : (st == 'IN_PROGRESS' ? 'in_progress' : 'waiting');
+          final guardian = (a.guardianName ?? '').trim().isNotEmpty
+              ? 'Guardian: ${a.guardianName}'
+              : a.species;
+          return Patient(
+            id: a.petId,
+            name: '${a.petName} (${a.species})',
+            age: 0,
+            gender: a.species,
+            bloodGroup: a.status,
+            careId: 'PET-$shortId',
+            queueStatus: qStatus,
+            scheduledTime: '${a.appointmentDate} • ${a.startTime}',
+            primaryComplaint: (a.reason ?? '').trim().isNotEmpty ? a.reason! : guardian,
+          );
+        }).toList();
+
         if (mounted) {
           setState(() {
             if (profileRes != null) {
@@ -165,9 +206,9 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
             }
             _unreadNotifications = unread;
             _criticalCount = critical;
-            _todayPatientsCount = 0;
+            _todayPatientsCount = activeApts.length;
             _referralsCount = mappedPets.length;
-            _livePatients = const [];
+            _livePatients = mappedQueue;
             _recentPatients = mappedPets;
             if (loadErr != null) {
               _dashboardError ??= loadErr;
@@ -176,6 +217,33 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           });
         }
         return;
+      }
+
+      final now = DateTime.now();
+      final todayStr = formatLocalCalendarDate(now);
+      String? appointmentsErr;
+
+      Future<List<AppointmentModel>> fetchTodaysAppointments() async {
+        final List<AppointmentModel> allToday = [];
+        final seenIds = <String>{};
+        int page = 1;
+        while (true) {
+          final pageList = await AppointmentService().getMyAppointments(
+            page: page,
+            limit: 50,
+            fromDate: todayStr,
+            toDate: todayStr,
+          );
+          if (pageList.isEmpty) break;
+          for (final apt in pageList) {
+            if (seenIds.add(apt.id)) {
+              allToday.add(apt);
+            }
+          }
+          if (pageList.length < 50 || page >= 20) break;
+          page++;
+        }
+        return allToday;
       }
 
       await Future.wait([
@@ -187,8 +255,14 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           } else if (e is ApiException && e.statusCode == 403) {
             loadErr ??=
                 'Account access restricted (${e.message}). Please check approval status.';
+          } else if (e is ApiException && e.statusCode == 0) {
+            loadErr ??= 'Network unavailable: ${e.message}';
+          } else if (e is ApiException && e.statusCode == 408) {
+            loadErr ??= 'Request timeout (408): ${e.message}';
+          } else if (e is ApiException && e.statusCode >= 500) {
+            loadErr ??= 'Server unavailable (${e.statusCode}): ${e.message}';
           } else if (e is ApiException) {
-            loadErr ??= 'Server error (${e.statusCode}): ${e.message}';
+            loadErr ??= 'Request error (${e.statusCode}): ${e.message}';
           } else {
             loadErr ??=
                 'Unable to connect to CareID server. Check connection and retry.';
@@ -207,14 +281,14 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
         NotificationService().getNotifications(limit: 20).then((v) {
           notifsRes = v;
         }).catchError((_) {}),
-        AppointmentService().getMyAppointments().then((v) {
+        fetchTodaysAppointments().then((v) {
           appointmentsRes = v;
-        }).catchError((_) {}),
+        }).catchError((e) {
+          appointmentsErr = e is ApiException
+              ? 'Unable to load appointments (${e.statusCode})'
+              : 'Unable to load today\'s appointments';
+        }),
       ]);
-
-      final now = DateTime.now();
-      final todayStr =
-          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
 
       if (profileRes != null) {
         practiceType = profileRes!.clinicalPracticeType ?? practiceType;
@@ -244,14 +318,14 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       }
 
       List<Patient> mappedQueue = const [];
-      int todayCount = _todayPatientsCount;
-      if (appointmentsRes != null) {
+      int todayCount = 0;
+      if (appointmentsRes != null && appointmentsErr == null) {
         final todayAppointments = appointmentsRes!
             .where((apt) =>
-                apt.appointmentDate.isNotEmpty &&
-                apt.appointmentDate.startsWith(todayStr))
+                extractCalendarDate(apt.appointmentDate) == todayStr &&
+                isEligibleDailyStatus(apt.status))
             .toList();
-        todayCount = todayAppointments.length;
+        todayCount = countUniquePatientsForDate(todayAppointments, todayStr);
         mappedQueue = todayAppointments.map((apt) {
           final isVet =
               practiceType.toUpperCase().contains('VET') || apt.pet != null;
@@ -393,9 +467,13 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           }
           _unreadNotifications = unread;
           _criticalCount = critical;
-          _todayPatientsCount = todayCount;
-          if (appointmentsRes != null) {
+          _appointmentsError = appointmentsErr;
+          if (appointmentsErr == null && appointmentsRes != null) {
+            _todayPatientsCount = todayCount;
             _livePatients = mappedQueue;
+          } else if (appointmentsErr != null) {
+            _todayPatientsCount = 0;
+            _livePatients = const [];
           }
           if (recents.isNotEmpty) {
             _recentPatients = recents;
@@ -746,11 +824,16 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
   // --- Section 2: Stats Row (Figma Node 10:365) ---
   Widget _buildStatsSection(BuildContext context) {
-    final todayCountDisplay = _todayPatientsCount > 0
-        ? '$_todayPatientsCount'
-        : (_livePatients.isNotEmpty ? '${_livePatients.length}' : '0');
-    final referralsCountDisplay = '$_referralsCount';
-    final criticalCountDisplay = '$_criticalCount';
+    final hasLoadErr = _appointmentsError != null || _dashboardError != null;
+    final todayCountDisplay = _isLoading
+        ? '...'
+        : (hasLoadErr ? '--' : '$_todayPatientsCount');
+    final referralsCountDisplay = _isLoading
+        ? '...'
+        : (_dashboardError != null ? '--' : '$_referralsCount');
+    final criticalCountDisplay = _isLoading
+        ? '...'
+        : (_dashboardError != null ? '--' : '$_criticalCount');
 
     return Column(
       children: [
@@ -760,11 +843,22 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           iconBg: const Color(0xFFE8DDFF),
           iconColor: const Color(0xFF28006D),
           label: _isVeterinarian ? 'PET APPOINTMENTS' : "TODAY'S PATIENTS",
-          value: _isVeterinarian ? '0' : todayCountDisplay,
-          valueColor: const Color(0xFF28006D),
+          value: todayCountDisplay,
+          valueColor: _appointmentsError != null
+              ? const Color(0xFFBA1A1A)
+              : const Color(0xFF28006D),
           bgColor: Colors.white,
-          borderColor: const Color(0xFFCBC4D4),
-          onTap: () => Navigator.pushNamed(context, AppRoutes.appointmentsOverview),
+          borderColor: _appointmentsError != null
+              ? const Color(0xFFFFDAD6)
+              : const Color(0xFFCBC4D4),
+          onTap: () async {
+            if (_appointmentsError != null) {
+              _loadLiveDashboardData();
+              return;
+            }
+            await Navigator.pushNamed(context, AppRoutes.appointmentsOverview);
+            if (mounted) _loadLiveDashboardData();
+          },
         ),
         const SizedBox(height: 16),
 
@@ -1246,10 +1340,13 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                   ),
                 ),
                 GestureDetector(
-                  onTap: () => Navigator.pushNamed(
-                    context,
-                    AppRoutes.appointmentsOverview,
-                  ),
+                  onTap: () async {
+                    await Navigator.pushNamed(
+                      context,
+                      AppRoutes.appointmentsOverview,
+                    );
+                    if (mounted) _loadLiveDashboardData();
+                  },
                   child: const Text(
                     'View\nAll',
                     style: TextStyle(
@@ -1791,7 +1888,9 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                     _isVeterinarian
                         ? AppRoutes.petRecords
                         : AppRoutes.patientProfile,
-                    arguments: patient,
+                    arguments: _isVeterinarian
+                        ? {'petId': patient.id, 'patient': patient}
+                        : patient,
                   );
                 },
                 child: SizedBox(

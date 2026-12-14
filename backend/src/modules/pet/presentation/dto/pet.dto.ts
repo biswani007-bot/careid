@@ -1,6 +1,15 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, IsNumber, Min } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, IsNumber, Min, IsDateString, Matches } from 'class-validator';
 import { Type } from 'class-transformer';
+import { PaginationQueryDto } from '@common/dto/pagination.dto';
+
+export class VeterinaryAppointmentQueryDto extends PaginationQueryDto {
+  @ApiPropertyOptional({ description: 'Appointment calendar date (YYYY-MM-DD)' })
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsDateString({ strict: true })
+  date?: string;
+}
 
 export class CreatePetDto {
   @ApiProperty({ example: 'Max' })

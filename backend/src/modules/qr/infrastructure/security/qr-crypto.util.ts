@@ -26,6 +26,7 @@ export interface QrRuntimeConfig {
 
 export const CANONICAL_QR_PREFIX = 'CAREID-QR-V1:';
 export const DEPENDENT_QR_PREFIX = 'CAREID-DEP-QR-V1:';
+export const PET_QR_PREFIX = 'CAREID-PET-QR-V1:';
 export const APPOINTMENT_QR_PREFIX = 'CAREID-APPT-QR-V1:';
 
 export const ALLOWLISTED_LEGACY_ORIGINS: ReadonlyArray<string> = [
@@ -40,6 +41,7 @@ export const ALLOWLISTED_LEGACY_ORIGINS: ReadonlyArray<string> = [
 export type ParsedVerifyQrInput =
   | { kind: 'CANONICAL_V1'; rawToken: string }
   | { kind: 'DEPENDENT_V1'; rawToken: string }
+  | { kind: 'PET_V1'; rawToken: string }
   | { kind: 'LEGACY_CAREID_URL'; rawToken: string }
   | { kind: 'LEGACY_ENTITY'; token: string }
   | { kind: 'APPOINTMENT_QR'; errorCode: 'QR_TYPE_MISMATCH_APPOINTMENT'; reason: string }
@@ -52,6 +54,10 @@ export function buildCanonicalQrPayload(rawToken: string): string {
 
 export function buildDependentQrPayload(rawToken: string): string {
   return `${DEPENDENT_QR_PREFIX}${rawToken}`;
+}
+
+export function buildPetQrPayload(rawToken: string): string {
+  return `${PET_QR_PREFIX}${rawToken}`;
 }
 
 export function constantTimeEqual(a: string, b: string): boolean {
@@ -120,6 +126,18 @@ export function parseVerifyQrInput(
       };
     }
     return { kind: 'DEPENDENT_V1', rawToken };
+  }
+
+  if (trimmed.startsWith(PET_QR_PREFIX)) {
+    const rawToken = trimmed.slice(PET_QR_PREFIX.length);
+    if (!isValidOpaqueQrTokenFormat(rawToken)) {
+      return {
+        kind: 'MALFORMED',
+        errorCode: 'QR_MALFORMED',
+        reason: 'Malformed CareID pet QR token',
+      };
+    }
+    return { kind: 'PET_V1', rawToken };
   }
 
   if (trimmed.startsWith(APPOINTMENT_QR_PREFIX) || /^appt_v[12]_/i.test(trimmed)) {

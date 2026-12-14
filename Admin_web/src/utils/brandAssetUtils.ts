@@ -52,7 +52,7 @@ export function resolveBrandAssetUrl(rawUrl?: string | null): string | null {
 
   // Relative API paths (e.g. /api/v1/attachments/file/..., /uploads/...)
   if (trimmed.startsWith('/api/') || trimmed.startsWith('/uploads/')) {
-    const apiBase = (import.meta as any).env?.VITE_API_BASE_URL || 'https://360api.vnvision.in';
+    const apiBase = (import.meta as any).env?.VITE_API_BASE_URL || 'https://careapi.vnvision.in';
     return `${apiBase.replace(/\/+$/, '')}${trimmed}`;
   }
 

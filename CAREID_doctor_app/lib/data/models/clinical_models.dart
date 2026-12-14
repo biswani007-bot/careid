@@ -18,6 +18,7 @@ class Patient {
   final String? bookingAccountId;
   final String? guardianName;
   final String? relationship;
+  final double? weightKg;
 
   const Patient({
     required this.id,
@@ -39,6 +40,7 @@ class Patient {
     this.bookingAccountId,
     this.guardianName,
     this.relationship,
+    this.weightKg,
   });
 
   bool get isFamilyMember =>
@@ -82,6 +84,7 @@ class Patient {
     String? bookingAccountId,
     String? guardianName,
     String? relationship,
+    double? weightKg,
   }) {
     return Patient(
       id: id ?? this.id,
@@ -103,6 +106,7 @@ class Patient {
       bookingAccountId: bookingAccountId ?? this.bookingAccountId,
       guardianName: guardianName ?? this.guardianName,
       relationship: relationship ?? this.relationship,
+      weightKg: weightKg ?? this.weightKg,
     );
   }
 }

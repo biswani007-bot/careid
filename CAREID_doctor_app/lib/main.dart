@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'core/routes/app_routes.dart';
 import 'core/services/fcm_service.dart';
 import 'core/services/session_service.dart';
+import 'core/widgets/vet_route_guard.dart';
 import 'core/theme/app_theme.dart';
 import 'data/models/clinical_models.dart';
 import 'data/services/careid_api_services.dart';
@@ -216,11 +217,14 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
 
     final offerId = _extractTreatmentOfferId(message.data);
     if (offerId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        AppRoutes.navigatorKey.currentState?.pushNamed(
-          AppRoutes.treatmentOfferDetail,
-          arguments: {'offerId': offerId},
-        );
+      SessionService().isVeterinarianSession().then((isVet) {
+        if (isVet) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          AppRoutes.navigatorKey.currentState?.pushNamed(
+            AppRoutes.treatmentOfferDetail,
+            arguments: {'offerId': offerId},
+          );
+        });
       });
     }
   }
@@ -352,27 +356,52 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
             const DoctorNotificationCenterScreen(),
         AppRoutes.patientMessages: (context) => const PatientMessagesScreen(),
 
-        // Treatment Offers
-        AppRoutes.treatmentOffers: (context) =>
-            const DoctorTreatmentOffersScreen(),
+        // Treatment Offers (Human doctors only; guarded for veterinary sessions)
+        AppRoutes.treatmentOffers: (context) => const VetRestrictedRouteGuard(
+              featureName: 'Treatment Offers',
+              child: DoctorTreatmentOffersScreen(),
+            ),
         AppRoutes.acceptedTreatmentOffers: (context) =>
-            const DoctorAcceptedOffersScreen(),
+            const VetRestrictedRouteGuard(
+              featureName: 'Accepted Offer Queue',
+              child: DoctorAcceptedOffersScreen(),
+            ),
         AppRoutes.treatmentOfferCreate: (context) =>
-            const DoctorTreatmentOfferCreateScreen(),
+            const VetRestrictedRouteGuard(
+              featureName: 'Create Treatment Offer',
+              child: DoctorTreatmentOfferCreateScreen(),
+            ),
         AppRoutes.treatmentOfferDetail: (context) =>
-            const DoctorTreatmentOfferDetailScreen(),
+            const VetRestrictedRouteGuard(
+              featureName: 'Treatment Offer',
+              child: DoctorTreatmentOfferDetailScreen(),
+            ),
         AppRoutes.cashDiscountRequests: (context) =>
             const DoctorCashDiscountRequestsScreen(),
         AppRoutes.offerClinicalHandoff: (context) =>
-            const DoctorClinicalHandoffScreen(),
-        AppRoutes.offerClearance: (context) =>
-            const DoctorOfferClearanceScreen(),
+            const VetRestrictedRouteGuard(
+              featureName: 'Treatment Offer Handoff',
+              child: DoctorClinicalHandoffScreen(),
+            ),
+        AppRoutes.offerClearance: (context) => const VetRestrictedRouteGuard(
+              featureName: 'Treatment Offer Clearance',
+              child: DoctorOfferClearanceScreen(),
+            ),
         AppRoutes.offerProcedureAvailability: (context) =>
-            const DoctorProcedureAvailabilityScreen(),
+            const VetRestrictedRouteGuard(
+              featureName: 'Procedure Availability',
+              child: DoctorProcedureAvailabilityScreen(),
+            ),
         AppRoutes.offerBookingConfirm: (context) =>
-            const DoctorProcedureBookingConfirmScreen(),
+            const VetRestrictedRouteGuard(
+              featureName: 'Procedure Booking',
+              child: DoctorProcedureBookingConfirmScreen(),
+            ),
         AppRoutes.offerStatusHistory: (context) =>
-            const DoctorOfferStatusHistoryScreen(),
+            const VetRestrictedRouteGuard(
+              featureName: 'Treatment Offer History',
+              child: DoctorOfferStatusHistoryScreen(),
+            ),
 
         // Profile & Settings
         AppRoutes.doctorProfile: (context) => const DoctorProfileScreen(),

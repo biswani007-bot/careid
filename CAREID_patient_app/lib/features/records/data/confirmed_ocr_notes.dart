@@ -57,6 +57,10 @@ String confirmedOcrNotes(Map<String, dynamic> data) {
 
   setIfNonEmpty('title', data['title']);
   setIfNonEmpty('documentType', data['documentType']);
+  setIfNonEmpty('petCategory', data['petCategory']);
+  setIfNonEmpty('recordCategory', data['recordCategory']);
+  setIfNonEmpty('documentCategory', data['documentCategory']);
+  setIfNonEmpty('selectedSubCategory', data['selectedSubCategory'] ?? data['subCategory']);
   setIfNonEmpty('documentDate', data['documentDate']);
   setIfNonEmpty('patientName', data['patientName']);
   setIfNonEmpty(

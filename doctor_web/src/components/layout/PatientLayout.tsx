@@ -177,7 +177,7 @@ export const PatientLayout: React.FC = () => {
   }, [isReportsRoute]);
 
   return (
-    <div className="min-h-screen bg-[#f8f9fa] text-[#191c1d] flex font-sans overflow-x-hidden">
+    <div className="h-dvh w-full bg-[#f8f9fa] text-[#191c1d] flex font-sans overflow-hidden">
       {/* Mobile/Tablet Backdrop Overlay */}
       {isSidebarOpen && (
         <div
@@ -190,13 +190,13 @@ export const PatientLayout: React.FC = () => {
       {/* Left: Full-Height Dedicated Clinical Sidebar (Responsive Drawer below 1280px) */}
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-50 w-64 shrink-0 bg-[#f3f4f5] border-r border-[#e1e3e4] h-screen flex flex-col justify-between overflow-y-auto transition-transform duration-200 ease-in-out print:hidden no-print',
+          'fixed inset-y-0 left-0 z-50 w-64 shrink-0 bg-[#f3f4f5] border-r border-[#e1e3e4] h-dvh flex flex-col overflow-hidden transition-transform duration-200 ease-in-out print:hidden no-print',
           'xl:sticky xl:top-0 xl:z-40 xl:translate-x-0',
           isSidebarOpen ? 'translate-x-0' : '-translate-x-full'
         )}
         aria-label="CareID Doctor Portal Navigation"
       >
-        <div className="flex flex-col">
+        <div className="shrink-0 flex flex-col">
           {/* 1. CareID Brand Logo (Figma node 1:6936) */}
           <div className="pt-6 px-6 h-14 flex items-center justify-between">
             <NavLink
@@ -242,7 +242,7 @@ export const PatientLayout: React.FC = () => {
           </div>
 
           {/* 3. New Consultation CTA Button (Figma node 1:6948) */}
-          <div className="mt-12 ml-6">
+          <div className="mt-8 ml-6">
             <button
               type="button"
               onClick={() => {
@@ -265,9 +265,10 @@ export const PatientLayout: React.FC = () => {
               <span>New Consultation</span>
             </button>
           </div>
+        </div>
 
-          {/* 4. Grouped Navigation Tree (Figma node 1:6952) */}
-          <nav className="mt-6 px-2 space-y-1" aria-label="Main Navigation">
+        {/* 4. Grouped Navigation Tree (Independently Scrollable) */}
+        <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden mt-6 px-2 pb-3 space-y-1" aria-label="Main Navigation">
             {/* Dashboard */}
             <NavLink
               to="/dashboard"
@@ -336,7 +337,7 @@ export const PatientLayout: React.FC = () => {
                   <NavLink
                     to="/patients"
                     className={cn(
-                      'w-[216px] h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
+                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
                       isPatientDetailsActive
                         ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
                         : 'text-[#494552] hover:bg-slate-200/60 font-normal'
@@ -349,7 +350,7 @@ export const PatientLayout: React.FC = () => {
                     to={healthRecordsPath}
                     end
                     className={cn(
-                      'w-[216px] h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
+                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
                       isHealthRecordsActive
                         ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
                         : 'text-[#494552] hover:bg-slate-200/60 font-normal'
@@ -361,7 +362,7 @@ export const PatientLayout: React.FC = () => {
                   <NavLink
                     to="/treatment-offers"
                     className={cn(
-                      'w-[216px] h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
+                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
                       isConsultationsActive
                         ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
                         : 'text-[#494552] hover:bg-slate-200/60 font-normal'
@@ -373,7 +374,7 @@ export const PatientLayout: React.FC = () => {
                   <NavLink
                     to={prescriptionsPath}
                     className={cn(
-                      'w-[216px] h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
+                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
                       isPrescriptionsActive
                         ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
                         : 'text-[#494552] hover:bg-slate-200/60 font-normal'
@@ -491,7 +492,7 @@ export const PatientLayout: React.FC = () => {
                   <NavLink
                     to={labReportsPath}
                     className={cn(
-                      'w-[216px] h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
+                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
                       isLabReportsActive
                         ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
                         : 'text-[#494552] hover:bg-slate-200/60 font-normal'
@@ -502,7 +503,7 @@ export const PatientLayout: React.FC = () => {
                   <NavLink
                     to={imagingPath}
                     className={cn(
-                      'w-[216px] h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
+                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
                       isImagingActive
                         ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
                         : 'text-[#494552] hover:bg-slate-200/60 font-normal'
@@ -513,7 +514,7 @@ export const PatientLayout: React.FC = () => {
                   <NavLink
                     to="/reports"
                     className={cn(
-                      'w-[216px] h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
+                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
                       isClinicalReportsActive
                         ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
                         : 'text-[#494552] hover:bg-slate-200/60 font-normal'
@@ -545,10 +546,9 @@ export const PatientLayout: React.FC = () => {
               <span>Profile</span>
             </NavLink>
           </nav>
-        </div>
 
         {/* 5. Bottom Actions: Support & Sign Out (Figma node 1:7002) */}
-        <div className="mt-auto px-2 pb-2 space-y-1">
+        <div className="shrink-0 mt-auto px-2 pt-2 pb-3 border-t border-[#e1e3e4]/70 space-y-1">
           <NavLink
             to="/support"
             className={cn(
@@ -583,7 +583,7 @@ export const PatientLayout: React.FC = () => {
       </aside>
 
       {/* Right: Main Content Wrapper (Figma node 1:6658 / 1:474) */}
-      <div className="flex-1 min-w-0 flex flex-col bg-[#f8f9fa] min-h-screen">
+      <div className="flex-1 min-w-0 flex flex-col bg-[#f8f9fa] h-dvh overflow-hidden">
         {/* Compact Mobile/Tablet Drawer Bar for Special Workstation Routes */}
         {isSpecialWorkstation && (
           <div className="xl:hidden sticky top-0 z-30 h-12 bg-white border-b border-[#e1e3e4] px-4 flex items-center justify-between gap-3 shrink-0 print:hidden no-print">
@@ -717,7 +717,7 @@ export const PatientLayout: React.FC = () => {
           id="main-content"
           tabIndex={-1}
           className={cn(
-            'flex-1 outline-none overflow-y-auto overflow-x-hidden',
+            'flex-1 min-h-0 outline-none overflow-y-auto overflow-x-hidden',
             isSpecialWorkstation ? 'p-0' : 'p-4 sm:p-6'
           )}
         >

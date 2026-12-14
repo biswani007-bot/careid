@@ -1,0 +1,70 @@
+REVIEW ONLY — proposed additions to D:\careid\backend\prisma\schema.prisma.
+This is a field-level review artifact, not an executable patch. Active schema is unchanged.
+
+model PatientProfile {
++  directReportUploads DirectReportUpload[] @relation("DirectReportAccount")
++  @@unique([id, userId], map: "dr_patient_account_key")
+}
+model FamilyMember {
++  directReportUploads DirectReportUpload[] @relation("DirectReportFamily")
++  @@unique([id, patientProfileId], map: "dr_family_account_key")
+}
+model MedicalRecord {
++  directReportUpload DirectReportUpload? @relation("DirectReportRecord")
+}
+model MedicalAttachment {
++  originalDirectReport DirectReportUpload? @relation("DirectReportAttachment")
+}
+model AttachmentVersion {
++  originalDirectReport DirectReportUpload? @relation("DirectReportVersion")
+}
+
++ model DirectReportUpload {
++   id                   String    @id @default(uuid())
++   patientProfileId     String    @map("patient_profile_id")
++   uploaderUserId       String    @map("uploader_user_id")
++   recipientType        String    @map("recipient_type")
++   familyMemberId       String?   @map("family_member_id")
++   reportType           String    @map("report_type")
++   recordDestination    String    @map("record_destination")
++   idempotencyKey       String    @map("idempotency_key")
++   requestFingerprint   String    @map("request_fingerprint")
++   reportTitle          String    @map("report_title")
++   originalFilename     String    @map("original_filename")
++   canonicalMimeType    String    @map("canonical_mime_type")
++   fileSize             Int       @map("file_size")
++   sha256               String
++   storageKey           String    @unique(map: "dr_storage_key") @map("storage_key")
++   sourceType           String    @default("Uploaded by Patient") @map("source_type")
++   uploadState          String    @default("PENDING") @map("upload_state")
++   scanState            String    @default("PENDING") @map("scan_state")
++   leaseToken           String?   @map("lease_token")
++   leaseExpiresAt       DateTime? @map("lease_expires_at")
++   attemptCount         Int       @default(0) @map("attempt_count")
++   lastErrorCode        String?   @map("last_error_code")
++   storedAt             DateTime? @map("stored_at")
++   scanCompletedAt      DateTime? @map("scan_completed_at")
++   scanEvidenceRef      String?   @map("scan_evidence_ref")
++   publishedAt          DateTime? @map("published_at")
++   medicalRecordId      String?   @unique @map("medical_record_id")
++   originalAttachmentId String?  @unique @map("original_attachment_id")
++   originalVersionId    String?   @unique @map("original_version_id")
++   originalVersion      Int?      @map("original_version")
++   createdAt            DateTime  @default(now()) @map("created_at")
++   updatedAt            DateTime  @default(now()) @updatedAt @map("updated_at")
++   account PatientProfile @relation("DirectReportAccount",fields:[patientProfileId,uploaderUserId],references:[id,userId],onDelete:Restrict,onUpdate:Restrict,map:"dr_account_fk")
++   familyMember FamilyMember? @relation("DirectReportFamily",fields:[familyMemberId,patientProfileId],references:[id,patientProfileId],onDelete:Restrict,onUpdate:Restrict,map:"dr_family_fk")
++   record MedicalRecord? @relation("DirectReportRecord",fields:[medicalRecordId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"dr_record_fk")
++   originalAttachment MedicalAttachment? @relation("DirectReportAttachment",fields:[originalAttachmentId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"dr_attachment_fk")
++   version AttachmentVersion? @relation("DirectReportVersion",fields:[originalVersionId],references:[id],onDelete:Restrict,onUpdate:Restrict,map:"dr_version_fk")
++   @@unique([patientProfileId,idempotencyKey],map:"dr_account_idempotency_key")
++   @@index([patientProfileId,familyMemberId,reportType,uploadState],map:"dr_subject_type_idx")
++   @@index([uploadState,leaseExpiresAt,updatedAt],map:"dr_recovery_idx")
++   @@index([familyMemberId],map:"dr_family_idx")
++   @@map("direct_report_uploads")
++ }
+
+SQL-only constraints and triggers are intentionally represented in approval_2a_migration.review.sql;
+Prisma cannot express lifecycle/cross-table checks and trigger behavior in model declarations.
+The overlapping account/family relation fields and generated schema/SQL correspondence must be validated on a temporary schema copy before implementation approval.
+No migration directory has been created; no active model is edited; no runtime Prisma client changes.

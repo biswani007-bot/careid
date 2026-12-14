@@ -25,7 +25,7 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
     0: 'Lab Report',
     1: 'Lab Report',
     2: 'Lab Report',
-    3: 'Vaccination',
+    3: 'Clinical Record',
   };
 
   // Selected document source: 0 = Scan Camera, 1 = Gallery, 2 = PDF / DICOM
@@ -140,6 +140,21 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
     }
   }
 
+  String? _resolvePetCategoryToken(String? subCategory) {
+    if (_selectedCategoryIndex != 3) return null;
+    final token = (subCategory ?? '').trim().toUpperCase();
+    if (token.contains('VACCIN') || token.contains('IMMUNIZ')) {
+      return 'VACCINATION';
+    }
+    if (token.contains('CLINICAL')) {
+      return 'CLINICAL_RECORD';
+    }
+    if (token.contains('MEDICAL')) {
+      return 'MEDICAL_RECORD';
+    }
+    return null;
+  }
+
   Future<void> _pickFileForCurrentSource() async {
     final catName = _resolveBackendCategory();
     final subCat = _selectedSubcategories[_selectedCategoryIndex];
@@ -194,6 +209,7 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
 
       // If captured from camera, immediately show the dedicated preview screen!
       if (_selectedDocumentSource == 0) {
+        final petCategory = _resolvePetCategoryToken(subCat);
         await DocumentCaptureSessionManager.instance.savePendingSession(
           category: catName,
           subcategory: subCat,
@@ -208,6 +224,7 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
             'mimeType': doc.mimeType,
             'category': catName,
             'subCategory': subCat,
+            if (petCategory != null) 'petCategory': petCategory,
           },
         );
         return;
@@ -242,6 +259,7 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
         ? _pickedFileName!
         : '$subCategory Document';
 
+    final petCategory = _resolvePetCategoryToken(subCategory);
     if (!mounted) return;
     setState(() {
       _isUploading = false;
@@ -254,6 +272,7 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
           'documentType': subCategory,
           'subCategory': subCategory,
           'category': categoryStr,
+          if (petCategory != null) 'petCategory': petCategory,
           if (_pickedMimeType != null) 'mimeType': _pickedMimeType,
         },
       );
@@ -290,7 +309,7 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
       'icon': Icons.pets_rounded,
       'themeColor': const Color(0xFF00696B),
       'iconBg': const Color(0xFFDCE9FF),
-      'subcategories': ['Vaccination', 'Vet Visit', 'Lab Test'],
+      'subcategories': ['Clinical Record', 'Medical Record', 'Vaccination'],
     },
   ];
 

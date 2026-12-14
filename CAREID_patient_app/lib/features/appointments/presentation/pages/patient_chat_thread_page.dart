@@ -311,9 +311,7 @@ class _PatientChatThreadPageState extends State<PatientChatThreadPage> {
               radius: 18,
               backgroundColor: const Color(0xFFEDE9FE),
               child: Text(
-                widget.doctorName.isNotEmpty
-                    ? widget.doctorName.replaceFirst('Dr. ', '')[0].toUpperCase()
-                    : 'D',
+                doctorAvatarInitial(widget.doctorName),
                 style: GoogleFonts.plusJakartaSans(
                   fontWeight: FontWeight.w700,
                   color: const Color(0xFF28006D),
@@ -327,7 +325,7 @@ class _PatientChatThreadPageState extends State<PatientChatThreadPage> {
                 children: [
                   Text(
                     widget.doctorName,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 15,
