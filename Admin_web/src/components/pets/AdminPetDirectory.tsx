@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Menu,
@@ -28,6 +28,7 @@ import './AdminPetDirectory.css';
 
 import AdminSidebar from '../common/AdminSidebar';
 import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { formatDoctorTitle } from '../../utils/doctorFormatting';
 import {
   petService,
   type PetRecord,
@@ -115,20 +116,31 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const loadPets = async () => {
+  const petSearchSeqRef = useRef(0);
+  const isFirstSearchEffectRef = useRef(true);
+
+  const loadPets = async (overrideSearch?: string) => {
+    const seq = ++petSearchSeqRef.current;
+    const queryValue = overrideSearch !== undefined ? overrideSearch : search;
     setLoading(true);
     try {
       const res = await petService.listPets({
-        search: search || undefined,
+        search: queryValue.trim() || undefined,
         species: speciesFilter !== 'ALL' ? speciesFilter : undefined,
         page: 1,
         limit: 100,
       });
-      setPets(res.data || []);
+      if (seq === petSearchSeqRef.current) {
+        setPets(res.data || []);
+      }
     } catch (err: any) {
-      console.error('Failed to load pets:', err);
+      if (seq === petSearchSeqRef.current) {
+        console.error('Failed to load pets:', err);
+      }
     } finally {
-      setLoading(false);
+      if (seq === petSearchSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -172,6 +184,18 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
     loadAppointments();
     loadSpecies();
   }, [speciesFilter]);
+
+  // Search-as-you-type with 300ms debounce (preserving Enter submit)
+  useEffect(() => {
+    if (isFirstSearchEffectRef.current) {
+      isFirstSearchEffectRef.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      loadPets(search);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
     if (activeTab === 'appointments') {
@@ -220,7 +244,7 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadPets();
+    loadPets(search);
   };
 
   const handleRegisterPet = async (e: React.FormEvent) => {
@@ -784,7 +808,9 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
                                   <Stethoscope className="size-3.5 text-indigo-600 shrink-0" />
                                   <div>
                                     <p className="font-medium text-slate-900">
-                                      {apt.doctor ? `${apt.doctor.firstName} ${apt.doctor.lastName}` : 'Dr. Specialist, DVM'}
+                                      {apt.doctor
+                                        ? formatDoctorTitle(`${apt.doctor.firstName} ${apt.doctor.lastName}`)
+                                        : 'Dr. Specialist, DVM'}
                                     </p>
                                     <p className="text-[11px] text-indigo-700 font-semibold">
                                       {apt.doctor?.specialization || 'Veterinary Medicine'}
@@ -914,7 +940,7 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
                               )}
                             </td>
                             <td>
-                              {vac.veterinarian ? `Dr. ${vac.veterinarian}` : (vac.clinicName || 'CareID Health Vault')}
+                              {vac.veterinarian ? formatDoctorTitle(vac.veterinarian) : (vac.clinicName || 'CareID Health Vault')}
                             </td>
                             <td>
                               <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 whitespace-nowrap">
@@ -1018,7 +1044,7 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
                             </p>
                             <p className="text-[11px] text-slate-500">
                               {apt.appointmentDate} @ {apt.startTime} ({apt.durationMinutes} min) •{' '}
-                              {apt.doctor ? `${apt.doctor.firstName} ${apt.doctor.lastName}` : 'Dr. Specialist'}
+                              {apt.doctor ? formatDoctorTitle(`${apt.doctor.firstName} ${apt.doctor.lastName}`) : 'Dr. Specialist'}
                             </p>
                           </div>
                           <div className="text-right shrink-0">
@@ -1158,7 +1184,7 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
                 </span>
                 <p className="font-bold text-slate-900">
                   {selectedAppointmentDetail.doctor
-                    ? `${selectedAppointmentDetail.doctor.firstName} ${selectedAppointmentDetail.doctor.lastName}`
+                    ? formatDoctorTitle(`${selectedAppointmentDetail.doctor.firstName} ${selectedAppointmentDetail.doctor.lastName}`)
                     : 'Dr. Emily Thorne, DVM'}
                 </p>
                 <p className="text-indigo-800 font-semibold text-[11px]">
@@ -1425,7 +1451,7 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
                             <p className="text-[11px] text-slate-500">
                               Administered: {vac.administeredDate}
                               {vac.dueDate ? ` • Due: ${vac.dueDate}` : ''}
-                              {vac.veterinarian ? ` • Dr. ${vac.veterinarian}` : ''}
+                              {vac.veterinarian ? ` • ${formatDoctorTitle(vac.veterinarian)}` : ''}
                             </p>
                           </div>
                           <span className="pet-vault-pill-btn pet-vault-pill-btn--emerald">

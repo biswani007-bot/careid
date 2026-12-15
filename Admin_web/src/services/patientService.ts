@@ -1008,6 +1008,8 @@ export function useCreatePatientMutation() {
       };
       if (gender) reqBody.gender = gender;
       if (dateOfBirth) reqBody.dateOfBirth = dateOfBirth;
+      if (payload.address?.trim()) reqBody.address = payload.address.trim();
+      if (payload.zipCode?.trim()) reqBody.zipCode = payload.zipCode.trim();
 
       // Call authoritative POST /api/v1/admin/users
       const res = await apiClient.post<any>('/api/v1/admin/users', reqBody);

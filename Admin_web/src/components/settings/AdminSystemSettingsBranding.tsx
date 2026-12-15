@@ -27,8 +27,10 @@ import {
   Loader2
 } from 'lucide-react';
 import AdminSidebar from '../common/AdminSidebar';
+import AdminProfileAvatar from '../common/AdminProfileAvatar';
 import defaultCareIdLogo from '../../assets/CareIDlogo.png';
-import doctorSarahJenkinsLarge from '../../assets/doctors/doctor-sarah-jenkins-large.png';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 import {
   resolveBrandAssetUrl,
   testImageLoad,
@@ -92,6 +94,8 @@ export const AdminSystemSettingsBranding: React.FC<AdminSystemSettingsBrandingPr
   onLogout
 }) => {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [notification, setNotification] = useState<{
@@ -607,24 +611,17 @@ export const AdminSystemSettingsBranding: React.FC<AdminSystemSettingsBrandingPr
             <button
               type="button"
               className="branding-profile-btn"
-              onClick={() => handleNav('/admin/users')}
+              onClick={() => handleNav('/admin/profile')}
               aria-label="Admin profile options"
+              title={identity.fullTitle}
             >
-              <div className="branding-profile-avatar">
-                <img
-                  src={doctorSarahJenkinsLarge}
-                  alt="Admin User"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLElement).style.display = 'none';
-                  }}
-                />
-              </div>
+              <AdminProfileAvatar size={32} alt={identity.displayName} title={identity.fullTitle} />
               <div className="branding-profile-info hidden sm:flex">
                 <span className="branding-profile-name">
-                  {t('systemSettings.header.adminUser', 'Admin User')}
+                  {identity.displayName}
                 </span>
                 <span className="branding-profile-role">
-                  Enterprise SysAdmin
+                  {identity.roleLabel}
                 </span>
               </div>
             </button>
@@ -754,6 +751,18 @@ export const AdminSystemSettingsBranding: React.FC<AdminSystemSettingsBrandingPr
                 >
                   <Database size={15} aria-hidden="true" />
                   <span>{t('systemSettings.tabs.integrations', 'Integrations & Backup')}</span>
+                </button>
+
+                {/* Tab 7: Clinical Practice Types */}
+                <button
+                  type="button"
+                  role="tab"
+                  data-tab="clinical-practice-types"
+                  aria-selected={false}
+                  className="branding-tab-btn"
+                  onClick={() => handleTabClick('/admin/settings/clinical-practice-types', 'Clinical Practice Types')}
+                >
+                  <span>{t('systemSettings.tabs.practiceTypes', 'Clinical Practice Types')}</span>
                 </button>
               </div>
             </nav>

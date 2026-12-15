@@ -29,6 +29,8 @@ import {
 } from 'lucide-react';
 import AdminSidebar from '../common/AdminSidebar';
 import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 import {
   getRbacRoles,
   getPermissionMatrix,
@@ -165,6 +167,8 @@ export const AdminSystemSettingsRoles: React.FC<AdminSystemSettingsRolesProps> =
   onNavigate,
   onLogout
 }) => {
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [notification, setNotification] = useState<{
@@ -510,14 +514,14 @@ export const AdminSystemSettingsRoles: React.FC<AdminSystemSettingsRolesProps> =
             <div
               className="roles-user-profile-btn cursor-pointer"
               onClick={() => handleNav('/admin/profile')}
-              title="My Profile & Information"
+              title={identity.fullTitle}
               role="button"
               tabIndex={0}
             >
               <AdminProfileAvatar size={32} />
               <div className="roles-user-info">
-                <span className="roles-user-name">Dr. Evelyn Reed</span>
-                <span className="roles-user-role">Super Administrator</span>
+                <span className="roles-user-name">{identity.displayName}</span>
+                <span className="roles-user-role">{identity.roleLabel}</span>
               </div>
             </div>
           </div>
@@ -604,6 +608,17 @@ export const AdminSystemSettingsRoles: React.FC<AdminSystemSettingsRolesProps> =
                 >
                   <Database className="w-4 h-4" />
                   <span>Integrations &amp; Backup</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  data-tab="clinical-practice-types"
+                  aria-selected={false}
+                  className="roles-subnav-tab"
+                  onClick={() => handleNav('/admin/settings/clinical-practice-types')}
+                >
+                  <span>Clinical Practice Types</span>
                 </button>
               </div>
             </div>

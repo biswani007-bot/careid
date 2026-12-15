@@ -42,12 +42,22 @@ export const getApiBaseUrl = (): string => {
   return 'https://careapi.vnvision.in';
 };
 
+export const resolveApiAssetUrl = (url?: string | null): string | undefined => {
+  if (!url || typeof url !== 'string') return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  if (/^(https?:|data:|blob:)/i.test(trimmed)) return trimmed;
+  const baseUrl = getApiBaseUrl();
+  return `${baseUrl}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
+};
+
 // Token storage keys
 export const TOKEN_STORAGE_KEYS = {
   ACCESS_TOKEN: 'careid_access_token',
   REFRESH_TOKEN: 'careid_refresh_token',
   USER_SESSION: 'careid_user_session',
   REMEMBER_ME: 'careid_remember_me',
+  SESSION_STARTED_AT: 'careid_session_started_at',
 } as const;
 
 /**
@@ -109,9 +119,11 @@ export const clearStoredAuthTokens = (): void => {
     localStorage.removeItem(TOKEN_STORAGE_KEYS.ACCESS_TOKEN);
     localStorage.removeItem(TOKEN_STORAGE_KEYS.REFRESH_TOKEN);
     localStorage.removeItem(TOKEN_STORAGE_KEYS.USER_SESSION);
+    localStorage.removeItem(TOKEN_STORAGE_KEYS.SESSION_STARTED_AT);
     sessionStorage.removeItem(TOKEN_STORAGE_KEYS.ACCESS_TOKEN);
     sessionStorage.removeItem(TOKEN_STORAGE_KEYS.REFRESH_TOKEN);
     sessionStorage.removeItem(TOKEN_STORAGE_KEYS.USER_SESSION);
+    sessionStorage.removeItem(TOKEN_STORAGE_KEYS.SESSION_STARTED_AT);
   } catch {
     // Ignore storage clear errors
   }

@@ -3,6 +3,8 @@ import { JwtService, JwtSignOptions } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcrypt';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 import { IAuthRepository } from '../../domain/repositories/auth.repository.interface';
 import { AuthRateLimiterService } from '../../infrastructure/services/auth-rate-limiter.service';
 import { SmsGatewayService } from '../../../notifications/infrastructure/sms-gateway.service';
@@ -761,6 +763,7 @@ export class AuthService {
           role: primaryRoleObj,
           email: user.email || undefined,
           phone: user.phone || undefined,
+          avatarUrl: user.avatarUrl || undefined,
           status: user.status,
           roles: userRoles,
           clinicalPracticeType: user.doctorProfile?.clinicalPracticeType || (userRoles.includes('VETERINARIAN') ? 'VETERINARY_MEDICINE' : (hasDoctorRole ? 'HUMAN_HEALTHCARE' : undefined)),
@@ -1021,10 +1024,153 @@ export class AuthService {
       id: userId,
       email: dbUser?.email || undefined,
       phone: dbUser?.phone || '',
+      avatarUrl: dbUser?.avatarUrl || undefined,
       status: dbUser?.status || 'ACTIVE',
       roles,
       permissions,
     };
+  }
+
+  private detectImageExtension(buffer?: Buffer): 'jpg' | 'png' | 'webp' {
+    if (!buffer || buffer.length < 12) {
+      throw new BadRequestException('Invalid or empty image file');
+    }
+    // JPEG: FF D8 FF
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      return 'jpg';
+    }
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a
+    ) {
+      return 'png';
+    }
+    // WebP: RIFF....WEBP
+    if (
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      return 'webp';
+    }
+    throw new BadRequestException('Unsupported image format. Only JPEG, PNG, and WebP images are allowed.');
+  }
+
+  async uploadMyPhoto(
+    userId: string,
+    file?: { buffer?: Buffer; size?: number; originalname?: string; mimetype?: string },
+    ipAddress?: string,
+  ): Promise<{ avatarUrl: string; message: string }> {
+    if (!file || !file.buffer) {
+      throw new BadRequestException('Image file is required');
+    }
+    if ((file.size ?? file.buffer.length) > 5 * 1024 * 1024) {
+      throw new BadRequestException('Profile photo size exceeds maximum limit of 5MB');
+    }
+
+    const dbUser = await this.dbUserFetch(userId);
+    if (!dbUser) {
+      throw new NotFoundException('Authenticated user not found');
+    }
+
+    const detectedExt = this.detectImageExtension(file.buffer);
+    const safeUserId = String(userId).replace(/[^a-zA-Z0-9_-]/g, '');
+    const safeFilename = `admin-${safeUserId}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${detectedExt}`;
+    const uploadDir = path.join(process.cwd(), 'data', 'uploads', 'photos');
+    if (!fs.existsSync(uploadDir)) {
+      fs.mkdirSync(uploadDir, { recursive: true });
+    }
+
+    const targetPath = path.join(uploadDir, safeFilename);
+    fs.writeFileSync(targetPath, file.buffer);
+
+    const avatarKey = `uploads/photos/${safeFilename}`;
+    const avatarUrl = `/api/v1/auth/photo/file/${safeFilename}`;
+    const oldAvatarKey = dbUser.avatarKey;
+
+    try {
+      const repo = this.authRepository as any;
+      if (typeof repo.updateUserAvatar === 'function') {
+        await repo.updateUserAvatar(userId, avatarUrl, avatarKey);
+      } else if (repo.db?.user?.update) {
+        await repo.db.user.update({
+          where: { id: userId },
+          data: { avatarUrl, avatarKey },
+        });
+      } else {
+        throw new Error('User avatar persistence is unavailable');
+      }
+    } catch (dbErr) {
+      if (fs.existsSync(targetPath)) {
+        try {
+          fs.unlinkSync(targetPath);
+        } catch {}
+      }
+      throw dbErr;
+    }
+
+    if (
+      oldAvatarKey &&
+      typeof oldAvatarKey === 'string' &&
+      oldAvatarKey.startsWith('uploads/photos/') &&
+      oldAvatarKey !== avatarKey
+    ) {
+      const oldFilename = path.basename(oldAvatarKey);
+      if (/^admin-[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(oldFilename)) {
+        const oldPath = path.join(uploadDir, oldFilename);
+        if (fs.existsSync(oldPath)) {
+          try {
+            fs.unlinkSync(oldPath);
+          } catch {}
+        }
+      }
+    }
+
+    await this.authRepository.createAuditLog(
+      userId,
+      'USER_PHOTO_UPLOADED',
+      `Updated profile photo (${safeFilename})`,
+      ipAddress,
+    );
+
+    return { avatarUrl, message: 'Profile photo updated successfully' };
+  }
+
+  async serveUserPhotoFile(filename: string, res: any): Promise<void> {
+    if (!filename || !/^admin-[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(filename)) {
+      throw new BadRequestException('Invalid filename format or disallowed extension');
+    }
+
+    const photosDir = path.resolve(process.cwd(), 'data', 'uploads', 'photos');
+    const filePath = path.resolve(photosDir, filename);
+    if (!filePath.startsWith(photosDir + path.sep)) {
+      throw new BadRequestException('Invalid file path');
+    }
+
+    if (!fs.existsSync(filePath)) {
+      throw new NotFoundException('Profile photo not found');
+    }
+
+    const ext = path.extname(filename).toLowerCase();
+    const mimeTypes: Record<string, string> = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+    };
+    const contentType = mimeTypes[ext] || 'application/octet-stream';
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    fs.createReadStream(filePath).pipe(res);
   }
 
   async updateMe(userId: string, dto: UpdateMeDto, ipAddress?: string): Promise<UserMeResponseDto> {

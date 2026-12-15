@@ -115,7 +115,7 @@ export class SafetyHoldAdminService {
             description: d.description,
             sortOrder: d.sortOrder,
             status: 'ACTIVE',
-            clinicalPracticeType: 'ALL',
+            clinicalPracticeType: null,
           },
         });
         initialMeta[d.code] = {
@@ -157,18 +157,27 @@ export class SafetyHoldAdminService {
     if (query.status) {
       where.status = query.status;
     }
+    const andConditions: any[] = [];
     if (query.clinicalPracticeType) {
-      where.clinicalPracticeType = {
-        in: [query.clinicalPracticeType, 'ALL'],
-      };
+      andConditions.push({
+        OR: [
+          { clinicalPracticeType: query.clinicalPracticeType },
+          { clinicalPracticeType: null },
+        ],
+      });
     }
     if (query.search) {
       const s = query.search.trim();
-      where.OR = [
-        { code: { contains: s, mode: 'insensitive' } },
-        { name: { contains: s, mode: 'insensitive' } },
-        { description: { contains: s, mode: 'insensitive' } },
-      ];
+      andConditions.push({
+        OR: [
+          { code: { contains: s, mode: 'insensitive' } },
+          { name: { contains: s, mode: 'insensitive' } },
+          { description: { contains: s, mode: 'insensitive' } },
+        ],
+      });
+    }
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
     }
 
     const [total, items, metaMap] = await Promise.all([

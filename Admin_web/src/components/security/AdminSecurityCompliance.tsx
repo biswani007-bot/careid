@@ -33,6 +33,8 @@ import {
   PlusCircle
 } from 'lucide-react';
 import AdminSidebar from '../common/AdminSidebar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 import AdminProfileAvatar from '../common/AdminProfileAvatar';
 import securityService, {
   type SecurityDashboardData,
@@ -96,6 +98,8 @@ export const AdminSecurityCompliance: React.FC<AdminSecurityComplianceProps> = (
   onLogout
 }) => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
 
   // Navigation & Drawer State
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -568,14 +572,14 @@ export const AdminSecurityCompliance: React.FC<AdminSecurityComplianceProps> = (
             <div
               className="sec-user-profile cursor-pointer"
               onClick={() => handleNav('/admin/profile')}
-              title="My Profile & Information"
+              title={identity.fullTitle}
               role="button"
               tabIndex={0}
             >
               <AdminProfileAvatar size={34} />
               <div className="sec-user-info">
-                <span className="sec-user-name">Super Administrator</span>
-                <span className="sec-user-role">CareID SecOps</span>
+                <span className="sec-user-name">{identity.displayName}</span>
+                <span className="sec-user-role">{identity.roleLabel}</span>
               </div>
             </div>
           </div>

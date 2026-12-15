@@ -46,7 +46,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
   const [modalMessage, setModalMessage] = useState<string | null>(null);
 
   // OTP Login State
-  const [phone, setPhone] = useState('+16505550001');
+  const [phone, setPhone] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(0);
@@ -70,7 +70,7 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      email: 'superadmin@careid.test',
+      email: '',
       password: '',
       rememberMe: true,
     },

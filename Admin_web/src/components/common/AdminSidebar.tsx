@@ -71,8 +71,8 @@ export const resolveActiveSidebarLeaf = (pathname: string, activeNav?: string): 
     return 'consultation-management';
   }
 
-  // 5. CMS Content Management & Legal Documents
-  if (p === '/admin/cms' || p.startsWith('/admin/cms') || p.startsWith('/admin/legal') || p === '/cms' || activeNav === 'cms') {
+  // 5. CMS Content Management
+  if (p === '/admin/cms' || p.startsWith('/admin/cms') || p === '/cms' || activeNav === 'cms') {
     return 'cms';
   }
 
@@ -165,6 +165,19 @@ export const resolveActiveSidebarLeaf = (pathname: string, activeNav?: string): 
   // 18. Support & Notifications
   if (p.startsWith('/admin/notifications') || p.startsWith('/admin/announcements') || p.startsWith('/admin/support') || p === '/notifications' || p === '/support' || activeNav === 'support' || activeNav === 'notifications') {
     return 'support';
+  }
+
+  // Legal pages must not highlight CMS Content or unrelated sidebar items
+  if (
+    p.startsWith('/admin/legal') ||
+    p === '/admin/privacy-policy' ||
+    p === '/admin/terms-conditions' ||
+    p === '/admin/privacy' ||
+    p === '/admin/terms' ||
+    p === '/privacy' ||
+    p === '/terms'
+  ) {
+    return '';
   }
 
   return activeNav || '';

@@ -1,4 +1,7 @@
-import { Injectable, NotFoundException, ConflictException, ForbiddenException, Inject, Optional } from '@nestjs/common';
+import { Injectable, NotFoundException, ConflictException, ForbiddenException, BadRequestException, Inject, Optional } from '@nestjs/common';
+import * as fs from 'fs';
+import * as path from 'path';
+import * as crypto from 'crypto';
 import { DatabaseService } from '@database/database.service';
 import { IFacilityRepository } from '../../domain/repositories/facility.repository.interface';
 import {
@@ -745,6 +748,137 @@ export class FacilityService {
         (facility as any).updatedAt?.toISOString?.() ||
         (facility as any).createdAt?.toISOString?.() ||
         null,
+    };
+  }
+
+  private getFacilityMediaDir(): string {
+    const dir = path.resolve(process.cwd(), 'data', 'uploads', 'facilities');
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return dir;
+  }
+
+  private getFacilityMediaManifestPath(facilityId: string): string {
+    const safeId = facilityId.replace(/[^a-zA-Z0-9_-]/g, '');
+    return path.join(this.getFacilityMediaDir(), `manifest-${safeId}.json`);
+  }
+
+  private readFacilityMediaManifest(facilityId: string): any[] {
+    const manifestPath = this.getFacilityMediaManifestPath(facilityId);
+    if (!fs.existsSync(manifestPath)) return [];
+    try {
+      const raw = fs.readFileSync(manifestPath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private writeFacilityMediaManifest(facilityId: string, items: any[]): void {
+    const manifestPath = this.getFacilityMediaManifestPath(facilityId);
+    const tmpPath = `${manifestPath}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(items, null, 2), 'utf-8');
+    fs.renameSync(tmpPath, manifestPath);
+  }
+
+  async listFacilityMedia(facilityId: string): Promise<any[]> {
+    const facility = await this.repository.findFacilityById(facilityId);
+    if (!facility) throw new NotFoundException('Facility not found');
+
+    const items = this.readFacilityMediaManifest(facilityId);
+    return items.map((m) => ({
+      id: m.id,
+      facilityId: m.facilityId,
+      originalName: m.originalName,
+      mimeType: m.mimeType,
+      fileSize: m.fileSize,
+      url: `/api/v1/facilities/${facilityId}/media/${m.id}`,
+      createdAt: m.createdAt,
+    }));
+  }
+
+  async uploadFacilityMedia(
+    facilityId: string,
+    file: { buffer?: Buffer; mimetype?: string; originalname?: string; size?: number },
+    userId?: string,
+  ): Promise<any> {
+    const facility = await this.repository.findFacilityById(facilityId);
+    if (!facility) throw new NotFoundException('Facility not found');
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      throw new BadRequestException('Image file is required');
+    }
+
+    const allowedMimeToExt: Record<string, string> = {
+      'image/jpeg': '.jpg',
+      'image/jpg': '.jpg',
+      'image/png': '.png',
+      'image/webp': '.webp',
+    };
+    const mime = String(file.mimetype || '').toLowerCase();
+    const ext = allowedMimeToExt[mime];
+    if (!ext) {
+      throw new BadRequestException('Unsupported file type. Allowed formats: JPEG, PNG, WebP.');
+    }
+
+    const maxBytes = 5 * 1024 * 1024;
+    if (file.buffer.length > maxBytes) {
+      throw new BadRequestException('File size exceeds maximum limit of 5 MB.');
+    }
+
+    const mediaId = crypto.randomUUID();
+    const safeFacId = facilityId.replace(/[^a-zA-Z0-9_-]/g, '');
+    const safeFilename = `fac-${safeFacId}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}${ext}`;
+    const fullPath = path.join(this.getFacilityMediaDir(), safeFilename);
+    fs.writeFileSync(fullPath, file.buffer);
+
+    const safeOriginalName = path.basename(String(file.originalname || `facility-photo${ext}`)).slice(0, 120);
+    const entry = {
+      id: mediaId,
+      facilityId,
+      originalName: safeOriginalName,
+      fileName: safeFilename,
+      mimeType: mime === 'image/jpg' ? 'image/jpeg' : mime,
+      fileSize: file.buffer.length,
+      uploadedBy: userId || null,
+      createdAt: new Date().toISOString(),
+    };
+
+    const existing = this.readFacilityMediaManifest(facilityId);
+    this.writeFacilityMediaManifest(facilityId, [entry, ...existing]);
+
+    return {
+      id: entry.id,
+      facilityId: entry.facilityId,
+      originalName: entry.originalName,
+      mimeType: entry.mimeType,
+      fileSize: entry.fileSize,
+      url: `/api/v1/facilities/${facilityId}/media/${entry.id}`,
+      createdAt: entry.createdAt,
+    };
+  }
+
+  async getFacilityMediaFile(facilityId: string, mediaId: string): Promise<{ buffer: Buffer; mimeType: string; originalName: string }> {
+    const facility = await this.repository.findFacilityById(facilityId);
+    if (!facility) throw new NotFoundException('Facility not found');
+
+    const items = this.readFacilityMediaManifest(facilityId);
+    const found = items.find((m) => m.id === mediaId && m.facilityId === facilityId);
+    if (!found) {
+      throw new NotFoundException('Facility media item not found');
+    }
+
+    const safeFileName = path.basename(String(found.fileName));
+    const fullPath = path.join(this.getFacilityMediaDir(), safeFileName);
+    if (!fs.existsSync(fullPath)) {
+      throw new NotFoundException('Facility media file missing from storage');
+    }
+
+    return {
+      buffer: fs.readFileSync(fullPath),
+      mimeType: found.mimeType || 'image/jpeg',
+      originalName: found.originalName || safeFileName,
     };
   }
 }

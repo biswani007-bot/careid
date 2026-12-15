@@ -28,7 +28,9 @@ import {
   Stethoscope
 } from 'lucide-react';
 import AdminSidebar from '../common/AdminSidebar';
-import doctorSarahJenkinsLarge from '../../assets/doctors/doctor-sarah-jenkins-large.png';
+import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 import {
   getPrimaryOrganization,
   updateOrganization,
@@ -103,6 +105,8 @@ export const AdminSystemSettingsGeneral: React.FC<AdminSystemSettingsGeneralProp
   onLogout
 }) => {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [activeTab, setActiveTab] = useState<'general' | 'branding' | 'security' | 'roles' | 'ocr' | 'integrations' | 'announcements' | 'clinical-practice-types'>('general');
@@ -495,26 +499,18 @@ export const AdminSystemSettingsGeneral: React.FC<AdminSystemSettingsGeneralProp
               className="settings-profile-container"
               onClick={() => handleNav('/admin/profile')}
               aria-label="My Profile & Information"
-              title="My Profile & Information"
+              title={identity.fullTitle}
             >
-              <div className="settings-profile-avatar">
-                <img
-                  src={doctorSarahJenkinsLarge}
-                  alt="Admin User"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLElement).style.display = 'none';
-                  }}
-                />
-              </div>
+              <AdminProfileAvatar size={32} alt={identity.displayName} title={identity.fullTitle} />
               <div className="settings-profile-info hidden sm:flex">
                 <div className="settings-profile-name-row">
                   <span className="settings-profile-name">
-                    {t('systemSettings.header.adminUser', 'Admin User')}
+                    {identity.displayName}
                   </span>
                   <ChevronDown size={11} className="text-[#494552]" aria-hidden="true" />
                 </div>
                 <span className="settings-profile-role">
-                  {t('systemSettings.header.superAdmin', 'Super Admin')}
+                  {identity.roleLabel}
                 </span>
               </div>
             </button>

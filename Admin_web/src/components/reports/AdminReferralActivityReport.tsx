@@ -23,6 +23,7 @@ import {
   useReferralActivityReportQuery,
   type ReferralActivityReportData,
 } from '../../services/referralReportService';
+import { downloadSimplePdf } from '../../utils/simplePdfExport';
 import './AdminReferralActivityReport.css';
 
 export interface AdminReferralActivityReportProps {
@@ -103,8 +104,30 @@ export const AdminReferralActivityReport: React.FC<AdminReferralActivityReportPr
   }, [data.totalVolume.value]);
 
   const handleExportPdf = () => {
-    showToast(t('common.exportStarted', 'Exporting Referral Activity Report PDF...'));
-    window.print();
+    const lines: string[] = [
+      `Generated: ${new Date().toISOString()}`,
+      `Date Range: ${dateRange}`,
+      '',
+      `Total Referral Volume: ${data.totalVolume.formattedValue} (${data.totalVolume.subtext})`,
+      `Average Completion Time: ${data.avgCompletionTime.value} ${data.avgCompletionTime.unit}`,
+      `Escalated Priority Cases: ${data.escalatedPriority.value} (${data.escalatedPriority.trend})`,
+      '',
+      'Pipeline Status:',
+      ...(data.pipelineStatus.length > 0
+        ? data.pipelineStatus.map((p) => `  - ${p.label}: ${p.count} (${p.percentage}%)`)
+        : ['  - No pipeline data recorded']),
+      '',
+      'Top Departments:',
+      ...(data.topDepartments.length > 0
+        ? data.topDepartments.map((d) => `  - ${d.name}: ${d.count}`)
+        : ['  - No department data recorded']),
+    ];
+    downloadSimplePdf(
+      `careid_referral_activity_report_${Date.now()}.pdf`,
+      'CareID Referral Activity Report',
+      lines,
+    );
+    showToast(t('common.exportSuccess', 'Referral Activity Report PDF downloaded.'));
   };
 
   return (
@@ -159,9 +182,9 @@ export const AdminReferralActivityReport: React.FC<AdminReferralActivityReportPr
               <Menu size={22} />
             </button>
 
-            {/* Header Title: Referral Management (Exact match to Figma 20:6515) */}
+            {/* Header Title: Referral Activity Report */}
             <h2 className="referral-activity-header-title">
-              {t('referralActivityReport.header.title', 'Referral Management')}
+              {t('referralActivityReport.header.title', 'Referral Activity Report')}
             </h2>
 
             {/* Search Bar (Figma 20:6516) */}

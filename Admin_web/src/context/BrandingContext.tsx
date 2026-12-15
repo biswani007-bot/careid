@@ -27,6 +27,7 @@ import {
   getSystemSettings,
   type OrganizationProfile
 } from '../services/systemSettingsService';
+import { getStoredAccessToken } from '../services/apiClient';
 
 export interface BrandingState {
   logoUrl: string;
@@ -111,6 +112,13 @@ export const BrandingProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   });
 
   const fetchAndApplyBranding = useCallback(async () => {
+    const token = getStoredAccessToken();
+    if (!token) {
+      // Do not fire protected admin organization/settings API calls before login
+      setState((prev) => ({ ...prev, isLoading: false }));
+      return;
+    }
+
     let resolvedLogo = getAuthoritativeBrandLogo();
     let logoSource: AssetSourceType = 'bundled';
     let logoStatus: AssetStatusType = 'ready';

@@ -348,7 +348,12 @@ export function mapBackendFacilityToItem(
     departmentsCount: deptsCount,
     doctorsCount: mappedDocs.length,
     patientsCount: 0,
-    tierBadge: 'Verified Facility',
+    tierBadge:
+      bf.verificationStatus === 'VERIFIED'
+        ? 'Verified Facility'
+        : bf.verificationStatus === 'SUSPENDED'
+        ? 'Suspended Facility'
+        : 'Pending Verification',
     activeDoctorsCount: mappedDocs.length,
     medicalStaffCount: 0,
     operatingSuitesCount: bf.rooms?.length || 0,
@@ -486,6 +491,7 @@ export const facilityService = {
       streetAddress: payload.streetAddress1.trim(),
       city: payload.city.trim(),
       state: payload.state.trim().toUpperCase(),
+      pinCode: payload.postalCode?.trim() || undefined,
       country: payload.country || 'United States',
       phone: payload.mainTelephone.trim(),
       emergencyPhone: payload.emergencyTelephone?.trim() || undefined,
@@ -514,6 +520,7 @@ export const facilityService = {
     if (updates.streetAddress1) backendPayload.streetAddress = updates.streetAddress1.trim();
     if (updates.city) backendPayload.city = updates.city.trim();
     if (updates.state) backendPayload.state = updates.state.trim().toUpperCase();
+    if (updates.postalCode !== undefined) backendPayload.pinCode = updates.postalCode.trim();
     if (updates.country) backendPayload.country = updates.country.trim();
     if (updates.facilityType) backendPayload.facilityType = mapUiFacilityTypeToBackend(updates.facilityType);
     if (updates.clinicalLicense) backendPayload.registrationNumber = updates.clinicalLicense.trim();

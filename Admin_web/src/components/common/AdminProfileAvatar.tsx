@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import adminPortraitImg from '../../assets/users/admin-profile-portrait.png';
-
-export const ADMIN_PROFILE_AVATAR_URL = '/assets/admin-profile-portrait.png';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 
 export interface AdminProfileAvatarProps {
   size?: number | string;
@@ -17,20 +16,22 @@ export interface AdminProfileAvatarProps {
 
 /**
  * Reusable Global Admin Profile Avatar Component
- * Displays the official uploaded portrait (female doctor wearing a white coat)
- * consistently across the entire CareID Admin Portal.
+ * Displays the authenticated administrator's avatar image (when available)
+ * or deterministic initials badge derived from the active session.
  */
 export const AdminProfileAvatar: React.FC<AdminProfileAvatarProps> = ({
   size = 40,
   className = '',
   imgClassName = '',
-  alt = 'Admin Profile',
-  title = 'My Profile & Information',
+  alt,
+  title,
   onClick,
   style,
   imgStyle,
-  objectPosition = 'center 15%'
+  objectPosition = 'center 15%',
 }) => {
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
   const [imgError, setImgError] = useState(false);
 
   const dimensionStyle: React.CSSProperties =
@@ -40,33 +41,43 @@ export const AdminProfileAvatar: React.FC<AdminProfileAvatarProps> = ({
       ? { width: '100%', height: '100%' }
       : { width: size, height: size, minWidth: size, minHeight: size };
 
+  const fontSize =
+    typeof size === 'number' ? Math.max(10, Math.round(size * 0.36)) : 12;
+
+  const hasValidImage = Boolean(identity.avatarUrl && !imgError);
+
   return (
     <div
-      className={`admin-profile-avatar-root rounded-full overflow-hidden flex-shrink-0 flex items-center justify-center relative select-none ${className}`}
+      className={`admin-profile-avatar-root rounded-full overflow-hidden flex-shrink-0 flex items-center justify-center relative select-none bg-[#28006d] text-white font-bold ${className}`}
       style={{
         ...dimensionStyle,
-        ...style
+        ...style,
       }}
       onClick={onClick}
-      title={title}
+      title={title || identity.fullTitle}
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
     >
-      <img
-        src={imgError ? adminPortraitImg : ADMIN_PROFILE_AVATAR_URL}
-        alt={alt}
-        className={`w-full h-full object-cover rounded-full ${imgClassName}`}
-        style={{
-          objectFit: 'cover',
-          objectPosition,
-          ...imgStyle
-        }}
-        onError={() => {
-          if (!imgError) {
-            setImgError(true);
-          }
-        }}
-      />
+      {hasValidImage ? (
+        <img
+          src={identity.avatarUrl}
+          alt={alt || identity.displayName}
+          className={`w-full h-full object-cover rounded-full ${imgClassName}`}
+          style={{
+            objectFit: 'cover',
+            objectPosition,
+            ...imgStyle,
+          }}
+          onError={() => setImgError(true)}
+        />
+      ) : (
+        <span
+          aria-label={alt || identity.displayName}
+          style={{ fontSize: `${fontSize}px`, lineHeight: 1, letterSpacing: '0.02em' }}
+        >
+          {identity.initials}
+        </span>
+      )}
     </div>
   );
 };

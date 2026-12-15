@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import AdminSidebar from '../common/AdminSidebar';
 import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { getCompactPaginationItems } from '../../utils/paginationUtils';
 import notificationService, {
   type BackendNotification,
   type NotificationPlatformStats,
@@ -1136,20 +1137,28 @@ export const AdminNotificationDashboard: React.FC<AdminNotificationDashboardProp
                         <ChevronLeft size={16} />
                       </button>
 
-                      {Array.from({ length: totalPages }).map((_, idx) => {
-                        const pageNum = idx + 1;
-                        return (
-                          <button
-                            key={pageNum}
-                            type="button"
-                            className={`pagination-btn ${currentPage === pageNum ? 'active' : ''}`}
-                            onClick={() => setCurrentPage(pageNum)}
-                            aria-label={`Go to page ${pageNum}`}
+                      {getCompactPaginationItems(currentPage, totalPages).map((item, idx) =>
+                        item === 'ellipsis' ? (
+                          <span
+                            key={`ellipsis-${idx}`}
+                            className="pagination-ellipsis"
+                            aria-hidden="true"
                           >
-                            {pageNum}
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={item}
+                            type="button"
+                            className={`pagination-btn ${currentPage === item ? 'active' : ''}`}
+                            onClick={() => setCurrentPage(item)}
+                            aria-label={`Go to page ${item}`}
+                            aria-current={currentPage === item ? 'page' : undefined}
+                          >
+                            {item}
                           </button>
-                        );
-                      })}
+                        )
+                      )}
 
                       <button
                         type="button"
@@ -1415,19 +1424,28 @@ export const AdminNotificationDashboard: React.FC<AdminNotificationDashboardProp
                         <ChevronLeft size={16} />
                       </button>
 
-                      {Array.from({ length: totalTicketPages }).map((_, idx) => {
-                        const pageNum = idx + 1;
-                        return (
-                          <button
-                            key={pageNum}
-                            type="button"
-                            className={`pagination-btn ${currentTicketPage === pageNum ? 'active' : ''}`}
-                            onClick={() => setCurrentTicketPage(pageNum)}
+                      {getCompactPaginationItems(currentTicketPage, totalTicketPages).map((item, idx) =>
+                        item === 'ellipsis' ? (
+                          <span
+                            key={`ticket-ellipsis-${idx}`}
+                            className="pagination-ellipsis"
+                            aria-hidden="true"
                           >
-                            {pageNum}
+                            …
+                          </span>
+                        ) : (
+                          <button
+                            key={item}
+                            type="button"
+                            className={`pagination-btn ${currentTicketPage === item ? 'active' : ''}`}
+                            onClick={() => setCurrentTicketPage(item)}
+                            aria-label={`Go to ticket page ${item}`}
+                            aria-current={currentTicketPage === item ? 'page' : undefined}
+                          >
+                            {item}
                           </button>
-                        );
-                      })}
+                        )
+                      )}
 
                       <button
                         type="button"

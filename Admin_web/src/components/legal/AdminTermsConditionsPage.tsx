@@ -171,7 +171,7 @@ export const AdminTermsConditionsPage: React.FC<AdminTermsConditionsPageProps> =
   return (
     <div className="legal-mgmt-wrapper">
       <AdminSidebar
-        activeNav="cms"
+        activeNav=""
         isDrawerOpen={isDrawerOpen}
         onCloseDrawer={() => setIsDrawerOpen(false)}
         onNavigate={handleNav}

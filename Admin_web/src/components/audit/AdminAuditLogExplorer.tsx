@@ -50,8 +50,26 @@ const auditExplorerFilterSchema = z.object({
   severity: z.string().default('All Severities'),
   role: z.string().default('All Roles'),
   status: z.string().default('All Statuses'),
-  dateRange: z.string().default('Oct 20, 2023 - Oct 27, 2023')
+  dateRange: z.string().default(''),
+  startDate: z.string().optional(),
+  endDate: z.string().optional()
 });
+
+const formatDateRangeLabel = (startDate?: string, endDate?: string): string => {
+  const formatSingle = (isoDate: string) => {
+    const [y, m, d] = isoDate.split('-').map(Number);
+    if (!y || !m || !d) return isoDate;
+    return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+      month: 'short',
+      day: '2-digit',
+      year: 'numeric'
+    });
+  };
+  if (startDate && endDate) return `${formatSingle(startDate)} - ${formatSingle(endDate)}`;
+  if (startDate) return `From ${formatSingle(startDate)}`;
+  if (endDate) return `Until ${formatSingle(endDate)}`;
+  return '';
+};
 
 export type AuditExplorerFilterValues = z.infer<typeof auditExplorerFilterSchema>;
 
@@ -95,7 +113,9 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
       severity: 'All Severities',
       role: 'All Roles',
       status: 'All Statuses',
-      dateRange: 'Oct 20, 2023 - Oct 27, 2023'
+      dateRange: '',
+      startDate: undefined,
+      endDate: undefined
     }
   });
 
@@ -105,7 +125,9 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
     severity: 'All Severities',
     role: 'All Roles',
     status: 'All Statuses',
-    dateRange: 'Oct 20, 2023 - Oct 27, 2023'
+    dateRange: '',
+    startDate: undefined,
+    endDate: undefined
   });
 
   // Pagination & Sorting
@@ -119,23 +141,36 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
 
   // Date Range Custom Modal
   const [showDateRangeModal, setShowDateRangeModal] = useState(false);
-  const [customStartDate, setCustomStartDate] = useState('2023-10-20');
-  const [customEndDate, setCustomEndDate] = useState('2023-10-27');
+  const [customStartDate, setCustomStartDate] = useState('');
+  const [customEndDate, setCustomEndDate] = useState('');
 
   // Toast Notification
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'info'; text: string } | null>(null);
 
   // Live Query from Verified Backend Endpoint
   const queryParams = useMemo(() => {
-    const p: { page: number; limit: number; action?: string; searchQuery?: string } = {
+    const p: {
+      page: number;
+      limit: number;
+      action?: string;
+      searchQuery?: string;
+      startDate?: string;
+      endDate?: string;
+    } = {
       page: currentPage,
       limit: pageSize,
     };
     if (appliedFilters.module !== 'All Modules') {
       p.action = appliedFilters.module;
     }
+    if (appliedFilters.startDate) {
+      p.startDate = appliedFilters.startDate;
+    }
+    if (appliedFilters.endDate) {
+      p.endDate = appliedFilters.endDate;
+    }
     return p;
-  }, [currentPage, pageSize, appliedFilters.module]);
+  }, [currentPage, pageSize, appliedFilters.module, appliedFilters.startDate, appliedFilters.endDate]);
 
   const { data: auditResult } = useLiveAuditLogsQuery(queryParams);
 
@@ -173,6 +208,23 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
       // Status Filter
       if (appliedFilters.status !== 'All Statuses' && row.status !== appliedFilters.status) {
         return false;
+      }
+
+      // Date Range Filter
+      if (appliedFilters.startDate || appliedFilters.endDate) {
+        const rowTime = new Date(row.timestamp).getTime();
+        if (!Number.isNaN(rowTime)) {
+          if (appliedFilters.startDate) {
+            const [sy, sm, sd] = appliedFilters.startDate.split('-').map(Number);
+            const startMs = new Date(sy, sm - 1, sd, 0, 0, 0, 0).getTime();
+            if (rowTime < startMs) return false;
+          }
+          if (appliedFilters.endDate) {
+            const [ey, em, ed] = appliedFilters.endDate.split('-').map(Number);
+            const endMs = new Date(ey, em - 1, ed, 23, 59, 59, 999).getTime();
+            if (rowTime > endMs) return false;
+          }
+        }
       }
 
       return true;
@@ -231,13 +283,17 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
   };
 
   const handleResetFilters = () => {
+    setCustomStartDate('');
+    setCustomEndDate('');
     reset({
       searchQuery: '',
       module: 'All Modules',
       severity: 'All Severities',
       role: 'All Roles',
       status: 'All Statuses',
-      dateRange: 'Oct 20, 2023 - Oct 27, 2023'
+      dateRange: '',
+      startDate: undefined,
+      endDate: undefined
     });
     setAppliedFilters({
       searchQuery: '',
@@ -245,7 +301,9 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
       severity: 'All Severities',
       role: 'All Roles',
       status: 'All Statuses',
-      dateRange: 'Oct 20, 2023 - Oct 27, 2023'
+      dateRange: '',
+      startDate: undefined,
+      endDate: undefined
     });
     setCurrentPage(1);
     setToastMessage({
@@ -437,6 +495,7 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
           </div>
         </header>
 
+        <main style={{ display: 'contents' }}>
         {/* Sticky Advanced Filter Bar (Figma Node ID: 20:7588) */}
         <form
           onSubmit={handleSubmit(onFilterSubmit)}
@@ -538,7 +597,7 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
               >
                 <Calendar size={14} className="calendar-icon" data-node-id="20:7629" />
                 <span className="date-range-text" data-node-id="20:7633">
-                  {watch('dateRange')}
+                  {watch('dateRange') || t('auditExplorer.selectDateRange', 'Select date range')}
                 </span>
               </div>
             </div>
@@ -938,6 +997,7 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
             </div>
           </div>
         </section>
+        </main>
       </div>
 
       {/* Row Detail Dialog / Slideover */}
@@ -1072,6 +1132,34 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
               <button
                 type="button"
                 className="btn-detail-secondary"
+                onClick={() => {
+                  setCustomStartDate('');
+                  setCustomEndDate('');
+                  reset({
+                    ...watch(),
+                    dateRange: '',
+                    startDate: undefined,
+                    endDate: undefined
+                  });
+                  setAppliedFilters((prev: AuditExplorerFilterValues) => ({
+                    ...prev,
+                    dateRange: '',
+                    startDate: undefined,
+                    endDate: undefined
+                  }));
+                  setCurrentPage(1);
+                  setShowDateRangeModal(false);
+                  setToastMessage({
+                    type: 'info',
+                    text: 'Date range filter cleared.'
+                  });
+                }}
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                className="btn-detail-secondary"
                 onClick={() => setShowDateRangeModal(false)}
               >
                 Cancel
@@ -1080,13 +1168,26 @@ export const AdminAuditLogExplorer: React.FC<AdminAuditLogExplorerProps> = ({
                 type="button"
                 className="btn-detail-primary"
                 onClick={() => {
-                  const label = `${customStartDate} - ${customEndDate}`;
-                  reset({ ...watch(), dateRange: label });
-                  setAppliedFilters((prev: AuditExplorerFilterValues) => ({ ...prev, dateRange: label }));
+                  const start = customStartDate || undefined;
+                  const end = customEndDate || undefined;
+                  const label = formatDateRangeLabel(start, end);
+                  reset({
+                    ...watch(),
+                    dateRange: label,
+                    startDate: start,
+                    endDate: end
+                  });
+                  setAppliedFilters((prev: AuditExplorerFilterValues) => ({
+                    ...prev,
+                    dateRange: label,
+                    startDate: start,
+                    endDate: end
+                  }));
+                  setCurrentPage(1);
                   setShowDateRangeModal(false);
                   setToastMessage({
                     type: 'info',
-                    text: `Time window set: ${label}`
+                    text: label ? `Time window set: ${label}` : 'Date range filter cleared.'
                   });
                 }}
               >

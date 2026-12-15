@@ -128,11 +128,30 @@ export class AdminRepository implements IAdminRepository {
       }
     }
     if (queryText) {
-      where.OR = [
-        { phone: { contains: queryText, mode: 'insensitive' } },
-        { email: { contains: queryText, mode: 'insensitive' } },
-        { id: { contains: queryText, mode: 'insensitive' } },
+      const trimmed = queryText.trim();
+      const tokens = trimmed.split(/\s+/).filter(Boolean);
+      const orConditions: any[] = [
+        { phone: { contains: trimmed, mode: 'insensitive' } },
+        { email: { contains: trimmed, mode: 'insensitive' } },
+        { id: { contains: trimmed, mode: 'insensitive' } },
+        { doctorProfile: { fullName: { contains: trimmed, mode: 'insensitive' } } },
+        { staffMember: { fullName: { contains: trimmed, mode: 'insensitive' } } },
+        { patientProfile: { firstName: { contains: trimmed, mode: 'insensitive' } } },
+        { patientProfile: { lastName: { contains: trimmed, mode: 'insensitive' } } },
       ];
+      if (tokens.length >= 2) {
+        orConditions.push({
+          AND: tokens.map((token: string) => ({
+            OR: [
+              { patientProfile: { firstName: { contains: token, mode: 'insensitive' } } },
+              { patientProfile: { lastName: { contains: token, mode: 'insensitive' } } },
+              { doctorProfile: { fullName: { contains: token, mode: 'insensitive' } } },
+              { staffMember: { fullName: { contains: token, mode: 'insensitive' } } },
+            ],
+          })),
+        });
+      }
+      where.OR = orConditions;
     }
 
     safeLimit = Math.min(Math.max(1, safeLimit), 100);
@@ -435,6 +454,9 @@ export class AdminRepository implements IAdminRepository {
             lastName: data.lastName || data.fullName?.split(' ').slice(1).join(' ') || null,
             gender: data.gender || null,
             dateOfBirth: data.dateOfBirth ? new Date(data.dateOfBirth) : null,
+            address: data.address?.trim() || null,
+            currentAddressLine1: data.address?.trim() || null,
+            currentPostalCode: data.zipCode?.trim() || null,
           },
         });
         patientProfileId = pat.id;

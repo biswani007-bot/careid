@@ -24,6 +24,9 @@ import {
 } from 'lucide-react';
 
 import AdminSidebar from '../common/AdminSidebar';
+import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 import {
   useOcrPerformanceReportQuery,
   exportOcrPerformanceToCSV,
@@ -42,6 +45,8 @@ export const AdminOcrPerformanceReport: React.FC<AdminOcrPerformanceReportProps>
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
 
   // Navigation handler
   const handleNav = (path: string) => {
@@ -221,16 +226,10 @@ export const AdminOcrPerformanceReport: React.FC<AdminOcrPerformanceReportProps>
             {/* Profile Avatar (Figma 20:6054) */}
             <div
               className="ocr-perf-admin-avatar cursor-pointer"
-              title="Dr. Evelyn Vance (Super Admin)"
-              onClick={() => handleNav('/admin/users')}
+              title={identity.fullTitle}
+              onClick={() => handleNav('/admin/profile')}
             >
-              <img
-                src="https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=120&auto=format&fit=crop&q=80"
-                alt="Super Admin avatar"
-                onError={(e) => {
-                  (e.currentTarget as HTMLElement).style.display = 'none';
-                }}
-              />
+              <AdminProfileAvatar size={34} alt={identity.displayName} title={identity.fullTitle} />
             </div>
           </div>
         </header>

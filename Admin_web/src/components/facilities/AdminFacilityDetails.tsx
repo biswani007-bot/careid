@@ -43,6 +43,8 @@ import './AdminFacilityDetails.css';
 // Shared Shell Components
 import AdminSidebar from '../common/AdminSidebar';
 import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 
 // Services & Queries
 import {
@@ -91,6 +93,8 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
   const { facilityId } = useParams<{ facilityId: string }>();
   const searchInputId = useId();
 
@@ -542,14 +546,14 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
             <div
               className="flex items-center gap-2.5 cursor-pointer header-avatar-btn"
               onClick={() => handleNav('/admin/profile')}
-              title="My Profile & Information"
+              title={identity.fullTitle}
               role="button"
               tabIndex={0}
             >
               <AdminProfileAvatar size={32} />
               <div className="hidden sm:flex flex-col text-left">
-                <span className="text-xs font-bold text-[#0b1c30] leading-none mb-0.5">Admin User</span>
-                <span className="text-[11px] font-semibold text-[#00696b] leading-none">Super Admin</span>
+                <span className="text-xs font-bold text-[#0b1c30] leading-none mb-0.5">{identity.displayName}</span>
+                <span className="text-[11px] font-semibold text-[#00696b] leading-none">{identity.roleLabel}</span>
               </div>
             </div>
           </div>
@@ -595,7 +599,13 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
             <div className="facility-status-strip">
               <div className="facility-status-pill-lg">
                 <span className="facility-status-dot-lg" />
-                <span>{t('facilities.details.activeAndAccredited', 'Active & Accredited')}</span>
+                <span>
+                  {facility.status === 'Active'
+                    ? t('facilities.details.activeAndAccredited', 'Active & Verified')
+                    : facility.status === 'Pending Review'
+                    ? t('facilities.details.pendingVerification', 'Pending Verification')
+                    : facility.status}
+                </span>
               </div>
               <div className="facility-fhir-pill">
                 <ShieldCheck size={14} className="text-[#28006d]" />
@@ -843,7 +853,11 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
                           {t('facilities.details.nexus.title', 'Facility Information & Contact Nexus')}
                         </h2>
                         <span className="facility-badge-cyan">
-                          {t('facilities.details.nexus.hqVerified', 'HQ Verified')}
+                          {facility.status === 'Active'
+                            ? t('facilities.details.nexus.hqVerified', 'HQ Verified')
+                            : facility.status === 'Pending Review'
+                            ? t('facilities.details.nexus.pendingVerification', 'Pending Verification')
+                            : facility.status}
                         </span>
                       </div>
                       <p className="facility-card-subtitle">
@@ -1512,12 +1526,16 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
                   <div className="facility-progress-section">
                     <div className="facility-progress-meta">
                       <span>{t('facilities.details.capacity.suitesAllocation', 'Cath & Surgical Suites Allocation')}</span>
-                      <span>{facility.utilizationPercent || 94}% {t('facilities.details.capacity.utilization', 'Utilization')}</span>
+                      <span>
+                        {(facility.operatingSuitesCount ?? 0) > 0
+                          ? `${facility.utilizationPercent ?? 0}% ${t('facilities.details.capacity.utilization', 'Utilization')}`
+                          : t('facilities.details.capacity.unavailable', 'Unavailable (0 suites)')}
+                      </span>
                     </div>
                     <div className="facility-progress-track">
                       <div
                         className="facility-progress-fill"
-                        style={{ width: `${facility.utilizationPercent || 94}%` }}
+                        style={{ width: `${(facility.operatingSuitesCount ?? 0) > 0 ? (facility.utilizationPercent ?? 0) : 0}%` }}
                       />
                     </div>
                   </div>

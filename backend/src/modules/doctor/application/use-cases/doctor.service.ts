@@ -386,6 +386,21 @@ export class DoctorService {
           });
         }
       }
+
+      if (typeof prisma.user?.updateMany === 'function') {
+        await prisma.user.updateMany({
+          where: {
+            id: doctor.userId,
+            accountVerificationStatus: { not: 'VERIFIED' },
+          },
+          data: {
+            accountVerificationStatus: 'VERIFIED',
+            accountVerifiedAt: new Date(),
+            accountVerificationMethod: 'ADMIN',
+            ...(verifierUserId ? { accountVerifiedById: verifierUserId } : {}),
+          },
+        });
+      }
     }
 
     await this.repository.createHistory(id, {

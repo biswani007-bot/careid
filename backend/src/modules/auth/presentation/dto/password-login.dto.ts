@@ -77,6 +77,9 @@ export class PasswordLoginUserDto {
   @ApiProperty({ example: '+16505550001', description: 'Associated phone number', required: false })
   phone?: string;
 
+  @ApiProperty({ example: '/api/v1/auth/photo/file/admin-123.png', description: 'Persisted profile photo URL', required: false })
+  avatarUrl?: string;
+
   @ApiProperty({ example: 'ACTIVE', description: 'Account status' })
   status!: string;
 

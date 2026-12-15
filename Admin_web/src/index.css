@@ -147,3 +147,61 @@ input {
   }
 }
 
+
+/* ============================================================================
+ * P2-05: Referral Management header alignment & responsive wrapping
+ * ============================================================================ */
+.referral-top-navbar {
+  flex-wrap: nowrap;
+  gap: 12px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.referral-top-navbar .referral-top-title {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.referral-top-navbar .referral-header-search-box {
+  min-width: 140px;
+  max-width: 256px;
+  flex: 1 1 auto;
+}
+
+.referral-top-navbar .referral-header-actions {
+  flex-shrink: 0;
+}
+
+/* ============================================================================
+ * P2-07: Keep wide admin data tables scrolling inside their card container
+ * instead of clipping or causing horizontal page overflow.
+ * ============================================================================ */
+.category-table-card,
+.referral-table-card,
+.facilities-table-card,
+.doctors-table-card,
+.ocr-table-card,
+.pet-vault-table-card,
+.audit-table-card-wrapper,
+.vet-table-card {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.category-table-scroll,
+.referral-table-wrapper,
+.facilities-table-wrapper,
+.doctors-table-wrapper,
+.ocr-table-wrapper,
+.pet-vault-table-scroll,
+.audit-table-container,
+.vet-table-scroll,
+.vet-table-wrapper {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}

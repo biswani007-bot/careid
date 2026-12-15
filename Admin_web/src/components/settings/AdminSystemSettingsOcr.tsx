@@ -575,6 +575,17 @@ export const AdminSystemSettingsOcr: React.FC<AdminSystemSettingsOcrProps> = ({
                 >
                   <span>Integrations &amp; Backup</span>
                 </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  data-tab="clinical-practice-types"
+                  aria-selected={false}
+                  className="ocr-subnav-tab"
+                  onClick={() => handleNav('/admin/settings/clinical-practice-types')}
+                >
+                  <span>Clinical Practice Types</span>
+                </button>
               </div>
             </nav>
 

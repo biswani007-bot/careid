@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UserMeResponseDto {
   @ApiProperty({ example: 'user-uuid-v4', description: 'User identifier' })
@@ -9,6 +9,9 @@ export class UserMeResponseDto {
 
   @ApiProperty({ example: '+14155552671', description: 'User phone number' })
   phone!: string;
+
+  @ApiPropertyOptional({ example: '/api/v1/auth/photo/file/admin-123.png', description: 'Persisted profile photo URL' })
+  avatarUrl?: string;
 
   @ApiProperty({ example: 'ACTIVE', description: 'User account status' })
   status!: string;

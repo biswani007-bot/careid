@@ -1,5 +1,6 @@
-import { Controller, Post, Get, Put, Patch, Delete, Body, Param, Req, UseGuards, HttpCode, HttpStatus } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth } from '@nestjs/swagger';
+import { Controller, Post, Get, Put, Patch, Delete, Body, Param, Req, Res, UseGuards, UseInterceptors, UploadedFile, HttpCode, HttpStatus } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiConsumes } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { AuthService } from '../../application/use-cases/auth.service';
 import { RequestOtpDto, RequestOtpResponseDto } from '../dto/request-otp.dto';
@@ -120,6 +121,26 @@ export class AuthController {
   async getMe(@Req() req: any): Promise<UserMeResponseDto> {
     const ipAddress = req.ip || '';
     return this.authService.getMe(req.user.userId, String(ipAddress));
+  }
+
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth('JWT-Auth')
+  @Post('me/photo')
+  @HttpCode(HttpStatus.OK)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024 } }))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload or replace profile photo for authenticated user' })
+  @SwaggerResponse({ status: 200, description: 'Profile photo uploaded and persisted' })
+  async uploadMyPhoto(@Req() req: any, @UploadedFile() file?: any): Promise<{ avatarUrl: string; message: string }> {
+    const ipAddress = req.ip || '';
+    return this.authService.uploadMyPhoto(req.user.userId, file, String(ipAddress));
+  }
+
+  @Get('photo/file/:filename')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Serve persisted user profile photo' })
+  async getUserPhotoFile(@Param('filename') filename: string, @Res() res: any): Promise<void> {
+    return this.authService.serveUserPhotoFile(filename, res);
   }
 
   @UseGuards(AuthGuard('jwt'))

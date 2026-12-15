@@ -53,12 +53,24 @@ export function formatOcrExtractedField(
 
   if (!obj) {
     const str = cleanString(rawValue) ?? '';
-    const parts = str.split(' ');
+    // Only split into numeric value + unit when it strictly matches a measurement (e.g. "120 mg/dL", "98.6 °F")
+    const measurementMatch = str.match(
+      /^([<>≤≥~+-]?\d+(?:[.,]\d+)?(?:\s*\/\s*\d+(?:[.,]\d+)?)?)\s+([a-zA-Z%°µμ][a-zA-Z0-9/%°µμ^._-]{0,19})$/,
+    );
+    if (measurementMatch) {
+      return {
+        kind: 'scalar',
+        displayTitle,
+        summaryValue: measurementMatch[1].trim(),
+        unit: measurementMatch[2].trim(),
+        details: [],
+      };
+    }
     return {
       kind: 'scalar',
       displayTitle,
-      summaryValue: parts[0] || str,
-      unit: parts.slice(1).join(' ') || '',
+      summaryValue: str,
+      unit: '',
       details: [],
     };
   }

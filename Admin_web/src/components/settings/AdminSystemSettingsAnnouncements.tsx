@@ -27,7 +27,9 @@ import {
   Radio
 } from 'lucide-react';
 import AdminSidebar from '../common/AdminSidebar';
-import doctorSarahJenkinsLarge from '../../assets/doctors/doctor-sarah-jenkins-large.png';
+import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 import {
   getSystemNotifications,
   getSystemSettings,
@@ -137,6 +139,8 @@ export const AdminSystemSettingsAnnouncements: React.FC<
   AdminSystemSettingsAnnouncementsProps
 > = ({ onNavigate, onLogout }) => {
   const { t } = useTranslation();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
 
   // Mobile drawer state
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -434,20 +438,12 @@ export const AdminSystemSettingsAnnouncements: React.FC<
               className="announcements-profile-pill"
               onClick={() => handleNav('/admin/profile')}
               aria-label="My Profile & Information"
-              title="My Profile & Information"
+              title={identity.fullTitle}
             >
-              <div className="announcements-avatar-wrap">
-                <img
-                  src={doctorSarahJenkinsLarge}
-                  alt="Admin User"
-                  onError={(e) => {
-                    (e.currentTarget as HTMLElement).style.display = 'none';
-                  }}
-                />
-              </div>
+              <AdminProfileAvatar size={32} alt={identity.displayName} title={identity.fullTitle} />
               <div className="announcements-profile-text hidden sm:flex">
-                <span className="announcements-user-name">Dr. Robert Chen</span>
-                <span className="announcements-user-role">Super Admin</span>
+                <span className="announcements-user-name">{identity.displayName}</span>
+                <span className="announcements-user-role">{identity.roleLabel}</span>
               </div>
               <ChevronDown size={14} className="text-[#494552] ml-1" />
             </button>
@@ -603,6 +599,18 @@ export const AdminSystemSettingsAnnouncements: React.FC<
                     {t('systemSettings.tabs.integrations', 'Integrations & Backup')}
                   </span>
                 </button>
+
+                {/* Tab 7: Clinical Practice Types */}
+                <button
+                  type="button"
+                  role="tab"
+                  data-tab="clinical-practice-types"
+                  aria-selected={false}
+                  className="announcements-subnav-tab"
+                  onClick={() => handleNav('/admin/settings/clinical-practice-types')}
+                >
+                  <span>{t('systemSettings.tabs.practiceTypes', 'Clinical Practice Types')}</span>
+                </button>
               </div>
             </nav>
 
@@ -721,10 +729,6 @@ export const AdminSystemSettingsAnnouncements: React.FC<
                             <option value="High">High</option>
                             <option value="Critical">Critical</option>
                           </select>
-                          <ChevronDown
-                            size={16}
-                            className="form-select-icon"
-                          />
                         </div>
                       </div>
 

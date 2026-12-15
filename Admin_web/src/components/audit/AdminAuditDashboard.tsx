@@ -527,6 +527,7 @@ export const AdminAuditDashboard: React.FC<AdminAuditDashboardProps> = ({
           </div>
         </header>
 
+        <main style={{ display: 'flex', flexDirection: 'column', gap: '20px', width: '100%' }}>
         {/* Page Header: Title + Subtitle + Date-Range Selector (Figma Node ID: 20:6797) */}
         <div
           className="audit-page-title-row"
@@ -1249,6 +1250,7 @@ export const AdminAuditDashboard: React.FC<AdminAuditDashboardProps> = ({
             </div>
           </div>
         </section>
+        </main>
       </div>
 
       {/* Floating Action Button (FAB) for Quick Audit Report (Figma Node ID: 20:7184) */}

@@ -140,6 +140,34 @@
   background-color: #00554c;
 }
 
+.doctor-profile-btn.approve {
+  background-color: #006a60;
+  border: 1px solid #006a60;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.doctor-profile-btn.approve:hover:not(:disabled) {
+  background-color: #00554c;
+  border-color: #00554c;
+  color: #ffffff;
+}
+
+.doctor-profile-btn.approve:focus-visible,
+.doctor-profile-btn:focus-visible {
+  outline: 2px solid #28006d;
+  outline-offset: 2px;
+}
+
+.doctor-profile-btn.approve:disabled {
+  background-color: #e2e8f0;
+  border-color: #cbd5e1;
+  color: #334155;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
 .doctor-profile-btn img,
 .doctor-profile-btn svg {
   width: 16px;

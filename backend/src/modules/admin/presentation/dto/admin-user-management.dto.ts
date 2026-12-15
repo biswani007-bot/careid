@@ -109,6 +109,16 @@ export class CreateAdminUserDto {
   @IsString()
   gender?: string;
 
+  @ApiProperty({ required: false, description: 'Residential address for patient profile' })
+  @IsOptional()
+  @IsString()
+  address?: string;
+
+  @ApiProperty({ required: false, description: 'Postal / ZIP code for patient profile' })
+  @IsOptional()
+  @IsString()
+  zipCode?: string;
+
   @ApiProperty({ required: false, description: 'Primary facility ID for staff or doctor' })
   @IsOptional()
   @IsString()
@@ -196,6 +206,16 @@ export class UpdateAdminUserDto {
   @IsOptional()
   @IsString()
   gender?: string;
+
+  @ApiProperty({ required: false, description: 'Residential address for patient profile' })
+  @IsOptional()
+  @IsString()
+  address?: string;
+
+  @ApiProperty({ required: false, description: 'Postal / ZIP code for patient profile' })
+  @IsOptional()
+  @IsString()
+  zipCode?: string;
 
   @ApiProperty({ required: false })
   @IsOptional()

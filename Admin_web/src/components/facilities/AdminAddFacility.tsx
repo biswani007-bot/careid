@@ -17,12 +17,13 @@ import {
 
 // Styling
 import './AdminAddFacility.css';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 
 // Authentic Assets from Figma Node 20:9946
 import iconSaveCheck from '../../assets/facilities/icon-save-check.svg';
 import iconFacilityInfo from '../../assets/facilities/icon-facility-info.svg';
 import iconFacilityId from '../../assets/facilities/icon-facility-id.svg';
-import iconDropdownChevron from '../../assets/facilities/icon-dropdown-chevron.svg';
 import iconGovernance from '../../assets/facilities/icon-governance.svg';
 import iconAdminPool from '../../assets/facilities/icon-admin-pool.svg';
 import iconLocation from '../../assets/facilities/icon-location.svg';
@@ -123,6 +124,8 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [snackbarMessage, setSnackbarMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -326,14 +329,14 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
               className="facility-add-topbar-user cursor-pointer"
               data-node-id="20:10283"
               onClick={() => (onNavigate ? onNavigate('/admin/profile') : navigate('/admin/profile'))}
-              title="My Profile & Information"
+              title={identity.fullTitle}
               role="button"
               tabIndex={0}
             >
               <AdminProfileAvatar size={32} />
               <div className="facility-add-topbar-user-name flex flex-col">
-                <span className="text-xs font-bold text-[#0b1c30]">Admin User</span>
-                <span className="text-[11px] font-semibold text-[#00696b]">Super Admin</span>
+                <span className="text-xs font-bold text-[#0b1c30]">{identity.displayName}</span>
+                <span className="text-[11px] font-semibold text-[#00696b]">{identity.roleLabel}</span>
               </div>
             </div>
           </div>
@@ -539,7 +542,6 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
                             </option>
                           ))}
                         </select>
-                        <img src={iconDropdownChevron} alt="" className="facility-select-chevron w-3 h-2" />
                       </div>
                       {errors.facilityType && (
                         <p className="facility-field-error">
@@ -736,7 +738,6 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
                           </option>
                         ))}
                       </select>
-                      <img src={iconDropdownChevron} alt="" className="facility-select-chevron w-3 h-2" />
                     </div>
                   </div>
 
@@ -927,7 +928,6 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
                             </option>
                           ))}
                         </select>
-                        <img src={iconDropdownChevron} alt="" className="facility-select-chevron w-3 h-2" />
                       </div>
                     </div>
                   </div>
@@ -1092,7 +1092,6 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
                           </option>
                         ))}
                       </select>
-                      <img src={iconDropdownChevron} alt="" className="facility-select-chevron w-3 h-2" />
                     </div>
                   </div>
 
@@ -1114,7 +1113,6 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
                           </option>
                         ))}
                       </select>
-                      <img src={iconDropdownChevron} alt="" className="facility-select-chevron w-3 h-2" />
                     </div>
                   </div>
 
@@ -1136,7 +1134,6 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
                           </option>
                         ))}
                       </select>
-                      <img src={iconDropdownChevron} alt="" className="facility-select-chevron w-3 h-2" />
                     </div>
                   </div>
                 </div>

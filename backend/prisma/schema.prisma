@@ -29,6 +29,8 @@ model User {
   phone                     String     @unique
   email                     String?    @unique
   passwordHash              String?    @map("password_hash")
+  avatarUrl                 String?    @map("avatar_url")
+  avatarKey                 String?    @map("avatar_key")
   status                    UserStatus @default(ACTIVE)
   accountVerificationStatus String     @default("PENDING") @map("account_verification_status") @db.VarChar(20)
   accountVerifiedAt         DateTime?  @map("account_verified_at")

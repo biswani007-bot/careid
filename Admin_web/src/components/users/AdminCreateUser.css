@@ -477,13 +477,11 @@
   background-color: #ffffff;
   border: 1px solid #7a7583;
   border-radius: 8px;
-  padding: 0 38px 0 14px;
+  padding: 0 14px;
   font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 14px;
   color: #191c1e;
   outline: none;
-  appearance: none;
-  -webkit-appearance: none;
   cursor: pointer;
   box-sizing: border-box;
   transition: all 0.15s ease;

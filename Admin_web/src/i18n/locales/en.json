@@ -77,7 +77,7 @@
     },
     "kpi": {
       "verifiedPatients": "VERIFIED PATIENTS",
-      "totalPatients": "VERIFIED PATIENTS",
+      "totalPatients": "TOTAL PATIENTS",
       "verifiedDoctors": "VERIFIED DOCTORS",
       "totalDoctors": "VERIFIED DOCTORS",
       "activeUsers": "ACTIVE USERS (NOW)",
@@ -2211,7 +2211,7 @@
   },
   "systemHealth": {
     "header": {
-      "title": "Referral Management",
+      "title": "System Health",
       "searchPlaceholder": "Search records, patients, or referrals..."
     },
     "breadcrumbs": {
@@ -2264,7 +2264,7 @@
   },
   "referralActivityReport": {
     "header": {
-      "title": "Referral Management",
+      "title": "Referral Activity Report",
       "searchPlaceholder": "Search patients, providers, or IDs..."
     },
     "page": {

@@ -3,6 +3,8 @@ export class UserEntity {
   phone!: string;
   email?: string | null;
   passwordHash?: string | null;
+  avatarUrl?: string | null;
+  avatarKey?: string | null;
   status!: 'ACTIVE' | 'INACTIVE' | 'BLOCKED';
   accountVerificationStatus?: string;
   accountVerifiedAt?: Date | null;

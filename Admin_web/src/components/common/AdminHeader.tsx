@@ -10,6 +10,8 @@ import {
   FileText,
 } from 'lucide-react';
 import AdminProfileAvatar from './AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 
 export interface AdminHeaderProps {
   onOpenDrawer?: () => void;
@@ -56,6 +58,8 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
 
   const handleNav = (path: string) => {
     if (onNavigate) {
@@ -184,7 +188,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
         <div
           className="careid-header-profile-wrap"
           onClick={() => handleNav('/admin/profile')}
-          title={t('header.profileTitle', 'My Profile & Information')}
+          title={identity.fullTitle}
           role="button"
           tabIndex={0}
           onKeyDown={(e) => {
@@ -195,14 +199,14 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
           }}
         >
           <div className="careid-header-profile-avatar-box">
-            <AdminProfileAvatar size={34} alt="Admin User" />
+            <AdminProfileAvatar size={34} alt={identity.displayName} title={identity.fullTitle} />
           </div>
           <div className="careid-header-profile-info hidden sm:flex">
             <span className="careid-header-profile-name">
-              {t('common.adminUser', 'Admin User')}
+              {identity.displayName}
             </span>
             <span className="careid-header-profile-role">
-              {t('common.superAdmin', 'Super Admin')}
+              {identity.roleLabel}
             </span>
           </div>
         </div>

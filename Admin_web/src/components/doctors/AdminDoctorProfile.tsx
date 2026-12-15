@@ -312,7 +312,7 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
                   {doctor.status === 'Pending' && (
                     <button
                       type="button"
-                      className="doctor-profile-btn px-4 py-2 bg-[#006a60] text-white hover:bg-[#005a52] rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-sm"
+                      className="doctor-profile-btn approve"
                       onClick={handleVerifyDoctor}
                       disabled={verifyMutation.isPending}
                     >

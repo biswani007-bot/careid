@@ -36,6 +36,8 @@ import './AdminStaffMapping.css';
 // Shared Shell Components
 import AdminSidebar from '../common/AdminSidebar';
 import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 
 // Services & Queries
 import {
@@ -143,6 +145,8 @@ export const AdminStaffMapping: React.FC<AdminStaffMappingProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
   const { facilityId } = useParams<{ facilityId?: string }>();
   const searchInputId = useId();
 
@@ -453,12 +457,12 @@ export const AdminStaffMapping: React.FC<AdminStaffMappingProps> = ({
               tabIndex={0}
               aria-label="Admin Profile menu"
               onClick={() => (onNavigate ? onNavigate('/admin/profile') : navigate('/admin/profile'))}
-              title="My Profile & Information"
+              title={identity.fullTitle}
             >
               <AdminProfileAvatar size={32} />
               <div className="hidden sm:flex flex-col text-left">
-                <span className="text-[13px] font-bold text-[#0b1c30] leading-none mb-0.5">Admin User</span>
-                <span className="text-[11px] font-semibold text-[#00696b] leading-none">Super Admin</span>
+                <span className="text-[13px] font-bold text-[#0b1c30] leading-none mb-0.5">{identity.displayName}</span>
+                <span className="text-[11px] font-semibold text-[#00696b] leading-none">{identity.roleLabel}</span>
               </div>
             </div>
           </div>

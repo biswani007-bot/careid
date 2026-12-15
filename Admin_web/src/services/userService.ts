@@ -524,7 +524,7 @@ export async function fetchUsers(params: FetchUsersParams = {}): Promise<FetchUs
     totalUsers: rawUsers.length,
     activeUsers: rawUsers.filter((u) => u.status === 'ACTIVE').length,
     inactiveUsers: rawUsers.filter((u) => u.status === 'INACTIVE' || u.status === 'BLOCKED').length,
-    pendingUsers: rawUsers.filter((u) => u.status === 'PENDING').length,
+    pendingUsers: rawUsers.filter((u) => (u.accountVerificationStatus || 'PENDING').toUpperCase() !== 'VERIFIED').length,
   };
 
   // Map to frontend UserItem using real identities
@@ -988,7 +988,7 @@ export async function fetchUserStatistics(): Promise<UserDirectoryKPIs> {
     totalUsers: total,
     activeUsers: rawUsers.filter((u) => u.status === 'ACTIVE').length,
     inactiveUsers: rawUsers.filter((u) => u.status === 'INACTIVE' || u.status === 'BLOCKED').length,
-    pendingUsers: rawUsers.filter((u) => u.status === 'PENDING').length,
+    pendingUsers: rawUsers.filter((u) => (u.accountVerificationStatus || 'PENDING').toUpperCase() !== 'VERIFIED').length,
   };
 }
 

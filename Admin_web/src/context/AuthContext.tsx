@@ -11,6 +11,7 @@ import {
 export interface AuthContextType {
   user: UserSession | null;
   isAuthenticated: boolean;
+  sessionStartedAt: number | null;
   isLoading: boolean;
   isInitialLoading: boolean;
   login: (credentials: LoginCredentials) => Promise<AuthResult>;
@@ -18,6 +19,7 @@ export interface AuthContextType {
   loginWithOtp: (challengeId: string, otpCode: string, rememberMe?: boolean) => Promise<AuthResult>;
   logout: () => Promise<void>;
   refreshSession: () => Promise<void>;
+  updateUserAvatar: (avatarUrl: string) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -28,6 +30,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cached = authService.getStoredUser();
     const token = authService.getStoredToken();
     return !!token && hasSuperAdminPrivileges(cached);
+  });
+  const [sessionStartedAt, setSessionStartedAt] = useState<number | null>(() => {
+    const cached = authService.getStoredUser();
+    const token = authService.getStoredToken();
+    return !!token && hasSuperAdminPrivileges(cached) ? authService.getSessionStartedAt() : null;
   });
   const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true);
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -40,13 +47,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (result.authenticated && result.user) {
         setUser(result.user);
         setIsAuthenticated(true);
+        setSessionStartedAt(authService.getSessionStartedAt());
       } else {
         setUser(null);
         setIsAuthenticated(false);
+        setSessionStartedAt(null);
       }
     } catch {
       setUser(null);
       setIsAuthenticated(false);
+      setSessionStartedAt(null);
     } finally {
       setIsInitialLoading(false);
     }
@@ -63,9 +73,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (result.success && result.user) {
         setUser(result.user);
         setIsAuthenticated(true);
+        setSessionStartedAt(authService.getSessionStartedAt());
       } else {
         setUser(null);
         setIsAuthenticated(false);
+        setSessionStartedAt(null);
       }
       return result;
     } finally {
@@ -88,9 +100,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (result.success && result.user) {
         setUser(result.user);
         setIsAuthenticated(true);
+        setSessionStartedAt(authService.getSessionStartedAt());
       } else {
         setUser(null);
         setIsAuthenticated(false);
+        setSessionStartedAt(null);
       }
       return result;
     } finally {
@@ -105,15 +119,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       setUser(null);
       setIsAuthenticated(false);
+      setSessionStartedAt(null);
       setIsLoading(false);
     }
   };
+
+  const updateUserAvatar = useCallback((avatarUrl: string) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updated: UserSession = { ...prev, avatarUrl };
+      const isRemember = localStorage.getItem('careid_remember_me') !== 'false';
+      authService.getStoredUser();
+      try {
+        const storage = isRemember ? localStorage : sessionStorage;
+        storage.setItem('careid_user_session', JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+  }, []);
 
   return (
     <AuthContext.Provider
       value={{
         user,
         isAuthenticated,
+        sessionStartedAt,
         isLoading,
         isInitialLoading,
         login,
@@ -121,6 +151,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginWithOtp,
         logout,
         refreshSession,
+        updateUserAvatar,
       }}
     >
       {children}

@@ -147,7 +147,7 @@ export const AdminChatOversight: React.FC<AdminChatOversightProps> = ({
         </header>
 
         {/* Main Content */}
-        <div className="chat-oversight-content">
+        <main className="chat-oversight-content">
           <div className="chat-oversight-title-section">
             <div>
               <div className="chat-oversight-badge-cr07">
@@ -354,7 +354,7 @@ export const AdminChatOversight: React.FC<AdminChatOversightProps> = ({
               </table>
             </div>
           </div>
-        </div>
+        </main>
       </div>
     </div>
   );

@@ -25,9 +25,12 @@ import {
   AlertCircle
 } from 'lucide-react';
 import AdminSidebar from '../common/AdminSidebar';
+import AdminProfileAvatar from '../common/AdminProfileAvatar';
 import { useAuth } from '../../context/AuthContext';
-import securityService, { type FullAdminProfile, type UserSessionData } from '../../services/securityService';
-import profileJenkinsLarge from '../../assets/users/profile-jenkins-large.png';
+import authService from '../../services/authService';
+import { fetchLiveAuditLogs } from '../../services/auditLogService';
+import securityService, { type UserSessionData } from '../../services/securityService';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 import './AdminProfileInformation.css';
 
 export interface AdminProfileInformationProps {
@@ -56,7 +59,8 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
   onLogout
 }) => {
   const { t } = useTranslation();
-  const { user } = useAuth();
+  const { user, isAuthenticated, sessionStartedAt, updateUserAvatar } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
 
   // Mobile drawer state
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -71,37 +75,48 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
   // Modals state
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isPhotoModalOpen, setIsPhotoModalOpen] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
   const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
 
-  // Admin profile and active session live backend state
-  const [adminProfile, setAdminProfile] = useState<FullAdminProfile | null>(null);
+  // Active session live backend state
   const [activeSession, setActiveSession] = useState<UserSessionData | null>(null);
   const [isLoadingProfile, setIsLoadingProfile] = useState<boolean>(true);
 
   // Live session timer state
-  const [sessionDuration, setSessionDuration] = useState('00:00:00');
+  const formatElapsedDuration = (startedAt: number | null): string => {
+    if (!startedAt) return '00:00:00';
+    const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+    const hours = String(Math.floor(elapsed / 3600)).padStart(2, '0');
+    const minutes = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
+    const seconds = String(elapsed % 60).padStart(2, '0');
+    return `${hours}:${minutes}:${seconds}`;
+  };
+
+  const [sessionDuration, setSessionDuration] = useState(() =>
+    isAuthenticated ? formatElapsedDuration(sessionStartedAt) : '00:00:00'
+  );
 
   // Profile data state (defaults initialize from authenticated user session, updated live from backend)
   const [profile, setProfile] = useState<ProfileData>(() => {
-    const sessionEmail = user?.email || 'superadmin@careid.test';
-    const sessionPhone = user?.phone || '+16505550001';
-    const isSuperAdmin = user?.roles?.includes('SUPER_ADMIN') ?? true;
-    const shortId = user?.id ? user.id.slice(0, 8).toUpperCase() : 'ROOT';
+    const sessionEmail = user?.email || '';
+    const sessionPhone = user?.phone || '—';
+    const isSuperAdmin = user?.roles?.includes('SUPER_ADMIN') ?? false;
+    const shortId = user?.id ? user.id.slice(0, 8).toUpperCase() : 'ADMIN';
 
     return {
-      fullName: 'Super Administrator',
+      fullName: identity.displayName,
       primaryEmail: sessionEmail,
       officePhone: sessionPhone,
-      designation: isSuperAdmin ? 'Super Administrator' : 'System Administrator',
+      designation: isSuperAdmin ? 'Super Administrator' : identity.roleLabel,
       officeLocation: 'CareID Central Administration',
-      emergencyContact: `Verified Mobile (${sessionPhone})`,
+      emergencyContact: sessionPhone !== '—' ? `Verified Mobile (${sessionPhone})` : 'Registered via Identity Provider',
       department: 'Clinical Operations & Security',
       adminId: `ID: AD-${shortId}`,
-      roleBadge: isSuperAdmin ? 'Super Administrator' : 'Administrator',
+      roleBadge: identity.roleLabel,
       twoFactorEnabled: true,
       lastPasswordReset: 'Managed via SMS OTP Challenge',
-      accountCreated: 'Oct 28, 2026',
-      avatarUrl: profileJenkinsLarge
+      accountCreated: '—',
+      avatarUrl: identity.avatarUrl || ''
     };
   });
 
@@ -151,28 +166,37 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
 
         if (isMounted && profRes.success && profRes.data) {
           const data = profRes.data;
-          setAdminProfile(data);
-          const isSuperAdmin = data.roles?.includes('SUPER_ADMIN') ?? true;
-          const shortId = data.id ? data.id.slice(0, 8).toUpperCase() : 'ROOT';
+          const isSuperAdmin = data.roles?.includes('SUPER_ADMIN') ?? false;
+          const shortId = data.id ? data.id.slice(0, 8).toUpperCase() : 'ADMIN';
+          const resolvedIdentity = getAdminDisplayIdentity({
+            ...user,
+            id: data.id || user?.id || '',
+            email: data.email || user?.email,
+            phone: data.phone || user?.phone,
+            roles: data.roles || user?.roles || [],
+            permissions: data.permissions || user?.permissions || [],
+            status: data.status || user?.status || 'ACTIVE',
+            fullName: data.fullName && data.fullName !== 'Super Admin' ? data.fullName : user?.fullName,
+          });
 
           const formattedCreated = data.createdAt
             ? new Date(data.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-            : 'Oct 28, 2026';
+            : '—';
 
           const updatedProfile: ProfileData = {
-            fullName: data.fullName || 'Super Administrator',
-            primaryEmail: data.email || user?.email || 'superadmin@careid.test',
+            fullName: resolvedIdentity.displayName,
+            primaryEmail: data.email || user?.email || '',
             officePhone: data.phone || user?.phone || '—',
-            designation: data.designation || (isSuperAdmin ? 'Super Administrator' : 'Administrator'),
+            designation: data.designation || (isSuperAdmin ? 'Super Administrator' : resolvedIdentity.roleLabel),
             officeLocation: 'CareID Central Administration',
             emergencyContact: data.phone ? `Verified Mobile (${data.phone})` : 'Registered via Identity Provider',
             department: data.department || 'Clinical Operations & Security',
             adminId: `ID: AD-${shortId}`,
-            roleBadge: isSuperAdmin ? 'Super Administrator' : 'Administrator',
+            roleBadge: resolvedIdentity.roleLabel,
             twoFactorEnabled: true,
             lastPasswordReset: 'Managed via Phone OTP Challenge',
             accountCreated: formattedCreated,
-            avatarUrl: profileJenkinsLarge
+            avatarUrl: resolvedIdentity.avatarUrl || ''
           };
 
           setProfile(updatedProfile);
@@ -201,18 +225,21 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
     return () => { isMounted = false; };
   }, [user]);
 
-  // Live session timer based on current session
+  // Live session timer based on authenticated session start timestamp
   useEffect(() => {
-    const sessionStart = activeSession?.createdAt ? new Date(activeSession.createdAt).getTime() : Date.now();
-    const interval = setInterval(() => {
-      const elapsed = Math.max(0, Math.floor((Date.now() - sessionStart) / 1000));
-      const hours = String(Math.floor(elapsed / 3600)).padStart(2, '0');
-      const minutes = String(Math.floor((elapsed % 3600) / 60)).padStart(2, '0');
-      const seconds = String(elapsed % 60).padStart(2, '0');
-      setSessionDuration(`${hours}:${minutes}:${seconds}`);
-    }, 1000);
+    if (!isAuthenticated || !sessionStartedAt) {
+      setSessionDuration('00:00:00');
+      return;
+    }
+
+    const updateTimer = () => {
+      setSessionDuration(formatElapsedDuration(sessionStartedAt));
+    };
+
+    updateTimer();
+    const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
-  }, [activeSession]);
+  }, [isAuthenticated, sessionStartedAt]);
 
   const currentDeviceLabel = (() => {
     const ua = navigator.userAgent || '';
@@ -253,26 +280,44 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
 
   const handleSavePhoto = (e: React.FormEvent) => {
     e.preventDefault();
-    if (photoInputUrl.trim()) {
-      setProfile(prev => ({ ...prev, avatarUrl: photoInputUrl.trim() }));
-      setIsPhotoModalOpen(false);
-      setPhotoInputUrl('');
-      triggerToast('Profile photo updated in active view.', 'info');
+    if (!photoInputUrl.trim()) {
+      triggerToast('Please select a local image file to upload.', 'info');
+      return;
     }
+    triggerToast('Please use "Upload Local Image" to persist your profile photo to the server.', 'info');
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        if (event.target?.result) {
-          setProfile(prev => ({ ...prev, avatarUrl: String(event.target?.result) }));
-          setIsPhotoModalOpen(false);
-          triggerToast('Profile avatar loaded in active view.', 'info');
-        }
-      };
-      reader.readAsDataURL(file);
+    e.target.value = '';
+    if (!file) return;
+
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      triggerToast('Unsupported image format. Please select a JPEG, PNG, or WebP image.', 'error');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      triggerToast('Image file exceeds the 5MB maximum size limit.', 'error');
+      return;
+    }
+
+    setIsUploadingPhoto(true);
+    try {
+      const result = await authService.uploadMyPhoto(file);
+      if (result.success && result.avatarUrl) {
+        updateUserAvatar(result.avatarUrl);
+        setProfile((prev) => ({ ...prev, avatarUrl: result.avatarUrl! }));
+        setIsPhotoModalOpen(false);
+        setPhotoInputUrl('');
+        triggerToast('Profile photo uploaded and saved successfully.', 'success');
+      } else {
+        triggerToast(result.error || 'Failed to upload profile photo.', 'error');
+      }
+    } catch {
+      triggerToast('Failed to upload profile photo.', 'error');
+    } finally {
+      setIsUploadingPhoto(false);
     }
   };
 
@@ -284,39 +329,61 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
     );
   };
 
+  const escapeCsvCell = (value: unknown): string => {
+    let str = value === null || value === undefined ? '' : String(value);
+    // Neutralize spreadsheet formula triggers (=, +, -, @, tab, CR)
+    if (/^[\s]*[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    if (/[",\r\n]/.test(str) || str !== str.trim()) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
   const handleExportActivity = async () => {
     try {
       triggerToast('Querying live audit records from server...', 'info');
-      const auditRes = await securityService.getAuditLogs({ limit: 50 }).catch(() => ({ success: false, data: [] }));
-      const events = auditRes.success && Array.isArray(auditRes.data) ? auditRes.data : [];
+      const result = await fetchLiveAuditLogs({
+        page: 1,
+        limit: 50,
+        userId: user?.id || undefined,
+      });
 
-      const exportPayload = {
-        exportedAt: new Date().toISOString(),
-        adminUser: {
-          id: adminProfile?.id || user?.id,
-          fullName: profile.fullName,
-          email: profile.primaryEmail,
-          phone: profile.officePhone,
-          roles: adminProfile?.roles || user?.roles,
-          status: adminProfile?.status || user?.status,
-        },
-        activeSession: {
-          id: activeSession?.id || 'live-token-session',
-          ipAddress: activeSession?.ipAddress || 'Client IP',
-          userAgent: navigator.userAgent,
-          duration: sessionDuration,
-        },
-        verifiedAuditTrail: events.slice(0, 25),
-      };
+      const events = Array.isArray(result?.logs) ? result.logs : [];
+      const headers = ['Date & Time', 'Event ID', 'Action', 'Activity', 'Administrator', 'Role', 'IP Address'];
 
-      const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportPayload, null, 2));
+      const rows = events.map((ev) => {
+        const timestamp = ev.createdAt ? new Date(ev.createdAt).toISOString() : '';
+        return [
+          timestamp,
+          ev.id || '',
+          ev.action || '',
+          ev.details || '',
+          profile.primaryEmail || profile.fullName,
+          profile.roleBadge,
+          ev.ipAddress || '',
+        ]
+          .map(escapeCsvCell)
+          .join(',');
+      });
+
+      const csvContent = '\uFEFF' + [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n');
+      const now = new Date();
+      const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      const filename = `careid-admin-activity-${dateStr}.csv`;
+
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const blobUrl = URL.createObjectURL(blob);
       const dlAnchor = document.createElement('a');
-      dlAnchor.setAttribute('href', dataStr);
-      dlAnchor.setAttribute('download', `careid-profile-audit-${Date.now()}.json`);
+      dlAnchor.setAttribute('href', blobUrl);
+      dlAnchor.setAttribute('download', filename);
       document.body.appendChild(dlAnchor);
       dlAnchor.click();
       dlAnchor.remove();
-      triggerToast('Verified activity audit log exported successfully.', 'success');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+
+      triggerToast('Activity log exported as CSV successfully.', 'success');
     } catch {
       triggerToast('Failed to export activity log.', 'error');
     }
@@ -437,21 +504,13 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
               type="button"
               className="profile-top-pill"
               onClick={() => handleNav('/admin/profile')}
-              title="My Profile & Information"
+              title={identity.fullTitle}
               aria-label="Admin Profile"
               data-node-id="20:9562"
             >
-              <div className="profile-top-pill-avatar" data-node-id="20:9565">
-                <img
-                  src={profile.avatarUrl}
-                  alt={profile.fullName}
-                  onError={(e) => {
-                    (e.currentTarget as HTMLElement).style.display = 'none';
-                  }}
-                />
-              </div>
+              <AdminProfileAvatar size={28} alt={identity.displayName} title={identity.fullTitle} />
               <span className="profile-top-pill-label" data-node-id="20:9564">
-                Admin Portal
+                {identity.displayName}
               </span>
             </button>
           </div>
@@ -479,7 +538,7 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
               onClick={() => handleNav('/admin/dashboard')}
               data-node-id="20:9356"
             >
-              MedVault
+              CareID
             </button>
             <span className="profile-breadcrumb-sep" data-node-id="20:9357">&gt;</span>
             <button
@@ -529,14 +588,23 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
                     data-node-id="20:9385"
                     data-name="Background+Border+Shadow"
                   >
-                    <img
-                      src={profile.avatarUrl}
-                      alt={profile.fullName}
-                      data-node-id="20:9386"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLElement).style.display = 'none';
-                      }}
-                    />
+                    {profile.avatarUrl ? (
+                      <img
+                        src={profile.avatarUrl}
+                        alt={profile.fullName}
+                        data-node-id="20:9386"
+                        onError={(e) => {
+                          (e.currentTarget as HTMLElement).style.display = 'none';
+                        }}
+                      />
+                    ) : (
+                      <AdminProfileAvatar
+                        size="full"
+                        alt={profile.fullName}
+                        title={identity.fullTitle}
+                        style={{ fontSize: '28px' }}
+                      />
+                    )}
                   </div>
                   <button
                     type="button"
@@ -1067,19 +1135,24 @@ export const AdminProfileInformation: React.FC<AdminProfileInformationProps> = (
             <form onSubmit={handleSavePhoto}>
               <div className="profile-modal-body">
                 <div className="flex flex-col items-center gap-4 py-2">
-                  <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-[#28006d] shadow-md">
-                    <img
-                      src={photoInputUrl || profile.avatarUrl}
-                      alt="Preview"
-                      className="w-full h-full object-cover"
-                    />
+                  <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-[#28006d] shadow-md flex items-center justify-center">
+                    {(photoInputUrl || profile.avatarUrl) ? (
+                      <img
+                        src={photoInputUrl || profile.avatarUrl}
+                        alt="Preview"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <AdminProfileAvatar size={92} alt={profile.fullName} title={identity.fullTitle} style={{ fontSize: '28px' }} />
+                    )}
                   </div>
-                  <label className="btn-profile-photo cursor-pointer">
-                    <span>Upload Local Image</span>
+                  <label className={`btn-profile-photo ${isUploadingPhoto ? 'opacity-60 pointer-events-none' : 'cursor-pointer'}`}>
+                    <span>{isUploadingPhoto ? 'Uploading...' : 'Upload Local Image'}</span>
                     <input
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png,image/webp"
                       className="hidden"
+                      disabled={isUploadingPhoto}
                       onChange={handleFileChange}
                     />
                   </label>

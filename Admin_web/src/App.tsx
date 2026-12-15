@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useNavigate, Outlet } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation, Outlet } from 'react-router-dom';
 import { AuthProvider, ProtectedRoute, PublicRoute, useAuth } from './context/AuthContext';
 import { BrandingProvider } from './context/BrandingContext';
 import AdminLogin from './components/auth/AdminLogin';
@@ -748,11 +748,130 @@ const AdminProtectedLayout: React.FC = () => {
   );
 };
 
+const getAdminPageTitle = (pathname: string): string => {
+  const path = pathname.replace(/\/+$/, '') || '/';
+
+  if (path === '/' || path === '/admin/login') {
+    return 'CareID Admin Portal — Secure Login';
+  }
+  if (path === '/admin/dashboard') return 'CareID Admin — Dashboard';
+  if (path === '/admin/users') return 'CareID Admin — User Directory';
+  if (path === '/admin/users/create') return 'CareID Admin — Create User';
+  if (path === '/admin/users/dialogs') return 'CareID Admin — User Actions';
+  if (path.startsWith('/admin/users/')) return 'CareID Admin — User Details';
+  if (path === '/admin/patients') return 'CareID Admin — Patients Directory';
+  if (path === '/admin/patients/create') return 'CareID Admin — Register Patient';
+  if (path === '/admin/patients/dialogs') return 'CareID Admin — Patient Actions';
+  if (path.startsWith('/admin/patients/')) return 'CareID Admin — Patient Profile';
+  if (path === '/admin/pets') return 'CareID Admin — Pet Directory';
+  if (path === '/admin/doctors') return 'CareID Admin — Doctors Directory';
+  if (path === '/admin/doctors/create') return 'CareID Admin — Add Doctor';
+  if (path === '/admin/doctors/actions') return 'CareID Admin — Doctor Actions';
+  if (path.startsWith('/admin/doctors/') && path.endsWith('/map-facility')) {
+    return 'CareID Admin — Map Doctor to Facility';
+  }
+  if (path.startsWith('/admin/doctors/')) return 'CareID Admin — Doctor Profile';
+  if (path === '/admin/veterinary-doctors') return 'CareID Admin — Veterinary Doctors';
+  if (path === '/admin/facilities') return 'CareID Admin — Facilities Directory';
+  if (path === '/admin/facilities/create') return 'CareID Admin — Add Facility';
+  if (path.startsWith('/admin/facilities/') && path.includes('/edit')) {
+    return 'CareID Admin — Edit Facility';
+  }
+  if (
+    path.startsWith('/admin/facilities/') &&
+    (path.endsWith('/staff-mapping') || path.endsWith('/staff'))
+  ) {
+    return 'CareID Admin — Facility Staff Mapping';
+  }
+  if (
+    path.startsWith('/admin/facilities/') &&
+    (path.endsWith('/map-doctor') || path.endsWith('/map'))
+  ) {
+    return 'CareID Admin — Map Doctor to Facility';
+  }
+  if (path.startsWith('/admin/facilities/')) return 'CareID Admin — Facility Details';
+  if (path === '/admin/records/upload') return 'CareID Admin — Upload Health Record';
+  if (path === '/admin/records/medical') return 'CareID Admin — Medical Records';
+  if (path === '/admin/records/dental') return 'CareID Admin — Dental Records';
+  if (path === '/admin/records/vision') return 'CareID Admin — Vision Records';
+  if (
+    path === '/admin/records' ||
+    path === '/admin/health-records' ||
+    path === '/admin/records/all'
+  ) {
+    return 'CareID Admin — Health Records';
+  }
+  if (path.startsWith('/admin/records/') || path.startsWith('/admin/health-records/')) {
+    return 'CareID Admin — Record Details';
+  }
+  if (path === '/admin/ocr/queue') return 'CareID Admin — OCR Verification Queue';
+  if (path === '/admin/ocr/analytics') return 'CareID Admin — OCR Analytics';
+  if (path === '/admin/ocr/rejected' || path === '/admin/ocr/history') {
+    return 'CareID Admin — Rejected OCR Records';
+  }
+  if (
+    path.startsWith('/admin/ocr/verify') ||
+    path.startsWith('/admin/ocr/workspace') ||
+    path.startsWith('/admin/ocr-verification/workspace')
+  ) {
+    return 'CareID Admin — OCR Verification Workspace';
+  }
+  if (path === '/admin/reports/ocr-performance') return 'CareID Admin — OCR Performance Report';
+  if (path === '/admin/reports/system-health') return 'CareID Admin — System Health & Export';
+  if (path === '/admin/reports/referral-activity') return 'CareID Admin — Referral Activity Report';
+  if (path === '/admin/reports') return 'CareID Admin — Reports & Analytics';
+  if (path === '/admin/referrals/escalations') return 'CareID Admin — Referral Escalations';
+  if (path === '/admin/referrals/audit') return 'CareID Admin — Referral Audit Log';
+  if (path === '/admin/referrals') return 'CareID Admin — Referral Management';
+  if (path.startsWith('/admin/referrals/') || path.startsWith('/admin/referral-details/')) {
+    return 'CareID Admin — Referral Details';
+  }
+  if (path === '/admin/settings/general') return 'CareID Admin — General Settings';
+  if (path === '/admin/settings/branding') return 'CareID Admin — Branding & Identity';
+  if (path === '/admin/settings/security') return 'CareID Admin — Security Policies';
+  if (path === '/admin/settings/roles') return 'CareID Admin — Roles & Permissions';
+  if (path === '/admin/settings/ocr') return 'CareID Admin — OCR & Notification Settings';
+  if (path === '/admin/settings/integrations') return 'CareID Admin — Integrations & Backup';
+  if (path === '/admin/settings/clinical-practice-types') {
+    return 'CareID Admin — Clinical Practice Types';
+  }
+  if (path === '/admin/settings/announcements' || path === '/admin/announcements') {
+    return 'CareID Admin — Announcements & Preferences';
+  }
+  if (path === '/admin/consultation-management') return 'CareID Admin — Consultation Management';
+  if (path === '/admin/audit-dashboard') return 'CareID Admin — Audit Dashboard';
+  if (path === '/admin/audit-log-explorer') return 'CareID Admin — Audit Log Explorer';
+  if (path.startsWith('/admin/audit-events/')) return 'CareID Admin — Audit Event Details';
+  if (path === '/admin/security-compliance') return 'CareID Admin — Security & Compliance';
+  if (path === '/admin/security-session-management') return 'CareID Admin — Session Management';
+  if (path === '/admin/support') return 'CareID Admin — Help & Support';
+  if (path === '/admin/notifications') return 'CareID Admin — Notifications';
+  if (path === '/admin/profile') return 'CareID Admin — My Profile';
+  if (path === '/admin/legal/privacy-policy') return 'CareID Admin — Privacy Policy';
+  if (path === '/admin/legal/terms-conditions') return 'CareID Admin — Terms & Conditions';
+  if (path === '/admin/financing') return 'CareID Admin — Healthcare Financing';
+  if (path === '/admin/cms') return 'CareID Admin — Content Management';
+  if (path === '/admin/operations/capacity') return 'CareID Admin — Capacity Monitoring';
+  if (path === '/admin/operations/prescriptions') return 'CareID Admin — Prescription Pickup';
+  if (path === '/admin/communication/chat-oversight') return 'CareID Admin — Chat Oversight';
+
+  return 'CareID Admin Portal';
+};
+
+const RouteTitleUpdater: React.FC = () => {
+  const location = useLocation();
+  React.useEffect(() => {
+    document.title = getAdminPageTitle(location.pathname);
+  }, [location.pathname]);
+  return null;
+};
+
 export const App: React.FC = () => {
   return (
     <AuthProvider>
       <BrandingProvider>
         <BrowserRouter>
+        <RouteTitleUpdater />
         <Routes>
           {/* Public Login Routes */}
           <Route path="/" element={<LoginPage />} />

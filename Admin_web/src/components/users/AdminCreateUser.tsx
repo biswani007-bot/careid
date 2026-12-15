@@ -7,7 +7,6 @@ import { z } from 'zod';
 import {
   Menu,
   X,
-  ChevronDown,
   RefreshCw,
   Search,
 } from 'lucide-react';
@@ -430,9 +429,6 @@ export const AdminCreateUser: React.FC<AdminCreateUserProps> = ({
                       <option value="FACILITY_ADMIN">Facility Admin</option>
                       <option value="SUPER_ADMIN">Super Administrator</option>
                     </select>
-                    <span className="create-user-select-arrow" data-node-id="20:1165">
-                      <ChevronDown size={18} />
-                    </span>
                   </div>
                   {errors.role && (
                     <p className="create-user-error-text">{errors.role.message}</p>

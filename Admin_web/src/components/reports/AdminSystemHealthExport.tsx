@@ -28,6 +28,9 @@ import {
 } from 'lucide-react';
 
 import AdminSidebar from '../common/AdminSidebar';
+import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 import {
   useSystemHealthQuery,
   useGeneratedReportsQuery,
@@ -48,6 +51,8 @@ export const AdminSystemHealthExport: React.FC<AdminSystemHealthExportProps> = (
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
 
   // Navigation handler
   const handleNav = (path: string) => {
@@ -175,9 +180,9 @@ export const AdminSystemHealthExport: React.FC<AdminSystemHealthExportProps> = (
               <Menu size={22} />
             </button>
 
-            {/* Header Title: Referral Management (Exact match to Figma 20:6244) */}
+            {/* Header Title: System Health */}
             <h2 className="system-health-header-title">
-              {t('systemHealth.header.title', 'Referral Management')}
+              {t('systemHealth.header.title', 'System Health')}
             </h2>
 
             {/* Search Bar (Figma 20:6245) */}
@@ -235,17 +240,11 @@ export const AdminSystemHealthExport: React.FC<AdminSystemHealthExportProps> = (
 
             {/* Administrator Profile (Figma 20:6265) */}
             <div
-              className="system-health-admin-avatar"
-              title="Dr. Evelyn Vance (Super Admin)"
-              onClick={() => handleNav('/admin/users')}
+              className="system-health-admin-avatar cursor-pointer"
+              title={identity.fullTitle}
+              onClick={() => handleNav('/admin/profile')}
             >
-              <img
-                src="https://images.unsplash.com/photo-1559839734-2b71ea197ec2?w=120&auto=format&fit=crop&q=80"
-                alt="Super Admin avatar"
-                onError={(e) => {
-                  (e.currentTarget as HTMLElement).style.display = 'none';
-                }}
-              />
+              <AdminProfileAvatar size={34} alt={identity.displayName} title={identity.fullTitle} />
             </div>
           </div>
         </header>

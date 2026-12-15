@@ -5,9 +5,9 @@
  * for the OCR Performance Report.
  *
  * Strictly integrates with verified backend endpoints:
- * - GET /api/v1/ocr/dashboard
+ * - GET /api/v1/ocr/jobs?page=1&limit=100
+ * - GET /api/v1/ocr/review-history?page=1&limit=100
  * - GET /api/v1/ocr/statistics
- * - GET /api/v1/admin/medical-records
  *
  * Zero mock, fake, or static fallback data.
  */
@@ -40,6 +40,7 @@ export interface OcrStatusCounts {
 export interface OcrDocDistribution {
   category: string;
   percentage: number;
+  count?: number;
   color: string;
 }
 
@@ -57,68 +58,165 @@ export interface OcrPerformanceReportData {
   trend: OcrApprovalTrendPoint[];
 }
 
+function getTimeRangeCutoff(timeRange: string): Date | null {
+  const now = new Date();
+  const istOffsetMs = 5.5 * 3600 * 1000;
+  const nowIst = new Date(now.getTime() + istOffsetMs);
+  const y = nowIst.getUTCFullYear();
+  const m = nowIst.getUTCMonth();
+  const d = nowIst.getUTCDate();
+
+  if (timeRange === 'Today') {
+    return new Date(Date.UTC(y, m, d, 0, 0, 0, 0) - istOffsetMs);
+  }
+  if (timeRange === 'Last 7 Days') {
+    return new Date(now.getTime() - 7 * 24 * 3600 * 1000);
+  }
+  if (timeRange === 'Last 30 Days') {
+    return new Date(now.getTime() - 30 * 24 * 3600 * 1000);
+  }
+  if (timeRange === 'Last 90 Days') {
+    return new Date(now.getTime() - 90 * 24 * 3600 * 1000);
+  }
+  return null;
+}
+
+function formatDocTypeLabel(rawType: string): string {
+  return String(rawType || 'UNKNOWN')
+    .replace(/_/g, ' ')
+    .toLowerCase()
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 /**
- * Fetch OCR Performance metrics from live backend API endpoints
+ * Fetch OCR Performance metrics from live backend API endpoints,
+ * strictly respecting the selected timeRange and real ocr_jobs classifications.
  */
 export async function fetchOcrPerformanceReportData(
   timeRange: string = 'Last 30 Days'
 ): Promise<OcrPerformanceReportData> {
-  const [dashRes, statsRes, recordsRes] = await Promise.allSettled([
-    apiClient.get<any>('/api/v1/ocr/dashboard'),
-    apiClient.get<any>('/api/v1/ocr/statistics'),
-    apiClient.get<any[]>('/api/v1/admin/medical-records'),
+  const [jobsRes, historyRes] = await Promise.allSettled([
+    apiClient.get<any>('/api/v1/ocr/jobs?page=1&limit=100'),
+    apiClient.get<any>('/api/v1/ocr/reviews/history?limit=100'),
   ]);
 
-  const dashData = dashRes.status === 'fulfilled' && dashRes.value?.success ? dashRes.value.data : null;
-  const statsData = statsRes.status === 'fulfilled' && statsRes.value?.success ? statsRes.value.data : null;
-  const recordsData = recordsRes.status === 'fulfilled' && recordsRes.value?.success ? recordsRes.value.data : null;
+  const rawJobsPayload = jobsRes.status === 'fulfilled' ? jobsRes.value?.data : null;
+  const allJobs: any[] = Array.isArray(rawJobsPayload)
+    ? rawJobsPayload
+    : Array.isArray(rawJobsPayload?.data)
+    ? rawJobsPayload.data
+    : [];
 
-  const totalJobs = statsData?.totalJobs ?? dashData?.totalJobs ?? 0;
-  const completedJobs = statsData?.completedJobs ?? dashData?.completedJobs ?? 0;
-  const failedJobs = statsData?.failedJobs ?? dashData?.failedJobs ?? 0;
-  const reviewJobs = statsData?.reviewRequiredJobs ?? dashData?.reviewRequiredJobs ?? 0;
-  
-  const rawConfidence = statsData?.averageConfidence ?? dashData?.averageConfidence ?? 0;
-  // Normalized confidence percentage (0.9333 -> 93.3%)
-  const confidence = rawConfidence > 0 
-    ? Number((rawConfidence <= 1 ? rawConfidence * 100 : rawConfidence).toFixed(1))
-    : 0;
+  const rawHistPayload = historyRes.status === 'fulfilled' ? historyRes.value?.data : null;
+  const allReviews: any[] = Array.isArray(rawHistPayload)
+    ? rawHistPayload
+    : Array.isArray(rawHistPayload?.data)
+    ? rawHistPayload.data
+    : [];
 
-  const autoApprovalRate = totalJobs > 0 
-    ? Number(((completedJobs / totalJobs) * 100).toFixed(1)) 
-    : 0;
+  const cutoff = getTimeRangeCutoff(timeRange);
 
-  // Real document type distribution from live medical records
-  const distribution: OcrDocDistribution[] = [];
-  if (Array.isArray(recordsData) && recordsData.length > 0) {
-    const catMap = new Map<string, number>();
-    for (const r of recordsData) {
-      const cat = r.category || r.recordType || 'General Health';
-      catMap.set(cat, (catMap.get(cat) || 0) + 1);
+  const filteredJobs = cutoff
+    ? allJobs.filter((j) => j?.createdAt && new Date(j.createdAt) >= cutoff)
+    : allJobs;
+
+  const jobIdsInRange = new Set(filteredJobs.map((j) => j.id));
+
+  // Filter reviews belonging to jobs in range (or reviewed within range if job list didn't include it)
+  const filteredReviews = allReviews.filter((r) => {
+    if (r?.ocrJobId && jobIdsInRange.has(r.ocrJobId)) return true;
+    if (!cutoff) return true;
+    const ts = r?.reviewedAt || r?.createdAt;
+    return ts ? new Date(ts) >= cutoff : false;
+  });
+
+  // Deduplicate latest review per ocrJobId so rejected count matches /admin/ocr/rejected
+  const latestReviewByJob = new Map<string, any>();
+  for (const r of filteredReviews) {
+    if (!r?.ocrJobId) continue;
+    const prev = latestReviewByJob.get(r.ocrJobId);
+    const rTime = new Date(r.reviewedAt || r.createdAt || 0).getTime();
+    const prevTime = prev ? new Date(prev.reviewedAt || prev.createdAt || 0).getTime() : -1;
+    if (!prev || rTime >= prevTime) {
+      latestReviewByJob.set(r.ocrJobId, r);
     }
-    const colors = ['#28006d', 'rgba(40, 0, 109, 0.8)', 'rgba(40, 0, 109, 0.6)', 'rgba(40, 0, 109, 0.4)'];
-    let idx = 0;
-    for (const [category, count] of catMap.entries()) {
-      const percentage = Math.round((count / recordsData.length) * 100);
+  }
+
+  const totalJobs = filteredJobs.length;
+  const completedJobs = filteredJobs.filter((j) => j.status === 'COMPLETED').length;
+  const reviewJobs = filteredJobs.filter((j) => j.status === 'REVIEW_REQUIRED').length;
+  const failedJobs = filteredJobs.filter((j) => j.status === 'FAILED').length;
+
+  let rejectedByReview = 0;
+  for (const rev of latestReviewByJob.values()) {
+    if (String(rev?.reviewStatus || '').toUpperCase() === 'REJECTED') {
+      rejectedByReview++;
+    }
+  }
+  const rejectedDocuments = rejectedByReview + failedJobs;
+
+  // Average confidence normalized from [0..1] to [0..100]
+  const confValues = filteredJobs
+    .map((j) => Number(j.overallConfidence ?? j.confidenceScore ?? j.confidence))
+    .filter((v) => Number.isFinite(v) && v > 0)
+    .map((v) => (v <= 1 ? v * 100 : v));
+  const confidence =
+    confValues.length > 0
+      ? Number((confValues.reduce((a, b) => a + b, 0) / confValues.length).toFixed(1))
+      : 0;
+
+  // Auto-approval / completion rate = COMPLETED OCR jobs / total OCR jobs in range
+  const autoApprovalRate =
+    totalJobs > 0 ? Number(((completedJobs / totalJobs) * 100).toFixed(1)) : 0;
+
+  // Real document type distribution strictly from ocr_jobs.documentType
+  const distribution: OcrDocDistribution[] = [];
+  if (filteredJobs.length > 0) {
+    const catMap = new Map<string, number>();
+    for (const j of filteredJobs) {
+      const label = formatDocTypeLabel(j.documentType || 'UNKNOWN');
+      catMap.set(label, (catMap.get(label) || 0) + 1);
+    }
+    const sortedCats = Array.from(catMap.entries()).sort((a, b) => b[1] - a[1]);
+    const colors = [
+      '#28006d',
+      'rgba(40, 0, 109, 0.85)',
+      'rgba(40, 0, 109, 0.70)',
+      'rgba(40, 0, 109, 0.55)',
+      'rgba(40, 0, 109, 0.40)',
+      'rgba(40, 0, 109, 0.28)',
+    ];
+    sortedCats.forEach(([category, count], idx) => {
       distribution.push({
         category,
-        percentage,
+        count,
+        percentage: Math.round((count / filteredJobs.length) * 100),
         color: colors[idx % colors.length],
       });
-      idx++;
-    }
-  } else {
-    distribution.push({
-      category: 'Verified Clinical Documents',
-      percentage: totalJobs > 0 ? 100 : 0,
-      color: '#28006d',
     });
   }
 
-  // Real trend: show verified current rate for today without fabricating past days
-  const trend: OcrApprovalTrendPoint[] = [
-    { day: 'Live', rate: autoApprovalRate },
-  ];
+  // Real daily completion rate trend derived solely from filteredJobs timestamps
+  const dayBuckets = new Map<string, { total: number; completed: number; sortKey: string }>();
+  for (const j of filteredJobs) {
+    if (!j?.createdAt) continue;
+    const dt = new Date(j.createdAt);
+    const sortKey = dt.toISOString().slice(0, 10);
+    const label = dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const entry = dayBuckets.get(sortKey) || { total: 0, completed: 0, sortKey };
+    entry.total++;
+    if (j.status === 'COMPLETED') entry.completed++;
+    dayBuckets.set(sortKey, entry);
+    (entry as any).label = label;
+  }
+
+  const trend: OcrApprovalTrendPoint[] = Array.from(dayBuckets.values())
+    .sort((a, b) => a.sortKey.localeCompare(b.sortKey))
+    .slice(-7)
+    .map((b) => ({
+      day: (b as any).label || b.sortKey,
+      rate: b.total > 0 ? Number(((b.completed / b.total) * 100).toFixed(1)) : 0,
+    }));
 
   return {
     timeRange,
@@ -126,22 +224,27 @@ export async function fetchOcrPerformanceReportData(
     kpis: {
       totalRequests: totalJobs,
       totalRequestsFormatted: totalJobs.toLocaleString('en-US'),
-      totalRequestsTrend: `${totalJobs} total jobs`,
+      totalRequestsTrend: `${totalJobs} jobs (${timeRange})`,
       autoApprovalRate,
       autoApprovalRateFormatted: `${autoApprovalRate}%`,
-      autoApprovalRateTrend: totalJobs > 0 ? 'Live verified' : 'No jobs logged',
+      autoApprovalRateTrend:
+        totalJobs > 0 ? `${completedJobs}/${totalJobs} completed jobs` : 'No jobs in range',
       avgConfidenceScore: confidence,
       avgConfidenceScoreFormatted: `${confidence}%`,
-      avgConfidenceScoreTrend: confidence > 0 ? 'Model confidence' : 'No data',
+      avgConfidenceScoreTrend: confidence > 0 ? 'OCR job confidence' : 'No data',
       avgProcessingTime: 0,
       avgProcessingTimeFormatted: '—',
       avgProcessingTimeTrend: 'Telemetry unexposed',
     },
     statusCounts: {
-      rejectedDocuments: failedJobs,
-      rejectedSubtext: failedJobs === 0 ? '0 failed threshold' : `${failedJobs} failed threshold`,
+      rejectedDocuments,
+      rejectedSubtext:
+        rejectedDocuments === 0
+          ? '0 rejected / failed'
+          : `${rejectedByReview} rejected review · ${failedJobs} failed`,
       pendingHumanReview: reviewJobs,
-      pendingSubtext: reviewJobs === 0 ? '0 pending validation' : `${reviewJobs} flagged for review`,
+      pendingSubtext:
+        reviewJobs === 0 ? '0 pending validation' : `${reviewJobs} flagged for review`,
     },
     distribution,
     trend,
@@ -153,6 +256,10 @@ export async function fetchOcrPerformanceReportData(
  */
 export function exportOcrPerformanceToCSV(data: OcrPerformanceReportData): void {
   const rows: string[] = [
+    `Report,OCR Performance Report`,
+    `Date Range,"${data.timeRange}"`,
+    `Exported At,"${new Date().toISOString()}"`,
+    '',
     'Metric Category,Metric Name,Value,Trend / Subtext',
     `KPI,Total OCR Requests,"${data.kpis.totalRequestsFormatted}","${data.kpis.totalRequestsTrend}"`,
     `KPI,Auto-Approval Rate,"${data.kpis.autoApprovalRateFormatted}","${data.kpis.autoApprovalRateTrend}"`,
@@ -161,20 +268,29 @@ export function exportOcrPerformanceToCSV(data: OcrPerformanceReportData): void 
     `Status,Rejected Documents,"${data.statusCounts.rejectedDocuments}","${data.statusCounts.rejectedSubtext}"`,
     `Status,Pending Human Review,"${data.statusCounts.pendingHumanReview}","${data.statusCounts.pendingSubtext}"`,
     '',
-    'Document Type Distribution,Percentage',
-    ...data.distribution.map((d) => `"${d.category}",${d.percentage}%`),
+    'Document Type Distribution,Count,Percentage',
+    ...(data.distribution.length > 0
+      ? data.distribution.map((d) => `"${d.category}",${d.count ?? 0},${d.percentage}%`)
+      : ['"No OCR jobs in selected range",0,0%']),
     '',
-    'Approval Trend,Rate',
-    ...data.trend.map((t) => `"${t.day}",${t.rate}%`),
+    'Completion Trend,Rate',
+    ...(data.trend.length > 0
+      ? data.trend.map((t) => `"${t.day}",${t.rate}%`)
+      : ['"No trend data in selected range",0%']),
   ];
 
   const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `careid_ocr_performance_report_${Date.now()}.csv`;
+  a.download = `careid_ocr_performance_report_${data.timeRange.toLowerCase().replace(/\s+/g, '_')}_${Date.now()}.csv`;
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => {
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 1000);
 }
 
 // --------------------------------------------------------------------------

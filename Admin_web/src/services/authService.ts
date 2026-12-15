@@ -14,6 +14,7 @@
 import {
   apiClient,
   getApiBaseUrl,
+  resolveApiAssetUrl,
   storeAuthTokens,
   clearStoredAuthTokens,
   getStoredAccessToken,
@@ -26,6 +27,8 @@ export interface UserSession {
   id: string;
   email?: string;
   phone?: string;
+  fullName?: string;
+  avatarUrl?: string;
   status: string;
   roles: string[];
   permissions: string[];
@@ -76,6 +79,30 @@ export const getStoredUserSession = (): UserSession | null => {
     return JSON.parse(raw);
   } catch {
     return null;
+  }
+};
+
+export const getStoredSessionStartedAt = (): number | null => {
+  try {
+    const raw =
+      localStorage.getItem(TOKEN_STORAGE_KEYS.SESSION_STARTED_AT) ||
+      sessionStorage.getItem(TOKEN_STORAGE_KEYS.SESSION_STARTED_AT);
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+export const storeSessionStartedAt = (timestamp: number, rememberMe: boolean = true): void => {
+  try {
+    const storage = rememberMe ? localStorage : sessionStorage;
+    const secondary = rememberMe ? sessionStorage : localStorage;
+    secondary.removeItem(TOKEN_STORAGE_KEYS.SESSION_STARTED_AT);
+    storage.setItem(TOKEN_STORAGE_KEYS.SESSION_STARTED_AT, String(timestamp));
+  } catch {
+    // Fail silently in restricted environments
   }
 };
 
@@ -146,6 +173,8 @@ export const loginWithBackend = async (
         id: userRaw.id || '',
         email: userRaw.email || email,
         phone: userRaw.phone || '',
+        fullName: userRaw.fullName || userRaw.name || undefined,
+        avatarUrl: resolveApiAssetUrl(userRaw.avatarUrl),
         status: userRaw.status || 'ACTIVE',
         roles: Array.isArray(userRaw.roles) ? userRaw.roles : ['ADMIN'],
         permissions: Array.isArray(userRaw.permissions) ? userRaw.permissions : [],
@@ -162,6 +191,7 @@ export const loginWithBackend = async (
 
       storeAuthTokens(accessToken, refreshToken, rememberMe);
       storeUserSession(userSession, rememberMe);
+      storeSessionStartedAt(Date.now(), rememberMe);
 
       return {
         success: true,
@@ -314,8 +344,10 @@ export const verifyOtp = async (
 
       const userSession: UserSession = {
         id: userRaw.id || '',
-        email: userRaw.email || (userRaw.phone ? `${userRaw.phone}@careid.local` : 'admin@careid.test'),
+        email: userRaw.email || (userRaw.phone ? `${userRaw.phone}@careid.local` : ''),
         phone: userRaw.phone || '',
+        fullName: userRaw.fullName || userRaw.name || undefined,
+        avatarUrl: resolveApiAssetUrl(userRaw.avatarUrl),
         status: userRaw.status || 'ACTIVE',
         roles: Array.isArray(userRaw.roles) ? userRaw.roles : ['ADMIN'],
         permissions: Array.isArray(userRaw.permissions) ? userRaw.permissions : [],
@@ -332,6 +364,7 @@ export const verifyOtp = async (
 
       storeAuthTokens(accessToken, refreshToken, rememberMe);
       storeUserSession(userSession, rememberMe);
+      storeSessionStartedAt(Date.now(), rememberMe);
 
       return {
         success: true,
@@ -393,10 +426,12 @@ export const verifyActiveSession = async (): Promise<{
 
       const userSession: UserSession = {
         id: me.id || cached?.id || '',
-        email: me.email || cached?.email || (me.phone ? `${me.phone}@careid.local` : 'superadmin@careid.test'),
+        email: me.email || cached?.email || (me.phone ? `${me.phone}@careid.local` : ''),
         phone: me.phone || cached?.phone || '',
+        fullName: me.fullName || me.name || cached?.fullName || undefined,
+        avatarUrl: resolveApiAssetUrl(me.avatarUrl ?? cached?.avatarUrl),
         status: me.status || 'ACTIVE',
-        roles: Array.isArray(me.roles) ? me.roles : cached?.roles || ['SUPER_ADMIN'],
+        roles: Array.isArray(me.roles) ? me.roles : cached?.roles || ['ADMIN'],
         permissions: Array.isArray(me.permissions) ? me.permissions : cached?.permissions || [],
       };
 
@@ -407,6 +442,9 @@ export const verifyActiveSession = async (): Promise<{
 
       const isRemember = localStorage.getItem(TOKEN_STORAGE_KEYS.REMEMBER_ME) !== 'false';
       storeUserSession(userSession, isRemember);
+      if (!getStoredSessionStartedAt()) {
+        storeSessionStartedAt(Date.now(), isRemember);
+      }
 
       return { authenticated: true, user: userSession };
     }
@@ -420,12 +458,19 @@ export const verifyActiveSession = async (): Promise<{
         const me = retry.data;
         const userSession: UserSession = {
           id: me.id || cached?.id || '',
-          email: me.email || cached?.email || 'superadmin@careid.test',
+          email: me.email || cached?.email || '',
           phone: me.phone || cached?.phone || '',
+          fullName: me.fullName || me.name || cached?.fullName || undefined,
+          avatarUrl: resolveApiAssetUrl(me.avatarUrl ?? cached?.avatarUrl),
           status: me.status || 'ACTIVE',
-          roles: Array.isArray(me.roles) ? me.roles : ['SUPER_ADMIN'],
-          permissions: Array.isArray(me.permissions) ? me.permissions : [],
+          roles: Array.isArray(me.roles) ? me.roles : cached?.roles || ['ADMIN'],
+          permissions: Array.isArray(me.permissions) ? me.permissions : cached?.permissions || [],
         };
+        const isRemember = localStorage.getItem(TOKEN_STORAGE_KEYS.REMEMBER_ME) !== 'false';
+        storeUserSession(userSession, isRemember);
+        if (!getStoredSessionStartedAt()) {
+          storeSessionStartedAt(Date.now(), isRemember);
+        }
         return { authenticated: true, user: userSession };
       }
     }
@@ -463,14 +508,60 @@ export const logoutUser = async (): Promise<void> => {
   clearStoredAuthTokens();
 };
 
+export const uploadMyPhoto = async (
+  file: File
+): Promise<{ success: boolean; avatarUrl?: string; error?: string }> => {
+  const token = getStoredAccessToken();
+  if (!token) {
+    return { success: false, error: 'Authentication required to upload profile photo.' };
+  }
+
+  const baseUrl = getApiBaseUrl();
+  const formData = new FormData();
+  formData.append('file', file);
+
+  try {
+    const response = await fetch(`${baseUrl}/api/v1/auth/me/photo`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      body: formData,
+    });
+
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return {
+        success: false,
+        error: json?.message || `Failed to upload photo (${response.status})`,
+      };
+    }
+
+    const payload = json?.data || json;
+    const resolved = resolveApiAssetUrl(payload?.avatarUrl);
+    if (!resolved) {
+      return { success: false, error: 'Server did not return a valid photo URL.' };
+    }
+
+    return { success: true, avatarUrl: resolved };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || 'Network error while uploading profile photo.',
+    };
+  }
+};
+
 export const authService = {
   login: loginWithBackend,
   requestOtp,
   verifyOtp,
   verifySession: verifyActiveSession,
   logout: logoutUser,
+  uploadMyPhoto,
   getStoredUser: getStoredUserSession,
   getStoredToken: getStoredAccessToken,
+  getSessionStartedAt: getStoredSessionStartedAt,
   hasSuperAdminPrivileges,
 };
 

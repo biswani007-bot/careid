@@ -38,6 +38,8 @@ import {
 } from 'lucide-react';
 import AdminSidebar from '../common/AdminSidebar';
 import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 import {
   getSystemSettings,
   batchUpsertSystemSettings,
@@ -151,6 +153,8 @@ export const AdminSystemSettingsIntegrations: React.FC<AdminSystemSettingsIntegr
   onNavigate,
   onLogout
 }) => {
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [notification, setNotification] = useState<{
     type: 'success' | 'info' | 'error';
@@ -486,12 +490,12 @@ export const AdminSystemSettingsIntegrations: React.FC<AdminSystemSettingsIntegr
               className="int-user-profile-btn"
               onClick={() => handleNav('/admin/profile')}
               aria-label="My Profile & Information"
-              title="My Profile & Information"
+              title={identity.fullTitle}
             >
               <AdminProfileAvatar size={32} />
               <div className="int-user-info">
-                <span className="int-user-name">Dr. Robert Chen</span>
-                <span className="int-user-role">Super Admin</span>
+                <span className="int-user-name">{identity.displayName}</span>
+                <span className="int-user-role">{identity.roleLabel}</span>
               </div>
               <ChevronDown className="int-dropdown-arrow" />
             </button>
@@ -585,6 +589,17 @@ export const AdminSystemSettingsIntegrations: React.FC<AdminSystemSettingsIntegr
                 >
                   <HardDrive className="int-tab-icon" />
                   <span>Integrations &amp; Backup</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  data-tab="clinical-practice-types"
+                  aria-selected={false}
+                  className="int-subnav-tab"
+                  onClick={() => handleNav('/admin/settings/clinical-practice-types')}
+                >
+                  <span>Clinical Practice Types</span>
                 </button>
               </div>
             </nav>

@@ -12,11 +12,12 @@ import {
 } from 'lucide-react';
 import './AdminDashboard.css';
 import AdminSidebar from '../common/AdminSidebar';
+import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 
 // Header Assets
 import headerBellIcon from '../../assets/dashboard/header-bell.svg';
 import headerSettingsIcon from '../../assets/dashboard/header-settings.svg';
-import headerAvatarImg from '../../assets/dashboard/header-avatar.png';
 
 // KPI Assets
 import kpiPatientsIcon from '../../assets/dashboard/kpi-patients.svg';
@@ -43,6 +44,7 @@ import logBackupIcon from '../../assets/dashboard/log-backup.svg';
 
 // Live Backend Services & Context
 import { useAuth } from '../../context/AuthContext';
+import { usePatientsQuery } from '../../services/patientService';
 import {
   useDashboardStatsQuery,
   useDashboardSummaryQuery,
@@ -67,6 +69,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate, onLo
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { user, logout } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
 
   const activeNav = 'dashboard';
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -87,6 +90,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate, onLo
   const sessionsQuery = useActiveSessionsQuery();
   const auditLogsQuery = useAuditLogsQuery();
   const priorityTasksQuery = usePriorityTasksQuery();
+  const patientsQuery = usePatientsQuery({ page: 1, limit: 1 });
 
   // Navigation Helper
   const navigateTo = (path: string) => {
@@ -123,14 +127,62 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate, onLo
         sessionsQuery.refetch(),
         auditLogsQuery.refetch(),
         priorityTasksQuery.refetch(),
+        patientsQuery.refetch(),
       ]);
     } finally {
       setTimeout(() => setIsRefetching(false), 500);
     }
   };
 
-  // Safe Metric Derivations - strictly from live API contracts without hardcoded values
-  const verifiedPatientsCount = statsQuery.data?.totalPatients ?? summaryQuery.data?.totalPatients;
+  const handleExportDashboardData = () => {
+    const csvEscape = (val: unknown) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const rows: string[] = [
+      'Section,Metric,Value,Detail',
+      ['KPI', 'Total Patients', totalPatientsCount ?? 0, `New this month: ${newPatientsGrowth ?? 0}`].map(csvEscape).join(','),
+      ['KPI', 'Verified Doctors', verifiedDoctorsCount ?? 0, `New this month: ${newDoctorsGrowth ?? 0}`].map(csvEscape).join(','),
+      ['KPI', 'Active Users (Now)', activeUsersCount ?? 0, 'Concurrent online'].map(csvEscape).join(','),
+      ['KPI', 'Pending OCR Reviews', pendingOcrCount, 'Attention Required'].map(csvEscape).join(','),
+      ['KPI', 'Pending Referrals', pendingReferralsCount, 'Pending Triage'].map(csvEscape).join(','),
+      ['KPI', 'Actionable High Priority Tasks', totalTasks, 'Live Queue'].map(csvEscape).join(','),
+    ];
+
+    if (priorityTasksQuery.data && priorityTasksQuery.data.length > 0) {
+      rows.push('');
+      rows.push('Task Type,Title / Entity,Detail,Status');
+      for (const task of priorityTasksQuery.data) {
+        const detailParts = [
+          task.submittedAt ? `Submitted: ${task.submittedAt}` : '',
+          task.priority ? `Priority: ${task.priority}` : '',
+        ].filter(Boolean);
+        rows.push(
+          [
+            task.taskType || '',
+            task.entity || '',
+            detailParts.join(' | '),
+            task.status || '',
+          ]
+            .map(csvEscape)
+            .join(','),
+        );
+      }
+    }
+
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `careid_admin_dashboard_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1000);
+  };
+
+  // Safe Metric Derivations - unified with Patients Directory authoritative population (PATIENT role ∪ patient_profiles)
+  const totalPatientsCount = patientsQuery.data?.kpis?.totalPatients;
   const verifiedDoctorsCount = doctorStatsQuery.data?.verifiedDoctors;
   const pendingOcrCount = ocrStatsQuery.data?.reviewRequiredJobs ?? statsQuery.data?.pendingOcrReviews ?? 0;
   const pendingReferralsCount = referralStatsQuery.data?.pendingTriageCount ?? 0;
@@ -304,11 +356,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate, onLo
                 type="button"
                 className="header-avatar-btn"
                 onClick={() => navigateTo('/admin/profile')}
-                title={`My Profile & Information (${user?.email || 'Administrator'})`}
+                title={identity.fullTitle}
                 aria-label="My Profile & Information"
                 data-node-id="20:174"
               >
-                <img src={headerAvatarImg} alt="User Avatar" data-node-id="20:176" />
+                <AdminProfileAvatar size={36} alt={identity.displayName} title={identity.fullTitle} />
               </button>
             </div>
           </div>
@@ -342,7 +394,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate, onLo
               <button
                 type="button"
                 className="btn-export-data"
-                onClick={() => navigateTo('/admin/reports/system-health')}
+                onClick={handleExportDashboardData}
                 data-node-id="20:186"
               >
                 {t('dashboard.exportData')}
@@ -367,7 +419,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate, onLo
             <div className="dashboard-left-column" data-node-id="20:193">
               {/* 20:194: Bento Grid (6 Summary KPI Cards) */}
               <section className="bento-metrics-grid" data-node-id="20:194" aria-label="Key Performance Indicators">
-                {/* Card 1: Verified Patients */}
+                {/* Card 1: Total Patients (unified with Patients Directory) */}
                 <article
                   className="bento-metric-card cursor-pointer transition-transform hover:scale-[1.01]"
                   data-node-id="20:195"
@@ -410,15 +462,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate, onLo
                   <div className="card-bottom-row" data-node-id="20:205">
                     <div className="card-data-info" data-node-id="20:206">
                       <span className="card-data-label" data-node-id="20:207">
-                        {t('dashboard.kpi.verifiedPatients', 'VERIFIED PATIENTS')}
+                        {t('dashboard.kpi.totalPatients', 'TOTAL PATIENTS')}
                       </span>
                       <span className="card-data-value" data-node-id="20:209">
-                        {statsQuery.isLoading || summaryQuery.isLoading ? (
+                        {patientsQuery.isLoading ? (
                           <span className="skeleton-pulse" />
-                        ) : statsQuery.isError && summaryQuery.isError ? (
+                        ) : patientsQuery.isError ? (
                           <span style={{ fontSize: '15px', color: '#ba1a1a' }}>Unavailable</span>
-                        ) : verifiedPatientsCount !== undefined ? (
-                          verifiedPatientsCount.toLocaleString()
+                        ) : totalPatientsCount !== undefined ? (
+                          totalPatientsCount.toLocaleString()
                         ) : (
                           '—'
                         )}

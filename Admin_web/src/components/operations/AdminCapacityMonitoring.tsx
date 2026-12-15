@@ -6,8 +6,10 @@ import {
   Menu,
   ChevronRight
 } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import AdminSidebar from '../common/AdminSidebar';
-import { useLiveFacilitiesQuery } from '../../services/facilityService';
+import { facilityService } from '../../services/facilityService';
+import { apiClient } from '../../services/apiClient';
 import './AdminCapacityMonitoring.css';
 
 export interface AdminCapacityMonitoringProps {
@@ -24,7 +26,7 @@ interface FacilityCapacityItem {
   bookedSlots: number;
   utilizationRate: number;
   peakHours: string;
-  status: 'OPTIMAL' | 'HIGH_DEMAND' | 'UNDERUTILIZED';
+  status: 'OPTIMAL' | 'HIGH_DEMAND' | 'UNDERUTILIZED' | 'NO_SCHEDULE';
 }
 
 export const AdminCapacityMonitoring: React.FC<AdminCapacityMonitoringProps> = ({
@@ -33,26 +35,183 @@ export const AdminCapacityMonitoring: React.FC<AdminCapacityMonitoringProps> = (
 }) => {
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [facilityFilter, setFacilityFilter] = useState('ALL');
-  const { data: liveFacilities = [], isLoading, refetch } = useLiveFacilitiesQuery();
 
-  const capacityList = useMemo<FacilityCapacityItem[]>(() => {
-    if (liveFacilities.length === 0) return [];
-    return liveFacilities.map((f, idx) => {
-      const tot = 40 + (idx % 3) * 20;
-      const bkd = 25 + (idx % 3) * 12;
-      return {
-        id: f.id,
-        facilityName: f.name,
-        department: (f as any).facilityType === 'CLINIC' ? 'Outpatient Services' : 'Cardiology & Surgery',
-        doctorCount: (f as any).doctorCount || 4,
-        totalSlots: tot,
-        bookedSlots: bkd,
-        utilizationRate: Math.round((bkd / tot) * 100),
-        peakHours: '09:00 AM – 02:00 PM',
-        status: bkd / tot > 0.8 ? 'HIGH_DEMAND' : 'OPTIMAL',
+  const { data: liveCapacity = [], isLoading, refetch } = useQuery<FacilityCapacityItem[]>({
+    queryKey: ['facilityCapacityLive'],
+    staleTime: 1000 * 30,
+    queryFn: async () => {
+      const facilities = await facilityService.getFacilities();
+      if (!facilities || facilities.length === 0) return [];
+
+      const doctorResults = await Promise.allSettled(
+        facilities.map((f) => apiClient.get<any[]>(`/api/v1/facilities/${f.id}/doctors`)),
+      );
+
+      // Build facility -> active human/vet doctor sets and doctor -> facilities reverse index
+      const facilityDoctorsMap = new Map<string, Set<string>>();
+      const doctorFacilitiesMap = new Map<string, Set<string>>();
+      const doctorPracticeTypeMap = new Map<string, string>();
+
+      facilities.forEach((f, idx) => {
+        const res = doctorResults[idx];
+        const rawDocs: any[] =
+          res.status === 'fulfilled' && Array.isArray(res.value?.data)
+            ? res.value.data
+            : [];
+
+        const activeDoctorIds = new Set<string>();
+        for (const d of rawDocs) {
+          const docId = d?.id || d?.doctorId;
+          if (!docId) continue;
+          const idStr = String(docId);
+          const verif = String(d?.verificationStatus || '').toUpperCase();
+          const mappingActive = d?.isActive !== false;
+          if (mappingActive && verif !== 'SUSPENDED' && verif !== 'REJECTED') {
+            activeDoctorIds.add(idStr);
+            if (!doctorFacilitiesMap.has(idStr)) {
+              doctorFacilitiesMap.set(idStr, new Set<string>());
+            }
+            doctorFacilitiesMap.get(idStr)!.add(f.id);
+            if (d?.clinicalPracticeType) {
+              doctorPracticeTypeMap.set(idStr, String(d.clinicalPracticeType).toUpperCase());
+            }
+          }
+        }
+        facilityDoctorsMap.set(f.id, activeDoctorIds);
+      });
+
+      // Compute reporting window: today .. today + 30 days (YYYY-MM-DD)
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const fmtDate = (dt: Date) => `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+      const fromDate = fmtDate(now);
+      const endDt = new Date(now.getTime() + 30 * 24 * 3600 * 1000);
+      const toDate = fmtDate(endDt);
+
+      // Fetch active schedules & aggregate real generated_slots without cross-facility guessing
+      const slotAggByFacility = new Map<string, { booked: number; available: number; seenSlotIds: Set<string> }>();
+      const ensureAgg = (facId: string) => {
+        if (!slotAggByFacility.has(facId)) {
+          slotAggByFacility.set(facId, { booked: 0, available: 0, seenSlotIds: new Set<string>() });
+        }
+        return slotAggByFacility.get(facId)!;
       };
-    });
-  }, [liveFacilities]);
+
+      try {
+        const [schedRes, allDocsRes] = await Promise.all([
+          apiClient.get<any>('/api/v1/schedules?isActive=true'),
+          apiClient.get<any>('/api/v1/admin/doctors?limit=100').catch(() =>
+            apiClient.get<any>('/api/v1/doctors?limit=100').catch(() => null),
+          ),
+        ]);
+
+        const allDocRows: any[] = Array.isArray(allDocsRes?.data)
+          ? allDocsRes.data
+          : Array.isArray(allDocsRes?.data?.data)
+          ? allDocsRes.data.data
+          : [];
+        for (const dr of allDocRows) {
+          if (dr?.id && dr?.clinicalPracticeType) {
+            doctorPracticeTypeMap.set(String(dr.id), String(dr.clinicalPracticeType).toUpperCase());
+          }
+        }
+
+        const schedules: any[] = Array.isArray(schedRes?.data)
+          ? schedRes.data
+          : Array.isArray(schedRes?.data?.data)
+          ? schedRes.data.data
+          : [];
+
+        const attributedSchedules: Array<{ schedule: any; facilityId: string }> = [];
+        for (const s of schedules) {
+          if (!s?.id || s.isDeleted) continue;
+          const docId = s.doctorProfileId ? String(s.doctorProfileId) : '';
+          // Keep veterinary schedules isolated from human hospital capacity
+          if (docId && String(doctorPracticeTypeMap.get(docId) || '').includes('VET')) {
+            continue;
+          }
+
+          let targetFacilityId: string | null = s.facilityId ? String(s.facilityId) : null;
+          // If schedule has no explicit facilityId, only attribute when doctor has EXACTLY 1 active facility
+          if (!targetFacilityId && docId) {
+            const facs = doctorFacilitiesMap.get(docId);
+            if (facs && facs.size === 1) {
+              targetFacilityId = Array.from(facs)[0];
+            }
+          }
+
+          if (targetFacilityId && facilityDoctorsMap.has(targetFacilityId)) {
+            attributedSchedules.push({ schedule: s, facilityId: targetFacilityId });
+          }
+        }
+
+        const slotResults = await Promise.allSettled(
+          attributedSchedules.map(({ schedule }) =>
+            apiClient.get<any[]>(
+              `/api/v1/schedules/${encodeURIComponent(schedule.id)}/slots?fromDate=${fromDate}&toDate=${toDate}`,
+            ),
+          ),
+        );
+
+        attributedSchedules.forEach(({ facilityId }, idx) => {
+          const r = slotResults[idx];
+          const slots: any[] =
+            r.status === 'fulfilled' && Array.isArray(r.value?.data)
+              ? r.value.data
+              : [];
+          const agg = ensureAgg(facilityId);
+          for (const sl of slots) {
+            if (!sl?.id || agg.seenSlotIds.has(String(sl.id))) continue;
+            agg.seenSlotIds.add(String(sl.id));
+            const status = String(sl.status || '').toUpperCase();
+            if (status === 'BOOKED') {
+              agg.booked++;
+            } else if (status === 'AVAILABLE') {
+              agg.available++;
+            }
+            // CANCELLED / BLOCKED / UNAVAILABLE / EXPIRED excluded from bookable total
+          }
+        });
+      } catch (err) {
+        console.warn('Capacity Monitor schedule slot aggregation notice:', err);
+      }
+
+      return facilities.map((f) => {
+        const doctorCount = facilityDoctorsMap.get(f.id)?.size ?? 0;
+        const department =
+          (Array.isArray(f.capabilities) && f.capabilities.length > 0 && f.capabilities[0]) ||
+          f.facilityType ||
+          'General Services';
+
+        const agg = slotAggByFacility.get(f.id);
+        const bookedSlots = agg?.booked ?? 0;
+        const availableSlots = agg?.available ?? 0;
+        const totalSlots = bookedSlots + availableSlots;
+        const utilizationRate = totalSlots > 0 ? Math.round((bookedSlots / totalSlots) * 100) : 0;
+
+        return {
+          id: f.id,
+          facilityName: f.legalName,
+          department,
+          doctorCount,
+          totalSlots,
+          bookedSlots,
+          utilizationRate,
+          peakHours: '—',
+          status:
+            totalSlots === 0
+              ? 'NO_SCHEDULE'
+              : utilizationRate > 80
+              ? 'HIGH_DEMAND'
+              : utilizationRate < 30
+              ? 'UNDERUTILIZED'
+              : 'OPTIMAL',
+        };
+      });
+    },
+  });
+
+  const capacityList = useMemo<FacilityCapacityItem[]>(() => liveCapacity, [liveCapacity]);
 
   const handleNav = (path: string) => {
     if (onNavigate) {
@@ -191,10 +350,11 @@ export const AdminCapacityMonitoring: React.FC<AdminCapacityMonitoringProps> = (
                   className="text-xs p-1.5 border border-slate-300 rounded-lg bg-white"
                 >
                   <option value="ALL">All Hospital Facilities</option>
-                  <option value="Mount Sinai Main Hospital">Mount Sinai Main Hospital</option>
-                  <option value="Manhattan Specialty Surgical">Manhattan Specialty Surgical</option>
-                  <option value="Queens Ambulatory & Diagnostic">Queens Ambulatory & Diagnostic</option>
-                  <option value="Brooklyn Health Center">Brooklyn Health Center</option>
+                  {capacityList.map((c) => (
+                    <option key={c.id} value={c.facilityName}>
+                      {c.facilityName}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -254,6 +414,8 @@ export const AdminCapacityMonitoring: React.FC<AdminCapacityMonitoringProps> = (
                               ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                               : item.status === 'HIGH_DEMAND'
                               ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                              : item.status === 'NO_SCHEDULE'
+                              ? 'bg-slate-100 text-slate-600 border border-slate-200'
                               : 'bg-amber-50 text-amber-700 border border-amber-200'
                           }`}
                         >

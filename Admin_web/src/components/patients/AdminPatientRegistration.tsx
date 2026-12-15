@@ -9,7 +9,6 @@ import {
   User,
   IdCard,
   Calendar,
-  ChevronDown,
   Camera,
   CheckCircle2,
   AlertCircle,
@@ -536,9 +535,6 @@ export const AdminPatientRegistration: React.FC<AdminPatientRegistrationProps> =
                           </select>
                         )}
                       />
-                      <div className="patient-reg-icon-right" data-node-id="20:2055">
-                        <ChevronDown size={18} />
-                      </div>
                     </div>
                     {errors.gender && (
                       <span className="patient-reg-error-text" role="alert">

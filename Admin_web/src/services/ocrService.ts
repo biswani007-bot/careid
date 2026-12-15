@@ -1284,11 +1284,43 @@ export function useOcrRejectedQuery(filters?: OcrRejectedFilters) {
         (job) => resolveOcrJobStatus(job, reviewHistoryMap) === 'Rejected'
       );
 
+      // Build reviewer display-name lookup to avoid showing raw UUIDs
+      const reviewerNameMap = new Map<string, string>();
+      try {
+        const usersRes = await apiClient.get<any>('/api/v1/admin/users?limit=100');
+        const userRows: any[] = Array.isArray(usersRes?.data)
+          ? usersRes.data
+          : Array.isArray(usersRes?.data?.data)
+          ? usersRes.data.data
+          : [];
+        for (const u of userRows) {
+          if (u?.id) {
+            const label = u.fullName || u.email || u.phone;
+            if (label && String(label).trim()) {
+              reviewerNameMap.set(u.id, String(label).trim());
+            }
+          }
+        }
+      } catch {
+        // Safe fallback below
+      }
+
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
       let items: OcrRejectedItem[] = rejectedJobs.map((job) => {
         const hist = reviewHistoryMap.get(job.id);
         const ver = Array.isArray(job.verifications) && job.verifications.length > 0 ? job.verifications[0] : null;
-        const notes = ver?.reviewNotes || hist?.reviewNotes || job.failureReason || 'Manual review rejection';
-        const reviewer = ver?.reviewedBy || ver?.reviewerId || hist?.reviewedBy || job.reviewer || 'CareID Administrator';
+        const notes = String(ver?.reviewNotes || hist?.reviewNotes || job.failureReason || 'Manual review rejection').trim();
+        const rawReviewer = String(ver?.reviewedBy || ver?.reviewerId || hist?.reviewedBy || job.reviewer || '').trim();
+        const resolvedReviewer =
+          (rawReviewer && reviewerNameMap.get(rawReviewer)) ||
+          (rawReviewer && !uuidRegex.test(rawReviewer) ? rawReviewer : 'Admin Reviewer');
+        const initialsSource = resolvedReviewer.replace(/[^a-zA-Z\s]/g, '').trim() || 'AD';
+        const initialsParts = initialsSource.split(/\s+/).filter(Boolean);
+        const reviewerInitials =
+          initialsParts.length >= 2
+            ? `${initialsParts[0][0]}${initialsParts[1][0]}`.toUpperCase()
+            : initialsSource.slice(0, 2).toUpperCase();
 
         return {
           id: job.id,
@@ -1303,10 +1335,10 @@ export function useOcrRejectedQuery(filters?: OcrRejectedFilters) {
               })
             : 'Recent',
           uploadTimestamp: job.createdAt || new Date().toISOString(),
-          rejectionReason: notes.length > 25 ? notes.slice(0, 22) + '...' : notes,
+          rejectionReason: ver?.rejectionCategory || 'Rejected',
           explanation: notes || 'Document flagged during automated verification or rejected by administrator.',
-          reviewerName: reviewer,
-          reviewerInitials: (reviewer || 'AD').slice(0, 2).toUpperCase(),
+          reviewerName: resolvedReviewer,
+          reviewerInitials,
           canReprocess: true,
         };
       });

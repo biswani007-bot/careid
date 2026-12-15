@@ -629,7 +629,7 @@ export const AdminSystemSettingsSecurity: React.FC<AdminSystemSettingsSecurityPr
         </header>
 
         {/* 2. Scrollable Main Canvas */}
-        <div className="security-content-scroll">
+        <main className="security-content-scroll">
           <form
             onSubmit={handleSubmit(onSubmit)}
             className="security-canvas-container"
@@ -753,6 +753,17 @@ export const AdminSystemSettingsSecurity: React.FC<AdminSystemSettingsSecurityPr
                 >
                   <Database className="w-4 h-4" />
                   <span>Integrations &amp; Backup</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="tab"
+                  data-tab="clinical-practice-types"
+                  aria-selected={false}
+                  className="security-subnav-tab"
+                  onClick={() => handleNav('/admin/settings/clinical-practice-types')}
+                >
+                  <span>Clinical Practice Types</span>
                 </button>
               </div>
             </nav>
@@ -1379,7 +1390,7 @@ export const AdminSystemSettingsSecurity: React.FC<AdminSystemSettingsSecurityPr
             </>
           )}
           </form>
-        </div>
+        </main>
       </div>
 
       {/* Add Subnet Modal */}

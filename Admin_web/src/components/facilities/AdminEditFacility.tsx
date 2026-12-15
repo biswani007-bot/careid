@@ -30,13 +30,14 @@ import {
 // Shell & Local Styles
 import '../dashboard/AdminDashboard.css';
 import './AdminEditFacility.css';
+import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import { useAuth } from '../../context/AuthContext';
+import { getAdminDisplayIdentity } from '../../utils/adminIdentity';
 
 // Authentic Assets
 import mapManhattanImg from '../../assets/facilities/facility-map-manhattan.png';
 import bgHipaaGeometry from '../../assets/facilities/bg-hipaa-geometry.svg';
-import facilityIngressImg from '../../assets/facilities/facility-ingress.jpg';
-import facilityCathLabImg from '../../assets/facilities/facility-cath-lab.jpg';
-import facilityAmbulanceImg from '../../assets/facilities/facility-ambulance-bay.jpg';
+import { getApiBaseUrl, getStoredAccessToken, apiClient } from '../../services/apiClient';
 
 // Shared Shell Components
 import AdminSidebar from '../common/AdminSidebar';
@@ -117,6 +118,8 @@ export const AdminEditFacility: React.FC<AdminEditFacilityProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const identity = getAdminDisplayIdentity(user);
   const { facilityId } = useParams<{ facilityId: string }>();
   const searchInputId = useId();
 
@@ -141,6 +144,109 @@ export const AdminEditFacility: React.FC<AdminEditFacilityProps> = ({
     setTimeout(() => {
       setToastMessage(null);
     }, 4000);
+  };
+
+  const [facilityMedia, setFacilityMedia] = useState<Array<{ id: string; originalName: string; url: string; previewUrl?: string }>>([]);
+  const [isMediaLoading, setIsMediaLoading] = useState(false);
+  const [isMediaUploading, setIsMediaUploading] = useState(false);
+  const mediaInputRef = React.useRef<HTMLInputElement>(null);
+
+  const loadFacilityMedia = React.useCallback(async (targetFacilityId: string) => {
+    if (!targetFacilityId) return;
+    setIsMediaLoading(true);
+    try {
+      const res = await apiClient.get<any[]>(`/api/v1/facilities/${targetFacilityId}/media`);
+      const items = Array.isArray(res?.data) ? res.data : [];
+      const token = getStoredAccessToken();
+      const base = getApiBaseUrl();
+
+      const hydrated = await Promise.all(
+        items.map(async (item) => {
+          let previewUrl: string | undefined;
+          try {
+            const imgRes = await fetch(`${base}${item.url}`, {
+              headers: token ? { Authorization: `Bearer ${token}` } : {},
+            });
+            if (imgRes.ok) {
+              const blob = await imgRes.blob();
+              previewUrl = URL.createObjectURL(blob);
+            }
+          } catch {
+            previewUrl = undefined;
+          }
+          return {
+            id: item.id,
+            originalName: item.originalName || 'Facility Photo',
+            url: item.url,
+            previewUrl,
+          };
+        }),
+      );
+
+      setFacilityMedia((prev) => {
+        prev.forEach((p) => {
+          if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+        });
+        return hydrated;
+      });
+    } catch {
+      setFacilityMedia([]);
+    } finally {
+      setIsMediaLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (facilityId) {
+      loadFacilityMedia(facilityId);
+    }
+    return () => {
+      setFacilityMedia((prev) => {
+        prev.forEach((p) => {
+          if (p.previewUrl) URL.revokeObjectURL(p.previewUrl);
+        });
+        return [];
+      });
+    };
+  }, [facilityId, loadFacilityMedia]);
+
+  const handleMediaFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !facilityId) return;
+
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type.toLowerCase())) {
+      showToast('Unsupported file type. Please select a JPEG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast('File is too large. Maximum allowed size is 5 MB.');
+      return;
+    }
+
+    setIsMediaUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const token = getStoredAccessToken();
+      const base = getApiBaseUrl();
+      const res = await fetch(`${base}/api/v1/facilities/${facilityId}/media`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      });
+      if (!res.ok) {
+        const errPayload = await res.json().catch(() => null);
+        throw new Error(errPayload?.message || `Upload failed (${res.status})`);
+      }
+      showToast('Campus photo uploaded successfully.');
+      await loadFacilityMedia(facilityId);
+    } catch (err: any) {
+      showToast(err?.message || 'Failed to upload campus photo.');
+    } finally {
+      setIsMediaUploading(false);
+    }
   };
 
   const {
@@ -445,13 +551,11 @@ export const AdminEditFacility: React.FC<AdminEditFacilityProps> = ({
 
             <div className="w-px h-6 bg-[#cbc4d4] hidden sm:block" />
 
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-[#28006d] text-white flex items-center justify-center font-bold text-xs shadow-sm">
-                SA
-              </div>
+            <div className="flex items-center gap-2.5" title={identity.fullTitle}>
+              <AdminProfileAvatar size={32} />
               <div className="hidden sm:flex flex-col text-left">
-                <span className="text-xs font-bold text-[#0b1c30] leading-none mb-0.5">Admin User</span>
-                <span className="text-[11px] font-semibold text-[#00696b] leading-none">Super Admin</span>
+                <span className="text-xs font-bold text-[#0b1c30] leading-none mb-0.5">{identity.displayName}</span>
+                <span className="text-[11px] font-semibold text-[#00696b] leading-none">{identity.roleLabel}</span>
               </div>
             </div>
           </div>
@@ -1065,61 +1169,73 @@ export const AdminEditFacility: React.FC<AdminEditFacilityProps> = ({
                         )}
                       </p>
                     </div>
+                    <input
+                      ref={mediaInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      style={{ display: 'none' }}
+                      onChange={handleMediaFileSelected}
+                      data-testid="facility-media-file-input"
+                    />
                     <button
                       type="button"
-                      onClick={() => showToast('Media attachment uploader opened.')}
+                      disabled={isMediaUploading}
+                      onClick={() => mediaInputRef.current?.click()}
                       className="facility-edit-btn-cancel"
                       style={{ height: '34px', fontSize: '12px', padding: '0 14px' }}
                     >
                       <UploadCloud size={14} />
-                      <span>{t('facilities.edit.sections.media.uploadBtn', 'Upload Media')}</span>
+                      <span>
+                        {isMediaUploading
+                          ? t('facilities.edit.sections.media.uploading', 'Uploading...')
+                          : t('facilities.edit.sections.media.uploadBtn', 'Upload Media')}
+                      </span>
                     </button>
                   </div>
 
                   <div className="facility-edit-card-body">
-                    <div className="facility-edit-photos-grid">
-                      <div className="facility-edit-photo-card">
-                        <img
-                          src={facilityIngressImg}
-                          alt="Main Ingress Pavilion"
-                          className="facility-edit-photo-img"
-                        />
-                        <div className="facility-edit-photo-overlay">
-                          <span className="facility-edit-photo-caption">
-                            {t('facilities.edit.sections.media.caption1', 'Main Ingress Pavilion')}
-                          </span>
-                        </div>
+                    {isMediaLoading ? (
+                      <div className="py-8 text-center text-sm text-[#7a7583]">
+                        Loading campus imagery...
                       </div>
-
-                      <div className="facility-edit-photo-card">
-                        <img
-                          src={facilityCathLabImg}
-                          alt="Cath Lab Room 3A"
-                          className="facility-edit-photo-img"
-                        />
-                        <div className="facility-edit-photo-overlay">
-                          <span className="facility-edit-photo-caption">
-                            {t('facilities.edit.sections.media.caption2', 'Cath Lab Room 3A')}
-                          </span>
-                        </div>
+                    ) : facilityMedia.length === 0 ? (
+                      <div className="py-8 text-center border border-dashed border-[#cbc4d4] rounded-xl bg-[#f8f9fb]">
+                        <UploadCloud size={28} className="mx-auto text-[#7a7583] mb-2" />
+                        <p className="text-sm font-medium text-[#494552]">
+                          No campus imagery uploaded yet.
+                        </p>
+                        <p className="text-xs text-[#7a7583] mt-1">
+                          Upload JPEG, PNG, or WebP images (max 5 MB) for this facility.
+                        </p>
                       </div>
-
-                      <div className="facility-edit-photo-card">
-                        <img
-                          src={facilityAmbulanceImg}
-                          alt="Emergency Ambulance Bay"
-                          className="facility-edit-photo-img"
-                        />
-                        <div className="facility-edit-photo-overlay">
-                          <span className="facility-edit-photo-caption">
-                            {t(
-                              'facilities.edit.sections.media.caption3',
-                              'Emergency Ambulance Bay'
+                    ) : (
+                      <div className="facility-edit-photos-grid">
+                        {facilityMedia.map((media) => (
+                          <div key={media.id} className="facility-edit-photo-card">
+                            {media.previewUrl ? (
+                              <img
+                                src={media.previewUrl}
+                                alt={media.originalName}
+                                className="facility-edit-photo-img"
+                              />
+                            ) : (
+                              <div className="facility-edit-photo-img flex items-center justify-center bg-[#f2f4f6] text-xs text-[#7a7583]">
+                                Image unavailable
+                              </div>
                             )}
-                          </span>
-                        </div>
+                            <div className="facility-edit-photo-overlay">
+                              <span
+                                className="facility-edit-photo-caption truncate"
+                                title={media.originalName}
+                              >
+                                {media.originalName}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    </div>
+                    )}
                   </div>
                 </section>
               </div>

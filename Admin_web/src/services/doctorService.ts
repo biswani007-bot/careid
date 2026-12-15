@@ -379,8 +379,13 @@ export const fetchDoctors = async (
   let backendDoctors: BackendDoctor[] = [];
   let rawUsers: any[] = [];
 
-  // 1. Fetch live doctors from API in parallel with platform users
-  const usersPromise = apiClient.get<any[]>('/api/v1/admin/users').catch(() => ({ success: false, data: [] }));
+  // 1. Fetch live doctors from API in parallel with DOCTOR role account count
+  const doctorRoleUsersPromise = apiClient
+    .get<any>('/api/v1/admin/users?role=DOCTOR&limit=100')
+    .catch(() => ({ success: false, data: [], meta: undefined as any }));
+  const usersPromise = apiClient
+    .get<any[]>('/api/v1/admin/users?limit=100')
+    .catch(() => ({ success: false, data: [] }));
 
   if (search.trim()) {
     // Search admin doctor registry with facilities, fallback to doctor search
@@ -430,7 +435,18 @@ export const fetchDoctors = async (
     if (u.id) userMap.set(u.id, u);
     if (u.doctorProfileId) userMap.set(u.doctorProfileId, u);
   });
-  const doctorAccountsCount = rawUsers.filter((u) => u.roles && u.roles.includes('DOCTOR')).length;
+  const doctorRoleRes: any = await doctorRoleUsersPromise;
+  const doctorRoleList = Array.isArray(doctorRoleRes?.data)
+    ? doctorRoleRes.data
+    : Array.isArray(doctorRoleRes?.data?.data)
+    ? doctorRoleRes.data.data
+    : [];
+  const doctorAccountsCount =
+    typeof doctorRoleRes?.meta?.total === 'number'
+      ? doctorRoleRes.meta.total
+      : typeof doctorRoleRes?.pagination?.total === 'number'
+      ? doctorRoleRes.pagination.total
+      : doctorRoleList.length;
 
   // 2. Fetch platform statistics directly from live backend endpoint
   let statsRes: any = null;

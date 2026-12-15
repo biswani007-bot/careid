@@ -1218,16 +1218,16 @@
 
 .tasks-table {
   width: 100%;
-  min-width: 540px;
+  min-width: 0;
   border-collapse: collapse;
 }
 
 .tasks-table th {
   background-color: #f2f4f6;
-  padding: 12px 18px;
-  font-size: 11.5px;
+  padding: 11px 10px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.6px;
+  letter-spacing: 0.5px;
   text-transform: uppercase;
   color: #494552;
   text-align: left;
@@ -1252,18 +1252,18 @@
 }
 
 .tasks-table td {
-  padding: 14px 18px;
+  padding: 12px 10px;
   vertical-align: middle;
 }
 
 .task-type-cell {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 13.5px;
+  gap: 8px;
+  font-size: 13px;
   font-weight: 500;
   color: #191c1e;
-  white-space: nowrap;
+  line-height: 1.3;
 }
 
 .task-type-icon {
@@ -1283,16 +1283,19 @@
 }
 
 .task-entity-text {
-  font-size: 13.5px;
+  display: block;
+  max-width: 165px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
   font-weight: 600;
   color: #191c1e;
+  line-height: 1.35;
 }
 
 .task-time-text {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 400;
   color: #494552;
-  white-space: nowrap;
 }
 
 .task-status-badge {
@@ -1779,6 +1782,10 @@
 
 /* Mobile (< 640px) */
 @media (max-width: 639px) {
+  .dashboard-grid-container {
+    grid-template-columns: 1fr;
+  }
+
   .bento-metrics-grid {
     grid-template-columns: 1fr;
   }
