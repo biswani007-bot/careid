@@ -7,8 +7,10 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 import '../../data/record_background_manager.dart';
 
 /// Page 24: Record Details (Family Records Hub)
@@ -416,9 +418,17 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
                         ],
                       ),
                       child: ClipOval(
-                        child: Image.asset(
-                          'assets/images/patient_avatar.png',
-                          fit: BoxFit.cover,
+                        child: ListenableBuilder(
+                          listenable: DemoPatientProfileStore.instance,
+                          builder: (context, _) => CareIDAvatarImage(
+                            avatarUrl: DemoPatientProfileStore
+                                .instance
+                                .currentProfile
+                                .avatarAsset,
+                            width: 36,
+                            height: 36,
+                            fit: BoxFit.cover,
+                          ),
                         ),
                       ),
                     ),

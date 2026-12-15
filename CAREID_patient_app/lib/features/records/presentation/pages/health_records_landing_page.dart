@@ -4,6 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
@@ -517,9 +518,17 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
                         ],
                       ),
                       child: ClipOval(
-                        child: Image.asset(
-                          'assets/images/patient_avatar.png',
-                          fit: BoxFit.cover,
+                        child: ListenableBuilder(
+                          listenable: DemoPatientProfileStore.instance,
+                          builder: (context, _) => CareIDAvatarImage(
+                            avatarUrl: DemoPatientProfileStore
+                                .instance
+                                .currentProfile
+                                .avatarAsset,
+                            width: 36,
+                            height: 36,
+                            fit: BoxFit.cover,
+                          ),
                         ),
                       ),
                     ),

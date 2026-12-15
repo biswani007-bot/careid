@@ -77,6 +77,19 @@ export interface IDoctorRepository {
   }>;
 
   findPatientProfileById(patientProfileId: string): Promise<any | null>;
+  findPatientProfileByUserId?(userId: string): Promise<any | null>;
+  getDoctorRatingSummary?(doctorProfileId: string, patientProfileId?: string | null): Promise<{
+    doctorProfileId: string;
+    averageRating: number | null;
+    totalRatings: number;
+    myRating: number | null;
+  }>;
+  upsertDoctorRating?(doctorProfileId: string, patientProfileId: string, rating: number): Promise<{
+    doctorProfileId: string;
+    averageRating: number | null;
+    totalRatings: number;
+    myRating: number | null;
+  }>;
   getDoctorActiveFacilityIds(doctorId: string): Promise<string[]>;
   getUserFacilityIds(userId: string): Promise<string[]>;
   verifyDoctorPatientAccess(

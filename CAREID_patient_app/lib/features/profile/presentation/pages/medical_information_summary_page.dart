@@ -412,9 +412,10 @@ class _MedicalInformationSummaryPageState
           ),
           const SizedBox(height: 4),
           Text(
-            'Up-to-date',
+            'No vaccination records available',
+            textAlign: TextAlign.center,
             style: GoogleFonts.plusJakartaSans(
-              fontSize: 20,
+              fontSize: 18,
               fontWeight: FontWeight.w600,
               color: const Color(0xFF006D76),
             ),
@@ -423,15 +424,15 @@ class _MedicalInformationSummaryPageState
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
             decoration: BoxDecoration(
-              color: const Color(0xFF006D76),
+              color: const Color(0xFF006D76).withOpacity(0.18),
               borderRadius: BorderRadius.circular(9999),
             ),
             child: Text(
-              'Verified Digital Record',
+              'Not yet recorded',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
-                color: Colors.white,
+                color: const Color(0xFF006D76),
               ),
             ),
           ),
@@ -594,20 +595,12 @@ class _MedicalInformationSummaryPageState
             ),
             padding: const EdgeInsets.all(4),
             child: ClipOval(
-              child: Image.asset(
-                'assets/images/2f096ea9b9d7f2f763ee0afa10f6b52eaed2eb30.png',
-                fit: BoxFit.cover,
-                errorBuilder: (ctx, err, stack) => Image.asset(
-                  'assets/images/doctor_julian.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (ctx, err, stack) => Container(
-                    color: const Color(0xFFEFF4FF),
-                    child: const Icon(
-                      Icons.person,
-                      size: 40,
-                      color: Color(0xFF006971),
-                    ),
-                  ),
+              child: Container(
+                color: const Color(0xFFEFF4FF),
+                child: const Icon(
+                  Icons.person_outline_rounded,
+                  size: 40,
+                  color: Color(0xFF006971),
                 ),
               ),
             ),
@@ -630,17 +623,18 @@ class _MedicalInformationSummaryPageState
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Dr. Julian Vance',
+                  'No primary physician assigned',
                   style: GoogleFonts.plusJakartaSans(
-                    fontSize: 22,
+                    fontSize: 18,
                     fontWeight: FontWeight.w600,
                     color: const Color(0xFF0B1C30),
                   ),
                 ),
+                const SizedBox(height: 2),
                 Text(
-                  'Endocrinology Specialist',
+                  'Connect with a verified doctor in Find Doctors.',
                   style: GoogleFonts.plusJakartaSans(
-                    fontSize: 14,
+                    fontSize: 13,
                     color: const Color(0xFF494552),
                   ),
                 ),
@@ -649,14 +643,7 @@ class _MedicalInformationSummaryPageState
                   children: [
                     InkWell(
                       onTap: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Calling Dr. Julian Vance office...',
-                              style: GoogleFonts.plusJakartaSans(),
-                            ),
-                          ),
-                        );
+                        Navigator.of(context).pushNamed(AppRoutes.doctors);
                       },
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
@@ -668,10 +655,13 @@ class _MedicalInformationSummaryPageState
                           color: const Color(0xFF28006D),
                           borderRadius: BorderRadius.circular(8),
                         ),
-                        child: const Icon(
-                          Icons.call,
-                          size: 16,
-                          color: Colors.white,
+                        child: Text(
+                          'Find Doctors',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                     ),

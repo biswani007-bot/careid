@@ -3633,4 +3633,40 @@ export class DoctorService {
 
     fs.createReadStream(filePath).pipe(res);
   }
+
+  async getDoctorRatings(doctorProfileId: string, callerUserId?: string) {
+    const doctor = await this.repository.findDoctorById(doctorProfileId);
+    if (!doctor) {
+      throw new NotFoundException('Doctor profile not found');
+    }
+    let patientProfileId: string | null = null;
+    if (callerUserId && this.repository.findPatientProfileByUserId) {
+      const pp = await this.repository.findPatientProfileByUserId(callerUserId);
+      patientProfileId = pp?.id || null;
+    }
+    if (!this.repository.getDoctorRatingSummary) {
+      return { doctorProfileId, averageRating: null, totalRatings: 0, myRating: null };
+    }
+    return this.repository.getDoctorRatingSummary(doctorProfileId, patientProfileId);
+  }
+
+  async submitDoctorRating(doctorProfileId: string, callerUserId: string, rating: number) {
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      throw new BadRequestException('Rating must be an integer between 1 and 5');
+    }
+    const doctor = await this.repository.findDoctorById(doctorProfileId);
+    if (!doctor) {
+      throw new NotFoundException('Doctor profile not found');
+    }
+    const patient = this.repository.findPatientProfileByUserId
+      ? await this.repository.findPatientProfileByUserId(callerUserId)
+      : null;
+    if (!patient) {
+      throw new ForbiddenException('Only patients with an active profile can rate a doctor');
+    }
+    if (!this.repository.upsertDoctorRating) {
+      throw new BadRequestException('Rating persistence not available');
+    }
+    return this.repository.upsertDoctorRating(doctorProfileId, patient.id, rating);
+  }
 }

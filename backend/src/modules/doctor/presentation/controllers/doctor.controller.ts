@@ -16,6 +16,7 @@ import {
   DoctorProfileFullResponseDto, DoctorDocumentResponseDto, DoctorHistoryItemDto, DoctorStatsResponseDto,
 } from '../dto/doctor-response.dto';
 import { DoctorProfileResponseDto, ScheduleSlotResponseDto } from '../dto/doctor-profile.dto';
+import { SubmitDoctorRatingDto, DoctorRatingSummaryDto } from '../dto/doctor-rating.dto';
 import { DoctorPatientRecordsQueryDto } from '../dto/doctor-patient-records.dto';
 import {
   DoctorPatientsQueryDto,
@@ -691,5 +692,33 @@ export class DoctorController {
   @SwaggerResponse({ status: 200, type: [ScheduleSlotResponseDto] })
   async getDoctorSlots(@Param('id') doctorId: string): Promise<ScheduleSlotResponseDto[]> {
     return this.doctorService.getDoctorSlots(doctorId);
+  }
+
+  @Get(':id/ratings')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get doctor rating summary and caller patient rating' })
+  @ApiParam({ name: 'id', description: 'Doctor Profile ID' })
+  @SwaggerResponse({ status: 200, type: DoctorRatingSummaryDto })
+  async getDoctorRatings(
+    @Req() req: any,
+    @Param('id') doctorId: string,
+  ): Promise<DoctorRatingSummaryDto> {
+    const callerUserId = req.user?.id || req.user?.userId;
+    return this.doctorService.getDoctorRatings(doctorId, callerUserId);
+  }
+
+  @Post(':id/ratings')
+  @Roles('PATIENT')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Submit or update authenticated patient rating (1-5 stars) for a doctor' })
+  @ApiParam({ name: 'id', description: 'Doctor Profile ID' })
+  @SwaggerResponse({ status: 200, type: DoctorRatingSummaryDto })
+  async submitDoctorRating(
+    @Req() req: any,
+    @Param('id') doctorId: string,
+    @Body() dto: SubmitDoctorRatingDto,
+  ): Promise<DoctorRatingSummaryDto> {
+    const callerUserId = req.user?.id || req.user?.userId;
+    return this.doctorService.submitDoctorRating(doctorId, callerUserId, dto.rating);
   }
 }

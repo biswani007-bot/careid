@@ -3027,4 +3027,55 @@ export class DoctorRepository implements IDoctorRepository {
       },
     });
   }
+
+  async findPatientProfileByUserId(userId: string): Promise<any | null> {
+    return this.db.patientProfile.findUnique({ where: { userId } });
+  }
+
+  async getDoctorRatingSummary(doctorProfileId: string, patientProfileId?: string | null) {
+    const agg = await this.db.doctorRating.aggregate({
+      where: { doctorProfileId },
+      _avg: { rating: true },
+      _count: { rating: true },
+    });
+    const totalRatings = agg._count.rating || 0;
+    const averageRating = totalRatings > 0 && agg._avg.rating != null
+      ? Number(agg._avg.rating.toFixed(1))
+      : null;
+
+    let myRating: number | null = null;
+    if (patientProfileId) {
+      const mine = await this.db.doctorRating.findUnique({
+        where: {
+          doctorProfileId_patientProfileId: { doctorProfileId, patientProfileId },
+        },
+        select: { rating: true },
+      });
+      myRating = mine?.rating ?? null;
+    }
+
+    return {
+      doctorProfileId,
+      averageRating,
+      totalRatings,
+      myRating,
+    };
+  }
+
+  async upsertDoctorRating(doctorProfileId: string, patientProfileId: string, rating: number) {
+    await this.db.doctorRating.upsert({
+      where: {
+        doctorProfileId_patientProfileId: { doctorProfileId, patientProfileId },
+      },
+      create: {
+        doctorProfileId,
+        patientProfileId,
+        rating,
+      },
+      update: {
+        rating,
+      },
+    });
+    return this.getDoctorRatingSummary(doctorProfileId, patientProfileId);
+  }
 }

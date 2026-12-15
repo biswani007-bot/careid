@@ -207,6 +207,7 @@ model PatientProfile {
   appointmentProcedureLinks AppointmentProcedureLink[]
   proceduralConsentEvidence ProceduralConsentEvidence[]
   directReportUploads     DirectReportUpload[] @relation("DirectReportAccount")
+  doctorRatings           DoctorRating[]
 
   @@unique([id, userId], map: "dr_patient_account_key")
   @@map("patient_profiles")
@@ -1052,8 +1053,24 @@ model DoctorProfile {
   medicalEncounters    MedicalEncounter[]
   conversations        Conversation[]
   cashDiscountRequests CashDiscountRequest[]
+  ratings              DoctorRating[]
 
   @@map("doctor_profiles")
+}
+
+model DoctorRating {
+  id               String   @id @default(uuid())
+  doctorProfileId  String   @map("doctor_profile_id")
+  patientProfileId String   @map("patient_profile_id")
+  rating           Int
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  doctor  DoctorProfile  @relation(fields: [doctorProfileId], references: [id], onDelete: Cascade)
+  patient PatientProfile @relation(fields: [patientProfileId], references: [id], onDelete: Cascade)
+
+  @@unique([doctorProfileId, patientProfileId])
+  @@map("doctor_ratings")
 }
 
 model DoctorScheduleSlot {

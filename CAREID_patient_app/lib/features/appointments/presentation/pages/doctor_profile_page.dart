@@ -48,7 +48,12 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
   late Doctor _doctor;
   Map<String, dynamic>? _pet;
   bool _isSaved = false;
-  int _userRating = 5;
+  int _userRating = 0;
+  int? _savedRating;
+  double? _averageRating;
+  int _totalRatings = 0;
+  bool _isSubmittingRating = false;
+  String? _loadedRatingDoctorId;
 
   @override
   void initState() {
@@ -59,6 +64,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
       final doctors = AppointmentsRepository.instance.getDoctors();
       _doctor = doctors.isNotEmpty ? doctors.first : _defaultDoctor;
     }
+    _loadDoctorRating();
   }
 
   @override
@@ -71,6 +77,99 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
       if (args['doctor'] is Doctor) _doctor = args['doctor'];
       if (args['pet'] is Map) _pet = Map<String, dynamic>.from(args['pet'] as Map);
       if (args['petContext'] is Map) _pet = Map<String, dynamic>.from(args['petContext'] as Map);
+    }
+    if (_doctor.id.isNotEmpty && _loadedRatingDoctorId != _doctor.id) {
+      _loadDoctorRating();
+    }
+  }
+
+  Future<void> _loadDoctorRating() async {
+    final doctorId = _doctor.id.trim();
+    if (doctorId.isEmpty) return;
+    _loadedRatingDoctorId = doctorId;
+    try {
+      final res = await ApiClient.instance.get('/doctors/$doctorId/ratings');
+      if (!mounted || _doctor.id.trim() != doctorId) return;
+      if (res.isSuccess && res.data is Map) {
+        final top = Map<String, dynamic>.from(res.data as Map);
+        final raw = top['data'] is Map
+            ? Map<String, dynamic>.from(top['data'] as Map)
+            : top;
+        final myRating = (raw['myRating'] as num?)?.toInt();
+        final avgRating = (raw['averageRating'] as num?)?.toDouble();
+        final total = (raw['totalRatings'] as num?)?.toInt() ?? 0;
+        setState(() {
+          _savedRating = myRating;
+          _userRating = myRating ?? 0;
+          _averageRating = avgRating;
+          _totalRatings = total;
+        });
+      }
+    } catch (_) {
+      // Keep neutral state when rating fetch fails
+    }
+  }
+
+  Future<void> _submitDoctorRating() async {
+    final doctorId = _doctor.id.trim();
+    if (doctorId.isEmpty || _userRating < 1 || _userRating > 5 || _isSubmittingRating) {
+      return;
+    }
+    setState(() => _isSubmittingRating = true);
+    try {
+      final res = await ApiClient.instance.post(
+        '/doctors/$doctorId/ratings',
+        body: {'rating': _userRating},
+      );
+      if (!mounted) return;
+      if (res.isSuccess && res.data is Map) {
+        final top = Map<String, dynamic>.from(res.data as Map);
+        final raw = top['data'] is Map
+            ? Map<String, dynamic>.from(top['data'] as Map)
+            : top;
+        final myRating = (raw['myRating'] as num?)?.toInt() ?? _userRating;
+        final avgRating = (raw['averageRating'] as num?)?.toDouble();
+        final total = (raw['totalRatings'] as num?)?.toInt() ?? _totalRatings;
+        setState(() {
+          _savedRating = myRating;
+          _userRating = myRating;
+          _averageRating = avgRating;
+          _totalRatings = total;
+          _isSubmittingRating = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Rating submitted ($myRating/5). Thank you for your feedback!',
+              style: GoogleFonts.plusJakartaSans(),
+            ),
+            backgroundColor: const Color(0xFF00696B),
+          ),
+        );
+      } else {
+        setState(() => _isSubmittingRating = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              res.errorMessage ?? 'Could not submit rating. Please try again.',
+              style: GoogleFonts.plusJakartaSans(),
+            ),
+            backgroundColor: const Color(0xFFBA1A1A),
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSubmittingRating = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not submit rating. Please check your connection and retry.',
+            style: GoogleFonts.plusJakartaSans(),
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
     }
   }
 
@@ -269,7 +368,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                 top: 64,
                 left: 16,
                 right: 16,
-                bottom: 180, // Space for bottom persistent CTA panel + nav bar
+                bottom: 248, // Space for bottom persistent CTA panel + nav bar + Submit Rating button
               ),
               children: [
                 const SizedBox(height: 8),
@@ -653,11 +752,11 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                           ),
                           const SizedBox(height: 2),
 
-                          // Degree & Specialty
+                          // Specialty
                           Text(
                             _doctor.specialty.isNotEmpty
-                                ? 'MD, FACC • ${_doctor.specialty}'
-                                : 'MD, FACC • Cardiology',
+                                ? _doctor.specialty
+                                : 'Specialty not specified',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 14,
                               fontWeight: FontWeight.bold,
@@ -665,9 +764,11 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                             ),
                           ),
 
-                          // Subtitle / Specialty detail
+                          // Subtitle / Practice type detail
                           Text(
-                            'Internal Medicine Specialist',
+                            _doctor.isVeterinary
+                                ? 'Veterinary Specialist'
+                                : 'Medical Specialist',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 13,
                               color: const Color(0xFF494552),
@@ -691,7 +792,14 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Mount Sinai Hospital • Heart Center, Suite 400',
+                        _doctor.clinic.trim().isNotEmpty
+                            ? (_doctor.address.trim().isNotEmpty &&
+                                    _doctor.address.trim() != _doctor.clinic.trim()
+                                ? '${_doctor.clinic.trim()} • ${_doctor.address.trim()}'
+                                : _doctor.clinic.trim())
+                            : (_doctor.address.trim().isNotEmpty
+                                ? _doctor.address.trim()
+                                : 'Affiliation not provided'),
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
@@ -710,11 +818,15 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                       color: Color(0xFF494552),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      'Lic. #MD-90412 • Encrypted Partner Facility',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        color: const Color(0xFF494552),
+                    Expanded(
+                      child: Text(
+                        (_doctor.registrationNumber ?? '').trim().isNotEmpty
+                            ? 'Reg. #${_doctor.registrationNumber!.trim()} • CareID Verified'
+                            : 'Registration number not provided',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          color: const Color(0xFF494552),
+                        ),
                       ),
                     ),
                   ],
@@ -810,7 +922,9 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                 ],
               ),
               Text(
-                'CARE ID #8472-9901',
+                (_doctor.registrationNumber ?? '').trim().isNotEmpty
+                    ? _doctor.registrationNumber!.trim()
+                    : 'Not linked',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
@@ -845,7 +959,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Aug 15, 2023',
+                        'No prior visits',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 13,
                           fontWeight: FontWeight.normal,
@@ -854,7 +968,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Annual Checkup',
+                        'Not yet recorded',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -888,7 +1002,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '5 Care Documents',
+                        '0 Care Documents',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 13,
                           fontWeight: FontWeight.normal,
@@ -897,7 +1011,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '3 Notes • 2 Lab Reports',
+                        'No records shared yet',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -973,12 +1087,9 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                children: [
-                  _buildTagPill('Preventive Cardiology'),
-                  _buildTagPill('Lipid Disorders'),
-                  _buildTagPill('Hypertension Management'),
-                  _buildTagPill('Cardiovascular Screening'),
-                ],
+                children: _doctor.specialty.trim().isNotEmpty
+                    ? [_buildTagPill(_doctor.specialty.trim())]
+                    : [_buildTagPill('General Practice')],
               ),
             ],
           ),
@@ -989,16 +1100,24 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
         _buildBentoDetailTile(
           icon: Icons.local_hospital_outlined,
           title: 'Hospital Affiliation',
-          body: 'Mount Sinai Medical Center (Department of Cardiovascular Health)',
-          sub: 'Attending Physician • 12 Years Active',
+          body: _doctor.clinic.trim().isNotEmpty
+              ? _doctor.clinic.trim()
+              : 'Affiliation not provided',
+          sub: _doctor.yearsExperience > 0
+              ? '${_doctor.yearsExperience} Years Experience'
+              : 'Experience not specified',
           subColor: const Color(0xFF00696B),
         ),
         const SizedBox(height: 12),
         _buildBentoDetailTile(
           icon: Icons.translate_rounded,
           title: 'Spoken Languages',
-          body: 'English, Spanish (Bilingual Consultations Supported)',
-          sub: 'Medical translation services on request',
+          body: _doctor.languages.isNotEmpty
+              ? _doctor.languages.join(', ')
+              : 'Not specified',
+          sub: _doctor.languages.isNotEmpty
+              ? 'Listed on provider profile'
+              : 'No languages listed',
           subColor: const Color(0xFF494552),
         ),
         const SizedBox(height: 12),
@@ -1146,7 +1265,9 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                 ),
               ),
               Text(
-                'Mount Sinai Heart Center',
+                _doctor.clinic.trim().isNotEmpty
+                    ? _doctor.clinic.trim()
+                    : 'Not specified',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
@@ -1347,7 +1468,11 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                 ),
               ),
               Text(
-                'Your rating',
+                _savedRating != null
+                    ? 'Your rating: $_savedRating/5'
+                    : (_totalRatings > 0 && _averageRating != null
+                        ? '${_averageRating!.toStringAsFixed(1)} avg · $_totalRatings ${_totalRatings == 1 ? 'rating' : 'ratings'}'
+                        : 'Your rating'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
@@ -1358,7 +1483,9 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
           ),
           const SizedBox(height: 4),
           Text(
-            'How was your visit? Choose a rating to share your experience.',
+            _savedRating != null
+                ? 'Tap a star to update your saved rating.'
+                : 'How was your visit? Choose a rating to share your experience.',
             style: GoogleFonts.plusJakartaSans(
               fontSize: 13,
               color: const Color(0xFF494552),
@@ -1373,11 +1500,13 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
               final starNum = index + 1;
               final isFilled = starNum <= _userRating;
               return InkWell(
-                onTap: () {
-                  setState(() {
-                    _userRating = starNum;
-                  });
-                },
+                onTap: _isSubmittingRating
+                    ? null
+                    : () {
+                        setState(() {
+                          _userRating = starNum;
+                        });
+                      },
                 borderRadius: BorderRadius.circular(9999),
                 child: Padding(
                   padding: const EdgeInsets.all(4.0),
@@ -1391,12 +1520,65 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
             }),
           ),
           const SizedBox(height: 6),
-          Text(
-            '1 = Poor · 5 = Excellent',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: const Color(0xFF00696B),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '1 = Poor · 5 = Excellent',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: const Color(0xFF00696B),
+                ),
+              ),
+              if (_totalRatings > 0 && _averageRating != null && _savedRating != null)
+                Text(
+                  '${_averageRating!.toStringAsFixed(1)} avg · $_totalRatings',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: const Color(0xFF494552),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: (_userRating >= 1 &&
+                      _userRating <= 5 &&
+                      !_isSubmittingRating &&
+                      _doctor.id.trim().isNotEmpty)
+                  ? _submitDoctorRating
+                  : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF28006D),
+                disabledBackgroundColor: const Color(0xFFE7E0EC),
+                foregroundColor: Colors.white,
+                disabledForegroundColor: const Color(0xFF79747E),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9999),
+                ),
+                elevation: 0,
+              ),
+              child: _isSubmittingRating
+                  ? const SizedBox(
+                      height: 18,
+                      width: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : Text(
+                      _savedRating != null ? 'Update Rating' : 'Submit Rating',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
             ),
           ),
         ],
@@ -1553,7 +1735,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              'View Shared Records (5)',
+                              'View Health Records',
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
