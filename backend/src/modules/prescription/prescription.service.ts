@@ -79,15 +79,23 @@ export class PrescriptionService {
     let pickupReminderHours: number | undefined = undefined;
     let collected: boolean | undefined = undefined;
     let collectedAt: string | undefined = undefined;
+    let reminderStatus: 'ACTIVE' | 'DISABLED' | 'SUPPRESSED' | 'NOT_CONFIGURED' = 'NOT_CONFIGURED';
 
     if (p.reminderSchedule) {
       const rs = p.reminderSchedule;
-      collected = Boolean(rs.collectedAt || rs.status === 'CANCELLED' || rs.status === 'COMPLETED');
+      collected = Boolean(rs.collectedAt || rs.status === 'COMPLETED');
       collectedAt = rs.collectedAt
         ? (rs.collectedAt instanceof Date ? rs.collectedAt.toISOString() : new Date(rs.collectedAt).toISOString())
         : undefined;
       pickupReminderEnabled = Boolean(rs.enabled) && !collected && rs.status === 'ACTIVE';
       pickupReminderHours = rs.intervalHours || 4;
+      if (collected || rs.status === 'CANCELLED') {
+        reminderStatus = 'SUPPRESSED';
+      } else if (pickupReminderEnabled) {
+        reminderStatus = 'ACTIVE';
+      } else {
+        reminderStatus = 'DISABLED';
+      }
     } else if (p.notes && typeof p.notes === 'string' && p.notes.includes('[PICKUP_REMINDER]:')) {
       try {
         const marker = p.notes.split('[PICKUP_REMINDER]:')[1];
@@ -96,10 +104,18 @@ export class PrescriptionService {
         collectedAt = parsed.collectedAt || undefined;
         pickupReminderEnabled = !!parsed.enabled && !collected;
         pickupReminderHours = parsed.hours || 2;
+        if (collected) {
+          reminderStatus = 'SUPPRESSED';
+        } else if (parsed.enabled === true) {
+          reminderStatus = 'ACTIVE';
+        } else if (parsed.enabled === false) {
+          reminderStatus = 'DISABLED';
+        }
       } catch {
-        pickupReminderEnabled = true;
-        pickupReminderHours = 2;
+        pickupReminderEnabled = undefined;
+        pickupReminderHours = undefined;
         collected = false;
+        reminderStatus = 'NOT_CONFIGURED';
       }
     }
 
@@ -176,6 +192,7 @@ export class PrescriptionService {
       pickupReminderHours,
       collected,
       collectedAt,
+      reminderStatus,
       prescribedAt: p.prescribedAt instanceof Date ? p.prescribedAt.toISOString() : new Date(p.prescribedAt).toISOString(),
       createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : new Date(p.createdAt).toISOString(),
       updatedAt: p.updatedAt instanceof Date ? p.updatedAt.toISOString() : new Date(p.updatedAt).toISOString(),
@@ -274,6 +291,7 @@ export class PrescriptionService {
       pickupReminderHours,
       collected,
       collectedAt,
+      reminderStatus: undefined,
       prescribedAt: prescribedAt instanceof Date ? prescribedAt.toISOString() : new Date(prescribedAt).toISOString(),
       createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : new Date(r.createdAt).toISOString(),
       updatedAt: r.updatedAt instanceof Date ? r.updatedAt.toISOString() : new Date(r.updatedAt).toISOString(),

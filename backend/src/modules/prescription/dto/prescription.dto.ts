@@ -492,4 +492,11 @@ export class PrescriptionResponseDto {
 
   @ApiPropertyOptional({ example: '2026-11-22T12:00:00.000Z', description: 'CR-08: Collection timestamp' })
   collectedAt?: string;
+
+  @ApiPropertyOptional({
+    enum: ['ACTIVE', 'DISABLED', 'SUPPRESSED', 'NOT_CONFIGURED'],
+    example: 'ACTIVE',
+    description: 'CR-08: Authoritative reminder state derived from schedule/preference and collection status',
+  })
+  reminderStatus?: 'ACTIVE' | 'DISABLED' | 'SUPPRESSED' | 'NOT_CONFIGURED';
 }

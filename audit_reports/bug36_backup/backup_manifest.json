@@ -1,0 +1,26 @@
+﻿[
+    {
+        "file":  "clinical_practice_types.json",
+        "rows":  15,
+        "sha256":  "428F95F062CDA3C854A2FE0F29EF9372C9696E1203F07AB052230220D78082F1",
+        "bytes":  8091
+    },
+    {
+        "file":  "doctor_profiles.json",
+        "rows":  14,
+        "sha256":  "E66C58AD8E2723DA1A9D2C31C4983C30B506E8B984DAA3E5C8680ABB441BDC8B",
+        "bytes":  14660
+    },
+    {
+        "file":  "users.json",
+        "rows":  14,
+        "sha256":  "FAD85D928FBF4C8B7BFBE8161E2FDBD7F1E0F5CF0181DE03EE2DD10EAF5D51D7",
+        "bytes":  5628
+    },
+    {
+        "file":  "doctor_audit_logs.json",
+        "rows":  14,
+        "sha256":  "04340A3328F38A27395CA05CBACC48DB626FB2F00D3FF4057045DEC7015CA728",
+        "bytes":  4549
+    }
+]

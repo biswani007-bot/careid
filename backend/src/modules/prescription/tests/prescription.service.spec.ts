@@ -337,4 +337,80 @@ describe('PrescriptionService (Phase 22)', () => {
       await expect(service.addRefill('rx-draft', { notes: 'test' } as any, 'user-pat-123', ['PATIENT'])).rejects.toThrow('unissued draft');
     });
   });
+
+  describe('Bug #19: Authoritative reminderStatus mapping', () => {
+    it('returns ACTIVE when uncollected and reminderSchedule is ACTIVE + enabled=true', () => {
+      const dto = (service as any).mapDto({
+        ...mockPrescription,
+        reminderSchedule: { status: 'ACTIVE', enabled: true, intervalHours: 4, collectedAt: null },
+      });
+      expect(dto.collected).toBe(false);
+      expect(dto.pickupReminderEnabled).toBe(true);
+      expect(dto.reminderStatus).toBe('ACTIVE');
+    });
+
+    it('returns DISABLED when uncollected and reminderSchedule is PAUSED + enabled=false', () => {
+      const dto = (service as any).mapDto({
+        ...mockPrescription,
+        reminderSchedule: { status: 'PAUSED', enabled: false, intervalHours: 4, collectedAt: null },
+      });
+      expect(dto.collected).toBe(false);
+      expect(dto.pickupReminderEnabled).toBe(false);
+      expect(dto.reminderStatus).toBe('DISABLED');
+    });
+
+    it('returns NOT_CONFIGURED without fabricating enabled/suppressed when reminderSchedule and trailer are missing', () => {
+      const dto = (service as any).mapDto({
+        ...mockPrescription,
+        notes: 'Take with food',
+        reminderSchedule: null,
+      });
+      expect(dto.collected).toBeUndefined();
+      expect(dto.pickupReminderEnabled).toBeUndefined();
+      expect(dto.reminderStatus).toBe('NOT_CONFIGURED');
+    });
+
+    it('returns SUPPRESSED when reminderSchedule is CANCELLED with collectedAt', () => {
+      const now = new Date('2026-12-15T10:00:00.000Z');
+      const dto = (service as any).mapDto({
+        ...mockPrescription,
+        reminderSchedule: { status: 'CANCELLED', enabled: false, intervalHours: 4, collectedAt: now },
+      });
+      expect(dto.collected).toBe(true);
+      expect(dto.pickupReminderEnabled).toBe(false);
+      expect(dto.reminderStatus).toBe('SUPPRESSED');
+    });
+
+    it('returns DISABLED when uncollected [PICKUP_REMINDER] trailer has enabled=false', () => {
+      const dto = (service as any).mapDto({
+        ...mockPrescription,
+        notes: 'Take daily\n[PICKUP_REMINDER]:{"enabled":false,"hours":4,"collected":false}',
+        reminderSchedule: null,
+      });
+      expect(dto.collected).toBe(false);
+      expect(dto.pickupReminderEnabled).toBe(false);
+      expect(dto.reminderStatus).toBe('DISABLED');
+    });
+
+    it('returns NOT_CONFIGURED safely on malformed [PICKUP_REMINDER] trailer JSON', () => {
+      const dto = (service as any).mapDto({
+        ...mockPrescription,
+        notes: 'Take daily\n[PICKUP_REMINDER]:{bad-json',
+        reminderSchedule: null,
+      });
+      expect(dto.collected).toBe(false);
+      expect(dto.pickupReminderEnabled).toBeUndefined();
+      expect(dto.reminderStatus).toBe('NOT_CONFIGURED');
+    });
+
+    it('returns SUPPRESSED without falsely marking collected=true when schedule is CANCELLED without collectedAt', () => {
+      const dto = (service as any).mapDto({
+        ...mockPrescription,
+        reminderSchedule: { status: 'CANCELLED', enabled: false, intervalHours: 4, collectedAt: null },
+      });
+      expect(dto.collected).toBe(false);
+      expect(dto.pickupReminderEnabled).toBe(false);
+      expect(dto.reminderStatus).toBe('SUPPRESSED');
+    });
+  });
 });

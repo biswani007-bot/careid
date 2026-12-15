@@ -9,6 +9,7 @@ export interface ClinicalPracticeTypeItem {
   status: 'ACTIVE' | 'INACTIVE';
   clinicalAuthorizationMapping?: string;
   isCanonical: boolean;
+  archivedDoctorCount?: number;
   createdAt?: string;
   updatedAt?: string;
   _count?: {
@@ -46,6 +47,7 @@ export const useActiveClinicalPracticeTypesQuery = () => {
 export const useAdminClinicalPracticeTypesQuery = (params?: {
   search?: string;
   status?: 'ACTIVE' | 'INACTIVE';
+  includeInactive?: boolean;
 }) => {
   return useQuery({
     queryKey: ['admin-clinical-practice-types', params],
@@ -53,6 +55,7 @@ export const useAdminClinicalPracticeTypesQuery = (params?: {
       const searchParams = new URLSearchParams();
       if (params?.search) searchParams.append('search', params.search);
       if (params?.status) searchParams.append('status', params.status);
+      if (params?.includeInactive) searchParams.append('includeInactive', 'true');
       const queryStr = searchParams.toString();
       const endpoint = `/api/v1/admin/clinical-practice-types${queryStr ? `?${queryStr}` : ''}`;
       const res = await apiClient.get<ClinicalPracticeTypeItem[]>(endpoint);

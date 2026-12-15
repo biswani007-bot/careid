@@ -426,4 +426,121 @@ describe('Goal 014: Dynamic Clinical Practice Types & Security Safety Suite', ()
       expect(mockDoctorRepo.updateDoctor).toHaveBeenCalled();
     });
   });
+
+  describe('Doctor Count & Soft-Deleted Reference Deletion Consistency', () => {
+    it('18. should report active doctor count and zero archived count when no soft-deleted doctors exist', async () => {
+      mockDb.doctorProfile.groupBy = jest.fn().mockResolvedValue([]);
+      mockDb.clinicalPracticeType.findMany.mockResolvedValue([
+        {
+          id: 'cpt-zero',
+          code: 'ZERO_REFS',
+          displayName: 'Zero Refs',
+          status: 'ACTIVE',
+          _count: { doctors: 0, specialties: 0 },
+        },
+        {
+          id: 'cpt-one',
+          code: 'ONE_ACTIVE',
+          displayName: 'One Active',
+          status: 'ACTIVE',
+          _count: { doctors: 1, specialties: 0 },
+        },
+      ]);
+
+      const result = await adminService.getClinicalPracticeTypes();
+      expect(result[0]._count.doctors).toBe(0);
+      expect(result[0].archivedDoctorCount).toBe(0);
+      expect(result[1]._count.doctors).toBe(1);
+      expect(result[1].archivedDoctorCount).toBe(0);
+    });
+
+    it('19. should expose archivedDoctorCount when soft-deleted or mixed doctor references exist', async () => {
+      mockDb.doctorProfile.groupBy = jest.fn().mockResolvedValue([
+        { clinicalPracticeType: 'SOFT_ONLY', _count: { _all: 1 } },
+        { clinicalPracticeType: 'MIXED_REFS', _count: { _all: 2 } },
+      ]);
+      mockDb.clinicalPracticeType.findMany.mockResolvedValue([
+        {
+          id: 'cpt-soft',
+          code: 'SOFT_ONLY',
+          displayName: 'Soft Only',
+          status: 'ACTIVE',
+          _count: { doctors: 0, specialties: 0 },
+        },
+        {
+          id: 'cpt-mixed',
+          code: 'MIXED_REFS',
+          displayName: 'Mixed Refs',
+          status: 'ACTIVE',
+          _count: { doctors: 3, specialties: 0 },
+        },
+      ]);
+
+      const result = await adminService.getClinicalPracticeTypes();
+      expect(result[0]._count.doctors).toBe(0);
+      expect(result[0].archivedDoctorCount).toBe(1);
+      expect(result[1]._count.doctors).toBe(3);
+      expect(result[1].archivedDoctorCount).toBe(2);
+    });
+
+    it('20. should block deletion with active-doctor explanation when 1 active doctor references the type', async () => {
+      mockDb.clinicalPracticeType.findFirst.mockResolvedValue({
+        id: 'cpt-active',
+        code: 'ACTIVE_REF',
+        isCanonical: false,
+      });
+      mockDb.doctorProfile.count.mockResolvedValueOnce(1);
+
+      await expect(adminService.deleteClinicalPracticeType('ACTIVE_REF', 'admin-123'))
+        .rejects.toThrow(/1 active doctor profile/i);
+      expect(mockDb.clinicalPracticeType.delete).not.toHaveBeenCalled();
+    });
+
+    it('21. should block deletion with archived-doctor explanation when only soft-deleted doctors reference the type', async () => {
+      mockDb.clinicalPracticeType.findFirst.mockResolvedValue({
+        id: 'cpt-soft',
+        code: 'SOFT_ONLY',
+        isCanonical: false,
+      });
+      mockDb.doctorProfile.count
+        .mockResolvedValueOnce(0) // activeDoctorCount
+        .mockResolvedValueOnce(1); // totalDoctorCount (1 soft-deleted)
+
+      await expect(adminService.deleteClinicalPracticeType('SOFT_ONLY', 'admin-123'))
+        .rejects.toThrow(/1 archived\/soft-deleted doctor profile/i);
+      expect(mockDb.clinicalPracticeType.delete).not.toHaveBeenCalled();
+    });
+
+    it('22. should block deletion with active-doctor explanation when mixed active and soft-deleted doctors exist', async () => {
+      mockDb.clinicalPracticeType.findFirst.mockResolvedValue({
+        id: 'cpt-mixed',
+        code: 'MIXED_REFS',
+        isCanonical: false,
+      });
+      mockDb.doctorProfile.count.mockResolvedValueOnce(2); // 2 active (+ any archived)
+
+      await expect(adminService.deleteClinicalPracticeType('MIXED_REFS', 'admin-123'))
+        .rejects.toThrow(/2 active doctor profile/i);
+      expect(mockDb.clinicalPracticeType.delete).not.toHaveBeenCalled();
+    });
+
+    it('23. should permit deletion when zero active and zero soft-deleted references exist', async () => {
+      mockDb.clinicalPracticeType.findFirst.mockResolvedValue({
+        id: 'cpt-clean',
+        code: 'CLEAN_UNUSED',
+        isCanonical: false,
+      });
+      mockDb.doctorProfile.count
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(0);
+      mockDb.masterDataItem.count
+        .mockResolvedValueOnce(0)
+        .mockResolvedValueOnce(0);
+      mockDb.clinicalPracticeType.delete.mockResolvedValue({ id: 'cpt-clean' });
+
+      const result = await adminService.deleteClinicalPracticeType('CLEAN_UNUSED', 'admin-123');
+      expect(result.success).toBe(true);
+      expect(mockDb.clinicalPracticeType.delete).toHaveBeenCalledWith({ where: { id: 'cpt-clean' } });
+    });
+  });
 });

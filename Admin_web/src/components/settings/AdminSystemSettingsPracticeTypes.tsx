@@ -74,6 +74,7 @@ export const AdminSystemSettingsPracticeTypes: React.FC<AdminSystemSettingsPract
   } = useAdminClinicalPracticeTypesQuery({
     search: search.trim() || undefined,
     status: statusFilter === 'ALL' ? undefined : statusFilter,
+    includeInactive: statusFilter === 'ALL' ? true : undefined,
   });
 
   const createMutation = useCreateClinicalPracticeTypeMutation();
@@ -436,7 +437,14 @@ export const AdminSystemSettingsPracticeTypes: React.FC<AdminSystemSettingsPract
                                 {item.clinicalAuthorizationMapping || 'UNMAPPED'}
                               </span>
                             </td>
-                            <td className="text-slate-700 font-medium">
+                            <td
+                              className="text-slate-700 font-medium"
+                              title={
+                                item.archivedDoctorCount
+                                  ? `${item._count?.doctors ?? 0} active, ${item.archivedDoctorCount} archived doctor reference(s)`
+                                  : undefined
+                              }
+                            >
                               {item._count?.doctors ?? 0}
                             </td>
                             <td className="text-slate-700 font-medium">

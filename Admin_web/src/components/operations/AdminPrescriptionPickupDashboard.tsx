@@ -19,6 +19,43 @@ export interface AdminPrescriptionPickupDashboardProps {
   onLogout?: () => void;
 }
 
+export type ReminderDisplayState = 'ACTIVE' | 'DISABLED' | 'SUPPRESSED' | 'NOT_CONFIGURED';
+
+export function resolvePrescriptionReminderState(p: {
+  collected?: boolean;
+  pickupReminderEnabled?: boolean | null;
+  reminderStatus?: ReminderDisplayState | string | null;
+  remindersSuppressed?: boolean;
+}): {
+  isCollected: boolean;
+  reminderState: ReminderDisplayState;
+  remindersSuppressed: boolean;
+} {
+  const isCollected = p?.collected === true;
+  const rawStatus = typeof p?.reminderStatus === 'string' ? p.reminderStatus.toUpperCase() : '';
+  if (rawStatus === 'ACTIVE' || rawStatus === 'DISABLED' || rawStatus === 'SUPPRESSED' || rawStatus === 'NOT_CONFIGURED') {
+    const state = rawStatus as ReminderDisplayState;
+    return {
+      isCollected,
+      reminderState: state,
+      remindersSuppressed: state === 'SUPPRESSED',
+    };
+  }
+  if (p?.remindersSuppressed === true) {
+    return { isCollected, reminderState: 'SUPPRESSED', remindersSuppressed: true };
+  }
+  if (isCollected && p?.pickupReminderEnabled !== false) {
+    return { isCollected: true, reminderState: 'SUPPRESSED', remindersSuppressed: true };
+  }
+  if (p?.pickupReminderEnabled === true) {
+    return { isCollected, reminderState: 'ACTIVE', remindersSuppressed: false };
+  }
+  if (p?.pickupReminderEnabled === false) {
+    return { isCollected, reminderState: 'DISABLED', remindersSuppressed: false };
+  }
+  return { isCollected, reminderState: 'NOT_CONFIGURED', remindersSuppressed: false };
+}
+
 interface PrescriptionPickupItem {
   id: string;
   prescriptionNumber: string;
@@ -30,6 +67,7 @@ interface PrescriptionPickupItem {
   collectionStatus: 'READY_FOR_PICKUP' | 'COLLECTED' | 'EXPIRED' | 'PENDING';
   collectedAt?: string;
   reminderSentCount: number;
+  reminderState: ReminderDisplayState;
   remindersSuppressed: boolean;
 }
 
@@ -45,6 +83,7 @@ const DEFAULT_PRESCRIPTIONS: PrescriptionPickupItem[] = [
     collectionStatus: 'COLLECTED',
     collectedAt: '2026-11-21T15:24:00Z',
     reminderSentCount: 1,
+    reminderState: 'SUPPRESSED',
     remindersSuppressed: true,
   },
   {
@@ -57,6 +96,7 @@ const DEFAULT_PRESCRIPTIONS: PrescriptionPickupItem[] = [
     issuedDate: '2026-11-21T14:30:00Z',
     collectionStatus: 'READY_FOR_PICKUP',
     reminderSentCount: 2,
+    reminderState: 'ACTIVE',
     remindersSuppressed: false,
   },
   {
@@ -69,6 +109,7 @@ const DEFAULT_PRESCRIPTIONS: PrescriptionPickupItem[] = [
     issuedDate: '2026-11-22T09:15:00Z',
     collectionStatus: 'READY_FOR_PICKUP',
     reminderSentCount: 0,
+    reminderState: 'NOT_CONFIGURED',
     remindersSuppressed: false,
   },
   {
@@ -82,6 +123,7 @@ const DEFAULT_PRESCRIPTIONS: PrescriptionPickupItem[] = [
     collectionStatus: 'COLLECTED',
     collectedAt: '2026-11-20T12:10:00Z',
     reminderSentCount: 1,
+    reminderState: 'SUPPRESSED',
     remindersSuppressed: true,
   },
 ];
@@ -115,7 +157,7 @@ export const AdminPrescriptionPickupDashboard: React.FC<AdminPrescriptionPickupD
           const medSummary = p.items && p.items.length > 0
             ? p.items.map((it: any) => `${it.drugName} ${it.dosage}`).join(' · ')
             : 'Standard Outpatient Formulation';
-          const isCollected = Boolean(p.collected);
+          const resolved = resolvePrescriptionReminderState(p);
           return {
             id: p.id,
             prescriptionNumber: `RX-2026-${String(idx + 1001).slice(-4)}`,
@@ -124,10 +166,11 @@ export const AdminPrescriptionPickupDashboard: React.FC<AdminPrescriptionPickupD
             medicationSummary: medSummary,
             facilityName: p.facilityName || 'Mount Sinai Main Outpatient Pharmacy',
             issuedDate: p.prescribedAt || p.createdAt,
-            collectionStatus: isCollected ? 'COLLECTED' : 'READY_FOR_PICKUP',
+            collectionStatus: resolved.isCollected ? 'COLLECTED' : 'READY_FOR_PICKUP',
             collectedAt: p.collectedAt,
-            reminderSentCount: isCollected ? 1 : (p.pickupReminderEnabled ? 2 : 0),
-            remindersSuppressed: isCollected || !p.pickupReminderEnabled,
+            reminderSentCount: typeof (p as any).reminderSentCount === 'number' ? (p as any).reminderSentCount : 0,
+            reminderState: resolved.reminderState,
+            remindersSuppressed: resolved.remindersSuppressed,
           };
         });
         setPrescriptions(mapped);
@@ -157,6 +200,7 @@ export const AdminPrescriptionPickupDashboard: React.FC<AdminPrescriptionPickupD
                 ...rx,
                 collectionStatus: 'COLLECTED',
                 collectedAt: (res.data as any)?.collectedAt || now,
+                reminderState: 'SUPPRESSED',
                 remindersSuppressed: true,
               }
             : rx
@@ -241,10 +285,7 @@ export const AdminPrescriptionPickupDashboard: React.FC<AdminPrescriptionPickupD
             <button
               type="button"
               className="p-2 text-slate-500 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
-              onClick={() => {
-                setIsLoading(true);
-                setTimeout(() => setIsLoading(false), 400);
-              }}
+              onClick={() => loadPrescriptions()}
               title="Refresh prescription records"
               disabled={isLoading}
             >
@@ -388,15 +429,25 @@ export const AdminPrescriptionPickupDashboard: React.FC<AdminPrescriptionPickupD
                         {rx.collectedAt ? new Date(rx.collectedAt).toLocaleString() : '— Not Collected —'}
                       </td>
                       <td>
-                        {rx.remindersSuppressed ? (
+                        {rx.reminderState === 'SUPPRESSED' ? (
                           <span className="flex items-center gap-1 text-xs text-slate-500">
                             <BellOff size={13} className="text-slate-400" />
                             <span>Suppressed</span>
                           </span>
-                        ) : (
+                        ) : rx.reminderState === 'ACTIVE' ? (
                           <span className="flex items-center gap-1 text-xs text-blue-600">
                             <Bell size={13} className="text-blue-500" />
-                            <span>Active ({rx.reminderSentCount} sent)</span>
+                            <span>{rx.reminderSentCount > 0 ? `Active (${rx.reminderSentCount} sent)` : 'Active'}</span>
+                          </span>
+                        ) : rx.reminderState === 'DISABLED' ? (
+                          <span className="flex items-center gap-1 text-xs text-amber-600">
+                            <BellOff size={13} className="text-amber-500" />
+                            <span>Disabled</span>
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1 text-xs text-slate-500">
+                            <BellOff size={13} className="text-slate-400" />
+                            <span>Not Configured</span>
                           </span>
                         )}
                       </td>

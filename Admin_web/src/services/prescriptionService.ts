@@ -27,6 +27,7 @@ export interface Prescription {
   pickupReminderHours?: number;
   collected?: boolean;
   collectedAt?: string;
+  reminderStatus?: 'ACTIVE' | 'DISABLED' | 'SUPPRESSED' | 'NOT_CONFIGURED';
   facilityName?: string;
 }
 

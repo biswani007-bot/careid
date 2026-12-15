@@ -2613,7 +2613,7 @@ export class AdminRepository implements IAdminRepository {
       ];
     }
 
-    return (this.db as any).clinicalPracticeType.findMany({
+    const items = await (this.db as any).clinicalPracticeType.findMany({
       where,
       include: {
         _count: {
@@ -2625,6 +2625,29 @@ export class AdminRepository implements IAdminRepository {
       },
       orderBy: [{ sortOrder: 'asc' }, { displayName: 'asc' }],
     });
+
+    if (items.length === 0 || typeof (this.db as any)?.doctorProfile?.groupBy !== 'function') {
+      return items;
+    }
+
+    const codes = items.map((item: any) => item.code);
+    const archivedGroups = await (this.db as any).doctorProfile.groupBy({
+      by: ['clinicalPracticeType'],
+      where: {
+        clinicalPracticeType: { in: codes },
+        isDeleted: true,
+      },
+      _count: { _all: true },
+    });
+
+    const archivedByCode = new Map<string, number>(
+      (archivedGroups || []).map((g: any) => [g.clinicalPracticeType, Number(g?._count?._all ?? 0)]),
+    );
+
+    return items.map((item: any) => ({
+      ...item,
+      archivedDoctorCount: archivedByCode.get(item.code) ?? 0,
+    }));
   }
 
   async findActiveClinicalPracticeTypes(): Promise<any[]> {
@@ -2861,21 +2884,41 @@ export class AdminRepository implements IAdminRepository {
       throw new BadRequestException('Canonical clinical practice types cannot be deleted');
     }
 
-    const doctorCount = await this.db.doctorProfile.count({
-      where: { clinicalPracticeType: existing.code },
+    const activeDoctorCount = await this.db.doctorProfile.count({
+      where: { clinicalPracticeType: existing.code, isDeleted: false },
     });
-    if (doctorCount > 0) {
+    if (activeDoctorCount > 0) {
       throw new ConflictException(
-        `This Clinical Practice Type is currently in use and cannot be permanently deleted. You can deactivate it instead.`
+        `This Clinical Practice Type is currently assigned to ${activeDoctorCount} active doctor profile(s) and cannot be permanently deleted. You can deactivate it instead.`
       );
     }
 
-    const specialtyCount = await (this.db as any).masterDataItem.count({
+    const totalDoctorCount = await this.db.doctorProfile.count({
       where: { clinicalPracticeType: existing.code },
     });
-    if (specialtyCount > 0) {
+    const archivedDoctorCount = Math.max(0, totalDoctorCount - activeDoctorCount);
+    if (archivedDoctorCount > 0) {
       throw new ConflictException(
-        `This Clinical Practice Type is currently in use by ${specialtyCount} specialty item(s) and cannot be permanently deleted. You can deactivate it instead.`
+        `This Clinical Practice Type is still referenced by ${archivedDoctorCount} archived/soft-deleted doctor profile(s) and cannot be permanently deleted to preserve historical records. You can deactivate it instead.`
+      );
+    }
+
+    const activeSpecialtyCount = await (this.db as any).masterDataItem.count({
+      where: { clinicalPracticeType: existing.code, isDeleted: false },
+    });
+    if (activeSpecialtyCount > 0) {
+      throw new ConflictException(
+        `This Clinical Practice Type is currently in use by ${activeSpecialtyCount} specialty item(s) and cannot be permanently deleted. You can deactivate it instead.`
+      );
+    }
+
+    const totalSpecialtyCount = await (this.db as any).masterDataItem.count({
+      where: { clinicalPracticeType: existing.code },
+    });
+    const archivedSpecialtyCount = Math.max(0, totalSpecialtyCount - activeSpecialtyCount);
+    if (archivedSpecialtyCount > 0) {
+      throw new ConflictException(
+        `This Clinical Practice Type is still referenced by ${archivedSpecialtyCount} archived specialty item(s) and cannot be permanently deleted to preserve historical records. You can deactivate it instead.`
       );
     }
 
