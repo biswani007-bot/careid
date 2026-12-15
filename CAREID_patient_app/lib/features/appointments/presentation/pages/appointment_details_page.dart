@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -900,7 +900,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
           const SizedBox(height: 12),
           _buildVaultDocItem(
             title: 'Medical Health Profile',
-            subtitle: 'Synced from Care ID Vault',
+            subtitle: 'Synced from CareID',
             icon: Icons.assignment_outlined,
           ),
           const SizedBox(height: 12),

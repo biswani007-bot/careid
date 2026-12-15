@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -586,7 +586,7 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Health Vault records are only shared after booking and explicit patient consent.',
+                    'CareID records are only shared after booking and explicit patient consent.',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,

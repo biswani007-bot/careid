@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
@@ -351,7 +351,7 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            'Pre-authorized with ${_appointment.vaultRecordsSynced} Care ID Vault records',
+                            'Pre-authorized with ${_appointment.vaultRecordsSynced} CareID records',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.plusJakartaSans(

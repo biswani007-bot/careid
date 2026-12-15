@@ -148,7 +148,7 @@ export class AdminRepository implements IAdminRepository {
         where,
         include: {
           userRoles: { include: { role: true } },
-          patientProfile: { select: { id: true, firstName: true, lastName: true } },
+          patientProfile: { select: { id: true, firstName: true, lastName: true, createdAt: true } },
           doctorProfile: { select: { id: true, fullName: true, verificationStatus: true, primarySpecialization: true, clinicalPracticeType: true } },
           staffMember: { select: { id: true, fullName: true } },
         },
@@ -171,10 +171,15 @@ export class AdminRepository implements IAdminRepository {
         email: u.email || undefined,
         fullName,
         status: u.status,
+        accountVerificationStatus: u.accountVerificationStatus || 'PENDING',
+        accountVerifiedAt: u.accountVerifiedAt || null,
+        accountVerificationMethod: u.accountVerificationMethod || null,
+        accountVerifiedById: u.accountVerifiedById || null,
         createdAt: u.createdAt,
         updatedAt: u.updatedAt,
         roles: u.userRoles.map((ur) => ur.role.name),
         patientProfileId: u.patientProfile?.id || null,
+        patientProfileCreatedAt: u.patientProfile?.createdAt || null,
         doctorProfileId: u.doctorProfile?.id || null,
         staffMemberId: u.staffMember?.id || null,
         verificationStatus: u.doctorProfile?.verificationStatus || undefined,
@@ -680,6 +685,10 @@ export class AdminRepository implements IAdminRepository {
       email: u.email || undefined,
       fullName,
       status: u.status,
+      accountVerificationStatus: u.accountVerificationStatus || 'PENDING',
+      accountVerifiedAt: u.accountVerifiedAt || null,
+      accountVerificationMethod: u.accountVerificationMethod || null,
+      accountVerifiedById: u.accountVerifiedById || null,
       createdAt: u.createdAt,
       updatedAt: u.updatedAt,
       roles: u.userRoles.map((ur) => ur.role.name),
@@ -729,6 +738,22 @@ export class AdminRepository implements IAdminRepository {
     await this.db.user.update({
       where: { id },
       data: { status: 'ACTIVE' },
+    });
+    return (await this.findUserById(id))!;
+  }
+
+  async verifyUserAccount(id: string, adminUserId: string): Promise<ManagedUserEntity> {
+    await this.db.user.updateMany({
+      where: {
+        id,
+        accountVerificationStatus: { not: 'VERIFIED' },
+      },
+      data: {
+        accountVerificationStatus: 'VERIFIED',
+        accountVerifiedAt: new Date(),
+        accountVerificationMethod: 'ADMIN',
+        accountVerifiedById: adminUserId,
+      },
     });
     return (await this.findUserById(id))!;
   }
@@ -1581,6 +1606,10 @@ export class AdminRepository implements IAdminRepository {
               phone: true,
               email: true,
               status: true,
+              accountVerificationStatus: true,
+              accountVerifiedAt: true,
+              accountVerificationMethod: true,
+              accountVerifiedById: true,
               createdAt: true,
               updatedAt: true,
             },
@@ -1624,6 +1653,10 @@ export class AdminRepository implements IAdminRepository {
       phone: p.user?.phone || '',
       email: p.user?.email || null,
       userStatus: p.user?.status || p.status || 'UNKNOWN',
+      accountVerificationStatus: p.user?.accountVerificationStatus || 'PENDING',
+      accountVerifiedAt: toSafeIsoString(p.user?.accountVerifiedAt),
+      accountVerificationMethod: p.user?.accountVerificationMethod || null,
+      accountVerifiedById: p.user?.accountVerifiedById || null,
       profileStatus: p.status,
       onboardingStep: p.onboardingStep,
       createdAt: toSafeIsoString(p.createdAt) || new Date().toISOString(),
@@ -1653,6 +1686,10 @@ export class AdminRepository implements IAdminRepository {
             phone: true,
             email: true,
             status: true,
+            accountVerificationStatus: true,
+            accountVerifiedAt: true,
+            accountVerificationMethod: true,
+            accountVerifiedById: true,
             createdAt: true,
             updatedAt: true,
           },
@@ -1694,6 +1731,10 @@ export class AdminRepository implements IAdminRepository {
       phone: p.user?.phone || '',
       email: p.user?.email || null,
       userStatus: p.user?.status || p.status || 'UNKNOWN',
+      accountVerificationStatus: p.user?.accountVerificationStatus || 'PENDING',
+      accountVerifiedAt: toSafeIsoString(p.user?.accountVerifiedAt),
+      accountVerificationMethod: p.user?.accountVerificationMethod || null,
+      accountVerifiedById: p.user?.accountVerifiedById || null,
       profileStatus: p.status,
       onboardingStep: p.onboardingStep,
       occupation: p.occupation,

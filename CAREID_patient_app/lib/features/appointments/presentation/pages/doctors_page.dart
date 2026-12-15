@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -719,7 +719,7 @@ class _DoctorsPageState extends State<DoctorsPage> {
           const SizedBox(height: 4),
           // Subtitle
           Text(
-            'Find and manage doctors connected to your Care ID vault',
+            'Find and manage doctors connected to CareID',
             style: GoogleFonts.plusJakartaSans(
               fontSize: 15,
               fontWeight: FontWeight.w400,

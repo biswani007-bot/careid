@@ -367,6 +367,25 @@ export class AuthService {
       );
       throw new ForbiddenException('Administrator accounts must sign in with email and password');
     }
+
+    // Auto-verify PATIENT account status server-side after successful OTP verification (idempotent).
+    // Does NOT modify patient_profiles.status (profile completion), KYC, or doctor/vet credentials.
+    let accountVerificationStatus = dbUser.accountVerificationStatus || 'PENDING';
+    if (
+      roles.includes('PATIENT')
+      && accountVerificationStatus !== 'VERIFIED'
+      && this.authRepository.markAccountVerified
+    ) {
+      await this.authRepository.markAccountVerified(otpRecord.userId, 'OTP');
+      accountVerificationStatus = 'VERIFIED';
+      await this.authRepository.createAuditLog(
+        otpRecord.userId,
+        'PATIENT_ACCOUNT_VERIFIED_OTP',
+        'Patient account automatically verified upon successful OTP verification',
+        ipAddress,
+      );
+    }
+
     const permissions = Array.from(
       new Set(roles.flatMap(role => this.permissionMap[role] || [])),
     );
@@ -432,6 +451,7 @@ export class AuthService {
         phone: dbUser.phone,
         email: dbUser.email,
         status: dbUser.status,
+        accountVerificationStatus,
         roles,
         permissions,
       },

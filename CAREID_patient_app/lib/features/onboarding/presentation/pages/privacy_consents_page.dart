@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -98,7 +98,7 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Essential legal terms are required before entering your Care ID Vault.',
+          'Essential legal terms are required before entering CareID.',
           style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
         ),
         backgroundColor: const Color(0xFF00696B),
@@ -804,7 +804,7 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Care ID Vault Zero-Knowledge Architecture',
+                          'CareID Zero-Knowledge Architecture',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
@@ -818,7 +818,7 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
               ),
               const SizedBox(height: 12),
               Text(
-                'Allow Care ID to securely store your clinical records, health metrics, and medical data in your encrypted personal Care ID Vault.',
+                'Allow Care ID to securely store your clinical records, health metrics, and medical data in your encrypted personal CareID.',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 14,
                   fontWeight: FontWeight.w400,
@@ -1238,7 +1238,7 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
     final bullets = [
       'You can review, modify, and revoke authorizations at any time.',
       'Modify optional communication preferences later from account settings.',
-      'Manage live provider access anytime from your Care ID Vault dashboard.',
+      'Manage live provider access anytime from CareID dashboard.',
       'Every consent decision is recorded with a tamper-resistant cryptographic audit timestamp.',
     ];
 
@@ -1540,7 +1540,7 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
           child: Text(
-            'Essential legal terms are required before entering your Care ID Vault.',
+            'Essential legal terms are required before entering CareID.',
             textAlign: TextAlign.center,
             style: GoogleFonts.plusJakartaSans(
               fontSize: 11,

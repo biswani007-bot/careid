@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -636,7 +636,7 @@ class _AddInsurancePageState extends State<AddInsurancePage> {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  'Your insurance data is encrypted and stored in your private Care ID Vault.',
+                  'Your insurance data is encrypted and stored in your private CareID.',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 11,
                     fontWeight: FontWeight.w400,

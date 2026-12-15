@@ -266,6 +266,23 @@ export class AuthRepository implements IAuthRepository {
     return (await this.db.user.findUnique({ where: { id: userId } })) as UserEntity | null;
   }
 
+  async markAccountVerified(userId: string, method: 'OTP' | 'ADMIN', verifiedById?: string): Promise<UserEntity | null> {
+    const now = new Date();
+    await this.db.user.updateMany({
+      where: {
+        id: userId,
+        accountVerificationStatus: { not: 'VERIFIED' },
+      },
+      data: {
+        accountVerificationStatus: 'VERIFIED',
+        accountVerifiedAt: now,
+        accountVerificationMethod: method,
+        accountVerifiedById: verifiedById ?? null,
+      },
+    });
+    return (await this.db.user.findUnique({ where: { id: userId } })) as UserEntity | null;
+  }
+
   async findDoctorProfileByUserId(userId: string): Promise<any | null> {
     return this.db.doctorProfile.findUnique({
       where: { userId },

@@ -13,7 +13,7 @@
  */
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiClient } from './apiClient';
+import { apiClient, getApiBaseUrl, getStoredAccessToken } from './apiClient';
 
 // Authentic avatar assets
 import jenkinsAvatar from '../assets/users/avatar-jenkins.png';
@@ -53,8 +53,13 @@ export interface BackendUser {
   email?: string;
   fullName?: string;
   status: BackendUserStatus;
+  accountVerificationStatus?: 'PENDING' | 'VERIFIED' | string;
+  accountVerifiedAt?: string | null;
+  accountVerificationMethod?: 'OTP' | 'ADMIN' | string | null;
+  accountVerifiedById?: string | null;
   roles: BackendRole[];
   patientProfileId?: string;
+  patientProfileCreatedAt?: string;
   doctorProfileId?: string;
   staffMemberId?: string;
   createdAt: string;
@@ -79,11 +84,16 @@ export interface UserItem {
   status: UserStatus;
   rawStatus: BackendUserStatus;
   verification: VerificationStatus;
+  accountVerificationStatus?: string;
+  accountVerifiedAt?: string | null;
+  accountVerificationMethod?: string | null;
+  accountVerifiedById?: string | null;
   created: string;
   createdAt: string;
   lastLogin: string;
   updatedAt: string;
   patientProfileId?: string;
+  patientProfileCreatedAt?: string;
   doctorProfileId?: string;
   staffMemberId?: string;
   avatarUrl?: string;
@@ -144,12 +154,15 @@ export interface FetchUsersResult {
 // ============================================================================
 
 export function formatRoleDisplay(rawRole: BackendRole | string): UserRole {
-  switch (rawRole) {
+  switch (String(rawRole || '').toUpperCase()) {
     case 'SUPER_ADMIN':
       return 'Super Admin';
     case 'ADMIN':
       return 'Admin';
     case 'DOCTOR':
+    case 'VETERINARIAN':
+    case 'DOCTOR_VET':
+    case 'PRACTITIONER':
       return 'Doctor';
     case 'PATIENT':
       return 'Patient';
@@ -162,6 +175,45 @@ export function formatRoleDisplay(rawRole: BackendRole | string): UserRole {
     default:
       return 'Patient';
   }
+}
+
+function resolveAuthoritativeRole(roles?: string[]): string {
+  if (!Array.isArray(roles) || roles.length === 0) return 'PATIENT';
+  const normalized = roles.map((r) => String(r || '').toUpperCase());
+  const priority = [
+    'SUPER_ADMIN',
+    'ADMIN',
+    'FACILITY_ADMIN',
+    'DOCTOR',
+    'VETERINARIAN',
+    'DOCTOR_VET',
+    'PRACTITIONER',
+    'STAFF',
+    'PATIENT',
+    'FAMILY_MEMBER',
+  ];
+  for (const candidate of priority) {
+    if (normalized.includes(candidate)) return candidate;
+  }
+  return normalized[0] || 'PATIENT';
+}
+
+function resolveAuthorizedPhotoUrl(rawPhoto?: string | null): string | undefined {
+  if (!rawPhoto || typeof rawPhoto !== 'string') return undefined;
+  const trimmed = rawPhoto.trim();
+  if (!trimmed) return undefined;
+  const apiBase = getApiBaseUrl();
+  const base = trimmed.startsWith('http://') || trimmed.startsWith('https://')
+    ? trimmed
+    : trimmed.startsWith('/api/v1/')
+      ? `${apiBase.replace(/\/api\/v1\/?$/, '')}${trimmed}`
+      : `${apiBase}${trimmed.startsWith('/') ? '' : '/'}${trimmed}`;
+  const token = getStoredAccessToken();
+  if (token && base.includes('/photo/file/')) {
+    const delimiter = base.includes('?') ? '&' : '?';
+    return `${base}${delimiter}token=${encodeURIComponent(token)}`;
+  }
+  return base;
 }
 
 export function formatRelativeTime(dateString: string): string {
@@ -192,11 +244,11 @@ export function mapBackendUserToUserItem(
   doctorData?: any,
   staffData?: any
 ): UserItem {
-  const primaryRole = (u.roles && u.roles[0]) || 'PATIENT';
+  const primaryRole = resolveAuthoritativeRole(u.roles);
   const roleDisplay = formatRoleDisplay(primaryRole);
 
   // Derive genuine display name from backend user record, linked clinical profile, staff record, or administrative identity
-  let displayName = '—';
+  let displayName = 'Name not provided';
   if (u.fullName && u.fullName.trim() && u.fullName.trim() !== '—') {
     displayName = u.fullName.trim();
   } else if (patientData && (patientData.firstName || patientData.lastName)) {
@@ -225,11 +277,15 @@ export function mapBackendUserToUserItem(
   const phone = u.phone || patientData?.phone || doctorData?.phone || staffData?.phone || '—';
   const email = patientData?.email || doctorData?.email || staffData?.email || u.email || '—';
 
-  // Format created date
+  // Format created date: patient-linked accounts use patient_profiles.created_at for consistency
+  // with Patients Directory and Patient Details; non-patient accounts keep users.created_at.
+  const displayCreatedAt = u.patientProfileId
+    ? (u.patientProfileCreatedAt || patientData?.createdAt || '')
+    : u.createdAt;
   let createdDate = '—';
-  if (u.createdAt) {
+  if (displayCreatedAt) {
     try {
-      createdDate = new Date(u.createdAt).toLocaleDateString('en-US', {
+      createdDate = new Date(displayCreatedAt).toLocaleDateString('en-US', {
         month: 'short',
         day: 'numeric',
         year: 'numeric',
@@ -242,27 +298,28 @@ export function mapBackendUserToUserItem(
   // Last login
   const lastActive = u.updatedAt ? formatRelativeTime(u.updatedAt) : 'Never logged in';
 
-  // Verification status: strictly distinguish completed clinical profiles from unonboarded accounts
-  let isVerified = false;
+  // Profile completion / clinical credential status (kept separate from account verification)
+  let isProfileComplete = false;
   if (primaryRole === 'PATIENT') {
-    // For PATIENT accounts, verification strictly requires a completed PatientProfile
-    isVerified = !!(patientData && patientData.profileStatus === 'COMPLETED');
+    isProfileComplete = !!(patientData && patientData.profileStatus === 'COMPLETED');
   } else if (doctorData) {
-    isVerified = doctorData.verificationStatus === 'VERIFIED';
+    isProfileComplete = doctorData.verificationStatus === 'VERIFIED';
   } else if (staffData) {
-    isVerified = staffData.verificationStatus === 'VERIFIED';
+    isProfileComplete = staffData.verificationStatus === 'VERIFIED';
   } else if (patientData) {
-    isVerified = patientData.profileStatus === 'COMPLETED';
-  } else {
-    isVerified = u.status === 'ACTIVE';
+    isProfileComplete = patientData.profileStatus === 'COMPLETED';
   }
 
+  // Account verification badge: driven strictly by authoritative users.account_verification_status
+  const rawAccountVerification = (u.accountVerificationStatus || '').toUpperCase();
+  const isAccountVerified = rawAccountVerification === 'VERIFIED';
+
   const hasProfile = !!(patientData || doctorData || staffData);
-  const profileCompletion = isVerified ? 'Completed' : 'Pending';
+  const profileCompletion = isProfileComplete ? 'Completed' : 'Pending';
 
   // Initials
   let initials = '—';
-  if (displayName && displayName !== '—') {
+  if (displayName && displayName !== '—' && displayName !== 'Name not provided') {
     initials = displayName
       .split(' ')
       .filter(Boolean)
@@ -291,16 +348,18 @@ export function mapBackendUserToUserItem(
     ? '#ab8efd'
     : '#191c1e';
 
-  // Real avatar URLs
+  // Real avatar URLs resolved through authorized backend endpoints (no duplicate /api/v1 prefixes)
   let avatarUrl: string | undefined = undefined;
   let largeAvatarUrl: string | undefined = undefined;
-  if (isDoctor && (displayName.includes('Jenkins') || u.phone === '+16505550003')) {
+  if (doctorData?.profilePhotoUrl) {
+    avatarUrl = resolveAuthorizedPhotoUrl(doctorData.profilePhotoUrl);
+  } else if (patientData?.photoUrl) {
+    avatarUrl = resolveAuthorizedPhotoUrl(patientData.photoUrl);
+  } else if (isDoctor && (displayName.includes('Jenkins') || u.phone === '+16505550003')) {
     avatarUrl = jenkinsAvatar;
     largeAvatarUrl = jenkinsLargeAvatar;
   } else if (isAdmin && (displayName.includes('Chen') || u.phone === '+16505550001' || u.phone === '+16505550002')) {
     avatarUrl = chenAvatar;
-  } else if (patientData?.photoUrl) {
-    avatarUrl = patientData.photoUrl;
   }
 
   return {
@@ -313,9 +372,14 @@ export function mapBackendUserToUserItem(
     rawRoles: u.roles || [primaryRole],
     status: u.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE',
     rawStatus: u.status,
-    verification: isVerified ? 'Verified' : 'Pending',
+    verification: isAccountVerified ? 'Verified' : 'Pending',
+    accountVerificationStatus: rawAccountVerification || 'PENDING',
+    accountVerifiedAt: u.accountVerifiedAt || null,
+    accountVerificationMethod: u.accountVerificationMethod || null,
+    accountVerifiedById: u.accountVerifiedById || null,
     created: createdDate,
     createdAt: u.createdAt,
+    patientProfileCreatedAt: u.patientProfileCreatedAt || patientData?.createdAt || undefined,
     lastLogin: lastActive,
     updatedAt: u.updatedAt,
     patientProfileId: u.patientProfileId,
@@ -531,6 +595,20 @@ export async function fetchUsers(params: FetchUsersParams = {}): Promise<FetchUs
     );
   }
 
+  // Sort deterministically by effective creation timestamp (Newest -> Oldest) BEFORE pagination.
+  // Patient-linked accounts use patient_profiles.created_at; non-patient accounts use users.created_at.
+  const getEffectiveCreatedMs = (u: UserItem): number => {
+    const rawTs = u.patientProfileId ? u.patientProfileCreatedAt : u.createdAt;
+    if (!rawTs) return Number.NEGATIVE_INFINITY;
+    const parsed = Date.parse(rawTs);
+    return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+  };
+  mappedUsers.sort((a, b) => {
+    const diff = getEffectiveCreatedMs(b) - getEffectiveCreatedMs(a);
+    if (diff !== 0) return diff;
+    return String(b.id || '').localeCompare(String(a.id || ''));
+  });
+
   const total = mappedUsers.length;
   const startIndex = (page - 1) * limit;
   const paginatedUsers = mappedUsers.slice(startIndex, startIndex + limit);
@@ -707,6 +785,17 @@ export async function restoreUser(id: string): Promise<UserItem> {
   const response = await apiClient.post<BackendUser>(`/api/v1/admin/users/${id}/restore`);
   if (!response.success || !response.data) {
     throw new Error(response.error || 'Failed to restore user account');
+  }
+  return mapBackendUserToUserItem(response.data);
+}
+
+/**
+ * Manually verify a user account: POST /api/v1/admin/users/:id/verify-account
+ */
+export async function verifyUserAccount(id: string): Promise<UserItem> {
+  const response = await apiClient.post<BackendUser>(`/api/v1/admin/users/${id}/verify-account`);
+  if (!response.success || !response.data) {
+    throw new Error(response.error || 'Failed to verify user account');
   }
   return mapBackendUserToUserItem(response.data);
 }
@@ -1071,6 +1160,19 @@ export function useRestoreUserMutation() {
       queryClient.invalidateQueries({ queryKey: USER_QUERY_KEYS.LIST });
       queryClient.invalidateQueries({ queryKey: USER_QUERY_KEYS.STATISTICS });
       queryClient.invalidateQueries({ queryKey: USER_QUERY_KEYS.DETAILS(restoredUser.id) });
+    },
+  });
+}
+
+export function useVerifyUserAccountMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: verifyUserAccount,
+    onSuccess: (verifiedUser) => {
+      queryClient.invalidateQueries({ queryKey: USER_QUERY_KEYS.LIST });
+      queryClient.invalidateQueries({ queryKey: USER_QUERY_KEYS.STATISTICS });
+      queryClient.invalidateQueries({ queryKey: USER_QUERY_KEYS.DETAILS(verifiedUser.id) });
+      queryClient.invalidateQueries({ queryKey: ['patients'] });
     },
   });
 }

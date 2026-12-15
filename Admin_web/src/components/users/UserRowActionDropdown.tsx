@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useLayoutEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Eye, KeyRound, UserX, UserCheck, Lock, Trash2, RotateCcw } from 'lucide-react';
+import { Eye, KeyRound, UserX, UserCheck, Lock, Trash2, RotateCcw, CheckCircle2 } from 'lucide-react';
 import type { UserItem } from '../../services/userService';
 
 export interface UserRowActionDropdownProps {
@@ -14,6 +14,7 @@ export interface UserRowActionDropdownProps {
   onResetPassword?: (user: UserItem) => void;
   onDeleteUser?: (user: UserItem) => void;
   onRestoreUser?: (user: UserItem) => void;
+  onVerifyAccount?: (user: UserItem) => void;
 }
 
 export const UserRowActionDropdown: React.FC<UserRowActionDropdownProps> = ({
@@ -27,6 +28,7 @@ export const UserRowActionDropdown: React.FC<UserRowActionDropdownProps> = ({
   onResetPassword,
   onDeleteUser,
   onRestoreUser,
+  onVerifyAccount,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -212,7 +214,27 @@ export const UserRowActionDropdown: React.FC<UserRowActionDropdownProps> = ({
 
       <div className="user-actions-dropdown-divider" />
 
-      {/* 4. Toggle Status (Activate / Suspend) */}
+      {/* 4. Verify Account / Verified */}
+      {onVerifyAccount && (
+        <button
+          type="button"
+          role="menuitem"
+          disabled={user.verification === 'Verified'}
+          className={`user-actions-dropdown-item ${
+            user.verification === 'Verified' ? 'opacity-60 cursor-default' : 'item-success'
+          }`}
+          onClick={() => {
+            if (user.verification === 'Verified') return;
+            onClose();
+            onVerifyAccount(user);
+          }}
+        >
+          <CheckCircle2 size={14} className="shrink-0 text-[#006a60]" />
+          <span>{user.verification === 'Verified' ? 'Verified' : 'Verify Account'}</span>
+        </button>
+      )}
+
+      {/* 5. Toggle Status (Activate / Suspend) */}
       <button
         ref={(el) => {
           itemRefs.current[3] = el;

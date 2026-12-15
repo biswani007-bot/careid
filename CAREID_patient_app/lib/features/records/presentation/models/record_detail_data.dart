@@ -1,4 +1,4 @@
-/// Model representing an attachment on a health record.
+﻿/// Model representing an attachment on a health record.
 class RecordAttachment {
   final String name;
   final String meta;
@@ -386,7 +386,7 @@ class RecordDetailData {
     final bool isPatientUploaded = !hasRealDoctor && json['doctorId'] == null;
 
     final doctor = hasRealDoctor ? rawDoctorName! : 'Uploaded by Patient';
-    final clinic = hasRealFacility ? rawFacilityName! : 'CareID Personal Health Vault';
+    final clinic = hasRealFacility ? rawFacilityName! : 'CareID Personal CareID';
 
     final diagnoses = json['diagnoses'] is List ? json['diagnoses'] as List : const [];
     final firstDiag = diagnoses.isNotEmpty && diagnoses.first is Map
@@ -413,8 +413,8 @@ class RecordDetailData {
         ? notesParts.join('\n\n')
         : (json['observations']?.toString() ??
             (isPatientUploaded
-                ? 'Document uploaded by patient and stored in CareID Vault.'
-                : 'Clinical record verified in CareID Vault.'));
+                ? 'Document uploaded by patient and stored in CareID.'
+                : 'Clinical record verified in CareID.'));
 
     final rawAttachments = json['attachments'];
     final List<RecordAttachment> attachments = [];

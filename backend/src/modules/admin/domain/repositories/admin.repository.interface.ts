@@ -23,6 +23,7 @@ export interface IAdminRepository {
   assignUserRoles(userId: string, roleNames: string[]): Promise<ManagedUserEntity>;
   softDeleteUser(id: string): Promise<void>;
   restoreUser(id: string): Promise<ManagedUserEntity>;
+  verifyUserAccount?(id: string, adminUserId: string): Promise<ManagedUserEntity>;
 
   // Doctor Administration
   findDoctors?(options: {

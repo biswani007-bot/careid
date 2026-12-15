@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -106,7 +106,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
 
                       const SizedBox(height: 24),
 
-                      // Section 2: Care ID Vault Disciplines (Interactive Preview)
+                      // Section 2: CareID Disciplines (Interactive Preview)
                       _buildVaultDisciplinesSection(),
 
                       const SizedBox(height: 24),
@@ -249,7 +249,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(
-                    'Care ID Vault Support: support@careid.health',
+                    'CareID Support: support@careid.health',
                     style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
                   ),
                   backgroundColor: const Color(0xFF28006D),
@@ -425,7 +425,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
 
             const SizedBox(height: 12),
 
-            // Gradient Headline: "Your Care ID Vault is ready"
+            // Gradient Headline: "CareID is ready"
             ShaderMask(
               shaderCallback: (bounds) => const LinearGradient(
                 colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
@@ -433,7 +433,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
                 end: Alignment.bottomCenter,
               ).createShader(bounds),
               child: Text(
-                'Your Care ID Vault is ready',
+                'CareID is ready',
                 textAlign: TextAlign.center,
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 28,
@@ -855,7 +855,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
     );
   }
 
-  /// Section 2: Care ID Vault Disciplines (Interactive Preview)
+  /// Section 2: CareID Disciplines (Interactive Preview)
   Widget _buildVaultDisciplinesSection() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -863,7 +863,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Your Care ID Vault',
+            'CareID',
             style: GoogleFonts.plusJakartaSans(
               fontSize: 18,
               fontWeight: FontWeight.w700,
@@ -1289,7 +1289,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              'You decide what information you add to your Care ID Vault and when you authorize it to be shared with healthcare providers.',
+              'You decide what information you add to CareID and when you authorize it to be shared with healthcare providers.',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 12,
                 fontWeight: FontWeight.w400,
@@ -1368,7 +1368,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Care ID Vault Protection',
+                    'CareID Protection',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -1460,7 +1460,7 @@ class _ConfirmedScreenPageState extends State<ConfirmedScreenPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(
-              'You can update your profile and health information anytime from your Care ID Vault.',
+              'You can update your profile and health information anytime from CareID.',
               textAlign: TextAlign.center,
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 11,

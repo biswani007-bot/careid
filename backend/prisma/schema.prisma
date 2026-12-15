@@ -25,13 +25,17 @@ enum RoleName {
 }
 
 model User {
-  id           String     @id @default(uuid())
-  phone        String     @unique
-  email        String?    @unique
-  passwordHash String?    @map("password_hash")
-  status       UserStatus @default(ACTIVE)
-  createdAt    DateTime   @default(now()) @map("created_at")
-  updatedAt    DateTime   @updatedAt @map("updated_at")
+  id                        String     @id @default(uuid())
+  phone                     String     @unique
+  email                     String?    @unique
+  passwordHash              String?    @map("password_hash")
+  status                    UserStatus @default(ACTIVE)
+  accountVerificationStatus String     @default("PENDING") @map("account_verification_status") @db.VarChar(20)
+  accountVerifiedAt         DateTime?  @map("account_verified_at")
+  accountVerificationMethod String?    @map("account_verification_method") @db.VarChar(20)
+  accountVerifiedById       String?    @map("account_verified_by_id") @db.VarChar(255)
+  createdAt                 DateTime   @default(now()) @map("created_at")
+  updatedAt                 DateTime   @updatedAt @map("updated_at")
 
   authOtps                   AuthOtp[]
   userSessions               UserSession[]
@@ -154,6 +158,11 @@ model PatientProfile {
   knownAllergies         String[]  @map("known_allergies")
   chronicConditions      String[]  @map("chronic_conditions")
   disabilities           String[]
+  heightCm               Float?    @map("height_cm")
+  weightKg               Float?    @map("weight_kg")
+  currentMedications     Json      @default("[]") @map("current_medications")
+  previousSurgeries      Json      @default("[]") @map("previous_surgeries")
+  familyHealthHistory    String[]  @default([]) @map("family_health_history")
   prefContactMethod      String?   @map("pref_contact_method")
   emailNotifications     Boolean   @default(true) @map("email_notifications")
   smsNotifications       Boolean   @default(true) @map("sms_notifications")

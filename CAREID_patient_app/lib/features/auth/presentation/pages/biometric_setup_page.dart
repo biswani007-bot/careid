@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -8,7 +8,7 @@ import '../../../../core/routing/app_routes.dart';
 ///
 /// Onboarding Security & Quick Authentication Setup
 /// Allows the user to configure biometric authentication (Face ID / Fingerprint)
-/// to safeguard their private Care ID Vault, or skip to proceed directly to Home.
+/// to safeguard their private CareID, or skip to proceed directly to Home.
 class BiometricSetupPage extends StatefulWidget {
   const BiometricSetupPage({super.key});
 
@@ -62,7 +62,7 @@ class _BiometricSetupPageState extends State<BiometricSetupPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Your biometric credentials are now securely linked to your Care ID Vault.',
+              'Your biometric credentials are now securely linked to CareID.',
               textAlign: TextAlign.center,
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 13,
@@ -89,7 +89,7 @@ class _BiometricSetupPageState extends State<BiometricSetupPage> {
                   elevation: 0,
                 ),
                 child: Text(
-                  'Enter Care ID Vault',
+                  'Enter CareID',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -201,7 +201,7 @@ class _BiometricSetupPageState extends State<BiometricSetupPage> {
     return Column(
       children: [
         Text(
-          'Secure Your CareID Vault',
+          'Secure CareID',
           textAlign: TextAlign.center,
           style: GoogleFonts.plusJakartaSans(
             fontSize: 28,

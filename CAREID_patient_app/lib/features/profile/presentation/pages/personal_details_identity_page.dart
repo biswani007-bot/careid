@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -644,7 +644,7 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
                 _buildFormSection(),
                 const SizedBox(height: 24),
 
-                // Secure Health Vault Info Card
+                // Secure CareID Info Card
                 _buildSecurityVaultCard(),
                 const SizedBox(height: 24),
               ],
@@ -1231,7 +1231,7 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Secure Health Vault',
+                  'Secure CareID',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 14,
                     fontWeight: FontWeight.bold,

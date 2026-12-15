@@ -251,19 +251,24 @@ function mapBackendPatientToItem(raw: any, recordsCount: number = 0, profileData
       ? `HC-CAREID-${raw.id.slice(0, 8).toUpperCase()}`
       : 'HC-CAREID-PENDING');
 
-  const registeredDate = raw.createdAt ? raw.createdAt.split('T')[0] : (profileData?.createdAt ? profileData.createdAt.split('T')[0] : '');
-  const registered = raw.createdAt
-    ? new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(raw.createdAt))
-    : (profileData?.createdAt
-      ? new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(profileData.createdAt))
-      : 'Recent');
+  const authoritativeCreatedAt =
+    profileData?.createdAt ||
+    profileData?.data?.createdAt ||
+    raw.patientProfileCreatedAt ||
+    '';
+  const registeredDate = authoritativeCreatedAt ? String(authoritativeCreatedAt).split('T')[0] : '';
+  const registered = authoritativeCreatedAt
+    ? new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(authoritativeCreatedAt))
+    : '—';
 
-  // Verification: presence of patientProfileId or profileStatus === 'COMPLETED' indicates verified onboarding
-  const isVerified = Boolean(
-    raw.patientProfileId ||
-    (profileData?.profileStatus && (profileData.profileStatus || '').toUpperCase() === 'COMPLETED') ||
-    (raw.profileStatus && (raw.profileStatus || '').toUpperCase() === 'COMPLETED')
-  );
+  // Account verification badge: driven strictly by authoritative users.account_verification_status
+  // (kept separate from profileStatus / onboarding completion).
+  const rawAccountVerification = String(
+    raw.accountVerificationStatus ||
+    profileData?.accountVerificationStatus ||
+    ''
+  ).toUpperCase();
+  const isVerified = rawAccountVerification === 'VERIFIED';
   const verification: VerificationStatus = isVerified ? 'Verified' : 'Pending';
 
   // Account status: userStatus === 'ACTIVE' or status === 'ACTIVE'
@@ -295,9 +300,12 @@ function mapBackendPatientToItem(raw: any, recordsCount: number = 0, profileData
     avatarUrl: (() => {
       const rawPhoto = profileData?.photoUrl || raw.photoUrl;
       if (!rawPhoto) return undefined;
+      const apiBase = getApiBaseUrl();
       const base = rawPhoto.startsWith('http')
         ? rawPhoto
-        : `${getApiBaseUrl()}${rawPhoto.startsWith('/') ? '' : '/'}${rawPhoto}`;
+        : rawPhoto.startsWith('/api/v1/')
+          ? `${apiBase.replace(/\/api\/v1\/?$/, '')}${rawPhoto}`
+          : `${apiBase}${rawPhoto.startsWith('/') ? '' : '/'}${rawPhoto}`;
       const token = getStoredAccessToken();
       if (token && base.includes('/photo/file/')) {
         const delimiter = base.includes('?') ? '&' : '?';

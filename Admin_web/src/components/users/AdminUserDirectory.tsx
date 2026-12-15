@@ -46,6 +46,7 @@ import {
   useToggleUserStatusMutation,
   useDeleteUserMutation,
   useRestoreUserMutation,
+  useVerifyUserAccountMutation,
   useResetUserPasswordMutation,
   useCreateUserMutation,
   type UserItem,
@@ -131,6 +132,7 @@ export const AdminUserDirectory: React.FC<AdminUserDirectoryProps> = ({
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
+  const [failedAvatarIds, setFailedAvatarIds] = useState<Set<string>>(() => new Set());
 
   // Debounce text search to eliminate redundant requests
   useEffect(() => {
@@ -154,6 +156,7 @@ export const AdminUserDirectory: React.FC<AdminUserDirectoryProps> = ({
   // Modals for Row Actions
   const [editCredentialsUser, setEditCredentialsUser] = useState<UserItem | null>(null);
   const [confirmToggleUser, setConfirmToggleUser] = useState<UserItem | null>(null);
+  const [confirmVerifyUser, setConfirmVerifyUser] = useState<UserItem | null>(null);
   const [resetPasswordUser, setResetPasswordUser] = useState<UserItem | null>(null);
   const [snackbarMessage, setSnackbarMessage] = useState<string | null>(null);
   const [isProcessingAction, setIsProcessingAction] = useState(false);
@@ -170,6 +173,7 @@ export const AdminUserDirectory: React.FC<AdminUserDirectoryProps> = ({
   const toggleUserStatusMutation = useToggleUserStatusMutation();
   const deleteUserMutation = useDeleteUserMutation();
   const restoreUserMutation = useRestoreUserMutation();
+  const verifyUserAccountMutation = useVerifyUserAccountMutation();
   const resetPasswordMutation = useResetUserPasswordMutation();
   const createUserMutation = useCreateUserMutation();
 
@@ -367,6 +371,22 @@ export const AdminUserDirectory: React.FC<AdminUserDirectoryProps> = ({
       setFeedbackToast({
         title: 'Action Failed',
         message: err?.message || 'Failed to restore user.',
+      });
+    }
+  };
+
+  const handleConfirmVerifyAccount = async () => {
+    if (!confirmVerifyUser) return;
+    const targetUser = confirmVerifyUser;
+    try {
+      await verifyUserAccountMutation.mutateAsync(targetUser.id);
+      setConfirmVerifyUser(null);
+      setSnackbarMessage(`Account for ${targetUser.name} has been verified.`);
+    } catch (err: any) {
+      setConfirmVerifyUser(null);
+      setFeedbackToast({
+        title: 'Verification Failed',
+        message: err?.message || 'Failed to verify user account.',
       });
     }
   };
@@ -884,11 +904,19 @@ export const AdminUserDirectory: React.FC<AdminUserDirectoryProps> = ({
                           <td className="users-table-td">
                             <div className="user-details-cell">
                               <div className="user-avatar-wrap">
-                                {user.avatarUrl ? (
+                                {user.avatarUrl && !failedAvatarIds.has(user.id) ? (
                                   <img
                                     src={user.avatarUrl}
                                     alt={user.name}
                                     style={isInactive ? { filter: 'grayscale(1)' } : undefined}
+                                    onError={() => {
+                                      setFailedAvatarIds((prev) => {
+                                        if (prev.has(user.id)) return prev;
+                                        const next = new Set(prev);
+                                        next.add(user.id);
+                                        return next;
+                                      });
+                                    }}
                                   />
                                 ) : (
                                   <div
@@ -1253,6 +1281,10 @@ export const AdminUserDirectory: React.FC<AdminUserDirectoryProps> = ({
             setActiveKebab(null);
             handleRestoreUser(u);
           }}
+          onVerifyAccount={(u) => {
+            setActiveKebab(null);
+            setConfirmVerifyUser(u);
+          }}
         />
       )}
 
@@ -1378,6 +1410,50 @@ export const AdminUserDirectory: React.FC<AdminUserDirectoryProps> = ({
           onClose={() => setConfirmToggleUser(null)}
           onConfirm={handleConfirmToggleStatus}
         />
+      )}
+
+      {/* ====================================================================
+          MODAL: VERIFY USER ACCOUNT CONFIRMATION DIALOG
+          ==================================================================== */}
+      {confirmVerifyUser && (
+        <div
+          className="users-modal-backdrop"
+          onClick={() => !verifyUserAccountMutation.isPending && setConfirmVerifyUser(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="verify-account-dialog-title"
+        >
+          <div
+            className="users-modal-card max-w-md w-full p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="verify-account-dialog-title" className="text-lg font-semibold text-[#191c1e] mb-2">
+              Verify Account?
+            </h3>
+            <p className="text-sm text-[#494552] mb-6">
+              Mark the account for <strong>{confirmVerifyUser.name}</strong> ({confirmVerifyUser.phone}) as verified?
+              This verifies the account status only and does not approve identity/KYC documents or profile completion.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-[#cbc4d0] text-[#494552] hover:bg-[#f2f0f4]"
+                disabled={verifyUserAccountMutation.isPending}
+                onClick={() => setConfirmVerifyUser(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-[#006a60] text-white hover:bg-[#00524a] disabled:opacity-60"
+                disabled={verifyUserAccountMutation.isPending}
+                onClick={handleConfirmVerifyAccount}
+              >
+                {verifyUserAccountMutation.isPending ? 'Verifying...' : 'Confirm Verification'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ====================================================================

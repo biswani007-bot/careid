@@ -443,6 +443,15 @@ export class AdminController {
     return this.adminService.restoreUser(id, req.user.userId);
   }
 
+  @Post('users/:id/verify-account')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Manually mark a user account as verified' })
+  @ApiParam({ name: 'id', description: 'User ID' })
+  @SwaggerResponse({ status: 200, type: ManagedUserResponseDto })
+  async verifyUserAccount(@Req() req: any, @Param('id') id: string): Promise<ManagedUserResponseDto> {
+    return this.adminService.verifyUserAccount(id, req.user.userId);
+  }
+
   // ─── Role & Permission Management ────────────────────────────────────
 
   @Get('roles')

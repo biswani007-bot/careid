@@ -82,10 +82,15 @@ export class ManagedUserEntity {
   phone!: string;
   email?: string | null;
   status!: string;
+  accountVerificationStatus?: string;
+  accountVerifiedAt?: Date | string | null;
+  accountVerificationMethod?: string | null;
+  accountVerifiedById?: string | null;
   createdAt!: Date;
   updatedAt!: Date;
   roles!: string[];
   patientProfileId?: string | null;
+  patientProfileCreatedAt?: Date | string | null;
   doctorProfileId?: string | null;
   staffMemberId?: string | null;
   fullName?: string | null;

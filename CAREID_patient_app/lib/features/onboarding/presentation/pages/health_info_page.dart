@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -25,40 +25,377 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
   String _selectedLanguage = 'EN';
 
   // Section 1: Basic Health Information
-  String _selectedBloodGroup = 'O+';
+  String _selectedBloodGroup = '';
   String _heightUnit = 'cm'; // 'cm' or 'ft & in'
   String _weightUnit = 'kg'; // 'kg' or 'lb'
   late final TextEditingController _heightController;
   late final TextEditingController _weightController;
 
   // Section 2: Medical History (multi-select)
-  final Set<String> _selectedMedicalHistory = {'High Blood Pressure'};
+  final Set<String> _selectedMedicalHistory = {};
 
   // Section 3: Allergies
   String _activeAllergyCategory = 'Medication';
-  final List<String> _recordedAllergies = ['Penicillin (Mild rash)'];
+  final List<String> _recordedAllergies = [];
 
   // Section 4: Current Medications
   bool _noMedications = false;
-  final List<Map<String, String>> _medications = [
-    {
-      'name': 'Atorvastatin 20mg',
-      'schedule': '1 tablet daily • Evening',
-    },
-  ];
+  final List<Map<String, String>> _medications = [];
 
   // Section 5: Previous Surgeries
-  bool _noSurgeries = true; // Checked by default in Figma
+  bool _noSurgeries = false;
   final List<String> _surgeries = [];
 
   // Section 6: Family Health History (multi-select)
-  final Set<String> _selectedFamilyHistory = {'Diabetes'};
+  final Set<String> _selectedFamilyHistory = {};
+
+  bool _isSaving = false;
 
   @override
   void initState() {
     super.initState();
-    _heightController = TextEditingController(text: '175');
-    _weightController = TextEditingController(text: '70');
+    _heightController = TextEditingController();
+    _weightController = TextEditingController();
+    _loadExistingHealthInfo();
+  }
+
+  Future<void> _loadExistingHealthInfo() async {
+    try {
+      final res = await PatientProfileService.instance.getFullProfile();
+      if (!res.isSuccess || res.data == null || !mounted) return;
+      var map = res.data!;
+      if (map['data'] is Map) {
+        map = Map<String, dynamic>.from(map['data'] as Map);
+      }
+
+      String bg = map['bloodGroup']?.toString() ?? '';
+      bg = switch (bg) {
+        'O_POSITIVE' => 'O+',
+        'O_NEGATIVE' => 'O-',
+        'A_POSITIVE' => 'A+',
+        'A_NEGATIVE' => 'A-',
+        'B_POSITIVE' => 'B+',
+        'B_NEGATIVE' => 'B-',
+        'AB_POSITIVE' => 'AB+',
+        'AB_NEGATIVE' => 'AB-',
+        _ => bg,
+      };
+
+      setState(() {
+        if (bg.isNotEmpty) _selectedBloodGroup = bg;
+
+        final h = map['heightCm'];
+        if (h is num && h > 0) {
+          _heightUnit = 'cm';
+          _heightController.text = h == h.roundToDouble() ? h.toInt().toString() : h.toStringAsFixed(1);
+        }
+
+        final w = map['weightKg'];
+        if (w is num && w > 0) {
+          _weightUnit = 'kg';
+          _weightController.text = w == w.roundToDouble() ? w.toInt().toString() : w.toStringAsFixed(1);
+        }
+
+        if (map['chronicConditions'] is List) {
+          _selectedMedicalHistory
+            ..clear()
+            ..addAll((map['chronicConditions'] as List)
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty));
+        }
+
+        if (map['knownAllergies'] is List) {
+          _recordedAllergies
+            ..clear()
+            ..addAll((map['knownAllergies'] as List)
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty));
+        }
+
+        if (map['currentMedications'] is List) {
+          _medications.clear();
+          for (final raw in map['currentMedications'] as List) {
+            if (raw is Map) {
+              final m = Map<String, dynamic>.from(raw);
+              final name = (m['name'] ?? '').toString().trim();
+              if (name.isEmpty) continue;
+              final strength = (m['strength'] ?? '').toString().trim();
+              final dosage = (m['dosage'] ?? '').toString().trim();
+              final frequency = (m['frequency'] ?? '').toString().trim();
+              final timing = (m['timing'] ?? '').toString().trim();
+              final schedule = (m['schedule'] ?? '').toString().trim().isNotEmpty
+                  ? (m['schedule'] ?? '').toString().trim()
+                  : [dosage, frequency, timing].where((s) => s.isNotEmpty).join(' • ');
+              _medications.add({
+                'name': strength.isNotEmpty && !name.contains(strength) ? '$name $strength' : name,
+                'strength': strength,
+                'dosage': dosage,
+                'frequency': frequency,
+                'timing': timing,
+                'schedule': schedule,
+              });
+            }
+          }
+          _noMedications = _medications.isEmpty && map['currentMedications'] is List;
+        }
+
+        if (map['previousSurgeries'] is List) {
+          _surgeries.clear();
+          for (final raw in map['previousSurgeries'] as List) {
+            if (raw is String && raw.trim().isNotEmpty) {
+              _surgeries.add(raw.trim());
+            } else if (raw is Map) {
+              final m = Map<String, dynamic>.from(raw);
+              final name = (m['name'] ?? '').toString().trim();
+              final year = (m['year'] ?? '').toString().trim();
+              if (name.isNotEmpty) {
+                _surgeries.add(year.isNotEmpty ? '$name ($year)' : name);
+              }
+            }
+          }
+        }
+
+        if (map['familyHealthHistory'] is List) {
+          _selectedFamilyHistory
+            ..clear()
+            ..addAll((map['familyHealthHistory'] as List)
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty));
+        }
+      });
+    } catch (_) {
+      // Leave form empty if initial fetch fails.
+    }
+  }
+
+  double? _parseHeightCm() {
+    final raw = _heightController.text.trim();
+    if (raw.isEmpty) return null;
+    if (_heightUnit == 'cm') {
+      final v = double.tryParse(raw);
+      return (v != null && v >= 30 && v <= 280) ? v : null;
+    }
+    // Support formats like 5'10, 5 10, or decimal feet 5.8
+    final ftIn = RegExp(r"^(\d+)[\s'’ft]+(\d+)?").firstMatch(raw);
+    if (ftIn != null) {
+      final ft = double.tryParse(ftIn.group(1) ?? '') ?? 0;
+      final inch = double.tryParse(ftIn.group(2) ?? '') ?? 0;
+      final cm = (ft * 12 + inch) * 2.54;
+      return (cm >= 30 && cm <= 280) ? double.parse(cm.toStringAsFixed(1)) : null;
+    }
+    final ftDec = double.tryParse(raw);
+    if (ftDec != null) {
+      final cm = ftDec * 30.48;
+      return (cm >= 30 && cm <= 280) ? double.parse(cm.toStringAsFixed(1)) : null;
+    }
+    return null;
+  }
+
+  double? _parseWeightKg() {
+    final raw = _weightController.text.trim();
+    if (raw.isEmpty) return null;
+    final v = double.tryParse(raw);
+    if (v == null || v <= 0) return null;
+    final kg = _weightUnit == 'kg' ? v : v * 0.45359237;
+    return (kg >= 1 && kg <= 500) ? double.parse(kg.toStringAsFixed(1)) : null;
+  }
+
+  Future<void> _showAllergyDialog() async {
+    final allergenCtrl = TextEditingController();
+    final reactionCtrl = TextEditingController();
+    String category = _activeAllergyCategory == 'No known allergies'
+        ? 'Medication'
+        : _activeAllergyCategory;
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Allergy'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: category,
+              decoration: const InputDecoration(labelText: 'Category'),
+              items: const ['Medication', 'Food', 'Environmental', 'Other']
+                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                  .toList(),
+              onChanged: (v) {
+                if (v != null) category = v;
+              },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: allergenCtrl,
+              decoration: const InputDecoration(labelText: 'Allergen *'),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: reactionCtrl,
+              decoration: const InputDecoration(labelText: 'Reaction (optional)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              final allergen = allergenCtrl.text.trim();
+              if (allergen.isEmpty) return;
+              final reaction = reactionCtrl.text.trim();
+              final label = reaction.isNotEmpty ? '$allergen ($reaction)' : allergen;
+              Navigator.pop(ctx, label);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    allergenCtrl.dispose();
+    reactionCtrl.dispose();
+    if (saved != null && mounted) {
+      setState(() {
+        _activeAllergyCategory = category;
+        _recordedAllergies.remove('No known allergies');
+        if (!_recordedAllergies.contains(saved)) {
+          _recordedAllergies.add(saved);
+        }
+      });
+    }
+  }
+
+  Future<void> _showMedicationDialog({int? editIndex}) async {
+    final existing = editIndex != null ? _medications[editIndex] : null;
+    final nameCtrl = TextEditingController(text: existing?['name'] ?? '');
+    final strengthCtrl = TextEditingController(text: existing?['strength'] ?? '');
+    final dosageCtrl = TextEditingController(text: existing?['dosage'] ?? '');
+    final freqCtrl = TextEditingController(text: existing?['frequency'] ?? '');
+    final timingCtrl = TextEditingController(text: existing?['timing'] ?? '');
+
+    final saved = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(existing == null ? 'Add Medication' : 'Edit Medication'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: 'Medication Name *'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: strengthCtrl,
+                decoration: const InputDecoration(labelText: 'Strength (e.g. 20mg)'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: dosageCtrl,
+                decoration: const InputDecoration(labelText: 'Dosage (e.g. 1 tablet)'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: freqCtrl,
+                decoration: const InputDecoration(labelText: 'Frequency (e.g. daily)'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: timingCtrl,
+                decoration: const InputDecoration(labelText: 'Timing (e.g. Evening)'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              final name = nameCtrl.text.trim();
+              if (name.isEmpty) return;
+              final strength = strengthCtrl.text.trim();
+              final dosage = dosageCtrl.text.trim();
+              final frequency = freqCtrl.text.trim();
+              final timing = timingCtrl.text.trim();
+              final display = strength.isNotEmpty && !name.contains(strength) ? '$name $strength' : name;
+              final schedule = [dosage, frequency, timing].where((s) => s.isNotEmpty).join(' • ');
+              Navigator.pop(ctx, {
+                'name': display,
+                'strength': strength,
+                'dosage': dosage,
+                'frequency': frequency,
+                'timing': timing,
+                'schedule': schedule,
+              });
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    strengthCtrl.dispose();
+    dosageCtrl.dispose();
+    freqCtrl.dispose();
+    timingCtrl.dispose();
+
+    if (saved != null && mounted) {
+      setState(() {
+        _noMedications = false;
+        if (editIndex != null) {
+          _medications[editIndex] = saved;
+        } else {
+          _medications.add(saved);
+        }
+      });
+    }
+  }
+
+  Future<void> _showSurgeryDialog() async {
+    final nameCtrl = TextEditingController();
+    final yearCtrl = TextEditingController();
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add Procedure'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(labelText: 'Surgery / Procedure *'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: yearCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Year (optional)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            onPressed: () {
+              final name = nameCtrl.text.trim();
+              if (name.isEmpty) return;
+              final year = yearCtrl.text.trim();
+              Navigator.pop(ctx, year.isNotEmpty ? '$name ($year)' : name);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    yearCtrl.dispose();
+    if (saved != null && mounted) {
+      setState(() {
+        _noSurgeries = false;
+        if (!_surgeries.contains(saved)) {
+          _surgeries.add(saved);
+        }
+      });
+    }
   }
 
   @override
@@ -69,6 +406,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
   }
 
   void _onSaveAndContinue() async {
+    if (_isSaving) return;
     String bg = _selectedBloodGroup;
     if (bg == 'O+') bg = 'O_POSITIVE';
     if (bg == 'O-') bg = 'O_NEGATIVE';
@@ -79,22 +417,56 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
     if (bg == 'AB+') bg = 'AB_POSITIVE';
     if (bg == 'AB-') bg = 'AB_NEGATIVE';
 
-    final allergies = _recordedAllergies.isNotEmpty ? _recordedAllergies : <String>[];
-    final conditions = _selectedMedicalHistory.isNotEmpty ? _selectedMedicalHistory.toList() : <String>[];
+    final heightCm = _parseHeightCm();
+    final weightKg = _parseWeightKg();
 
+    final body = <String, dynamic>{
+      if (bg.isNotEmpty) 'bloodGroup': bg,
+      'knownAllergies': _recordedAllergies,
+      'chronicConditions': _selectedMedicalHistory.toList(),
+      'heightCm': ?heightCm,
+      'weightKg': ?weightKg,
+      'currentMedications': _noMedications ? <Map<String, String>>[] : _medications,
+      'previousSurgeries': _noSurgeries
+          ? <Map<String, String>>[]
+          : _surgeries.map((s) => {'name': s}).toList(),
+      'familyHealthHistory': _selectedFamilyHistory.toList(),
+    };
+
+    setState(() => _isSaving = true);
     try {
-      await ApiClient.instance.patch('/patients/me/medical-summary', body: {
-        'bloodGroup': bg,
-        'knownAllergies': allergies,
-        'chronicConditions': conditions,
-      });
-      await ApiClient.instance.patch('/patients/me/basic', body: {
-        'bloodGroup': bg,
-      });
+      final res = await ApiClient.instance.patch('/patients/me/medical-summary', body: body);
+      if (!res.isSuccess) {
+        if (!mounted) return;
+        setState(() => _isSaving = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(res.errorMessage ?? 'Unable to save health information.'),
+            backgroundColor: const Color(0xFFBA1A1A),
+          ),
+        );
+        return;
+      }
+      if (bg.isNotEmpty) {
+        await ApiClient.instance.patch('/patients/me/basic', body: {
+          'bloodGroup': bg,
+        });
+      }
       await DemoPatientProfileStore.instance.loadFromBackend();
-    } catch (_) {}
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to save health information. Please try again.'),
+          backgroundColor: Color(0xFFBA1A1A),
+        ),
+      );
+      return;
+    }
 
     if (!mounted) return;
+    setState(() => _isSaving = false);
     Navigator.of(context).pushNamed(AppRoutes.addInsurance);
   }
 
@@ -858,7 +1230,12 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
             children: categories.map((cat) {
               final isActive = _activeAllergyCategory == cat;
               return GestureDetector(
-                onTap: () => setState(() => _activeAllergyCategory = cat),
+                onTap: () => setState(() {
+                  _activeAllergyCategory = cat;
+                  if (cat == 'No known allergies') {
+                    _recordedAllergies.clear();
+                  }
+                }),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   decoration: BoxDecoration(
@@ -924,13 +1301,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
           const SizedBox(height: 12),
           // Add another allergy button
           GestureDetector(
-            onTap: () {
-              setState(() {
-                if (!_recordedAllergies.contains('Latex (Skin redness)')) {
-                  _recordedAllergies.add('Latex (Skin redness)');
-                }
-              });
-            },
+            onTap: _showAllergyDialog,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
@@ -1063,7 +1434,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
                       ),
                     ),
                     GestureDetector(
-                      onTap: () {},
+                      onTap: () => _showMedicationDialog(editIndex: _medications.indexOf(med)),
                       behavior: HitTestBehavior.opaque,
                       child: Container(
                         width: 32,
@@ -1095,14 +1466,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
               );
             }),
             GestureDetector(
-              onTap: () {
-                setState(() {
-                  _medications.add({
-                    'name': 'Metformin 500mg',
-                    'schedule': '1 tablet twice daily • Morning & Night',
-                  });
-                });
-              },
+              onTap: () => _showMedicationDialog(),
               child: Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1241,12 +1605,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
                 )),
           ],
           GestureDetector(
-            onTap: () {
-              setState(() {
-                _noSurgeries = false;
-                _surgeries.add('Appendectomy (2018)');
-              });
-            },
+            onTap: _showSurgeryDialog,
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1465,7 +1824,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Add past medical documents later directly from your Care ID Vault. Document upload is not required right now.',
+                  'Add past medical documents later directly from CareID. Document upload is not required right now.',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     fontWeight: FontWeight.w400,
@@ -1564,7 +1923,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16.0),
           child: Text(
-            'You can complete or revise your health history later from your Care ID Vault.',
+            'You can complete or revise your health history later from CareID.',
             textAlign: TextAlign.center,
             style: GoogleFonts.plusJakartaSans(
               fontSize: 12,
@@ -1595,7 +1954,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
               const SizedBox(width: 8),
               Flexible(
                 child: Text(
-                  'Your health information is encrypted and securely stored in your Care ID Vault.',
+                  'Your health information is securely stored in CareID.',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 11,
                     fontWeight: FontWeight.w400,

@@ -73,6 +73,21 @@ export class FullPatientProfileResponseDto {
   @ApiProperty({ example: [], type: [String] })
   disabilities!: string[];
 
+  @ApiProperty({ example: 175, nullable: true })
+  heightCm?: number;
+
+  @ApiProperty({ example: 70, nullable: true })
+  weightKg?: number;
+
+  @ApiProperty({ example: [], type: [Object] })
+  currentMedications!: Record<string, any>[];
+
+  @ApiProperty({ example: [], type: [Object] })
+  previousSurgeries!: Record<string, any>[];
+
+  @ApiProperty({ example: [], type: [String] })
+  familyHealthHistory!: string[];
+
   @ApiProperty({ example: 'PHONE', nullable: true })
   prefContactMethod?: string;
 

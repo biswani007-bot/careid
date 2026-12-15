@@ -86,8 +86,17 @@ export class AdminService {
       email: u.email || undefined,
       fullName: u.fullName || undefined,
       status: u.status,
+      accountVerificationStatus: u.accountVerificationStatus || 'PENDING',
+      accountVerifiedAt: u.accountVerifiedAt instanceof Date
+        ? u.accountVerifiedAt.toISOString()
+        : (u.accountVerifiedAt || undefined),
+      accountVerificationMethod: u.accountVerificationMethod || undefined,
+      accountVerifiedById: u.accountVerifiedById || undefined,
       roles: u.roles,
       patientProfileId: u.patientProfileId || undefined,
+      patientProfileCreatedAt: u.patientProfileCreatedAt instanceof Date
+        ? u.patientProfileCreatedAt.toISOString()
+        : (u.patientProfileCreatedAt || undefined),
       doctorProfileId: u.doctorProfileId || undefined,
       staffMemberId: u.staffMemberId || undefined,
       verificationStatus: u.verificationStatus || undefined,
@@ -374,8 +383,17 @@ export class AdminService {
       email: u.email || undefined,
       fullName: u.fullName || undefined,
       status: u.status,
+      accountVerificationStatus: u.accountVerificationStatus || 'PENDING',
+      accountVerifiedAt: u.accountVerifiedAt instanceof Date
+        ? u.accountVerifiedAt.toISOString()
+        : (u.accountVerifiedAt || undefined),
+      accountVerificationMethod: u.accountVerificationMethod || undefined,
+      accountVerifiedById: u.accountVerifiedById || undefined,
       roles: u.roles,
       patientProfileId: u.patientProfileId || undefined,
+      patientProfileCreatedAt: u.patientProfileCreatedAt instanceof Date
+        ? u.patientProfileCreatedAt.toISOString()
+        : (u.patientProfileCreatedAt || undefined),
       doctorProfileId: u.doctorProfileId || undefined,
       staffMemberId: u.staffMemberId || undefined,
       verificationStatus: u.verificationStatus || undefined,
@@ -451,6 +469,51 @@ export class AdminService {
       staffMemberId: restored.staffMemberId || undefined,
       createdAt: restored.createdAt.toISOString(),
       updatedAt: restored.updatedAt.toISOString(),
+    };
+  }
+
+  async verifyUserAccount(id: string, adminUserId: string): Promise<ManagedUserResponseDto> {
+    const user = await this.adminRepository.findUserById(id);
+    if (!user) throw new NotFoundException('User not found');
+
+    if (!this.adminRepository.verifyUserAccount) {
+      throw new BadRequestException('Account verification is not supported by repository');
+    }
+
+    const wasAlreadyVerified = user.accountVerificationStatus === 'VERIFIED';
+    const verified = await this.adminRepository.verifyUserAccount(id, adminUserId);
+
+    if (!wasAlreadyVerified) {
+      await this.logAction(
+        adminUserId,
+        'ADMIN_USER_ACCOUNT_VERIFIED',
+        `Admin manually verified account for user ${id}`,
+      );
+    }
+
+    return {
+      id: verified.id,
+      phone: verified.phone,
+      email: verified.email || undefined,
+      fullName: verified.fullName || undefined,
+      status: verified.status,
+      accountVerificationStatus: verified.accountVerificationStatus || 'VERIFIED',
+      accountVerifiedAt: verified.accountVerifiedAt instanceof Date
+        ? verified.accountVerifiedAt.toISOString()
+        : (verified.accountVerifiedAt || undefined),
+      accountVerificationMethod: verified.accountVerificationMethod || undefined,
+      accountVerifiedById: verified.accountVerifiedById || undefined,
+      roles: verified.roles,
+      patientProfileId: verified.patientProfileId || undefined,
+      patientProfileCreatedAt: verified.patientProfileCreatedAt instanceof Date
+        ? verified.patientProfileCreatedAt.toISOString()
+        : (verified.patientProfileCreatedAt || undefined),
+      doctorProfileId: verified.doctorProfileId || undefined,
+      staffMemberId: verified.staffMemberId || undefined,
+      verificationStatus: verified.verificationStatus || undefined,
+      doctorProfile: verified.doctorProfile || undefined,
+      createdAt: verified.createdAt instanceof Date ? verified.createdAt.toISOString() : verified.createdAt,
+      updatedAt: verified.updatedAt instanceof Date ? verified.updatedAt.toISOString() : verified.updatedAt,
     };
   }
 

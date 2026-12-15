@@ -29,6 +29,12 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
   String _phone = '';
   String _fullName = '';
   String _email = '';
+  String _dateOfBirth = '';
+  String _gender = '';
+  Map<String, String> _address = const {};
+  List<int>? _photoBytes;
+  String? _photoFilename;
+  String _photoMimeType = 'image/jpeg';
   String _challengeId = '';
   bool _isArgsLoaded = false;
   bool _isVerifying = false;
@@ -67,6 +73,17 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
         _phone = args['phone']?.toString() ?? '';
         _fullName = args['fullName']?.toString() ?? '';
         _email = args['email']?.toString() ?? '';
+        _dateOfBirth = args['dateOfBirth']?.toString() ?? '';
+        _gender = args['gender']?.toString() ?? '';
+        if (args['address'] is Map) {
+          _address = Map<String, dynamic>.from(args['address'] as Map)
+              .map((k, v) => MapEntry(k, (v ?? '').toString()));
+        }
+        if (args['photoBytes'] is List<int>) {
+          _photoBytes = args['photoBytes'] as List<int>;
+          _photoFilename = args['photoFilename']?.toString();
+          _photoMimeType = args['photoMimeType']?.toString() ?? 'image/jpeg';
+        }
         _challengeId = args['challengeId']?.toString() ?? '';
       }
       if (_phone.isEmpty) {
@@ -202,14 +219,16 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
       } catch (_) {}
 
       // 2. Persist initial registration profile demographics to backend
-      if (_fullName.isNotEmpty || _email.isNotEmpty) {
-        final names = _fullName.trim().split(' ');
+      if (_fullName.isNotEmpty || _email.isNotEmpty || _dateOfBirth.isNotEmpty || _gender.isNotEmpty) {
+        final names = _fullName.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
         final firstName = names.isNotEmpty ? names.first : 'CareID';
-        final lastName = names.length > 1 ? names.sublist(1).join(' ') : 'Patient';
+        final lastName = names.length > 1 ? names.sublist(1).join(' ') : '';
 
         await PatientProfileService.instance.updateBasicDetails(
           firstName: firstName,
           lastName: lastName,
+          dateOfBirth: _dateOfBirth.isNotEmpty ? _dateOfBirth : null,
+          gender: _gender.isNotEmpty ? _gender : null,
         );
 
         if (_email.isNotEmpty) {
@@ -217,6 +236,53 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
             email: _email,
             phone: phone,
           );
+        }
+
+        final hasAddress = _address.values.any((v) => v.trim().isNotEmpty);
+        if (hasAddress) {
+          await ApiClient.instance.patch('/patients/me/address', body: {
+            'currentAddress': {
+              if ((_address['line1'] ?? '').isNotEmpty) 'line1': _address['line1'],
+              if ((_address['city'] ?? '').isNotEmpty) 'city': _address['city'],
+              if ((_address['state'] ?? '').isNotEmpty) 'state': _address['state'],
+              if ((_address['postalCode'] ?? '').isNotEmpty) 'postalCode': _address['postalCode'],
+              if ((_address['country'] ?? '').isNotEmpty) 'country': _address['country'],
+            },
+          });
+        }
+      }
+
+      // 2b. Upload optional signup profile photo AFTER authenticated patient exists
+      if (_photoBytes != null && _photoBytes!.isNotEmpty) {
+        try {
+          final uploadRes = await PatientProfileService.instance.uploadPhotoFile(
+            fileBytes: _photoBytes!,
+            filename: (_photoFilename != null && _photoFilename!.isNotEmpty)
+                ? _photoFilename!
+                : 'profile_photo.jpg',
+            mimeType: _photoMimeType,
+          );
+          if (!uploadRes.isSuccess && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: const Text(
+                  'Account created. Profile photo upload failed — you can retry in Profile.',
+                ),
+                backgroundColor: const Color(0xFFBA1A1A),
+              ),
+            );
+          }
+        } catch (_) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Account created. Profile photo upload failed — you can retry in Profile.',
+                ),
+                backgroundColor: Color(0xFFBA1A1A),
+              ),
+            );
+          }
         }
       }
 

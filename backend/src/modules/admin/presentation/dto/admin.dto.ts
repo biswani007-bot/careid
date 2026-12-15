@@ -30,8 +30,13 @@ export class ManagedUserResponseDto {
   @ApiProperty({ nullable: true, required: false }) email?: string;
   @ApiProperty({ nullable: true, required: false }) fullName?: string;
   @ApiProperty() status!: string;
+  @ApiProperty({ required: false, enum: ['PENDING', 'VERIFIED'] }) accountVerificationStatus?: string;
+  @ApiProperty({ nullable: true, required: false }) accountVerifiedAt?: string;
+  @ApiProperty({ nullable: true, required: false }) accountVerificationMethod?: string;
+  @ApiProperty({ nullable: true, required: false }) accountVerifiedById?: string;
   @ApiProperty({ type: [String] }) roles!: string[];
   @ApiProperty({ nullable: true }) patientProfileId?: string;
+  @ApiProperty({ nullable: true, required: false }) patientProfileCreatedAt?: string;
   @ApiProperty({ nullable: true }) doctorProfileId?: string;
   @ApiProperty({ nullable: true }) staffMemberId?: string;
   @ApiProperty({ nullable: true, required: false }) verificationStatus?: string;

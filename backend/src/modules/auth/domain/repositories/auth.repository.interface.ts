@@ -25,6 +25,7 @@ export interface IAuthRepository {
   findSessionById(sessionId: string): Promise<any | null>;
   revokeRefreshTokenIfActive(tokenId: string): Promise<boolean>;
   findUserRoles(userId: string): Promise<string[]>;
+  markAccountVerified?(userId: string, method: 'OTP' | 'ADMIN', verifiedById?: string): Promise<UserEntity | null>;
   findUserById?(userId: string): Promise<UserEntity | null>;
   findDoctorProfileByUserId?(userId: string): Promise<any | null>;
   findUserWithProfiles?(phone: string): Promise<any | null>;

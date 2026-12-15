@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/session/session_manager.dart';
@@ -24,13 +25,30 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
   final TextEditingController _fullNameController = TextEditingController();
   final TextEditingController _mobileController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _dobController = TextEditingController();
+  final TextEditingController _addressLineController = TextEditingController();
+  final TextEditingController _cityController = TextEditingController();
+  final TextEditingController _stateController = TextEditingController();
+  final TextEditingController _postalCodeController = TextEditingController();
+  final TextEditingController _countryController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _confirmPasswordController = TextEditingController();
 
+  static const List<Map<String, String>> _genderOptions = [
+    {'label': 'Male', 'value': 'MALE'},
+    {'label': 'Female', 'value': 'FEMALE'},
+    {'label': 'Other', 'value': 'OTHER'},
+    {'label': 'Prefer not to say', 'value': 'PREFER_NOT_TO_SAY'},
+  ];
+
   String _selectedCountryCode = '+1';
+  DateTime? _selectedDob;
+  String? _selectedGender;
   String? _fullNameError;
   String? _mobileError;
   String? _emailError;
+  String? _dobError;
+  String? _genderError;
   String? _passwordError;
   String? _confirmPasswordError;
 
@@ -39,14 +57,149 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
   bool _agreedToTerms = true;
   bool _isSubmitting = false;
 
+  Uint8List? _selectedPhotoBytes;
+  String? _selectedPhotoFilename;
+  String _selectedPhotoMimeType = 'image/jpeg';
+  final ImagePicker _imagePicker = ImagePicker();
+
+  Future<void> _showPhotoSourceSheet() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            ListTile(
+              key: const Key('signup_photo_gallery_option'),
+              leading: const Icon(Icons.photo_library_outlined, color: Color(0xFF28006D)),
+              title: const Text('Choose from Gallery'),
+              onTap: () => Navigator.pop(ctx, 'gallery'),
+            ),
+            ListTile(
+              key: const Key('signup_photo_camera_option'),
+              leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF28006D)),
+              title: const Text('Take Photo'),
+              onTap: () => Navigator.pop(ctx, 'camera'),
+            ),
+            if (_selectedPhotoBytes != null)
+              ListTile(
+                key: const Key('signup_photo_remove_option'),
+                leading: const Icon(Icons.delete_outline, color: Color(0xFFBA1A1A)),
+                title: const Text(
+                  'Remove Photo',
+                  style: TextStyle(color: Color(0xFFBA1A1A)),
+                ),
+                onTap: () => Navigator.pop(ctx, 'remove'),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+
+    if (action == null || !mounted) return;
+    if (action == 'remove') {
+      setState(() {
+        _selectedPhotoBytes = null;
+        _selectedPhotoFilename = null;
+      });
+      return;
+    }
+
+    final source = action == 'camera' ? ImageSource.camera : ImageSource.gallery;
+    try {
+      final picked = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        imageQuality: 85,
+      );
+      if (picked == null) return;
+      final bytes = await picked.readAsBytes();
+      if (bytes.length > 5 * 1024 * 1024) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Profile photo must be 5 MB or smaller.'),
+            backgroundColor: Color(0xFFBA1A1A),
+          ),
+        );
+        return;
+      }
+      final name = picked.name.isNotEmpty ? picked.name : 'profile_photo.jpg';
+      final lower = name.toLowerCase();
+      final mime = lower.endsWith('.png')
+          ? 'image/png'
+          : (lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+      if (!mounted) return;
+      setState(() {
+        _selectedPhotoBytes = bytes;
+        _selectedPhotoFilename = name;
+        _selectedPhotoMimeType = mime;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Unable to select profile photo. Please try again.'),
+          backgroundColor: Color(0xFFBA1A1A),
+        ),
+      );
+    }
+  }
+
   @override
   void dispose() {
     _fullNameController.dispose();
     _mobileController.dispose();
     _emailController.dispose();
+    _dobController.dispose();
+    _addressLineController.dispose();
+    _cityController.dispose();
+    _stateController.dispose();
+    _postalCodeController.dispose();
+    _countryController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
+  }
+
+  String _formatDobDisplay(DateTime date) {
+    final d = date.day.toString().padLeft(2, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    return '$d/$m/${date.year}';
+  }
+
+  String _formatDobIsoDate(DateTime date) {
+    final d = date.day.toString().padLeft(2, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    return '${date.year}-$m-$d';
+  }
+
+  Future<void> _pickDateOfBirth() async {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final initial = _selectedDob ?? DateTime(today.year - 25, today.month, today.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial.isAfter(today) ? today : initial,
+      firstDate: DateTime(1900, 1, 1),
+      lastDate: today,
+      helpText: 'Select Date of Birth',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedDob = DateTime(picked.year, picked.month, picked.day);
+        _dobController.text = _formatDobDisplay(_selectedDob!);
+        _dobError = null;
+      });
+    }
   }
 
   void _submit() async {
@@ -56,6 +209,8 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
       _fullNameError = null;
       _mobileError = null;
       _emailError = null;
+      _dobError = null;
+      _genderError = null;
       _passwordError = null;
       _confirmPasswordError = null;
     });
@@ -91,6 +246,23 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
       hasError = true;
     } else if (!emailRegex.hasMatch(email)) {
       _emailError = 'Enter a valid email address';
+      hasError = true;
+    }
+
+    if (_selectedDob == null) {
+      _dobError = 'Date of birth is required';
+      hasError = true;
+    } else {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      if (_selectedDob!.isAfter(today)) {
+        _dobError = 'Date of birth cannot be in the future';
+        hasError = true;
+      }
+    }
+
+    if (_selectedGender == null || _selectedGender!.isEmpty) {
+      _genderError = 'Please select your gender';
       hasError = true;
     }
 
@@ -150,6 +322,20 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
           'mobile': mobile,
           'fullName': fullName,
           'email': email,
+          'dateOfBirth': _selectedDob != null ? _formatDobIsoDate(_selectedDob!) : '',
+          'gender': _selectedGender ?? '',
+          'address': {
+            'line1': _addressLineController.text.trim(),
+            'city': _cityController.text.trim(),
+            'state': _stateController.text.trim(),
+            'postalCode': _postalCodeController.text.trim(),
+            'country': _countryController.text.trim(),
+          },
+          if (_selectedPhotoBytes != null && _selectedPhotoFilename != null) ...{
+            'photoBytes': _selectedPhotoBytes,
+            'photoFilename': _selectedPhotoFilename,
+            'photoMimeType': _selectedPhotoMimeType,
+          },
           'challengeId': challengeId,
         },
       );
@@ -246,7 +432,86 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                   ),
                 ),
 
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
+
+                // Optional Profile Photo Selector
+                GestureDetector(
+                  key: const Key('signup_profile_photo_selector'),
+                  onTap: _showPhotoSourceSheet,
+                  behavior: HitTestBehavior.opaque,
+                  child: Column(
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            width: 84,
+                            height: 84,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: const Color(0xFFE8DDFF),
+                              border: Border.all(
+                                color: const Color(0xFF28006D).withValues(alpha: 0.25),
+                                width: 2,
+                              ),
+                            ),
+                            child: ClipOval(
+                              child: _selectedPhotoBytes != null
+                                  ? Image.memory(
+                                      _selectedPhotoBytes!,
+                                      width: 84,
+                                      height: 84,
+                                      fit: BoxFit.cover,
+                                    )
+                                  : const Icon(
+                                      Icons.person_outline_rounded,
+                                      size: 40,
+                                      color: Color(0xFF28006D),
+                                    ),
+                            ),
+                          ),
+                          Positioned(
+                            bottom: 0,
+                            right: 0,
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF28006D),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white, width: 2),
+                              ),
+                              child: const Icon(
+                                Icons.camera_alt_rounded,
+                                size: 14,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        _selectedPhotoBytes != null ? 'Change Profile Photo' : 'Add Profile Photo',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF28006D),
+                        ),
+                      ),
+                      Text(
+                        'Optional',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w400,
+                          color: const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: 20),
 
                 // 1. Full Name Input
                 _buildFieldLabel('Full Name'),
@@ -281,6 +546,243 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                   iconPath: 'assets/icons/input_mail.svg',
                   keyboardType: TextInputType.emailAddress,
                   errorText: _emailError,
+                ),
+
+                const SizedBox(height: 14),
+
+                // 3b. Date of Birth Input
+                _buildFieldLabel('Date of Birth'),
+                const SizedBox(height: 4),
+                GestureDetector(
+                  key: const Key('signup_dob_field'),
+                  onTap: _pickDateOfBirth,
+                  child: AbsorbPointer(
+                    child: TextField(
+                      controller: _dobController,
+                      readOnly: true,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        color: const Color(0xFF0F172A),
+                      ),
+                      decoration: InputDecoration(
+                        hintText: 'DD/MM/YYYY',
+                        hintStyle: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          color: const Color(0xFF94A3B8),
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.calendar_today_outlined,
+                          size: 18,
+                          color: Color(0xFF94A3B8),
+                        ),
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide(
+                            color: _dobError != null ? const Color(0xFFBA1A1A) : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: Color(0xFF28006D), width: 1.5),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (_dobError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 4),
+                    child: Text(
+                      _dobError!,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: const Color(0xFFBA1A1A),
+                      ),
+                    ),
+                  ),
+
+                const SizedBox(height: 14),
+
+                // 3c. Gender Selection
+                _buildFieldLabel('Gender'),
+                const SizedBox(height: 4),
+                DropdownButtonFormField<String>(
+                  key: const Key('signup_gender_field'),
+                  initialValue: _selectedGender,
+                  decoration: InputDecoration(
+                    hintText: 'Select gender',
+                    hintStyle: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      color: const Color(0xFF94A3B8),
+                    ),
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide(
+                        color: _genderError != null ? const Color(0xFFBA1A1A) : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFF28006D), width: 1.5),
+                    ),
+                  ),
+                  items: _genderOptions
+                      .map((g) => DropdownMenuItem(
+                            value: g['value'],
+                            child: Text(g['label']!),
+                          ))
+                      .toList(),
+                  onChanged: (value) {
+                    setState(() {
+                      _selectedGender = value;
+                      _genderError = null;
+                    });
+                  },
+                ),
+                if (_genderError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, left: 4),
+                    child: Text(
+                      _genderError!,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: const Color(0xFFBA1A1A),
+                      ),
+                    ),
+                  ),
+
+                const SizedBox(height: 14),
+
+                // 3d. Address Section
+                _buildFieldLabel('Address'),
+                const SizedBox(height: 4),
+                TextField(
+                  key: const Key('signup_address_line1'),
+                  controller: _addressLineController,
+                  style: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF0F172A)),
+                  decoration: InputDecoration(
+                    hintText: 'Address line',
+                    hintStyle: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF94A3B8)),
+                    filled: true,
+                    fillColor: Colors.white,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: Color(0xFF28006D), width: 1.5),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('signup_city'),
+                        controller: _cityController,
+                        style: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF0F172A)),
+                        decoration: InputDecoration(
+                          hintText: 'City',
+                          hintStyle: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF94A3B8)),
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFF28006D), width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        key: const Key('signup_state'),
+                        controller: _stateController,
+                        style: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF0F172A)),
+                        decoration: InputDecoration(
+                          hintText: 'State',
+                          hintStyle: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF94A3B8)),
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFF28006D), width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('signup_postal_code'),
+                        controller: _postalCodeController,
+                        style: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF0F172A)),
+                        decoration: InputDecoration(
+                          hintText: 'Postal code',
+                          hintStyle: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF94A3B8)),
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFF28006D), width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        key: const Key('signup_country'),
+                        controller: _countryController,
+                        style: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF0F172A)),
+                        decoration: InputDecoration(
+                          hintText: 'Country',
+                          hintStyle: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF94A3B8)),
+                          filled: true,
+                          fillColor: Colors.white,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFF28006D), width: 1.5),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
 
                 const SizedBox(height: 14),

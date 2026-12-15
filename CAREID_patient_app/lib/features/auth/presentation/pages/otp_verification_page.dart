@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -785,13 +785,13 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
 
                 const SizedBox(height: 12),
 
-                // "Redirecting to your Health Vault..."
+                // "Redirecting to CareID..."
                 ShaderMask(
                   shaderCallback: (bounds) => const LinearGradient(
                     colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
                   ).createShader(bounds),
                   child: Text(
-                    'Redirecting to your Health Vault...',
+                    'Redirecting to CareID...',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.inter(
                       fontSize: 16,

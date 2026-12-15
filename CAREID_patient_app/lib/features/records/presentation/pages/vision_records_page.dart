@@ -1,4 +1,4 @@
-import 'dart:ui';
+﻿import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -21,7 +21,7 @@ import '../../../../core/state/app_data_sync_manager.dart';
 ///
 /// Features:
 /// - Fixed Frosted Top App Bar ("Vision Records", back navigation, action buttons)
-/// - Encrypted CareID Vault Banner (Total Records: 1, Last Sync: 12m, Live)
+/// - Encrypted CareID Banner (Total Records: 1, Last Sync: 12m, Live)
 /// - Search records and Filter bar
 /// - Horizontal Category Pills (All Records, Lab Reports, Prescriptions, Vision, Vaccinations)
 /// - Recent History Section with Vision item:
@@ -430,7 +430,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Care ID Vault Encrypted Status Banner (Figma node 20:21303)
+                    // CareID Encrypted Status Banner (Figma node 20:21303)
                     _buildVaultStatusBanner(),
 
                     const SizedBox(height: 20),
@@ -790,7 +790,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
     );
   }
 
-  /// Care ID Vault Encrypted Status Banner (Figma node 20:21303)
+  /// CareID Encrypted Status Banner (Figma node 20:21303)
   Widget _buildVaultStatusBanner() {
     return Container(
       width: double.infinity,
@@ -862,7 +862,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'CARE ID VAULT',
+                        'CareID',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,

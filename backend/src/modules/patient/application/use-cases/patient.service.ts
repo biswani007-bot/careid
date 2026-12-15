@@ -551,12 +551,33 @@ export class PatientService {
       throw new NotFoundException('Patient profile not found');
     }
 
-    await this.patientRepository.updateProfile(profile.id, {
-      bloodGroup: dto.bloodGroup,
-      knownAllergies: dto.knownAllergies,
-      chronicConditions: dto.chronicConditions,
-      disabilities: dto.disabilities,
-    } as any);
+    const updateData: Record<string, any> = {};
+    if (dto.bloodGroup !== undefined) updateData.bloodGroup = dto.bloodGroup;
+    if (dto.knownAllergies !== undefined) updateData.knownAllergies = dto.knownAllergies;
+    if (dto.chronicConditions !== undefined) updateData.chronicConditions = dto.chronicConditions;
+    if (dto.disabilities !== undefined) updateData.disabilities = dto.disabilities;
+    if (dto.heightCm !== undefined) updateData.heightCm = dto.heightCm;
+    if (dto.weightKg !== undefined) updateData.weightKg = dto.weightKg;
+    if (dto.currentMedications !== undefined) {
+      updateData.currentMedications = dto.currentMedications.map((m) => ({
+        name: m.name,
+        ...(m.strength !== undefined ? { strength: m.strength } : {}),
+        ...(m.dosage !== undefined ? { dosage: m.dosage } : {}),
+        ...(m.frequency !== undefined ? { frequency: m.frequency } : {}),
+        ...(m.timing !== undefined ? { timing: m.timing } : {}),
+        ...(m.schedule !== undefined ? { schedule: m.schedule } : {}),
+      }));
+    }
+    if (dto.previousSurgeries !== undefined) {
+      updateData.previousSurgeries = dto.previousSurgeries.map((s) => ({
+        name: s.name,
+        ...(s.year !== undefined ? { year: s.year } : {}),
+        ...(s.notes !== undefined ? { notes: s.notes } : {}),
+      }));
+    }
+    if (dto.familyHealthHistory !== undefined) updateData.familyHealthHistory = dto.familyHealthHistory;
+
+    await this.patientRepository.updateProfile(profile.id, updateData as any);
 
     await this.patientRepository.createProfileAuditLog(profile.id, 'MEDICAL_SUMMARY_UPDATED', undefined, undefined, undefined, userId);
     return { message: 'Medical summary updated successfully' };
@@ -950,6 +971,11 @@ export class PatientService {
       knownAllergies: profile.knownAllergies || [],
       chronicConditions: profile.chronicConditions || [],
       disabilities: profile.disabilities || [],
+      heightCm: profile.heightCm ?? undefined,
+      weightKg: profile.weightKg ?? undefined,
+      currentMedications: Array.isArray(profile.currentMedications) ? profile.currentMedications : [],
+      previousSurgeries: Array.isArray(profile.previousSurgeries) ? profile.previousSurgeries : [],
+      familyHealthHistory: profile.familyHealthHistory || [],
       prefContactMethod: profile.prefContactMethod || undefined,
       emailNotifications: profile.emailNotifications ?? true,
       smsNotifications: profile.smsNotifications ?? true,

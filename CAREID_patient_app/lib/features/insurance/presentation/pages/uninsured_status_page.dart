@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -335,7 +335,7 @@ class UninsuredStatusPage extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'You currently have no active health or dental insurance policy linked to your Care ID vault.',
+                    'You currently have no active health or dental insurance policy linked to CareID.',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.plusJakartaSans(
                       fontWeight: FontWeight.w400,
@@ -955,7 +955,7 @@ class UninsuredStatusPage extends StatelessWidget {
           const Icon(Icons.lock_outline, size: 14, color: Color(0xFF494552)),
           const SizedBox(width: 8),
           Text(
-            'Protected by 256-bit HIPAA compliant Care ID Vault',
+            'Protected by 256-bit HIPAA compliant CareID',
             style: GoogleFonts.plusJakartaSans(
               fontWeight: FontWeight.w400,
               fontSize: 11,

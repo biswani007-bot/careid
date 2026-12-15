@@ -1,4 +1,4 @@
-import 'dart:ui';
+﻿import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -744,7 +744,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            'Connected to Your Care ID Vault',
+                            'Connected to CareID',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,

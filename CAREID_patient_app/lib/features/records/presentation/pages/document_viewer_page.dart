@@ -1,4 +1,4 @@
-import 'dart:ui';
+﻿import 'dart:ui';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -142,7 +142,7 @@ class _DocumentViewerPageState extends State<DocumentViewerPage> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Downloading $title from Care ID Vault...',
+                'Downloading $title from CareID...',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 14,
                   fontWeight: FontWeight.w500,

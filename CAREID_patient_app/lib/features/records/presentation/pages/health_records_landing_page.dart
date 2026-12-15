@@ -1,4 +1,4 @@
-import 'dart:ui';
+﻿import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -87,7 +87,7 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Add clinical documents, lab reports, imaging scans, or prescriptions to your encrypted Care ID vault.',
+                'Add clinical documents, lab reports, imaging scans, or prescriptions to your encrypted CareID.',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 14,
                   color: const Color(0xFF494552),

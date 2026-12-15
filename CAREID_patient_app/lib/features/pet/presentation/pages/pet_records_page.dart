@@ -1,4 +1,4 @@
-import 'dart:ui';
+﻿import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -301,7 +301,7 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
             res.errorMessage ?? 'Your session has expired. Please sign in again.';
       } else {
         _errorMessage =
-            res.errorMessage ?? 'Unable to connect to Pet Health Vault';
+            res.errorMessage ?? 'Unable to connect to Pet CareID';
       }
     });
   }
@@ -589,7 +589,7 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Add your family pets to maintain digital immunization records, breed details, and clinical notes in your Care ID vault.',
+            'Add your family pets to maintain digital immunization records, breed details, and clinical notes in CareID.',
             textAlign: TextAlign.center,
             style: GoogleFonts.plusJakartaSans(
               fontSize: 13,

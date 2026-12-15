@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+﻿import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -814,7 +814,7 @@ Shared via CareID Mobile
           ),
         ),
         content: Text(
-          'Are you sure you want to delete "${policy.providerName}" (${policy.maskedPolicyNumber}) from your CareID Vault? This will remove the card record from the backend.',
+          'Are you sure you want to delete "${policy.providerName}" (${policy.maskedPolicyNumber}) from CareID? This will remove the card record from the backend.',
           style: GoogleFonts.plusJakartaSans(fontSize: 14),
         ),
         actions: [

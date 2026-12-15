@@ -4,6 +4,10 @@ export class UserEntity {
   email?: string | null;
   passwordHash?: string | null;
   status!: 'ACTIVE' | 'INACTIVE' | 'BLOCKED';
+  accountVerificationStatus?: string;
+  accountVerifiedAt?: Date | null;
+  accountVerificationMethod?: string | null;
+  accountVerifiedById?: string | null;
   createdAt!: Date;
   updatedAt!: Date;
 }
