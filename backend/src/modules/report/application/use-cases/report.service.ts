@@ -34,6 +34,7 @@ import { QrService } from '@modules/qr/application/use-cases/qr.service';
 import { QrEntityType } from '@modules/qr/presentation/dto/generate-qr.dto';
 import { ClinicalPdfBuilder } from '@common/utils/clinical-pdf.builder';
 import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
+import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
 
 @Injectable()
 export class ReportService {
@@ -46,6 +47,8 @@ export class ReportService {
     private readonly b2StorageService?: B2StorageService,
     @Optional()
     private readonly scopeService?: ClinicalSubjectScopeService,
+    @Optional()
+    private readonly doctorAccessService?: DoctorPatientAccessService,
   ) {}
 
 
@@ -844,6 +847,7 @@ export class ReportService {
     format: 'PDF' | 'CSV' = 'PDF',
     category?: string,
     subject?: { familyMemberId?: string; recipientType?: string },
+    patientId?: string,
   ): Promise<{ buffer?: Buffer; csv?: string }> {
     const upperRoles = (caller.roles || []).map((r) => r.toUpperCase());
     if (upperRoles.some((r) => ['VETERINARIAN', 'DOCTOR_VET', 'VET'].includes(r))) {
@@ -855,7 +859,30 @@ export class ReportService {
 
     let rawReports: any[] = [];
     if (isDoctorOrAdmin) {
-      if (typeof this.repository.findAllReports === 'function') {
+      if (patientId && patientId.trim()) {
+        const cleanPatientId = patientId.trim();
+        let resolvedProfileId = cleanPatientId;
+        if (this.doctorAccessService) {
+          const access = await this.doctorAccessService.verifyAccess(
+            caller.userId,
+            cleanPatientId,
+            caller.roles,
+            { familyMemberId: subject?.familyMemberId || null },
+          );
+          if (access?.patient?.id) {
+            resolvedProfileId = access.patient.id;
+          }
+        }
+        const resolvedFmId =
+          subject?.recipientType?.toUpperCase() === 'FAMILY_MEMBER' && subject?.familyMemberId
+            ? subject.familyMemberId
+            : subject?.familyMemberId || null;
+        rawReports = await this.repository.findReportsByProfile(
+          resolvedProfileId,
+          category,
+          resolvedFmId,
+        );
+      } else if (typeof this.repository.findAllReports === 'function') {
         rawReports = await this.repository.findAllReports(category, 100);
       } else {
         rawReports = [];
@@ -885,17 +912,22 @@ export class ReportService {
       return { buffer };
     }
 
-    // CSV
+    // CSV (RFC 4180 quoting + formula-injection neutralization)
+    const escapeCsvCell = (value: unknown): string => {
+      const str = value === null || value === undefined ? '' : String(value);
+      const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const headers = ['ID', 'Title', 'Category', 'Status', 'Report Date', 'Doctor', 'Facility', 'Verified By'];
     const rows = reports.map((r) => [
-      r.id,
-      `"${(r.title || '').replace(/"/g, '""')}"`,
-      r.category || '',
-      r.status || '',
-      r.reportDate || '',
-      `"${(r.doctorName || r.prescribedBy || '').replace(/"/g, '""')}"`,
-      `"${(r.facilityName || '').replace(/"/g, '""')}"`,
-      r.verifiedBy || '',
+      escapeCsvCell(r.id),
+      escapeCsvCell(r.title || ''),
+      escapeCsvCell(r.category || ''),
+      escapeCsvCell(r.status || ''),
+      escapeCsvCell(r.reportDate || ''),
+      escapeCsvCell(r.doctorName || r.prescribedBy || ''),
+      escapeCsvCell(r.facilityName || ''),
+      escapeCsvCell(r.verifiedBy || ''),
     ]);
     const csv = [headers.join(','), ...rows.map((row) => row.join(','))].join('\n');
     return { csv };

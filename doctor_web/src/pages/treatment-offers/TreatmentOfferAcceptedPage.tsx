@@ -256,7 +256,9 @@ export const TreatmentOfferAcceptedPage: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <span className="text-slate-400 font-bold uppercase text-[10px] block">Patient</span>
-                  <span className="font-bold text-[#0f172a]">{offer.patientName} ({offer.patientCid})</span>
+                  <span className="font-bold text-[#0f172a]">
+                    {offer.patientCid ? `${offer.patientName} (${offer.patientCid})` : offer.patientName || 'Patient'}
+                  </span>
                 </div>
                 <div>
                   <span className="text-slate-400 font-bold uppercase text-[10px] block">Procedure</span>
@@ -279,7 +281,7 @@ export const TreatmentOfferAcceptedPage: React.FC = () => {
                 </div>
                 <div className="flex justify-between text-emerald-600 font-semibold">
                   <span>Settlement Discount ({discountPercent}%):</span>
-                  <span>-${Number(offer.calculatedDiscount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span>{offer.calculatedDiscount > 0 ? `-$${Number(offer.calculatedDiscount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'None'}</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-100 pt-1 font-bold text-slate-800">
                   <span>Net Patient Responsibility:</span>
@@ -326,7 +328,7 @@ export const TreatmentOfferAcceptedPage: React.FC = () => {
           <Link to="/patients" className="hover:text-slate-800 transition-colors">Patients</Link>
           <span>/</span>
           <Link to={offer.patientId ? `/patients/${encodeURIComponent(offer.patientId)}` : '/patients'} className="hover:text-slate-800 transition-colors">
-            {offer.patientName} ({offer.patientCid})
+            {offer.patientCid ? `${offer.patientName} (${offer.patientCid})` : offer.patientName || 'Patient'}
           </Link>
           <span>/</span>
           <Link to={offer.patientId ? `/patients/${encodeURIComponent(offer.patientId)}/financing` : '/treatment-offers'} className="hover:text-slate-800 transition-colors">
@@ -380,16 +382,16 @@ export const TreatmentOfferAcceptedPage: React.FC = () => {
                 <span className="bg-[#fef2f2] text-[#991b1b] border border-[#fecaca] text-[12px] font-semibold px-2.5 py-0.5 rounded-full">
                   {offer.insuranceStatus}
                 </span>
-                <span className="text-xs text-slate-400 font-mono">CID: {offer.patientCid}</span>
+                <span className="text-xs text-slate-400 font-mono">CID: {offer.patientCid || '—'}</span>
               </div>
               <div className="flex items-center gap-2 text-[13px] text-[#64748b] font-medium flex-wrap">
-                <span>Age: {offer.patientAge} {offer.patientGender}</span>
+                <span>Age: {offer.patientAge || '—'} {offer.patientGender || ''}</span>
                 <span>•</span>
-                <span>Blood: {offer.patientBlood}</span>
+                <span>Blood: {offer.patientBlood || '—'}</span>
                 <span>•</span>
                 <span className="flex items-center gap-1 text-[#e11d48] font-semibold">
                   <AlertTriangle className="w-3.5 h-3.5" />
-                  Allergies: {offer.patientAllergy} (Severe)
+                  Allergies: {offer.patientAllergy || 'No known allergies'}
                 </span>
                 <span>•</span>
                 <span className="text-slate-700 font-semibold">Clinical Target: {offer.procedureName}</span>
@@ -724,7 +726,11 @@ export const TreatmentOfferAcceptedPage: React.FC = () => {
                       Hospital Policy Applied
                     </span>
                   </div>
-                  <span className="font-bold text-emerald-700">-${Number(offer.calculatedDiscount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span className="font-bold text-emerald-700">
+                    {offer.calculatedDiscount > 0
+                      ? `-$${Number(offer.calculatedDiscount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : 'None'}
+                  </span>
                 </div>
 
                 <div className="flex justify-between items-center py-1">

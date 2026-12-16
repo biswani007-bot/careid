@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowLeft,
-  ArrowRight,
   Check,
   Contrast,
   Download,
@@ -13,7 +12,6 @@ import {
   RotateCcw,
   RotateCw,
   Scan,
-  Search,
   Sparkles,
   User,
   ZoomIn,
@@ -22,11 +20,10 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { ApiError } from '@/services/apiClient';
+import { apiClient, ApiError, triggerBrowserDownload } from '@/services/apiClient';
 import { patientService, MedicalRecord, PatientProfileDetail, MedicalAttachment } from '@/services/patientService';
 import { reportService } from '@/services/reportService';
-import { authService } from '@/services/authService';
-import { usePatientList } from '@/hooks/usePatients';
+import { ClinicalRecordPatientSelector } from '@/components/ClinicalRecordPatientSelector';
 import { getSafeReturnTo } from '@/utils/clinicalSubject';
 import { ImagingRecordPrintView } from './ImagingRecordPrintView';
 
@@ -181,17 +178,6 @@ export const RadiologyViewerPage: React.FC = () => {
   const familyMemberIdParam = searchParams.get('familyMemberId')?.trim() || undefined;
   const activePatientId = patientIdParam ? patientIdParam.trim() : undefined;
   const returnTo = getSafeReturnTo(searchParams);
-
-  // Search state for patient directory selector
-  const [patientSearchTerm, setPatientSearchTerm] = useState('');
-  const {
-    patients: searchablePatients,
-    isLoading: isSearchPatientsLoading,
-    error: searchPatientsError,
-  } = usePatientList({
-    q: patientSearchTerm.trim() || undefined,
-    limit: 25,
-  });
 
   // Viewer image state
   const [zoomLevel, setZoomLevel] = useState(100);
@@ -379,23 +365,9 @@ export const RadiologyViewerPage: React.FC = () => {
     }
 
     setIsAttachmentLoading(true);
-    const envUrl =
-      (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
-      'https://careapi.vnvision.in';
-    const baseUrl = envUrl.replace(/\/+$/, '');
-    const cleanPath = storageUrl.replace(/^\/+/, '');
-    const fullUrl = storageUrl.startsWith('http') ? storageUrl : `${baseUrl}/${cleanPath}`;
-
-    const token = authService.getAccessToken();
-    const headers: Record<string, string> = { Accept: '*/*' };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-
-    fetch(fullUrl, { headers })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to stream attachment`);
-        const blob = await res.blob();
+    apiClient
+      .download(storageUrl, { headers: { Accept: '*/*' } })
+      .then(({ blob }) => {
         if (active) {
           const url = URL.createObjectURL(blob);
           blobUrlRef.current = url;
@@ -463,27 +435,12 @@ export const RadiologyViewerPage: React.FC = () => {
   const handleDownloadAttachment = async () => {
     if (!activeAttachment?.fileName) return;
     try {
-      const envUrl =
-        (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE_URL) ||
-        'https://careapi.vnvision.in';
-      const baseUrl = envUrl.replace(/\/+$/, '');
-      const fullUrl = `${baseUrl}/api/v1/attachments/file/${encodeURIComponent(activeAttachment.fileName)}`;
-
-      const token = authService.getAccessToken();
-      const headers: Record<string, string> = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const res = await fetch(fullUrl, { headers });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      const downloadUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = downloadUrl;
-      link.download = activeAttachment.originalName || activeAttachment.fileName || 'imaging_document';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      const storageUrl = `/api/v1/attachments/file/${encodeURIComponent(activeAttachment.fileName)}`;
+      const { blob, filename } = await apiClient.download(storageUrl);
+      triggerBrowserDownload(
+        blob,
+        activeAttachment.originalName || activeAttachment.fileName || filename || 'imaging_document'
+      );
     } catch (err) {
       console.error('[RadiologyViewer] Attachment download error:', err);
     }
@@ -494,116 +451,24 @@ export const RadiologyViewerPage: React.FC = () => {
   // --------------------------------------------------------------------------
   if (!activePatientId) {
     return (
-      <div className="w-full space-y-6">
-        <div className="bg-white border border-[#cbc4d4] rounded-2xl p-6 shadow-sm space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#e1e3e4]">
-            <div className="space-y-1">
-              <h2 className="text-xl font-bold text-[#191c1d] flex items-center gap-2">
-                <User className="size-5 text-[#28006d]" />
-                <span>Select Patient to View Imaging Records</span>
-              </h2>
-              <p className="text-xs text-[#494552]">
-                CareID requires an explicit clinical patient context. Select a patient from your authorized clinical registry to view radiographic and diagnostic imaging records.
-              </p>
-            </div>
-          </div>
-
-          {/* Search Bar */}
-          <div className="relative">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#7a7583]" />
-            <input
-              type="text"
-              value={patientSearchTerm}
-              onChange={(e) => setPatientSearchTerm(e.target.value)}
-              placeholder="Search patients by name, CareID (e.g. PT-...), or phone number..."
-              className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-[#cbc4d4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#28006d] transition-all"
-            />
-          </div>
-
-          {/* Patient Directory */}
-          {isSearchPatientsLoading ? (
-            <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
-              <Loader2 className="size-6 animate-spin text-[#28006d]" />
-              <span className="text-xs font-medium">Searching patient directory...</span>
-            </div>
-          ) : searchPatientsError ? (
-            <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-center gap-2">
-              <AlertCircle className="size-4 shrink-0" />
-              <span>{searchPatientsError}</span>
-            </div>
-          ) : searchablePatients.length === 0 ? (
-            <div className="py-10 text-center text-slate-500 space-y-2 border border-dashed border-[#cbc4d4] rounded-xl">
-              <User className="size-8 mx-auto text-slate-300" />
-              <p className="text-sm font-semibold text-[#191c1d]">No patients found matching your search</p>
-              <p className="text-xs text-[#7a7583]">Try a different search term or clear the search input.</p>
-            </div>
-          ) : (
-            <div className="divide-y divide-[#e1e3e4] border border-[#e1e3e4] rounded-xl overflow-hidden">
-              {searchablePatients.map((p) => (
-                <div
-                  key={p.id}
-                  className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50 transition-colors"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="size-10 rounded-full bg-[#3f1d8b]/10 text-[#28006d] font-bold text-sm flex items-center justify-center shrink-0">
-                      {p.fullName ? p.fullName.slice(0, 2).toUpperCase() : 'PT'}
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-semibold text-sm text-[#191c1d]">{p.fullName}</span>
-                        <span className="bg-[#3f1d8b]/15 text-[#28006d] text-xs font-semibold px-2 py-0.5 rounded">
-                          #{p.patientNumber || p.id.slice(0, 8)}
-                        </span>
-                      </div>
-                      <div className="text-xs text-[#494552] flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5">
-                        <span>Phone: {p.phone || 'N/A'}</span>
-                        <span>•</span>
-                        <span>Gender: {p.gender || 'N/A'}</span>
-                        {p.dateOfBirth && (
-                          <>
-                            <span>•</span>
-                            <span>DOB: {String(p.dateOfBirth).substring(0, 10)}</span>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                    <Link
-                      to={`/patients/${p.id}`}
-                      className="px-3 py-1.5 rounded-lg border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors"
-                    >
-                      View Profile
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const isFamily =
-                          p.clinicalSubjectType === 'FAMILY_MEMBER' ||
-                          p.subjectType === 'FAMILY_MEMBER' ||
-                          Boolean(p.familyMemberId);
-                        const nextParams: Record<string, string> = {
-                          patientId: p.id,
-                          clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
-                        };
-                        if (isFamily && p.familyMemberId) {
-                          nextParams.familyMemberId = p.familyMemberId;
-                        }
-                        setSearchParams(nextParams);
-                      }}
-                      className="px-3.5 py-1.5 rounded-lg bg-[#28006d] hover:bg-[#3f1d8b] text-white text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-xs cursor-pointer"
-                    >
-                      <span>Select Patient</span>
-                      <ArrowRight className="size-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+      <ClinicalRecordPatientSelector
+        title="Select Patient to View Imaging Records"
+        description="CareID requires an explicit clinical patient context. Select a patient from your authorized clinical registry to view radiographic and diagnostic imaging records."
+        onSelectPatient={(p) => {
+          const isFamily =
+            p.clinicalSubjectType === 'FAMILY_MEMBER' ||
+            p.subjectType === 'FAMILY_MEMBER' ||
+            Boolean(p.familyMemberId);
+          const nextParams: Record<string, string> = {
+            patientId: p.id,
+            clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+          };
+          if (isFamily && p.familyMemberId) {
+            nextParams.familyMemberId = p.familyMemberId;
+          }
+          setSearchParams(nextParams);
+        }}
+      />
     );
   }
 

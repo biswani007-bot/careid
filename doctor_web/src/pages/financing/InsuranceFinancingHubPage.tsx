@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { usePatientProfile } from '@/hooks/usePatients';
+import { formatBloodGroup } from '@/utils/enumFormatters';
 import { calculateAge } from '@/services/patientService';
 import { consultationService, ConsultationItem } from '@/services/consultationService';
 import {
@@ -47,113 +48,63 @@ interface FinancingPackage {
   isPopular?: boolean;
 }
 
-const FINANCING_PACKAGES: FinancingPackage[] = [
-  {
-    id: 'careid-0',
-    name: 'Care ID In-House 0% APR',
-    partnerTag: 'CARE ID DIRECT',
-    tagColor: 'text-[#3f1d8b]',
-    badge: '0% APR',
-    badgeBg: 'bg-[#f3e8ff]',
-    badgeColor: 'text-[#3f1d8b]',
-    monthlyAmount: 368.33,
-    monthlyAmountDisplay: '$368.33',
-    termMonths: 12,
-    termMonthsDisplay: '12 Months Fixed',
-    totalPayable: 4420.0,
-    totalPayableDisplay: '$4,420.00',
-    apr: 0.0,
-    aprDisplay: '0.0% APR Fixed Rate',
-    enrollmentFee: '$0 Fee: Zero enrollment, zero early payoff penalty',
-    penaltyFee: 'None (Pay anytime without fee)',
-    availableCredit: 'Up to $6,000.00',
-    creditStatus: 'Pre-Qualified Instant Soft Check',
-    creditStatusColor: 'text-[#047857]',
-    isPopular: true,
-  },
-  {
-    id: 'healthpay-bridge',
-    name: 'HealthPay Bridge Credit Line',
-    partnerTag: 'HEALTHPAY PARTNER',
-    tagColor: 'text-[#64748b]',
-    badge: 'Flexible 24-36 Mo',
-    badgeBg: 'bg-[#f0fdfa]',
-    badgeColor: 'text-[#0f766e]',
-    monthlyAmount: 198.5,
-    monthlyAmountDisplay: '$198.50',
-    termMonths: 24,
-    termMonthsDisplay: '24 Months Term',
-    totalPayable: 4764.0,
-    totalPayableDisplay: '$4,764.00',
-    apr: 5.9,
-    aprDisplay: '5.9% Fixed APR',
-    enrollmentFee: '$25 Annual Servicing Fee (Waived Year 1)',
-    penaltyFee: 'None',
-    availableCredit: 'Up to $15,000.00',
-    creditStatus: 'Subject to Credit Review',
-    creditStatusColor: 'text-[#0f766e]',
-    isPopular: false,
-  },
-  {
-    id: 'medpay-flex',
-    name: 'MedPay Flex Split-Tier',
-    partnerTag: 'MEDPAY NETWORK',
-    tagColor: 'text-[#64748b]',
-    badge: 'Lowest Monthly',
-    badgeBg: 'bg-[#f1f5f9]',
-    badgeColor: 'text-[#334155]',
-    monthlyAmount: 141.2,
-    monthlyAmountDisplay: '$141.20',
-    termMonths: 36,
-    termMonthsDisplay: '36 Months Term',
-    totalPayable: 5083.2,
-    totalPayableDisplay: '$5,083.20',
-    apr: 9.9,
-    aprDisplay: '9.9% APR Fixed Term Loan',
-    enrollmentFee: '$0 Down Payment at clinical discharge',
-    penaltyFee: 'None',
-    availableCredit: 'Up to $10,000.00',
-    creditStatus: 'Instant Check Eligible',
-    creditStatusColor: 'text-[#1e293b]',
-    isPopular: false,
-  },
-];
-
 export const InsuranceFinancingHubPage: React.FC = () => {
   const navigate = useNavigate();
-  const { id } = useParams<{ id: string }>();
+  const { id, familyMemberId } = useParams<{ id?: string; familyMemberId?: string }>();
+  const profileLookupId = familyMemberId ? `family:${familyMemberId}` : id;
 
   // Fetch real patient profile from backend API
-  const { patient: livePatient } = usePatientProfile(id);
+  const {
+    patient: livePatient,
+    isLoading: isPatientLoading,
+    error: patientError,
+  } = usePatientProfile(profileLookupId);
   const [activeConsultation, setActiveConsultation] = useState<ConsultationItem | null>(null);
   const [latestOffer, setLatestOffer] = useState<TreatmentOfferDTO | null>(null);
   const [boundFinancing, setBoundFinancing] = useState<BoundFinancingOfferDTO | null>(null);
   const [hubCurrency, setHubCurrency] = useState<string>('USD');
 
   useEffect(() => {
-    if (id) {
-      consultationService.listConsultations().then((items) => {
-        const matching = items.find((c) => c.patientProfileId === id);
+    const targetPatientId = livePatient?.bookingAccountId || livePatient?.patientProfileId || id;
+    if (!targetPatientId && !familyMemberId) return;
+
+    consultationService
+      .listConsultations()
+      .then((items) => {
+        const matching = items.find((c) => {
+          const cFmId = (c as ConsultationItem & { familyMemberId?: string }).familyMemberId;
+          return familyMemberId
+            ? cFmId === familyMemberId
+            : c.patientProfileId === targetPatientId && !cFmId;
+        });
         if (matching) {
           setActiveConsultation(matching);
           if ((matching as any).currency) setHubCurrency((matching as any).currency);
         }
-      }).catch(() => {});
+      })
+      .catch(() => {});
 
-      treatmentOfferService.listTreatmentOffers({ patientId: id, limit: 1 })
+    if (targetPatientId) {
+      treatmentOfferService
+        .listTreatmentOffers({ patientId: targetPatientId, limit: 1 })
         .then((res) => {
           const first = res.data?.[0];
           if (first) {
             setLatestOffer(first);
             if (first.currency) setHubCurrency(first.currency);
-            treatmentOfferService.getBoundFinancing(first.id)
-              .then(setBoundFinancing)
-              .catch(() => setBoundFinancing(null));
+            if (first.financingEligible) {
+              treatmentOfferService
+                .getBoundFinancing(first.id)
+                .then(setBoundFinancing)
+                .catch(() => setBoundFinancing(null));
+            } else {
+              setBoundFinancing(null);
+            }
           }
         })
         .catch(() => {});
     }
-  }, [id]);
+  }, [id, familyMemberId, livePatient?.bookingAccountId, livePatient?.patientProfileId]);
 
   const baselineFee = latestOffer?.grossEstimate ?? 0;
   const discountAmount = latestOffer?.discountAmount ?? 0;
@@ -189,16 +140,16 @@ export const InsuranceFinancingHubPage: React.FC = () => {
     statusBadge: livePatient?.insurancePolicy?.status
       ? `Active (${livePatient.insurancePolicy.providerName})`
       : 'Self-Pay / Non-Insured',
-    allergy: livePatient?.knownAllergies?.length
-      ? livePatient.knownAllergies.join(', ')
+    allergy: livePatient?.knownAllergies?.filter(Boolean).length
+      ? livePatient.knownAllergies.filter(Boolean).join(', ')
       : 'No known allergies documented',
-    pendingProcedure: activeConsultation?.procedureName || activeConsultation?.title || 'Diagnostic Evaluation & Angiogram',
-    cptCode: activeConsultation?.cptCode || '#93458 • Clinical Evaluation',
+    pendingProcedure: activeConsultation?.procedureName || activeConsultation?.title || latestOffer?.procedures?.[0]?.procedureName || 'Clinical Evaluation',
+    cptCode: activeConsultation?.cptCode || latestOffer?.procedures?.[0]?.procedureCode || 'Pending Procedure',
   };
 
   // State: dynamic financing packages loaded from database
-  const [livePackages, setLivePackages] = useState<FinancingPackage[]>(FINANCING_PACKAGES);
-  const [selectedPackageId, setSelectedPackageId] = useState<string>('careid-0');
+  const [livePackages, setLivePackages] = useState<FinancingPackage[]>([]);
+  const [selectedPackageId, setSelectedPackageId] = useState<string>('');
 
   useEffect(() => {
     let active = true;
@@ -209,8 +160,18 @@ export const InsuranceFinancingHubPage: React.FC = () => {
         const principal = netPrincipal > 0 ? netPrincipal : 0;
         const mapped: FinancingPackage[] = pkgs.map((p, idx) => {
           const tenure = p.tenureMonths?.[0] || 12;
-          const total = principal * (1 + (p.apr / 100) * (tenure / 12));
-          const monthly = total / tenure;
+          const downPayment = principal * ((p.minDownPaymentPercent || 0) / 100);
+          const financedPrincipal = Math.max(principal - downPayment, 0);
+          const monthlyRate = p.apr > 0 ? p.apr / 12 / 100 : 0;
+          const rawMonthly =
+            financedPrincipal <= 0
+              ? 0
+              : monthlyRate === 0
+              ? financedPrincipal / tenure
+              : (financedPrincipal * monthlyRate * Math.pow(1 + monthlyRate, tenure)) /
+                (Math.pow(1 + monthlyRate, tenure) - 1);
+          const monthly = Math.round(rawMonthly * 100) / 100;
+          const total = Math.round((monthly * tenure + downPayment + (p.processingFee || 0)) * 100) / 100;
           return {
             id: p.code.toLowerCase(),
             name: p.name,
@@ -219,11 +180,11 @@ export const InsuranceFinancingHubPage: React.FC = () => {
             badge: p.apr === 0 ? '0% APR' : `${p.apr}% APR`,
             badgeBg: p.apr === 0 ? 'bg-[#f3e8ff]' : 'bg-[#f0fdfa]',
             badgeColor: p.apr === 0 ? 'text-[#3f1d8b]' : 'text-[#0f766e]',
-            monthlyAmount: Math.round(monthly * 100) / 100,
+            monthlyAmount: monthly,
             monthlyAmountDisplay: formatFacilityCurrency(monthly, hubCurrency),
             termMonths: tenure,
             termMonthsDisplay: `${tenure} Months Term`,
-            totalPayable: Math.round(total * 100) / 100,
+            totalPayable: total,
             totalPayableDisplay: formatFacilityCurrency(total, hubCurrency),
             apr: p.apr,
             aprDisplay: `${p.apr}% APR Fixed Rate`,
@@ -236,7 +197,7 @@ export const InsuranceFinancingHubPage: React.FC = () => {
           };
         });
         setLivePackages(mapped);
-        setSelectedPackageId(mapped[0].id);
+        setSelectedPackageId((prev) => prev || mapped[0].id);
       })
       .catch(() => {});
     return () => {
@@ -245,7 +206,29 @@ export const InsuranceFinancingHubPage: React.FC = () => {
   }, [netPrincipal, hubCurrency]);
 
   const selectedPkg =
-    livePackages.find((pkg) => pkg.id === selectedPackageId) || livePackages[0] || FINANCING_PACKAGES[0];
+    livePackages.find((pkg) => pkg.id === selectedPackageId) ||
+    livePackages[0] || {
+      id: 'pending',
+      name: 'Pending Financing Package',
+      partnerTag: 'CARE ID',
+      tagColor: 'text-[#3f1d8b]',
+      badge: '0% APR',
+      badgeBg: 'bg-[#f3e8ff]',
+      badgeColor: 'text-[#3f1d8b]',
+      monthlyAmount: 0,
+      monthlyAmountDisplay: formatFacilityCurrency(0, hubCurrency),
+      termMonths: 12,
+      termMonthsDisplay: '12 Months Term',
+      totalPayable: 0,
+      totalPayableDisplay: formatFacilityCurrency(0, hubCurrency),
+      apr: 0,
+      aprDisplay: '0% APR',
+      enrollmentFee: 'Zero enrollment fee',
+      penaltyFee: 'None',
+      availableCredit: 'Calculated on offer',
+      creditStatus: 'Pending',
+      creditStatusColor: 'text-[#047857]',
+    };
 
   // Continue to Treatment Offer: navigates to /treatment-offers/new/step-1 passing state
   const handleContinueToTreatmentOffer = () => {
@@ -282,17 +265,49 @@ export const InsuranceFinancingHubPage: React.FC = () => {
     window.print();
   };
 
+  if (isPatientLoading) {
+    return (
+      <div className="w-full max-w-[1024px] mx-auto pt-8 px-8 space-y-6 animate-pulse">
+        <div className="h-14 bg-white border border-[#e2e8f0] rounded-2xl" />
+        <div className="h-32 bg-white border border-[#e2e8f0] rounded-2xl" />
+        <div className="h-64 bg-white border border-[#e2e8f0] rounded-2xl" />
+      </div>
+    );
+  }
+
+  if (patientError || !livePatient) {
+    return (
+      <div className="w-full max-w-xl mx-auto py-16 text-center space-y-4">
+        <h2 className="text-xl font-bold text-slate-900">
+          {patientError && /401|403|unauthorized|forbidden|access denied/i.test(patientError)
+            ? 'Access Denied — Authorization Required'
+            : 'Patient Financing Unavailable'}
+        </h2>
+        <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
+          {patientError || 'Authorized patient profile could not be resolved.'}
+        </div>
+        <button
+          type="button"
+          onClick={() => navigate('/patients')}
+          className="px-4 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors cursor-pointer"
+        >
+          Back to Patients
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div
-      className="w-full min-h-screen bg-[#f8f9fa] pb-28 text-[#191c1d]"
+      className="w-full min-h-screen bg-[#f8f9fa] pb-32 sm:pb-28 text-[#191c1d] overflow-x-hidden"
       data-node-id="1:5316"
       data-name="Care ID Doctor - Financing Options & Comparison"
     >
       {/* 1. Global Header & Patient-Contextual Breadcrumb Bar (Figma node 1:5358) */}
-      <div className="bg-white border-b border-[#e2e8f0] h-16 sticky top-0 z-30 shadow-xs">
-        <div className="max-w-[1024px] mx-auto h-full px-8 flex items-center justify-between">
+      <div className="bg-white border-b border-[#e2e8f0] min-h-16 py-2 sticky top-0 z-30 shadow-xs">
+        <div className="max-w-[1024px] mx-auto h-full px-4 sm:px-8 flex flex-wrap items-center justify-between gap-2">
           {/* Breadcrumb Navigation (Figma node 1:5359) */}
-          <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm">
+          <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0">
             <button
               type="button"
               onClick={() => navigate('/patients')}
@@ -334,7 +349,7 @@ export const InsuranceFinancingHubPage: React.FC = () => {
       </div>
 
       {/* Main Workspace Body (Figma node 1:5382) */}
-      <div className="max-w-[1024px] mx-auto pt-8 px-8 space-y-6">
+      <div className="max-w-[1024px] mx-auto pt-6 sm:pt-8 px-4 sm:px-8 space-y-6">
         {/* 2. Patient Demographics & Context Card (Figma node 1:5383) */}
         <div className="bg-white border border-[#e2e8f0] rounded-2xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-6">
           {/* Patient Details & Monogram */}
@@ -360,7 +375,7 @@ export const InsuranceFinancingHubPage: React.FC = () => {
                   <span className="text-[#94a3b8]">•</span>
                   <span>Age: {patient.demographics}</span>
                   <span className="text-[#94a3b8]">•</span>
-                  <span>Blood Group: {patient.bloodGroup}</span>
+                  <span>Blood Group: {formatBloodGroup(patient.bloodGroup, 'Not recorded')}</span>
                   <span className="text-[#94a3b8]">•</span>
                 </div>
 
@@ -422,7 +437,7 @@ export const InsuranceFinancingHubPage: React.FC = () => {
           </div>
 
           {/* Price Breakdown Pill Cards (Figma node 1:5437) */}
-          <div className="bg-[#0b0c1e]/60 backdrop-blur-md border border-white/15 rounded-xl p-3 flex items-center divide-x divide-white/15 shrink-0">
+          <div className="bg-[#0b0c1e]/60 backdrop-blur-md border border-white/15 rounded-xl p-3 flex flex-wrap sm:flex-nowrap items-center gap-3 sm:gap-0 sm:divide-x sm:divide-white/15 shrink-0">
             {/* Hospital Standard Baseline */}
             <div className="px-4 text-left">
               <p className="text-[11px] font-medium text-[#cbd5e1] leading-tight">
@@ -630,7 +645,7 @@ export const InsuranceFinancingHubPage: React.FC = () => {
         {/* 5. Detailed Side-by-Side Specifications Table (Figma node 1:5610) */}
         <div className="bg-white border border-[#e2e8f0] rounded-2xl overflow-hidden shadow-xs">
           {/* Table Header Strip (Figma node 1:5611) */}
-          <div className="bg-[#f8fafc] border-b border-[#e2e8f0] px-6 py-4 flex items-center justify-between">
+          <div className="bg-[#f8fafc] border-b border-[#e2e8f0] px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-[#1e293b] tracking-wider uppercase">
               SIDE-BY-SIDE FINANCING SPECIFICATION BREAKDOWN
             </h3>
@@ -643,279 +658,133 @@ export const InsuranceFinancingHubPage: React.FC = () => {
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="border-b border-[#e2e8f0] bg-white">
-                  <th className="py-3.5 px-6 font-bold text-[#475569] w-1/4">Metric / Term Feature</th>
-                  <th
-                    className={cn(
-                      'py-3.5 px-6 font-bold w-1/4 transition-colors',
-                      selectedPackageId === 'careid-0'
-                        ? 'bg-[#faf5ff] text-[#3f1d8b]'
-                        : 'text-[#1e293b]'
-                    )}
-                  >
-                    Care ID In-House 0% {selectedPackageId === 'careid-0' && '(Selected)'}
-                  </th>
-                  <th
-                    className={cn(
-                      'py-3.5 px-6 font-bold w-1/4 transition-colors',
-                      selectedPackageId === 'healthpay-bridge'
-                        ? 'bg-[#faf5ff] text-[#3f1d8b]'
-                        : 'text-[#1e293b]'
-                    )}
-                  >
-                    HealthPay Bridge Line {selectedPackageId === 'healthpay-bridge' && '(Selected)'}
-                  </th>
-                  <th
-                    className={cn(
-                      'py-3.5 px-6 font-bold w-1/4 transition-colors',
-                      selectedPackageId === 'medpay-flex'
-                        ? 'bg-[#faf5ff] text-[#3f1d8b]'
-                        : 'text-[#1e293b]'
-                    )}
-                  >
-                    MedPay Flex Split {selectedPackageId === 'medpay-flex' && '(Selected)'}
-                  </th>
+                  <th className="py-3.5 px-6 font-bold text-[#475569]">Metric / Term Feature</th>
+                  {livePackages.map((pkg) => (
+                    <th
+                      key={pkg.id}
+                      className={cn(
+                        'py-3.5 px-6 font-bold transition-colors',
+                        selectedPackageId === pkg.id ? 'bg-[#faf5ff] text-[#3f1d8b]' : 'text-[#1e293b]'
+                      )}
+                    >
+                      {pkg.name} {selectedPackageId === pkg.id && '(Selected)'}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#f1f5f9]">
                 {/* Row 1: Monthly Installment */}
                 <tr>
                   <td className="py-4 px-6 font-semibold text-[#334155]">Monthly Installment</td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-bold text-sm',
-                      selectedPackageId === 'careid-0'
-                        ? 'bg-[#faf5ff]/60 text-[#3f1d8b]'
-                        : 'text-[#3f1d8b]'
-                    )}
-                  >
-                    $368.33 / mo
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-semibold',
-                      selectedPackageId === 'healthpay-bridge'
-                        ? 'bg-[#faf5ff]/60 text-[#3f1d8b] font-bold'
-                        : 'text-[#1e293b]'
-                    )}
-                  >
-                    $198.50 / mo
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-semibold',
-                      selectedPackageId === 'medpay-flex'
-                        ? 'bg-[#faf5ff]/60 text-[#3f1d8b] font-bold'
-                        : 'text-[#1e293b]'
-                    )}
-                  >
-                    $141.20 / mo
-                  </td>
+                  {livePackages.map((pkg) => (
+                    <td
+                      key={pkg.id}
+                      className={cn(
+                        'py-4 px-6 font-semibold',
+                        selectedPackageId === pkg.id ? 'bg-[#faf5ff]/60 text-[#3f1d8b] font-bold text-sm' : 'text-[#1e293b]'
+                      )}
+                    >
+                      {pkg.monthlyAmountDisplay} / mo
+                    </td>
+                  ))}
                 </tr>
 
                 {/* Row 2: Duration / Term Length */}
                 <tr>
                   <td className="py-4 px-6 font-semibold text-[#334155]">Duration / Term Length</td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-medium text-[#0f172a]',
-                      selectedPackageId === 'careid-0' && 'bg-[#faf5ff]/60 font-semibold'
-                    )}
-                  >
-                    12 Months (1 Year)
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#334155]',
-                      selectedPackageId === 'healthpay-bridge' && 'bg-[#faf5ff]/60 font-semibold'
-                    )}
-                  >
-                    24 Months (2 Years)
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#334155]',
-                      selectedPackageId === 'medpay-flex' && 'bg-[#faf5ff]/60 font-semibold'
-                    )}
-                  >
-                    36 Months (3 Years)
-                  </td>
+                  {livePackages.map((pkg) => (
+                    <td
+                      key={pkg.id}
+                      className={cn(
+                        'py-4 px-6 font-medium text-[#0f172a]',
+                        selectedPackageId === pkg.id && 'bg-[#faf5ff]/60 font-semibold'
+                      )}
+                    >
+                      {pkg.termMonthsDisplay}
+                    </td>
+                  ))}
                 </tr>
 
                 {/* Row 3: Interest Rate (APR) */}
                 <tr>
                   <td className="py-4 px-6 font-semibold text-[#334155]">Interest Rate (APR)</td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-bold text-[#059669]',
-                      selectedPackageId === 'careid-0' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    0.0% Fixed APR
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-medium text-[#1e293b]',
-                      selectedPackageId === 'healthpay-bridge' && 'bg-[#faf5ff]/60 font-bold'
-                    )}
-                  >
-                    5.9% Fixed APR
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-medium text-[#1e293b]',
-                      selectedPackageId === 'medpay-flex' && 'bg-[#faf5ff]/60 font-bold'
-                    )}
-                  >
-                    9.9% Fixed APR
-                  </td>
+                  {livePackages.map((pkg) => (
+                    <td
+                      key={pkg.id}
+                      className={cn(
+                        'py-4 px-6 font-medium',
+                        pkg.apr === 0 ? 'font-bold text-[#059669]' : 'text-[#1e293b]',
+                        selectedPackageId === pkg.id && 'bg-[#faf5ff]/60 font-bold'
+                      )}
+                    >
+                      {pkg.aprDisplay}
+                    </td>
+                  ))}
                 </tr>
 
                 {/* Row 4: Total Out-of-Pocket Payable */}
                 <tr>
                   <td className="py-4 px-6 font-semibold text-[#334155]">Total Out-of-Pocket Payable</td>
-                  <td
-                    className={cn(
-                      'py-4 px-6',
-                      selectedPackageId === 'careid-0' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    <span className="font-extrabold text-[#0f172a] text-sm">{livePackages[0]?.totalPayableDisplay || '—'} </span>
-                    <span className="text-[11px] text-[#059669] font-normal">(0% interest)</span>
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6',
-                      selectedPackageId === 'healthpay-bridge' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    <span className="font-semibold text-[#1e293b]">{livePackages[1]?.totalPayableDisplay || '—'} </span>
-                    <span className="text-[11px] text-[#64748b]">({livePackages[1]?.aprDisplay || '5.9% APR'})</span>
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6',
-                      selectedPackageId === 'medpay-flex' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    <span className="font-semibold text-[#1e293b]">{livePackages[2]?.totalPayableDisplay || '—'} </span>
-                    <span className="text-[11px] text-[#64748b]">({livePackages[2]?.aprDisplay || '9.9% APR'})</span>
-                  </td>
+                  {livePackages.map((pkg) => (
+                    <td
+                      key={pkg.id}
+                      className={cn(
+                        'py-4 px-6',
+                        selectedPackageId === pkg.id && 'bg-[#faf5ff]/60'
+                      )}
+                    >
+                      <span className="font-bold text-[#0f172a]">{pkg.totalPayableDisplay} </span>
+                      <span className="text-[11px] text-[#64748b]">({pkg.apr === 0 ? '0% interest' : pkg.aprDisplay})</span>
+                    </td>
+                  ))}
                 </tr>
 
-                {/* Row 5: Credit Impact */}
+                {/* Row 5: Credit Eligibility */}
                 <tr>
-                  <td className="py-4 px-6 font-semibold text-[#334155]">Credit Impact</td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#1e293b]',
-                      selectedPackageId === 'careid-0' && 'bg-[#faf5ff]/60 font-medium'
-                    )}
-                  >
-                    Soft Inquiry Only (No Score Drop)
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#334155]',
-                      selectedPackageId === 'healthpay-bridge' && 'bg-[#faf5ff]/60 font-medium'
-                    )}
-                  >
-                    Soft Check to Pre-Qualify
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#334155]',
-                      selectedPackageId === 'medpay-flex' && 'bg-[#faf5ff]/60 font-medium'
-                    )}
-                  >
-                    Soft Check to Pre-Qualify
-                  </td>
+                  <td className="py-4 px-6 font-semibold text-[#334155]">Credit Eligibility</td>
+                  {livePackages.map((pkg) => (
+                    <td
+                      key={pkg.id}
+                      className={cn(
+                        'py-4 px-6 text-[#334155]',
+                        selectedPackageId === pkg.id && 'bg-[#faf5ff]/60 font-medium'
+                      )}
+                    >
+                      {pkg.creditStatus}
+                    </td>
+                  ))}
                 </tr>
 
-                {/* Row 6: Enrollment & Signature Speed */}
+                {/* Row 6: Enrollment & Fees */}
                 <tr>
-                  <td className="py-4 px-6 font-semibold text-[#334155]">Enrollment &amp; Signature Speed</td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-semibold text-[#0d9488]',
-                      selectedPackageId === 'careid-0' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    Instant (In-App Care ID Pass)
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#334155]',
-                      selectedPackageId === 'healthpay-bridge' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    &lt; 3 Minutes (SMS Link Flow)
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#334155]',
-                      selectedPackageId === 'medpay-flex' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    &lt; 5 Minutes (Digital Portal)
-                  </td>
+                  <td className="py-4 px-6 font-semibold text-[#334155]">Enrollment &amp; Fees</td>
+                  {livePackages.map((pkg) => (
+                    <td
+                      key={pkg.id}
+                      className={cn(
+                        'py-4 px-6 text-[#334155]',
+                        selectedPackageId === pkg.id && 'bg-[#faf5ff]/60'
+                      )}
+                    >
+                      {pkg.enrollmentFee}
+                    </td>
+                  ))}
                 </tr>
 
                 {/* Row 7: Prepayment Penalties */}
                 <tr>
                   <td className="py-4 px-6 font-semibold text-[#334155]">Prepayment Penalties</td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-medium text-[#047857]',
-                      selectedPackageId === 'careid-0' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    None (Pay anytime without fee)
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#047857]',
-                      selectedPackageId === 'healthpay-bridge' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    None
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#047857]',
-                      selectedPackageId === 'medpay-flex' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    None
-                  </td>
-                </tr>
-
-                {/* Row 8: Hospital Scheduling Integration */}
-                <tr>
-                  <td className="py-4 px-6 font-semibold text-[#334155]">Hospital Scheduling Integration</td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 font-semibold text-[#3f1d8b]',
-                      selectedPackageId === 'careid-0' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    Instant Procedure Clearance Hold
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#334155]',
-                      selectedPackageId === 'healthpay-bridge' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    Released upon borrower e-sign
-                  </td>
-                  <td
-                    className={cn(
-                      'py-4 px-6 text-[#334155]',
-                      selectedPackageId === 'medpay-flex' && 'bg-[#faf5ff]/60'
-                    )}
-                  >
-                    Released upon borrower e-sign
-                  </td>
+                  {livePackages.map((pkg) => (
+                    <td
+                      key={pkg.id}
+                      className={cn(
+                        'py-4 px-6 font-medium text-[#047857]',
+                        selectedPackageId === pkg.id && 'bg-[#faf5ff]/60'
+                      )}
+                    >
+                      {pkg.penaltyFee}
+                    </td>
+                  ))}
                 </tr>
               </tbody>
             </table>
@@ -925,11 +794,11 @@ export const InsuranceFinancingHubPage: React.FC = () => {
 
       {/* 6. Sticky Bottom Action Bar (Figma node 1:5702) */}
       <footer
-        className="fixed bottom-0 left-64 right-0 bg-white/95 backdrop-blur-md border-t border-[#e2e8f0] py-3.5 z-40 shadow-lg"
+        className="fixed bottom-0 left-0 lg:left-64 right-0 bg-white/95 backdrop-blur-md border-t border-[#e2e8f0] py-3.5 z-40 shadow-lg"
         data-node-id="1:5702"
         data-name="Footer - StickyBottomActionBar"
       >
-        <div className="max-w-[1024px] mx-auto px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div className="max-w-[1024px] mx-auto px-4 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 sm:gap-4">
           {/* Left Status Indicator (Figma node 1:5705) */}
           <div className="flex items-center gap-3">
             <div className="size-3 rounded-full bg-[#0d9488] ring-4 ring-[#ccfbf1] shrink-0" aria-hidden="true" />

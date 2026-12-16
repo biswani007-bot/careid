@@ -105,24 +105,52 @@ function unwrapFacilityRooms(res: ApiResponse<FacilityRoomDTO[] | { data: Facili
   return [];
 }
 
+function canonicalFacilityKey(f: FacilityProfileDTO): string {
+  const norm = (v?: string) => (v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return `${norm(f.name)}|${norm(f.city)}|${norm(f.type)}|${norm(f.phone)}`;
+}
+
+function scoreFacilityCompleteness(f: FacilityProfileDTO): number {
+  let score = 0;
+  if ((f.status || '').toUpperCase() === 'ACTIVE') score += 4;
+  if (f.code) score += 2;
+  if (f.email) score += 1;
+  if (f.address) score += 1;
+  return score;
+}
+
+export function deduplicateCanonicalFacilities(items: FacilityProfileDTO[]): FacilityProfileDTO[] {
+  const byKey = new Map<string, FacilityProfileDTO>();
+  for (const item of items) {
+    const key = canonicalFacilityKey(item);
+    const existing = byKey.get(key);
+    if (!existing || scoreFacilityCompleteness(item) > scoreFacilityCompleteness(existing)) {
+      byKey.set(key, item);
+    }
+  }
+  return Array.from(byKey.values());
+}
+
 function unwrapFacilitiesList(
   res: ApiResponse<PaginatedFacilities | FacilityProfileDTO[] | { data: FacilityProfileDTO[]; meta?: { totalItems: number; page: number; limit: number } }>
 ): PaginatedFacilities {
   const payload = res.data;
   if (Array.isArray(payload)) {
+    const deduped = deduplicateCanonicalFacilities(payload);
     return {
-      data: payload,
-      total: payload.length,
+      data: deduped,
+      total: deduped.length,
       page: 1,
-      limit: payload.length,
+      limit: deduped.length,
     };
   }
   if (payload && typeof payload === 'object') {
     if (Array.isArray(payload.data)) {
       const meta = (payload as { meta?: { totalItems: number; page: number; limit: number } }).meta;
+      const deduped = deduplicateCanonicalFacilities(payload.data);
       return {
-        data: payload.data,
-        total: meta?.totalItems ?? payload.data.length,
+        data: deduped,
+        total: deduped.length,
         page: meta?.page ?? 1,
         limit: meta?.limit ?? 20,
       };
@@ -218,9 +246,9 @@ export const facilityService = {
       `/api/v1/facilities/search?q=${encodeURIComponent(trimmed)}`
     );
     const payload = res.data;
-    if (Array.isArray(payload)) return payload;
+    if (Array.isArray(payload)) return deduplicateCanonicalFacilities(payload);
     if (payload && typeof payload === 'object' && Array.isArray((payload as { data: FacilityProfileDTO[] }).data)) {
-      return (payload as { data: FacilityProfileDTO[] }).data;
+      return deduplicateCanonicalFacilities((payload as { data: FacilityProfileDTO[] }).data);
     }
     return [];
   },

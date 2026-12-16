@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { usePatientList } from '@/hooks/usePatients';
 import { patientService, PatientListItem, calculateAge } from '@/services/patientService';
+import { formatGender } from '@/utils/enumFormatters';
 import { PatientAvatar } from '@/components/shared/PatientAvatar';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
 import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
@@ -658,7 +659,7 @@ export const PatientDirectoryPage: React.FC = () => {
                   const age = calculateAge(p.dateOfBirth);
                   const ageGenderStr = [
                     age !== null ? `${age} yrs` : null,
-                    p.gender || null,
+                    p.gender ? formatGender(p.gender) : null,
                   ]
                     .filter(Boolean)
                     .join(' / ') || 'Not recorded';

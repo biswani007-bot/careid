@@ -344,6 +344,51 @@ export function parseClinicalNotes(raw?: unknown): ParsedClinicalNotes {
         plainText: 'Structured clinical document data could not be fully parsed. Please inspect the original attached document.',
       };
     }
+    if (/^Document field:\s*label:/im.test(rawStr)) {
+      const lines = rawStr.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const parsedFields = new Map<string, string>();
+      for (const line of lines) {
+        const m = line.match(/^Document field:\s*label:\s*([^;]+);\s*value:\s*(.*)$/i);
+        if (!m) continue;
+        const rawLabel = m[1].replace(/^data\s+/i, '').trim();
+        const val = m[2].trim();
+        if (!rawLabel || !val) continue;
+        parsedFields.set(normalizeKey(rawLabel), val);
+      }
+      const docType = parsedFields.get('documenttype') || null;
+      const docTitle = parsedFields.get('title') || null;
+      const isNonClinicalScreenshot = (text: string) =>
+        /mobile app interface|screenshot|placeholder|upload birth certificate|max \d+\s*mb/i.test(text);
+
+      const narrativeKeys = ['clinicalnotes', 'summarytext', 'findings', 'impression', 'diagnosis', 'conclusion'];
+      const validFindings: ClinicalNoteField[] = [];
+      for (const nk of narrativeKeys) {
+        const val = parsedFields.get(nk);
+        if (val && !isNonClinicalScreenshot(val)) {
+          validFindings.push({
+            label: NARRATIVE_FIELD_LABELS[nk] || humanizeKey(nk),
+            value: val,
+          });
+        }
+      }
+
+      const sections: ClinicalNoteSection[] = [];
+      if (validFindings.length > 0) {
+        sections.push({ title: 'Clinical Findings', items: validFindings });
+      }
+
+      return {
+        ...emptyResult,
+        kind: 'structured',
+        isOcrDerived: true,
+        verifiedByClinician: false,
+        sourceLabel: 'Patient-Submitted Document (OCR Extracted)',
+        documentTypeLabel: docType ? formatCategoryDisplayName(docType) : null,
+        documentTitle: docTitle,
+        sections,
+      };
+    }
+
     // Plain text: strip internal [OCR-VERIFIED:...] marker only for clean display
     const cleanedPlain = rawStr.replace(/\[OCR-VERIFIED:[^\]]+\]/g, '').trim();
     return {

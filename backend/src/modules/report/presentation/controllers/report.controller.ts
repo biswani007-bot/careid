@@ -87,6 +87,7 @@ export class ReportController {
   @ApiOperation({ summary: 'Export diagnostic reports as PDF or CSV' })
   @ApiQuery({ name: 'format', required: false, enum: ['PDF', 'CSV'] })
   @ApiQuery({ name: 'category', required: false })
+  @ApiQuery({ name: 'patientId', required: false })
   @ApiQuery({ name: 'familyMemberId', required: false })
   @ApiQuery({ name: 'recipientType', required: false })
   async exportReports(
@@ -94,6 +95,7 @@ export class ReportController {
     @Res({ passthrough: true }) res: any,
     @Query('format') format = 'PDF',
     @Query('category') category?: string,
+    @Query('patientId') patientId?: string,
     @Query('familyMemberId') familyMemberId?: string,
     @Query('recipientType') recipientType?: string,
   ): Promise<any> {
@@ -103,16 +105,18 @@ export class ReportController {
     const subject = { familyMemberId, recipientType };
 
     if (upperFormat === 'PDF') {
-      const { buffer } = await this.reportService.exportReports({ userId, roles }, 'PDF', category, subject);
+      const { buffer } = await this.reportService.exportReports({ userId, roles }, 'PDF', category, subject, patientId);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'attachment; filename="careid-diagnostic-reports.pdf"');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
       res.setHeader('Content-Length', (buffer?.length || 0).toString());
       return new StreamableFile(buffer!);
     }
 
-    const { csv } = await this.reportService.exportReports({ userId, roles }, 'CSV', category, subject);
-    res.setHeader('Content-Type', 'text/csv');
+    const { csv } = await this.reportService.exportReports({ userId, roles }, 'CSV', category, subject, patientId);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="careid-diagnostic-reports.csv"');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
     return new StreamableFile(Buffer.from(csv || '', 'utf-8'));
   }
 

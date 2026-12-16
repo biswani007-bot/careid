@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertCircle,
@@ -21,10 +21,14 @@ import {
   Scan,
   Search,
   ShieldCheck,
+  User,
   X,
 } from 'lucide-react';
 import { ReportRecord, ReportType } from './types';
+import { ApiError } from '@/services/apiClient';
+import { patientService, PatientProfileDetail } from '@/services/patientService';
 import { reportService, ReportItemDTO } from '@/services/reportService';
+import { ClinicalRecordPatientSelector } from '@/components/ClinicalRecordPatientSelector';
 
 function getInitials(name?: string): string {
   if (!name || !name.trim()) return 'PT';
@@ -63,16 +67,33 @@ function formatRelativeTime(dateStr?: string): string {
   return `${days} days ago`;
 }
 
-export const ReportsDashboardPage: React.FC = () => {
-  const navigate = useNavigate();
+interface ReportsDashboardPageProps {
+  initialStatusFilter?: 'All' | 'Verified' | 'Pending' | 'Critical';
+}
 
+export const ReportsDashboardPage: React.FC<ReportsDashboardPageProps> = ({
+  initialStatusFilter = 'All',
+}) => {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activePatientId = searchParams.get('patientId')?.trim() || searchParams.get('id')?.trim() || undefined;
+  const activeFamilyMemberId = searchParams.get('familyMemberId')?.trim() || undefined;
+  const needsPatientSelection = !activePatientId && !activeFamilyMemberId;
+
+  const [selectedPatient, setSelectedPatient] = useState<PatientProfileDetail | null>(null);
   const [reports, setReports] = useState<ReportRecord[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatusCode, setErrorStatusCode] = useState<number | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedType, setSelectedType] = useState<string>('All Types');
-  const [selectedStatus, setSelectedStatus] = useState<string>('All');
+  const [selectedStatus, setSelectedStatus] = useState<string>(initialStatusFilter);
+
+  useEffect(() => {
+    setSelectedStatus(initialStatusFilter);
+    setCurrentPage(1);
+  }, [initialStatusFilter]);
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>('Last 7 Days');
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 10;
@@ -90,7 +111,10 @@ export const ReportsDashboardPage: React.FC = () => {
     try {
       setIsExporting('PDF');
       triggerToast('Generating diagnostic reports PDF export...');
-      await reportService.downloadReportsPdf();
+      await reportService.downloadReportsPdf({
+        patientId: activePatientId,
+        familyMemberId: activeFamilyMemberId,
+      });
       triggerToast('Diagnostic reports PDF downloaded successfully.');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to export reports PDF.';
@@ -104,7 +128,10 @@ export const ReportsDashboardPage: React.FC = () => {
     try {
       setIsExporting('CSV');
       triggerToast('Exporting diagnostic reports to CSV...');
-      await reportService.downloadReportsCsv();
+      await reportService.downloadReportsCsv({
+        patientId: activePatientId,
+        familyMemberId: activeFamilyMemberId,
+      });
       triggerToast('Diagnostic reports CSV downloaded successfully.');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to export reports CSV.';
@@ -114,11 +141,38 @@ export const ReportsDashboardPage: React.FC = () => {
     }
   };
 
+  const handleChangePatient = useCallback(() => {
+    setSelectedPatient(null);
+    setReports([]);
+    setError(null);
+    setErrorStatusCode(null);
+    setSearchParams({});
+    navigate('/reports', { replace: true });
+  }, [navigate, setSearchParams]);
+
   const fetchReports = useCallback(async () => {
+    if (needsPatientSelection) {
+      setSelectedPatient(null);
+      setReports([]);
+      setError(null);
+      setErrorStatusCode(null);
+      setIsLoading(false);
+      return;
+    }
+
     setIsLoading(true);
     setError(null);
+    setErrorStatusCode(null);
     try {
-      const res = await reportService.getReports();
+      const lookupId = activeFamilyMemberId ? `family:${activeFamilyMemberId}` : activePatientId || '';
+      const [patientProfile, res] = await Promise.all([
+        patientService.getPatientById(lookupId),
+        reportService.getReports({
+          patientId: activePatientId || lookupId,
+          familyMemberId: activeFamilyMemberId,
+        }),
+      ]);
+      setSelectedPatient(patientProfile);
 
       const mapped: ReportRecord[] = res.reports.map((item: ReportItemDTO) => {
         const pName = item.patientName || 'Authorized Patient';
@@ -163,13 +217,15 @@ export const ReportsDashboardPage: React.FC = () => {
 
       setReports(mapped);
     } catch (err: unknown) {
+      setErrorStatusCode(err instanceof ApiError ? err.statusCode : null);
       const msg = err instanceof Error ? err.message : 'Failed to retrieve reports from server';
       setError(msg);
       setReports([]);
+      setSelectedPatient(null);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [needsPatientSelection, activePatientId, activeFamilyMemberId]);
 
   useEffect(() => {
     fetchReports();
@@ -242,6 +298,79 @@ export const ReportsDashboardPage: React.FC = () => {
     }
   };
 
+  if (needsPatientSelection) {
+    return (
+      <ClinicalRecordPatientSelector
+        title="Select Patient to View Clinical Reports"
+        description="CareID requires an explicit clinical patient context. Select a patient from your authorized clinical registry to view clinical reports."
+        onSelectPatient={(p) => {
+          const isFamily =
+            p.clinicalSubjectType === 'FAMILY_MEMBER' ||
+            p.subjectType === 'FAMILY_MEMBER' ||
+            Boolean(p.familyMemberId);
+          const nextParams: Record<string, string> = {
+            patientId: p.id,
+            clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+          };
+          if (isFamily && p.familyMemberId) {
+            nextParams.familyMemberId = p.familyMemberId;
+          }
+          setSearchParams(nextParams);
+        }}
+      />
+    );
+  }
+
+  const isAccessDenied = Boolean(
+    errorStatusCode === 401 ||
+      errorStatusCode === 403 ||
+      (error &&
+        /401|403|unauthorized|forbidden|permission|consent|access denied|required to access|not authorized/i.test(
+          error
+        ))
+  );
+
+  if (!isLoading && error) {
+    return (
+      <div className="w-full max-w-xl mx-auto py-16 text-center space-y-4">
+        <div className="size-16 rounded-full bg-rose-50 text-[#ba1a1a] mx-auto flex items-center justify-center">
+          <AlertCircle className="size-8" />
+        </div>
+        <h2 className="text-xl font-bold text-slate-900">
+          {isAccessDenied ? 'Access Denied — Authorization Required' : 'Clinical Reports Unavailable'}
+        </h2>
+        <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
+          {error}
+        </div>
+        <div className="flex items-center justify-center gap-3 pt-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleChangePatient}
+            className="px-4 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <User className="size-3.5" />
+            <span>Change Patient</span>
+          </button>
+          <button
+            type="button"
+            onClick={fetchReports}
+            className="px-4 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <RotateCw className="size-3.5" />
+            <span>Retry Query</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const selectedPatientName =
+    selectedPatient?.fullName?.trim() ||
+    [selectedPatient?.firstName, selectedPatient?.lastName].filter(Boolean).join(' ').trim() ||
+    'Authorized Patient';
+  const selectedPatientCareId =
+    selectedPatient?.patientNumber || selectedPatient?.id || activePatientId || '';
+
   return (
     <div className="w-full space-y-6 pb-20">
       {/* Toast Notification */}
@@ -263,14 +392,24 @@ export const ReportsDashboardPage: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-            Reports Dashboard
+            {initialStatusFilter === 'Critical' ? 'Critical Reports' : 'Reports Dashboard'}
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Manage and review all patient reports across clinical domains.
+            {selectedPatientName}
+            {selectedPatientCareId ? ` • CareID: ${selectedPatientCareId}` : ''}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleChangePatient}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full border border-[#cbc4d4] bg-white hover:bg-slate-50 text-[#191c1d] text-xs font-semibold shadow-xs transition-all cursor-pointer"
+          >
+            <User className="size-3.5 text-[#28006d]" />
+            <span>Change Patient</span>
+          </button>
+
           <button
             type="button"
             onClick={handleExportPdf}

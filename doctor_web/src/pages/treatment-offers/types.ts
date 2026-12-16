@@ -444,10 +444,24 @@ export const PROMPT_CASH_OPTION: FinancingPackageOption = {
  */
 export function dtoToOfferState(dto: TreatmentOfferDTO): TreatmentOfferState {
   const primaryProcedure = dto.procedures?.[0];
-  const net = dto.netPayable ?? Math.max((dto.grossEstimate || 0) - (dto.discountAmount || 0), 0);
-  const tenure = dto.recommendedTenureMonths || 1;
+  const procedureSum = (dto.procedures || []).reduce((sum, proc) => {
+    const qty = Number(proc.quantity ?? 1) || 1;
+    const lineTotal =
+      proc.totalCost !== undefined && proc.totalCost !== null
+        ? Number(proc.totalCost)
+        : Number(proc.unitCost ?? 0) * qty;
+    return sum + (Number.isFinite(lineTotal) ? lineTotal : 0);
+  }, 0);
+  const rawGross = Number(dto.grossEstimate ?? 0);
+  const gross = Number.isFinite(rawGross) && rawGross > 0 ? rawGross : procedureSum;
+  const rawDiscount = Number(dto.discountAmount ?? 0);
+  const discount = Number.isFinite(rawDiscount) && rawDiscount >= 0 ? rawDiscount : 0;
+  const rawNet = dto.netPayable !== undefined && dto.netPayable !== null ? Number(dto.netPayable) : NaN;
+  const net = Number.isFinite(rawNet) ? rawNet : Math.max(gross - discount, 0);
+  const tenure = Number(dto.recommendedTenureMonths ?? 1) || 1;
   const monthly = tenure > 0 ? (net / tenure).toFixed(2) : net.toFixed(2);
   const isDispatchedOrBeyond = dto.status !== 'DRAFT';
+  const currencyPrefix = dto.currency && dto.currency !== 'USD' ? `${dto.currency} ` : '$';
 
   return {
     patientId: dto.patientProfileId || '',
@@ -465,21 +479,21 @@ export function dtoToOfferState(dto: TreatmentOfferDTO): TreatmentOfferState {
     facility: dto.facilityName || '',
     facilityId: dto.facilityId,
     clinicalNecessity: extractCleanClinicalIndication(dto.clinicalIndication, primaryProcedure?.procedureName),
-    baselineFee: dto.grossEstimate || 0,
-    discountEnabled: (dto.discountAmount || 0) > 0,
+    baselineFee: gross,
+    discountEnabled: discount > 0,
     discountMode: 'fixed',
-    discountValue: dto.discountAmount || 0,
-    calculatedDiscount: dto.discountAmount || 0,
+    discountValue: discount,
+    calculatedDiscount: discount,
     netProcedureCost: net,
     financingEligible: dto.financingEligible,
     financingPackageId: dto.financingEligible ? '' : 'prompt-cash',
     financingPackageName: dto.financingEligible
       ? `Healthcare Financing (${tenure} Months)`
       : PROMPT_CASH_OPTION.name,
-    monthlyInstallment: `$${monthly}`,
+    monthlyInstallment: `${currencyPrefix}${monthly}`,
     termMonths: tenure,
     apr: '',
-    totalPayable: `$${net.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+    totalPayable: `${currencyPrefix}${net.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
     offerTitle: dto.offerNumber || '',
     expirationDate: dto.validUntil ? new Date(dto.validUntil).toLocaleDateString() : '',
     validUntil: dto.validUntil,
@@ -520,7 +534,7 @@ export function enrichOfferStateWithPatient(
     insurancePolicy?: { providerName?: string } | null;
   }
 ): TreatmentOfferState {
-  state.patientName = p.fullName;
+  state.patientName = p.fullName || state.patientName;
   state.patientCid = p.patientNumber || p.mrn || state.patientCid;
   state.patientGender = p.gender || '';
   state.patientBlood = p.bloodGroup || '';

@@ -12,18 +12,18 @@ import {
   FolderOpen,
   Printer,
   RotateCw,
+  User,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { ApiError } from '@/services/apiClient';
-import { patientService, MedicalRecord, MedicalAttachment, PatientProfileDetail } from '@/services/patientService';
+import { patientService, MedicalRecord, MedicalAttachment, PatientProfileDetail, calculateAge } from '@/services/patientService';
+import { ClinicalRecordPatientSelector } from '@/components/ClinicalRecordPatientSelector';
 import { DocumentPreviewModal } from '@/components/shared/DocumentPreviewModal';
 import { reportService } from '@/services/reportService';
-import { usePatientList } from '@/hooks/usePatients';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
 import {
   appendSubjectQueryParams,
-  buildSubjectSearchParams,
   getSafeReturnTo,
   resolveProfileRoute,
   resolveSubjectFromSearchParams,
@@ -39,13 +39,16 @@ export const LabReportPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const { selectedSubject } = useClinicalSubject();
+  const explicitPatientId = searchParams.get('patientId')?.trim() || searchParams.get('id')?.trim() || undefined;
+  const explicitFamilyMemberId = searchParams.get('familyMemberId')?.trim() || undefined;
+  const needsPatientSelection = !id && !explicitPatientId && !explicitFamilyMemberId;
   const resolvedSubject = resolveSubjectFromSearchParams(
     searchParams,
     undefined,
-    selectedSubject
+    needsPatientSelection ? null : selectedSubject
   );
-  const queryPatientId = resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || null;
-  const queryFamilyMemberId = resolvedSubject.familyMemberId;
+  const queryPatientId = explicitPatientId || resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || null;
+  const queryFamilyMemberId = explicitFamilyMemberId || resolvedSubject.familyMemberId;
   const returnTo = getSafeReturnTo(searchParams);
 
   const [clinicalNotes, setClinicalNotes] = useState('');
@@ -56,42 +59,37 @@ export const LabReportPage: React.FC = () => {
   const [record, setRecord] = useState<MedicalRecord | null>(null);
   const [previewAttachment, setPreviewAttachment] = useState<MedicalAttachment | null>(null);
   const [patient, setPatient] = useState<PatientProfileDetail | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [errorStatusCode, setErrorStatusCode] = useState<number | null>(null);
 
-  const { patients: patientList, isLoading: isListLoading } = usePatientList({ limit: 1 });
-  const fallbackFirst = !queryPatientId && !queryFamilyMemberId && patientList.length > 0 ? patientList[0] : null;
-  const activePatientId =
-    queryPatientId ||
-    fallbackFirst?.bookingAccountId ||
-    fallbackFirst?.patientProfileId ||
-    fallbackFirst?.id ||
-    undefined;
-  const activeFamilyMemberId = queryFamilyMemberId || fallbackFirst?.familyMemberId || null;
+  const activePatientId = queryPatientId || undefined;
+  const activeFamilyMemberId = queryFamilyMemberId || null;
   useEffect(() => { setPreviewAttachment(null); }, [activePatientId, activeFamilyMemberId, id]);
   const activeProfileLookupId = activeFamilyMemberId
     ? `family:${activeFamilyMemberId}`
     : activePatientId;
 
-  // Synchronize URL search params once active patient/subject ID is resolved
-  useEffect(() => {
-    if (!queryPatientId && !queryFamilyMemberId && (activePatientId || activeFamilyMemberId)) {
-      setSearchParams(
-        buildSubjectSearchParams({
-          patientId: activePatientId,
-          familyMemberId: activeFamilyMemberId,
-          recipientType: activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF',
-        }),
-        { replace: true }
-      );
-    }
-  }, [queryPatientId, queryFamilyMemberId, activePatientId, activeFamilyMemberId, setSearchParams]);
-
-  const awaitingListResolution = !activePatientId && !activeFamilyMemberId && isListLoading;
+  const handleChangePatient = useCallback(() => {
+    setRecord(null);
+    setPatient(null);
+    setError(null);
+    setErrorStatusCode(null);
+    setPreviewAttachment(null);
+    setSearchParams({});
+    navigate('/records/labs', { replace: true });
+  }, [navigate, setSearchParams]);
 
   const fetchLabData = useCallback(async () => {
-    if (!activePatientId && !activeFamilyMemberId) {
+    if (needsPatientSelection) {
+      setRecord(null);
+      setPatient(null);
+      setError(null);
+      setErrorStatusCode(null);
+      setIsLoading(false);
+      return;
+    }
+    if (!activePatientId && !activeFamilyMemberId && !id) {
       setError('No active patient selected for laboratory report review.');
       setIsLoading(false);
       return;
@@ -156,18 +154,15 @@ export const LabReportPage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [id, activePatientId, activeFamilyMemberId, activeProfileLookupId]);
+  }, [id, activePatientId, activeFamilyMemberId, activeProfileLookupId, needsPatientSelection]);
 
   useEffect(() => {
-    if (awaitingListResolution) {
-      return;
-    }
     fetchLabData();
-  }, [fetchLabData, awaitingListResolution]);
+  }, [fetchLabData]);
 
   useEffect(() => {
     const parsed = parseClinicalNotes(record?.clinicalNotes);
-    if (parsed.kind === 'plain' && parsed.plainText) {
+    if (parsed.kind === 'plain' && parsed.plainText && !parsed.isOcrDerived) {
       setClinicalNotes(parsed.plainText);
     } else {
       setClinicalNotes('');
@@ -235,7 +230,30 @@ export const LabReportPage: React.FC = () => {
     }
   };
 
-  if (isLoading || (!activePatientId && isListLoading)) {
+  if (needsPatientSelection) {
+    return (
+      <ClinicalRecordPatientSelector
+        title="Select Patient to View Lab Reports"
+        description="CareID requires an explicit clinical patient context. Select a patient from your authorized clinical registry to view laboratory reports."
+        onSelectPatient={(p) => {
+          const isFamily =
+            p.clinicalSubjectType === 'FAMILY_MEMBER' ||
+            p.subjectType === 'FAMILY_MEMBER' ||
+            Boolean(p.familyMemberId);
+          const nextParams: Record<string, string> = {
+            patientId: p.id,
+            clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+          };
+          if (isFamily && p.familyMemberId) {
+            nextParams.familyMemberId = p.familyMemberId;
+          }
+          setSearchParams(nextParams);
+        }}
+      />
+    );
+  }
+
+  if (isLoading) {
     return (
       <div className="w-full space-y-4 animate-pulse">
         <div className="h-14 bg-white border border-[#cbc4d4] rounded-xl" />
@@ -273,7 +291,15 @@ export const LabReportPage: React.FC = () => {
         <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
           {error}
         </div>
-        <div className="flex items-center justify-center gap-3 pt-2">
+        <div className="flex items-center justify-center gap-3 pt-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleChangePatient}
+            className="px-4 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <User className="size-3.5" />
+            <span>Change Patient</span>
+          </button>
           <button
             type="button"
             onClick={fetchLabData}
@@ -316,7 +342,15 @@ export const LabReportPage: React.FC = () => {
         <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
           Patient demographic profile is unavailable.
         </div>
-        <div className="flex items-center justify-center gap-3 pt-2">
+        <div className="flex items-center justify-center gap-3 pt-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleChangePatient}
+            className="px-4 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <User className="size-3.5" />
+            <span>Change Patient</span>
+          </button>
           <button
             type="button"
             onClick={fetchLabData}
@@ -359,14 +393,24 @@ export const LabReportPage: React.FC = () => {
         <p className="text-xs text-slate-500 max-w-md mx-auto">
           No verified laboratory diagnostic panels or blood chemistry reports found for this patient record.
         </p>
-        <button
-          type="button"
-          onClick={() => navigate(returnTo || '/records')}
-          className="px-5 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <ArrowLeft className="size-3.5" />
-          <span>{returnTo ? 'Back to Clearance' : 'Return to Medical Records'}</span>
-        </button>
+        <div className="flex items-center justify-center gap-3 pt-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleChangePatient}
+            className="px-5 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <User className="size-3.5" />
+            <span>Change Patient</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate(returnTo || '/records')}
+            className="px-5 py-2.5 rounded-xl bg-white border border-[#cbc4d4] text-[#191c1d] text-xs font-semibold hover:bg-slate-50 transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="size-3.5" />
+            <span>{returnTo ? 'Back to Clearance' : 'Return to Medical Records'}</span>
+          </button>
+        </div>
       </div>
     );
   }
@@ -378,6 +422,7 @@ export const LabReportPage: React.FC = () => {
       fullName?: string;
       patientNumber?: string;
       mrn?: string;
+      dateOfBirth?: string;
     };
   })?.patient;
 
@@ -394,6 +439,10 @@ export const LabReportPage: React.FC = () => {
     recPatient?.mrn ||
     record.patientProfileId ||
     '';
+  const patientDob = patient.dateOfBirth || recPatient?.dateOfBirth || null;
+  const patientAge = patientDob ? calculateAge(patientDob) : null;
+  const formattedDob = patientDob ? String(patientDob).substring(0, 10) : 'Not recorded';
+  const formattedAge = patientAge !== null ? `${patientAge} yrs` : 'Not recorded';
   const reportDate = record.createdAt ? new Date(record.createdAt).toLocaleDateString() : 'Recent';
   const parsedNotes = parseClinicalNotes(record.clinicalNotes);
   const displayDocType =
@@ -419,11 +468,19 @@ export const LabReportPage: React.FC = () => {
             {record.title}
           </h1>
           <p className="text-xs text-[#7a7583]">
-            Patient: {patientName} | Health ID: {patientNumber}
+            Patient: {patientName} | Health ID: {patientNumber} | DOB: {formattedDob} | Age: {formattedAge}
           </p>
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
+          <button
+            type="button"
+            onClick={handleChangePatient}
+            className="h-10 px-4 rounded-lg bg-slate-50 border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors flex items-center gap-1.5 shadow-sm focus:outline-none cursor-pointer"
+          >
+            <User className="size-4 text-[#494552]" aria-hidden="true" />
+            <span>Change Patient</span>
+          </button>
           {returnTo && (
             <button
               type="button"
@@ -691,6 +748,18 @@ export const LabReportPage: React.FC = () => {
                 </div>
               )}
 
+              {!record.chiefComplaint &&
+                !(parsedNotes.kind === 'plain' && parsedNotes.plainText) &&
+                parsedNotes.labResults.length === 0 &&
+                parsedNotes.medications.length === 0 &&
+                parsedNotes.sections.filter(
+                  (sec) => sec.title !== 'Document Summary' && sec.title !== 'Medications & Investigations'
+                ).length === 0 && (
+                  <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 text-slate-600 text-xs">
+                    No validated clinical findings available in this record. Inspect the original attached document for source details.
+                  </div>
+                )}
+
               {record.treatmentPlan && (
                 <div className="bg-purple-50/50 p-3 rounded-lg border border-purple-100">
                   <span className="font-bold text-[#5b14b8]">Recommended Plan:</span>
@@ -736,6 +805,14 @@ export const LabReportPage: React.FC = () => {
               <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-[#7a7583]">Health ID</span>
                 <span className="font-mono text-[#191c1d]">{patientNumber}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-50">
+                <span className="text-[#7a7583]">Date of Birth</span>
+                <span className="text-[#191c1d]">{formattedDob}</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-50">
+                <span className="text-[#7a7583]">Age</span>
+                <span className="text-[#191c1d]">{formattedAge}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-[#7a7583]">Report Date</span>

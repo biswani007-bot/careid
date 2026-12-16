@@ -338,11 +338,16 @@ export function useDashboard(): UseDashboardReturn {
         ? null
         : recentLabs.filter((l) => l.isAbnormal || l.severity === 'CRITICAL' || l.severity === 'HIGH').length;
 
-    // 3. Critical alerts count
+    // 3. Critical alerts count (matches Notification Center: unread CRITICAL-priority alerts)
     const criticalAlertsCount =
       notificationsError !== null
         ? null
-        : notifications.filter((n) => n.priority === 'CRITICAL' || n.priority === 'HIGH').length;
+        : notifications.filter(
+            (n) =>
+              String(n.priority || '').toUpperCase() === 'CRITICAL' &&
+              !n.readAt &&
+              String(n.status || '').toUpperCase() !== 'READ'
+          ).length;
 
     // 4. Average consultation time
     let avgConsultTimeMinutes: number | null = null;

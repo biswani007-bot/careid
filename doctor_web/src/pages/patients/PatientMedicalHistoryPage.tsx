@@ -14,6 +14,7 @@ import {
   Stethoscope,
 } from 'lucide-react';
 import { patientService, PatientProfileDetail, MedicalRecord, calculateAge } from '@/services/patientService';
+import { formatBloodGroup, formatGender } from '@/utils/enumFormatters';
 import { consultationService } from '@/services/consultationService';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
 import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
@@ -263,10 +264,10 @@ export const PatientMedicalHistoryPage: React.FC = () => {
               )}
             </div>
             <p className="text-sm text-[#716d7a] mt-0.5">
-              {patient.gender || 'Not recorded'} •{' '}
+              {formatGender(patient.gender, 'Not recorded')} •{' '}
               {computedAge !== null ? `Age ${computedAge}` : 'Age unknown'} • Blood Group:{' '}
               <span className="font-semibold text-[#1a1721]">
-                {patient.bloodGroup || 'Not recorded'}
+                {formatBloodGroup(patient.bloodGroup, 'Not recorded')}
               </span>
             </p>
           </div>

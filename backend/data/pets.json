@@ -266,6 +266,7 @@
     "id": "892ca327-6230-4f5a-827a-71002d80aae0",
     "vaccinations": [],
     "createdAt": "2026-12-08T19:06:41.517Z",
-    "updatedAt": "2026-12-08T19:06:41.517Z"
+    "updatedAt": "2026-12-08T19:06:41.517Z",
+    "clinicalRecords": []
   }
 ]

@@ -63,6 +63,7 @@ export const PrescriptionsPage: React.FC = () => {
     appointmentId?: string | null;
     encounterId?: string | null;
     openNewOrder?: boolean;
+    toastMessage?: string;
   } | null;
 
   const resolvedSubject = resolveSubjectFromSearchParams(
@@ -191,7 +192,15 @@ export const PrescriptionsPage: React.FC = () => {
   const [refillModalError, setRefillModalError] = useState<string | null>(null);
   const [showNewEntryModal, setShowNewEntryModal] = useState(() => Boolean(navState?.openNewOrder));
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(() => navState?.toastMessage || null);
+
+  useEffect(() => {
+    if (navState?.toastMessage) {
+      setToastMessage(navState.toastMessage);
+      const timer = setTimeout(() => setToastMessage(null), 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [navState?.toastMessage]);
 
   useEffect(() => {
     if (navState?.openNewOrder && hasActiveSubject) {
@@ -208,6 +217,11 @@ export const PrescriptionsPage: React.FC = () => {
   const [discontinueNotes, setDiscontinueNotes] = useState('');
   const [isDiscontinuing, setIsDiscontinuing] = useState(false);
   const [discontinueError, setDiscontinueError] = useState<string | null>(null);
+
+  // Prescription History Search & Filters
+  const [prescriptionSearch, setPrescriptionSearch] = useState('');
+  const [prescriptionStatusFilter, setPrescriptionStatusFilter] = useState<'ALL' | 'ACTIVE' | 'COMPLETED'>('ALL');
+  const [prescriptionSourceFilter, setPrescriptionSourceFilter] = useState<'ALL' | 'ERX' | 'CLINICAL_NOTE'>('ALL');
 
   // Export State
   const [isExporting, setIsExporting] = useState(false);
@@ -367,7 +381,8 @@ export const PrescriptionsPage: React.FC = () => {
             const medDose = med.dosage || '—';
             const medFreq = med.frequency || 'Once daily';
             const medDur = med.duration || (med.durationDays ? `${med.durationDays} days` : '—');
-            const medInst = med.instructions || rx.notes;
+            const rawInst = med.instructions || rx.notes;
+            const medInst = rawInst ? formatClinicalNotesAsText(rawInst) || undefined : undefined;
             const uniqueRowKey = `rx-${rx.id}-${medName}-${i}`;
             list.push({
               id: uniqueRowKey,
@@ -391,7 +406,7 @@ export const PrescriptionsPage: React.FC = () => {
               statusType,
               prescriber,
               date: rx.reportDate || rx.createdAt ? new Date(rx.reportDate || rx.createdAt).toLocaleDateString() : undefined,
-              notes: rx.notes || medInst,
+              notes: (rx.notes ? formatClinicalNotesAsText(rx.notes) || undefined : undefined) || medInst,
               instructions: medInst,
               facilityName: rx.facilityName,
               pickupReminderEnabled: rx.pickupReminderEnabled,
@@ -424,7 +439,7 @@ export const PrescriptionsPage: React.FC = () => {
             statusType,
             prescriber,
             date: rx.reportDate || rx.createdAt ? new Date(rx.reportDate || rx.createdAt).toLocaleDateString() : undefined,
-            notes: rx.notes,
+            notes: rx.notes ? formatClinicalNotesAsText(rx.notes) || undefined : undefined,
             instructions: rx.description,
             facilityName: rx.facilityName,
             pickupReminderEnabled: rx.pickupReminderEnabled,
@@ -465,7 +480,7 @@ export const PrescriptionsPage: React.FC = () => {
             statusType,
             prescriber,
             date: r.createdAt ? new Date(r.createdAt).toLocaleDateString() : undefined,
-            notes: r.clinicalNotes,
+            notes: r.clinicalNotes ? formatClinicalNotesAsText(r.clinicalNotes) || undefined : undefined,
             instructions: r.followUpInstructions,
           });
         }
@@ -488,13 +503,49 @@ export const PrescriptionsPage: React.FC = () => {
     activeEncounterId,
   ]);
 
+  const filteredPrescriptions = useMemo(() => {
+    const q = prescriptionSearch.trim().toLowerCase();
+    return prescriptions.filter((item) => {
+      if (prescriptionStatusFilter === 'ACTIVE' && !isIssuedPrescriptionStatus(item.status)) {
+        return false;
+      }
+      if (prescriptionStatusFilter === 'COMPLETED' && isIssuedPrescriptionStatus(item.status)) {
+        return false;
+      }
+      if (prescriptionSourceFilter === 'ERX' && !item.isElectronicRx) {
+        return false;
+      }
+      if (prescriptionSourceFilter === 'CLINICAL_NOTE' && item.isElectronicRx) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        item.medicine,
+        item.dose,
+        item.frequency,
+        item.duration,
+        item.prescriber,
+        item.prescriptionId,
+        item.instructions,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [prescriptions, prescriptionSearch, prescriptionStatusFilter, prescriptionSourceFilter]);
+
+  useEffect(() => {
+    setPrescriptionsPage(1);
+  }, [prescriptionSearch, prescriptionStatusFilter, prescriptionSourceFilter]);
+
   // Derived pagination for Prescription History Table (10 items max per page)
-  const totalPrescriptionPages = Math.max(1, Math.ceil(prescriptions.length / PRESCRIPTIONS_PER_PAGE));
+  const totalPrescriptionPages = Math.max(1, Math.ceil(filteredPrescriptions.length / PRESCRIPTIONS_PER_PAGE));
   const safePrescriptionsPage = Math.min(Math.max(1, prescriptionsPage), totalPrescriptionPages);
   const paginatedPrescriptions = useMemo(() => {
     const startIdx = (safePrescriptionsPage - 1) * PRESCRIPTIONS_PER_PAGE;
-    return prescriptions.slice(startIdx, startIdx + PRESCRIPTIONS_PER_PAGE);
-  }, [prescriptions, safePrescriptionsPage]);
+    return filteredPrescriptions.slice(startIdx, startIdx + PRESCRIPTIONS_PER_PAGE);
+  }, [filteredPrescriptions, safePrescriptionsPage]);
 
   // Chronologically sorted records for Clinical Timeline & Notes
   const sortedRecords = useMemo(() => {
@@ -1008,6 +1059,88 @@ export const PrescriptionsPage: React.FC = () => {
               </div>
             ) : prescriptions.length > 0 ? (
               <>
+                {/* Search & Filter Toolbar */}
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  <div className="relative flex-1">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-[#7a7583]" />
+                    <input
+                      type="text"
+                      value={prescriptionSearch}
+                      onChange={(e) => setPrescriptionSearch(e.target.value)}
+                      placeholder="Search prescriptions by medicine, dose, prescriber, or e-Rx ID..."
+                      aria-label="Search prescriptions"
+                      className="w-full pl-9 pr-8 py-2 text-xs bg-slate-50 border border-[#cbc4d4] rounded-xl focus:outline-none focus:ring-2 focus:ring-[#28006d] transition-all"
+                    />
+                    {prescriptionSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setPrescriptionSearch('')}
+                        aria-label="Clear prescription search"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <select
+                      aria-label="Filter by status"
+                      value={prescriptionStatusFilter}
+                      onChange={(e) => setPrescriptionStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'COMPLETED')}
+                      className="px-3 py-2 text-xs bg-white border border-[#cbc4d4] rounded-xl text-[#191c1d] font-medium focus:outline-none focus:ring-2 focus:ring-[#28006d] cursor-pointer"
+                    >
+                      <option value="ALL">All Statuses</option>
+                      <option value="ACTIVE">Active</option>
+                      <option value="COMPLETED">Completed / Discontinued</option>
+                    </select>
+
+                    <select
+                      aria-label="Filter by source"
+                      value={prescriptionSourceFilter}
+                      onChange={(e) => setPrescriptionSourceFilter(e.target.value as 'ALL' | 'ERX' | 'CLINICAL_NOTE')}
+                      className="px-3 py-2 text-xs bg-white border border-[#cbc4d4] rounded-xl text-[#191c1d] font-medium focus:outline-none focus:ring-2 focus:ring-[#28006d] cursor-pointer"
+                    >
+                      <option value="ALL">All Sources</option>
+                      <option value="ERX">Electronic Rx (e-Rx)</option>
+                      <option value="CLINICAL_NOTE">Clinical Note</option>
+                    </select>
+
+                    {(prescriptionSearch || prescriptionStatusFilter !== 'ALL' || prescriptionSourceFilter !== 'ALL') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPrescriptionSearch('');
+                          setPrescriptionStatusFilter('ALL');
+                          setPrescriptionSourceFilter('ALL');
+                        }}
+                        className="px-2.5 py-2 text-xs font-semibold text-[#5b14b8] hover:underline cursor-pointer"
+                      >
+                        Clear Filters
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {filteredPrescriptions.length === 0 ? (
+                  <div className="py-10 text-center space-y-2 border border-dashed border-[#cbc4d4] rounded-xl">
+                    <Search className="size-7 mx-auto text-slate-300" />
+                    <p className="text-sm font-semibold text-[#191c1d]">No prescriptions match your search or filters</p>
+                    <p className="text-xs text-[#7a7583]">Try adjusting your search query or clearing active filters.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPrescriptionSearch('');
+                        setPrescriptionStatusFilter('ALL');
+                        setPrescriptionSourceFilter('ALL');
+                      }}
+                      className="mt-1 px-3 py-1.5 rounded-lg bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] cursor-pointer"
+                    >
+                      Clear Filters
+                    </button>
+                  </div>
+                ) : (
+                <>
                 <div className="overflow-x-auto -mx-5 px-5">
                 <table className="w-full text-left border-collapse min-w-[620px]">
                   <thead>
@@ -1174,9 +1307,9 @@ export const PrescriptionsPage: React.FC = () => {
                     </span>{' '}
                     to{' '}
                     <span className="font-bold text-[#191c1d]">
-                      {Math.min(safePrescriptionsPage * PRESCRIPTIONS_PER_PAGE, prescriptions.length)}
+                      {Math.min(safePrescriptionsPage * PRESCRIPTIONS_PER_PAGE, filteredPrescriptions.length)}
                     </span>{' '}
-                    of <span className="font-bold text-[#191c1d]">{prescriptions.length}</span> prescriptions
+                    of <span className="font-bold text-[#191c1d]">{filteredPrescriptions.length}</span> prescriptions
                   </p>
 
                   <div className="flex items-center gap-2">
@@ -1218,6 +1351,8 @@ export const PrescriptionsPage: React.FC = () => {
                   </div>
                 </nav>
               )}
+                </>
+                )}
             </>
             ) : (
               <div className="py-10 text-center space-y-2">

@@ -414,7 +414,19 @@ export async function apiDownload(
   const uint8View = new Uint8Array(rawBuffer);
 
   let finalBlob: Blob;
-  let finalFilename = serverFilename || 'careid-clinical-record.pdf';
+  const lowerContentType = serverContentType.toLowerCase();
+  const defaultFilenameForType = lowerContentType.includes('text/csv')
+    ? 'careid-export.csv'
+    : lowerContentType.includes('application/json')
+    ? 'careid-export.json'
+    : lowerContentType.includes('image/png')
+    ? 'careid-attachment.png'
+    : lowerContentType.includes('image/jpeg') || lowerContentType.includes('image/jpg')
+    ? 'careid-attachment.jpg'
+    : lowerContentType.includes('application/pdf')
+    ? 'careid-clinical-record.pdf'
+    : 'careid-download';
+  let finalFilename = serverFilename || defaultFilenameForType;
   let finalContentType = serverContentType || 'application/pdf';
 
   // Check if raw binary is PDF (%PDF magic number [0x25, 0x50, 0x44, 0x46])

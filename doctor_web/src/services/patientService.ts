@@ -399,6 +399,7 @@ export interface MedicalRecord {
   verificationStatus?: string;
   encounter?: Record<string, unknown>;
   addenda?: ClinicalAddendum[];
+  createdById?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -639,6 +640,30 @@ export function normalizeToListItem(
   };
 }
 
+export function formatBloodPressureValue(
+  rawBp?: unknown,
+  systolic?: unknown,
+  diastolic?: unknown
+): string | undefined {
+  if (typeof rawBp === 'string') {
+    const cleaned = rawBp.replace(/\s*mmhg\s*$/i, '').trim();
+    const match = cleaned.match(/^(\d{2,3})\s*\/\s*(\d{2,3})$/);
+    if (match) {
+      const sys = Number(match[1]);
+      const dia = Number(match[2]);
+      if (sys > 0 && dia > 0) {
+        return `${sys}/${dia}`;
+      }
+    }
+  }
+  const sysNum = Number(systolic);
+  const diaNum = Number(diastolic);
+  if (Number.isFinite(sysNum) && Number.isFinite(diaNum) && sysNum > 0 && diaNum > 0) {
+    return `${Math.round(sysNum)}/${Math.round(diaNum)}`;
+  }
+  return undefined;
+}
+
 // Helper: Calculate age from ISO date of birth
 export function calculateAge(dob?: string | null): number | null {
   if (!dob) return null;
@@ -730,16 +755,7 @@ export function extractLatestVitalsFromRecords(records: MedicalRecord[]): Patien
         vs.systolicBp ?? vs.systolic ?? vs.systolic_bp ?? vs.systolicBP;
       const diastolic =
         vs.diastolicBp ?? vs.diastolic ?? vs.diastolic_bp ?? vs.diastolicBP;
-      let bpStr: string | undefined = undefined;
-      if (typeof vs.bp === 'string' && vs.bp.trim()) {
-        bpStr = vs.bp.trim();
-      } else if (typeof vs.bloodPressure === 'string' && vs.bloodPressure.trim()) {
-        bpStr = vs.bloodPressure.trim();
-      } else if (systolic && diastolic) {
-        bpStr = `${systolic}/${diastolic}`;
-      } else if (systolic) {
-        bpStr = String(systolic);
-      }
+      const bpStr = formatBloodPressureValue(vs.bp ?? vs.bloodPressure, systolic, diastolic);
 
       if (bpStr && vTime >= latestBpDate) {
         latestBp = bpStr;
@@ -870,14 +886,7 @@ export function extractLatestVitalsFromVitalsList(vitalsList: VitalSignsDTO[]): 
     }
 
     // Blood Pressure
-    let bpStr: string | undefined;
-    if (v.bloodPressure && typeof v.bloodPressure === 'string' && v.bloodPressure.trim()) {
-      bpStr = v.bloodPressure.trim();
-    } else if (v.systolicBp && v.diastolicBp) {
-      bpStr = `${v.systolicBp}/${v.diastolicBp}`;
-    } else if (v.systolicBp) {
-      bpStr = String(v.systolicBp);
-    }
+    const bpStr = formatBloodPressureValue(v.bloodPressure, v.systolicBp, v.diastolicBp);
     if (bpStr && vTime >= latestBpDate) {
       latestBp = bpStr;
       latestBpDate = vTime;

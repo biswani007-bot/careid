@@ -387,18 +387,30 @@ export const consultationService = {
    * Helper method to compute dynamic dashboard metrics from consultation items.
    */
   calculateMetrics(items: ConsultationItem[]): ConsultationMetrics {
+    const isInactiveOffer = (c: ConsultationItem) =>
+      c.status === 'CANCELLED' ||
+      c.offerStatus === 'CANCELLED' ||
+      c.offerStatus === 'DECLINED' ||
+      c.offerStatus === 'EXPIRED';
+
     const total = items.length;
     const active = items.filter(
-      (c) => c.status === 'SCHEDULED' || c.status === 'CONFIRMED' || c.status === 'IN_PROGRESS'
+      (c) =>
+        !isInactiveOffer(c) &&
+        (c.status === 'SCHEDULED' || c.status === 'CONFIRMED' || c.status === 'IN_PROGRESS')
     ).length;
     const accepted = items.filter(
       (c) =>
-        c.offerStatus === 'ACCEPTED' ||
-        c.offerStatus === 'RATIFIED_ACCEPTED' ||
-        c.offerStatus === 'PROCEDURE_READY'
+        !isInactiveOffer(c) &&
+        (c.offerStatus === 'ACCEPTED' ||
+          c.offerStatus === 'RATIFIED_ACCEPTED' ||
+          c.offerStatus === 'PROCEDURE_READY')
     ).length;
     const completed = items.filter(
-      (c) => c.status === 'COMPLETED' || c.offerStatus === 'COMPLETED'
+      (c) =>
+        c.status !== 'CANCELLED' &&
+        c.offerStatus !== 'CANCELLED' &&
+        (c.status === 'COMPLETED' || c.offerStatus === 'COMPLETED')
     ).length;
 
     return { total, active, accepted, completed };

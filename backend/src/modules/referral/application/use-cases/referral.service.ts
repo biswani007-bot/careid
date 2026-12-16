@@ -228,6 +228,14 @@ export class ReferralService {
       }
     }
 
+    // 5b. Prevent self-referrals (referring and receiving doctor cannot be identical)
+    if (
+      dto.receivingDoctorId &&
+      (dto.receivingDoctorId === referringDoctorId || dto.receivingDoctorId === callerUserId)
+    ) {
+      throw new BadRequestException('A doctor cannot refer a patient to themselves');
+    }
+
     const resolvedSubject = await this.resolveSubject(
       canonicalPatientProfileId,
       { recipientType: dto.recipientType, familyMemberId: dto.familyMemberId },

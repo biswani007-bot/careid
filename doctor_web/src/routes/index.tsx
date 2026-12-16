@@ -327,6 +327,10 @@ const router = createBrowserRouter([
         element: <PatientVitalsDiagnosticsPage />,
       },
       {
+        path: '/appointments',
+        element: <TreatmentOffersDashboardPage />,
+      },
+      {
         path: '/appointments/:id',
         element: <AppointmentDetailsPage />,
       },
@@ -455,7 +459,7 @@ const router = createBrowserRouter([
       },
       {
         path: '/reports/critical',
-        element: <CriticalReportReviewPage />,
+        element: <ReportsDashboardPage initialStatusFilter="Critical" />,
       },
       {
         path: '/reports/critical/:id',

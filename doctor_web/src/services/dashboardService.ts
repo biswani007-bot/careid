@@ -133,6 +133,7 @@ export interface DiagnosticLabReport {
   severity?: 'CRITICAL' | 'HIGH' | 'NORMAL' | string;
   pageCount?: number;
   storageUrl?: string;
+  createdById?: string;
   createdAt?: string;
 }
 
@@ -317,6 +318,7 @@ export const dashboardService = {
         isAbnormal: isCritical,
         severity: isCritical ? 'CRITICAL' : 'NORMAL',
         storageUrl: r.storageUrl,
+        createdById: r.createdById,
         createdAt: r.createdAt,
       };
     });

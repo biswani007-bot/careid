@@ -88,6 +88,32 @@ export const DashboardPage: React.FC = () => {
     return 'Doctor';
   }, [doctor]);
 
+  const openLabReport = (lab: (typeof recentLabs)[number]) => {
+    const base = lab.id ? `/records/labs/${lab.id}` : '/records/labs';
+    if (lab.patientProfileId || lab.familyMemberId) {
+      navigate(
+        appendSubjectQueryParams(base, {
+          patientId: lab.patientProfileId,
+          familyMemberId: lab.familyMemberId,
+          recipientType: lab.familyMemberId ? 'FAMILY_MEMBER' : 'SELF',
+        })
+      );
+    } else {
+      navigate(base);
+    }
+  };
+
+  const handleReviewOrOpenLab = (lab: (typeof recentLabs)[number]) => {
+    const canVerifyInPlace = Boolean(
+      doctor?.userId && lab.createdById && lab.createdById === doctor.userId
+    );
+    if (canVerifyInPlace) {
+      verifyLabReport(lab.id, lab.patientProfileId);
+      return;
+    }
+    openLabReport(lab);
+  };
+
   const handleOpenAppointmentSubjectProfile = (appt: Appointment) => {
     const isFamily =
       appt.recipientType === 'FAMILY_MEMBER' ||
@@ -702,7 +728,7 @@ export const DashboardPage: React.FC = () => {
                         {isCritical ? (
                           <button
                             type="button"
-                            onClick={() => verifyLabReport(lab.id, lab.patientProfileId)}
+                            onClick={() => handleReviewOrOpenLab(lab)}
                             className="px-3 py-1 rounded text-xs font-semibold border border-[#ba1a1a] text-[#ba1a1a] hover:bg-red-50 transition-colors focus:outline-none focus:ring-1 focus:ring-[#ba1a1a] cursor-pointer"
                           >
                             Review Critical
@@ -710,20 +736,7 @@ export const DashboardPage: React.FC = () => {
                         ) : (
                           <button
                             type="button"
-                            onClick={() => {
-                              const base = lab.id ? `/records/labs/${lab.id}` : '/records/labs';
-                              if (lab.patientProfileId || lab.familyMemberId) {
-                                navigate(
-                                  appendSubjectQueryParams(base, {
-                                    patientId: lab.patientProfileId,
-                                    familyMemberId: lab.familyMemberId,
-                                    recipientType: lab.familyMemberId ? 'FAMILY_MEMBER' : 'SELF',
-                                  })
-                                );
-                              } else {
-                                navigate(base);
-                              }
-                            }}
+                            onClick={() => openLabReport(lab)}
                             className="px-3 py-1 rounded text-xs font-semibold border border-[#5b14b8] text-[#5b14b8] hover:bg-purple-50 transition-colors focus:outline-none focus:ring-1 focus:ring-[#5b14b8] cursor-pointer"
                           >
                             View Report
@@ -768,7 +781,7 @@ export const DashboardPage: React.FC = () => {
                 <div className="flex justify-end pt-1">
                   <button
                     type="button"
-                    onClick={() => verifyLabReport(recentLabs[3].id, recentLabs[3].patientProfileId)}
+                    onClick={() => handleReviewOrOpenLab(recentLabs[3])}
                     className="px-3 py-1 rounded text-xs font-semibold border border-[#5b14b8] text-[#5b14b8] hover:bg-purple-50 transition-colors focus:outline-none focus:ring-1 focus:ring-[#5b14b8] cursor-pointer"
                   >
                     Review

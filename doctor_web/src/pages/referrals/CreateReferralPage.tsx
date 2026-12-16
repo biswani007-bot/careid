@@ -20,6 +20,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { referralService, DoctorDirectoryItem, CreateReferralPayload } from '@/services/referralService';
+import { dashboardService } from '@/services/dashboardService';
 import { facilityService, FacilityProfileDTO } from '@/services/facilityService';
 import { patientService, MedicalRecord } from '@/services/patientService';
 import { usePatientList } from '@/hooks/usePatients';
@@ -76,6 +77,7 @@ export const CreateReferralPage: React.FC = () => {
   // Live directories
   const [facilities, setFacilities] = useState<FacilityProfileDTO[]>([]);
   const [doctors, setDoctors] = useState<DoctorDirectoryItem[]>([]);
+  const [currentDoctorId, setCurrentDoctorId] = useState<string | null>(null);
   const [selectedDoctorId, setSelectedDoctorId] = useState<string>('');
   const [selectedDoctor, setSelectedDoctor] = useState<DoctorDirectoryItem | null>(null);
 
@@ -183,7 +185,9 @@ export const CreateReferralPage: React.FC = () => {
         ]);
 
         if (latestSearchId.current === searchId) {
-          const docs = docResults.status === 'fulfilled' ? docResults.value : [];
+          const docs = (docResults.status === 'fulfilled' ? docResults.value : []).filter(
+            (d) => !currentDoctorId || d.id !== currentDoctorId
+          );
           const facs = facResults.status === 'fulfilled' ? facResults.value : [];
           setDoctorSearchResults(docs);
           setFacilitySearchResults(facs);
@@ -208,6 +212,15 @@ export const CreateReferralPage: React.FC = () => {
     let isMounted = true;
 
     async function loadDirectoryData() {
+      let ownDocId: string | null = null;
+      try {
+        const ownDoc = await dashboardService.getDoctorProfile();
+        ownDocId = ownDoc?.id || null;
+        if (isMounted) setCurrentDoctorId(ownDocId);
+      } catch {
+        // Non-blocking
+      }
+
       try {
         const facRes = await facilityService.getFacilities({ limit: 50 });
 
@@ -220,21 +233,28 @@ export const CreateReferralPage: React.FC = () => {
           try {
             const facDocs = await facilityService.getFacilityDoctors(initialFacId);
             if (isMounted) {
-              const mappedDocs: DoctorDirectoryItem[] = facDocs.map((d) => ({
-                id: d.id,
-                fullName: d.fullName,
-                primarySpecialization: d.specialization,
-                department: d.department,
-              }));
+              const mappedDocs: DoctorDirectoryItem[] = facDocs
+                .filter((d) => !ownDocId || d.id !== ownDocId)
+                .map((d) => ({
+                  id: d.id,
+                  fullName: d.fullName,
+                  primarySpecialization: d.specialization,
+                  department: d.department,
+                }));
               setDoctors(mappedDocs);
               if (mappedDocs.length > 0) {
                 setSelectedDoctorId(mappedDocs[0].id);
                 setSelectedDoctor(mappedDocs[0]);
+              } else {
+                setSelectedDoctorId('');
+                setSelectedDoctor(null);
               }
             }
           } catch {
             // Fallback to platform-wide doctor directory if facility endpoint is unavailable
-            const docRes = await referralService.getRegisteredDoctors({ limit: 50 });
+            const docRes = (await referralService.getRegisteredDoctors({ limit: 50 })).filter(
+              (d) => !ownDocId || d.id !== ownDocId
+            );
             if (isMounted && docRes.length > 0) {
               setDoctors(docRes);
               setSelectedDoctorId(docRes[0].id);
@@ -258,12 +278,14 @@ export const CreateReferralPage: React.FC = () => {
     setSelectedFacility(facilityId);
     try {
       const facDocs = await facilityService.getFacilityDoctors(facilityId);
-      const mappedDocs: DoctorDirectoryItem[] = facDocs.map((d) => ({
-        id: d.id,
-        fullName: d.fullName,
-        primarySpecialization: d.specialization,
-        department: d.department,
-      }));
+      const mappedDocs: DoctorDirectoryItem[] = facDocs
+        .filter((d) => !currentDoctorId || d.id !== currentDoctorId)
+        .map((d) => ({
+          id: d.id,
+          fullName: d.fullName,
+          primarySpecialization: d.specialization,
+          department: d.department,
+        }));
       setDoctors(mappedDocs);
       if (mappedDocs.length > 0) {
         // Attempt to find matching specialty or select first affiliated doctor
@@ -380,6 +402,12 @@ export const CreateReferralPage: React.FC = () => {
     try {
       const affiliatedDoctor = doctors.find((d) => d.id === selectedDoctorId);
       const targetDoctorId = affiliatedDoctor ? affiliatedDoctor.id : (doctors.length > 0 ? doctors[0].id : undefined);
+
+      if (targetDoctorId && currentDoctorId && targetDoctorId === currentDoctorId) {
+        setIsSubmitting(false);
+        triggerToast('Self-referral is not permitted. Please select a different receiving specialist.');
+        return;
+      }
 
       const selectedRecordsList = patientRecords.filter((r) => selectedRecordIds.has(r.id));
       const primaryRecordId = selectedRecordsList.length > 0 ? selectedRecordsList[0].id : undefined;

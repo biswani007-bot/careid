@@ -30,7 +30,8 @@ import {
   Phone,
 } from 'lucide-react';
 import { usePatientProfile, usePatientAvatar } from '@/hooks/usePatients';
-import { patientService, calculateAge } from '@/services/patientService';
+import { patientService, calculateAge, formatBloodPressureValue } from '@/services/patientService';
+import { formatBloodGroup, formatGender } from '@/utils/enumFormatters';
 import { useAuth } from '@/context/AuthContext';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
 import { isIssuedPrescriptionStatus, prescriptionStatusLabel } from '@/utils/prescriptionLifecycle';
@@ -471,7 +472,7 @@ export const PatientProfilePage: React.FC = () => {
                 </h1>
 
                 <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
-                  {patient.patientNumber && (
+                  {patient.patientNumber && patient.patientNumber !== patient.phone && (
                     <span className="bg-[#3f1d8b]/15 text-[#28006d] font-semibold rounded-md px-2.5 py-0.5 tracking-wide">
                       #{patient.patientNumber}
                     </span>
@@ -632,7 +633,7 @@ export const PatientProfilePage: React.FC = () => {
                   Age / Gender / DOB
                 </p>
                 <p className="text-sm font-medium text-[#191c1d] leading-snug">
-                  {formatDobAndAge(patient.dateOfBirth, patient.gender)}
+                  {formatDobAndAge(patient.dateOfBirth, formatGender(patient.gender, ''))}
                 </p>
               </div>
 
@@ -643,7 +644,7 @@ export const PatientProfilePage: React.FC = () => {
                 </p>
                 <p className="text-sm font-medium text-[#4c0010] flex items-center gap-1.5">
                   <span className="size-2 rounded-full bg-[#ba1a1a]" />
-                  <span>{patient.bloodGroup || 'Not specified'}</span>
+                  <span>{formatBloodGroup(patient.bloodGroup, 'Not specified')}</span>
                 </p>
               </div>
 
@@ -762,9 +763,9 @@ export const PatientProfilePage: React.FC = () => {
                 </div>
                 <div>
                   <span className="text-xl font-semibold text-[#191c1d]">
-                    {patient.vitals?.bp || '—'}
+                    {formatBloodPressureValue(patient.vitals?.bp) || '—'}
                   </span>
-                  {patient.vitals?.bpUnit && (
+                  {formatBloodPressureValue(patient.vitals?.bp) && patient.vitals?.bpUnit && (
                     <span className="text-xs text-[#494552] ml-1 font-normal">
                       {patient.vitals.bpUnit}
                     </span>

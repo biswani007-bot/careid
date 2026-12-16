@@ -64,17 +64,17 @@ export const EhrIntegrationPage: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Card 1: Internal Health Vault Sync */}
           <div className="bg-white rounded-2xl border border-emerald-200 p-6 shadow-sm relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-50 rounded-bl-full pointer-events-none -mr-4 -mt-4" />
-            <div className="flex items-center justify-between mb-4">
-              <div className="size-10 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-700">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-emerald-50 rounded-bl-full pointer-events-none -mr-4 -mt-4 z-0" />
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="size-10 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-700 shrink-0">
                 <Server size={20} />
               </div>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                <CheckCircle2 size={13} />
-                OPERATIONAL
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 max-w-full">
+                <CheckCircle2 size={13} className="shrink-0" />
+                <span className="truncate">OPERATIONAL</span>
               </span>
             </div>
-            <h3 className="text-base font-semibold text-[#1a1a2e]">CareID Health Vault Ledger (PostgreSQL)</h3>
+            <h3 className="relative z-10 text-base font-semibold text-[#1a1a2e]">CareID Health Vault Ledger (PostgreSQL)</h3>
             <p className="text-xs text-slate-500 mt-1">
               Synchronous transactional event stream connecting Doctor Web, Patient Mobile, and Clinical Records.
             </p>
@@ -86,17 +86,17 @@ export const EhrIntegrationPage: React.FC = () => {
 
           {/* Card 2: External FHIR / HL7 Connector */}
           <div className="bg-white rounded-2xl border border-amber-200 p-6 shadow-sm relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-24 h-24 bg-amber-50 rounded-bl-full pointer-events-none -mr-4 -mt-4" />
-            <div className="flex items-center justify-between mb-4">
-              <div className="size-10 rounded-xl bg-amber-100 flex items-center justify-center text-amber-700">
+            <div className="absolute top-0 right-0 w-24 h-24 bg-amber-50 rounded-bl-full pointer-events-none -mr-4 -mt-4 z-0" />
+            <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 mb-4">
+              <div className="size-10 rounded-xl bg-amber-100 flex items-center justify-center text-amber-700 shrink-0">
                 <Layers size={20} />
               </div>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-                <AlertCircle size={13} />
-                BLOCKED_EXTERNAL_DEPENDENCY
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300 max-w-full">
+                <AlertCircle size={13} className="shrink-0" />
+                <span className="break-all sm:break-normal">BLOCKED_EXTERNAL_DEPENDENCY</span>
               </span>
             </div>
-            <h3 className="text-base font-semibold text-[#1a1a2e]">Hospital EHR (SMART on FHIR Gateway)</h3>
+            <h3 className="relative z-10 text-base font-semibold text-[#1a1a2e]">Hospital EHR (SMART on FHIR Gateway)</h3>
             <p className="text-xs text-slate-500 mt-1">
               External hospital gateway configuration required. Requires enterprise client OAuth2 credentials and certified FHIR R4 endpoint.
             </p>

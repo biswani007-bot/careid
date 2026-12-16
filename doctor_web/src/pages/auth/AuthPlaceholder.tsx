@@ -94,6 +94,12 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
+  // Reset sensitive form fields when switching auth modes/routes (e.g. /auth/login -> /auth/register)
+  useEffect(() => {
+    setPassword('');
+    setConfirmPassword('');
+  }, [nodeId]);
+
   // OTP screen 6-digit state
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
@@ -916,7 +922,9 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
                 </label>
                 <input
                   id="auth-reg-password"
+                  name="new-password"
                   type="password"
+                  autoComplete="new-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}

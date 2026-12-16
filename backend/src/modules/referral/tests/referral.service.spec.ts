@@ -960,5 +960,27 @@ describe('ReferralService (Milestone 6)', () => {
         service.addNote('ref-auth-1', { userId: 'u-pat-1', roles: ['PATIENT'] }, { noteText: 'Secret', isPrivate: true } as any),
       ).rejects.toThrow(ForbiddenException);
     });
+
+    it('Bug #4: should reject self-referrals when referring and receiving doctor IDs match', async () => {
+      mockRepo.findDoctorProfileByUserId.mockResolvedValue({ id: 'doc-self-1', fullName: 'Dr. Self' });
+      mockRepo.findDoctorActiveFacilityIds.mockResolvedValue(['fac-1']);
+      mockRepo.validatePatientExists.mockResolvedValue({ id: 'pat-1' });
+      mockRepo.validateFacilityExists.mockResolvedValue(true);
+      mockRepo.validateDoctorExists.mockResolvedValue(true);
+      mockRepo.isDoctorAffiliatedWithFacility.mockResolvedValue(true);
+
+      await expect(
+        service.createReferral(
+          { userId: 'u-doc-self-1', roles: ['DOCTOR'] },
+          {
+            patientId: 'pat-1',
+            receivingFacilityId: 'fac-1',
+            receivingDoctorId: 'doc-self-1',
+            reasonForReferral: 'Self-referral attempt',
+          } as any,
+        ),
+      ).rejects.toThrow(/cannot refer a patient to themselves/i);
+      expect(mockRepo.createReferral).not.toHaveBeenCalled();
+    });
   });
 });

@@ -115,6 +115,7 @@ export interface ReportItemDTO {
   patientGender?: string;
   patientAge?: number;
   criticalValues?: CriticalFindingValue[];
+  createdById?: string;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -271,10 +272,17 @@ export function mapMedicalRecordToReport(
     patientMrn: defaultMrn || recPatient?.mrn || recPatient?.patientNumber || 'PT-CAREID-2026',
     patientGender: defaultGender || recPatient?.gender,
     patientAge: defaultAge ?? computeAgeFromDob(recPatient?.dateOfBirth),
+    createdById: rec.createdById,
     createdAt: rec.createdAt,
     updatedAt: rec.updatedAt,
   };
 }
+
+const recentReportsCache = new Map<
+  string,
+  { timestamp: number; data: { reports: ReportItemDTO[]; source: 'reports_api' | 'doctor_records' } }
+>();
+const REPORTS_CACHE_TTL_MS = 5000;
 
 class ReportService {
   /**
@@ -285,6 +293,11 @@ class ReportService {
     const patientsMap = new Map<string, DoctorPatientSummary>();
 
     const registerPatient = (raw: Record<string, unknown>, fallbackId?: string) => {
+      const authSource = String(raw.authSource || '').toUpperCase();
+      // Appointments alone do not grant EHR Vault access; querying medical-records/family profile returns 403.
+      if (authSource === 'APPOINTMENT' || authSource === 'FAMILY_MEMBER_APPOINTMENT') {
+        return;
+      }
       const fmId = typeof raw.familyMemberId === 'string' ? raw.familyMemberId.trim() : '';
       const rawId = String(raw.id || raw.patientProfileId || fallbackId || '').trim();
       const id = fmId ? `family:${fmId}` : rawId;
@@ -318,35 +331,13 @@ class ReportService {
       }
     }
 
-    if (patientsMap.size === 0) {
-      try {
-        const appointmentsRes = await apiClient.get<unknown>('/api/v1/appointments/doctor/me');
-        const rawAppts = appointmentsRes.data;
-        const appointments = Array.isArray(rawAppts)
-          ? rawAppts
-          : Array.isArray((rawAppts as { data?: unknown })?.data)
-          ? ((rawAppts as { data: unknown[] }).data)
-          : [];
-        for (const appt of appointments) {
-          if (!appt || typeof appt !== 'object') continue;
-          const rec = appt as Record<string, unknown>;
-          const p = rec.patient && typeof rec.patient === 'object' ? (rec.patient as Record<string, unknown>) : {};
-          const fallbackId = String(rec.patientProfileId || rec.patientId || '').trim();
-          registerPatient(p, fallbackId);
-        }
-      } catch (err: unknown) {
-        if (!(err instanceof ApiError && (err.statusCode === 404 || err.statusCode === 403))) {
-          throw err;
-        }
-      }
-    }
-
     return Array.from(patientsMap.values());
   }
 
   private async getDoctorScopedReports(params?: {
     category?: string;
     patientId?: string;
+    familyMemberId?: string;
   }): Promise<{ reports: ReportItemDTO[]; source: 'reports_api' | 'doctor_records' }> {
     let targetPatients: DoctorPatientSummary[] = [];
 
@@ -355,14 +346,15 @@ class ReportService {
       let patientMrn = params.patientId;
       let gender: string | undefined;
       let age: number | undefined;
+      const lookupId = params.familyMemberId ? `family:${params.familyMemberId}` : params.patientId;
       try {
-        const profile = await patientService.getDoctorPatientProfile(params.patientId);
+        const profile = await patientService.getDoctorPatientProfile(lookupId);
         patientName = profile.fullName || [profile.firstName, profile.lastName].filter(Boolean).join(' ').trim();
         patientMrn = profile.patientNumber || params.patientId;
         gender = profile.gender || undefined;
         age = computeAgeFromDob(profile.dateOfBirth || undefined);
       } catch (err: unknown) {
-        if (err instanceof ApiError && err.statusCode >= 500) {
+        if (err instanceof ApiError && (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 404 || err.statusCode >= 500)) {
           throw err;
         }
       }
@@ -377,7 +369,10 @@ class ReportService {
 
     const settled = await Promise.allSettled(
       targetPatients.map(async (pt) => {
-        const records = await patientService.getPatientMedicalRecords(pt.id, { includeArchived: true });
+        const records = await patientService.getPatientMedicalRecords(pt.id, {
+          includeArchived: true,
+          familyMemberId: params?.familyMemberId,
+        });
         return records.map((r) => mapMedicalRecordToReport(r, pt.fullName, pt.mrn, pt.gender, pt.age));
       })
     );
@@ -431,13 +426,20 @@ class ReportService {
   async getReports(params?: {
     category?: string;
     patientId?: string;
+    familyMemberId?: string;
   }): Promise<{ reports: ReportItemDTO[]; source: 'reports_api' | 'doctor_records' }> {
     const patientSession = isPatientPortalSession();
     const key = JSON.stringify({
       patientSession,
       category: params?.category || '',
       patientId: params?.patientId || '',
+      familyMemberId: params?.familyMemberId || '',
     });
+
+    const cached = recentReportsCache.get(key);
+    if (cached && Date.now() - cached.timestamp < REPORTS_CACHE_TTL_MS) {
+      return cached.data;
+    }
 
     const existing = inflightReportsRequests.get(key);
     if (existing) {
@@ -449,7 +451,9 @@ class ReportService {
       source: 'reports_api' | 'doctor_records';
     }> => {
       if (!patientSession) {
-        return await this.getDoctorScopedReports(params);
+        const res = await this.getDoctorScopedReports(params);
+        recentReportsCache.set(key, { timestamp: Date.now(), data: res });
+        return res;
       }
 
       const query = new URLSearchParams();
@@ -676,9 +680,23 @@ class ReportService {
    * Export diagnostic reports as standard PDF
    * Endpoint: GET /api/v1/reports/export?format=PDF
    */
-  async downloadReportsPdf(): Promise<ApiDownloadResult> {
-    const result = await apiClient.download('/api/v1/reports/export?format=PDF');
-    const filename = result.filename || 'careid-diagnostic-reports.pdf';
+  async downloadReportsPdf(params?: {
+    patientId?: string;
+    familyMemberId?: string;
+    category?: string;
+  }): Promise<ApiDownloadResult> {
+    const query = new URLSearchParams({ format: 'PDF' });
+    if (params?.patientId) query.set('patientId', params.patientId);
+    if (params?.familyMemberId) {
+      query.set('familyMemberId', params.familyMemberId);
+      query.set('recipientType', 'FAMILY_MEMBER');
+    }
+    if (params?.category) query.set('category', params.category);
+    const result = await apiClient.download(`/api/v1/reports/export?${query.toString()}`);
+    const filename =
+      result.filename && result.filename.toLowerCase().endsWith('.pdf')
+        ? result.filename
+        : 'careid-diagnostic-reports.pdf';
     triggerBrowserDownload(result.blob, filename);
     return { ...result, filename };
   }
@@ -687,9 +705,23 @@ class ReportService {
    * Export diagnostic reports as CSV
    * Endpoint: GET /api/v1/reports/export?format=CSV
    */
-  async downloadReportsCsv(): Promise<ApiDownloadResult> {
-    const result = await apiClient.download('/api/v1/reports/export?format=CSV');
-    const filename = result.filename || 'careid-diagnostic-reports.csv';
+  async downloadReportsCsv(params?: {
+    patientId?: string;
+    familyMemberId?: string;
+    category?: string;
+  }): Promise<ApiDownloadResult> {
+    const query = new URLSearchParams({ format: 'CSV' });
+    if (params?.patientId) query.set('patientId', params.patientId);
+    if (params?.familyMemberId) {
+      query.set('familyMemberId', params.familyMemberId);
+      query.set('recipientType', 'FAMILY_MEMBER');
+    }
+    if (params?.category) query.set('category', params.category);
+    const result = await apiClient.download(`/api/v1/reports/export?${query.toString()}`);
+    const filename =
+      result.filename && result.filename.toLowerCase().endsWith('.csv')
+        ? result.filename
+        : 'careid-diagnostic-reports.csv';
     triggerBrowserDownload(result.blob, filename);
     return { ...result, filename };
   }

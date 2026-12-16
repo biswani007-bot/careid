@@ -72,12 +72,33 @@ export const TreatmentOffersDashboardPage: React.FC = () => {
       );
     }
 
+    const isInactiveOffer = (c: ConsultationItem) =>
+      c.status === 'CANCELLED' ||
+      c.offerStatus === 'CANCELLED' ||
+      c.offerStatus === 'DECLINED' ||
+      c.offerStatus === 'EXPIRED';
+
     if (selectedTab === 'active') {
-      result = result.filter((c) => c.status === 'SCHEDULED' || c.status === 'CONFIRMED' || c.status === 'IN_PROGRESS');
+      result = result.filter(
+        (c) =>
+          !isInactiveOffer(c) &&
+          (c.status === 'SCHEDULED' || c.status === 'CONFIRMED' || c.status === 'IN_PROGRESS')
+      );
     } else if (selectedTab === 'accepted') {
-      result = result.filter((c) => c.offerStatus === 'ACCEPTED' || c.offerStatus === 'RATIFIED_ACCEPTED' || c.offerStatus === 'PROCEDURE_READY');
+      result = result.filter(
+        (c) =>
+          !isInactiveOffer(c) &&
+          (c.offerStatus === 'ACCEPTED' ||
+            c.offerStatus === 'RATIFIED_ACCEPTED' ||
+            c.offerStatus === 'PROCEDURE_READY')
+      );
     } else if (selectedTab === 'completed') {
-      result = result.filter((c) => c.status === 'COMPLETED' || c.offerStatus === 'COMPLETED');
+      result = result.filter(
+        (c) =>
+          c.status !== 'CANCELLED' &&
+          c.offerStatus !== 'CANCELLED' &&
+          (c.status === 'COMPLETED' || c.offerStatus === 'COMPLETED')
+      );
     }
 
     return result;

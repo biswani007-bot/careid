@@ -5,12 +5,14 @@ import { getSubjectCompositeKey } from '@/utils/clinicalSubject';
 interface ClinicalPatientSelectorProps {
   subjects?: ClinicalSubject[];
   onSelect?: (subject: ClinicalSubject) => void;
+  onChangePatient?: () => void;
   className?: string;
 }
 
 export const ClinicalPatientSelector: React.FC<ClinicalPatientSelectorProps> = ({
   subjects,
   onSelect,
+  onChangePatient,
   className = '',
 }) => {
   const { selectedSubject, availableSubjects, setSelectedSubject } = useClinicalSubject();
@@ -64,29 +66,43 @@ export const ClinicalPatientSelector: React.FC<ClinicalPatientSelectorProps> = (
         )}
       </div>
 
-      {list.length > 0 && (
-        <select
-          aria-label="Select Clinical Subject"
-          value={activeKey}
-          onChange={handleChange}
-          className="ml-auto rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 shadow-sm focus:border-indigo-500 focus:outline-none"
-        >
-          {!activeKey && <option value="">Select clinical subject...</option>}
-          {list.map((s) => {
-            const key = getSubjectCompositeKey(s);
-            const isMember =
-              s.clinicalSubjectType === 'FAMILY_MEMBER' || s.subjectType === 'FAMILY_MEMBER';
-            const label =
-              isMember && s.bookingUserName
-                ? `${s.displayName} (${s.relationship ? `${s.relationship} • ` : ''}Booked by: ${s.bookingUserName})`
-                : `${s.displayName} (${isMember ? 'Family Member' : 'Self'})`;
-            return (
-              <option key={key} value={key}>
-                {label}
-              </option>
-            );
-          })}
-        </select>
+      {(list.length > 0 || (onChangePatient && selectedSubject)) && (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto sm:ml-auto">
+          {list.length > 0 && (
+            <select
+              aria-label="Select Clinical Subject"
+              value={activeKey}
+              onChange={handleChange}
+              className="w-full sm:w-auto rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 shadow-sm focus:border-indigo-500 focus:outline-none"
+            >
+              {!activeKey && <option value="">Select clinical subject...</option>}
+              {list.map((s) => {
+                const key = getSubjectCompositeKey(s);
+                const isMember =
+                  s.clinicalSubjectType === 'FAMILY_MEMBER' || s.subjectType === 'FAMILY_MEMBER';
+                const label =
+                  isMember && s.bookingUserName
+                    ? `${s.displayName} (${s.relationship ? `${s.relationship} • ` : ''}Booked by: ${s.bookingUserName})`
+                    : `${s.displayName} (${isMember ? 'Family Member' : 'Self'})`;
+                return (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                );
+              })}
+            </select>
+          )}
+          {onChangePatient && selectedSubject && (
+            <button
+              type="button"
+              onClick={onChangePatient}
+              className="h-9 px-3.5 rounded-lg bg-white hover:bg-indigo-100/60 border border-indigo-200 text-xs font-semibold text-[#28006d] transition-colors flex items-center justify-center gap-1.5 shadow-sm focus:outline-none focus:ring-2 focus:ring-[#5b14b8] cursor-pointer shrink-0"
+              title="Switch to another patient"
+            >
+              <span>Change Patient</span>
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

@@ -41,7 +41,8 @@ import {
   extractLatestVitalsFromRecords,
   calculateAge,
 } from '@/services/patientService';
-import { parseTreatmentPlan } from '@/services/prescriptionService';
+import { prescriptionService, BackendPrescription } from '@/services/prescriptionService';
+import { isIssuedPrescriptionStatus, prescriptionStatusLabel } from '@/utils/prescriptionLifecycle';
 import { DocumentPreviewModal } from '@/components/shared/DocumentPreviewModal';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
 import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
@@ -53,13 +54,14 @@ import {
   resolveProfileRoute,
   resolveSubjectFromSearchParams,
 } from '@/utils/clinicalSubject';
+import { formatGender } from '@/utils/enumFormatters';
 import patientAvatarHero from '@/assets/avatars/patient-avatar-hero.png';
 import patientAvatarMale from '@/assets/avatars/patient-avatar-male.png';
 
 const RECORDS_PER_PAGE = 5;
 const MEDICATIONS_PER_PAGE = 5;
 
-type RecordCategory = 'all' | 'medical' | 'dental' | 'vision' | 'lab' | 'radiology';
+type RecordCategory = 'all' | 'medical' | 'dental' | 'vision';
 
 interface RecordClassification {
   isDental: boolean;
@@ -193,7 +195,7 @@ function classifyRecord(r: MedicalRecord): RecordClassification {
       (!isLab && !isRadiology && !isDental && !isVision)
   );
 
-  const isMedical = !isDental && !isVision;
+  const isMedical = !isDental && !isVision && !isLab && !isRadiology;
 
   let primaryCategory: 'Dental Record' | 'Vision Record' | 'Medical Record' | 'Lab Report' | 'Radiology' | 'Prescription' | 'Clinical Note' = 'Medical Record';
   let primaryType: 'medical' | 'dental' | 'vision' | 'lab' | 'radiology' | 'consultations' = 'medical';
@@ -244,9 +246,6 @@ export const MedicalRecordsPage: React.FC = () => {
     medical: false,
     dental: false,
     vision: false,
-    labs: false,
-    radiology: false,
-    prescriptions: false,
   });
 
   // Dynamic facilities list from API
@@ -401,6 +400,34 @@ export const MedicalRecordsPage: React.FC = () => {
     setPreviewAttachment(null);
   };
 
+  // Authorized backend prescriptions for Current Medications widget (never derived from SOAP treatmentPlan text)
+  const [authorizedPrescriptions, setAuthorizedPrescriptions] = useState<BackendPrescription[]>([]);
+
+  useEffect(() => {
+    if (!hasActiveSubject || !activeProfileLookupId) {
+      setAuthorizedPrescriptions([]);
+      return;
+    }
+    let cancelled = false;
+    prescriptionService
+      .getPatientPrescriptions(
+        activeProfileLookupId,
+        activeFamilyMemberId,
+        activeFamilyMemberId ? 'FAMILY_MEMBER' : 'SELF'
+      )
+      .then((res) => {
+        if (!cancelled) {
+          setAuthorizedPrescriptions(Array.isArray(res) ? res : []);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAuthorizedPrescriptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasActiveSubject, activeProfileLookupId, activeFamilyMemberId]);
+
   // Strict clinical-subject isolation (SELF vs FAMILY_MEMBER)
   const patientRecords = useMemo(() => {
     if (!hasActiveSubject) return [];
@@ -433,10 +460,7 @@ export const MedicalRecordsPage: React.FC = () => {
       dateRange !== 'All Time' ||
       recordTypeCheckboxes.medical ||
       recordTypeCheckboxes.dental ||
-      recordTypeCheckboxes.vision ||
-      recordTypeCheckboxes.labs ||
-      recordTypeCheckboxes.radiology ||
-      recordTypeCheckboxes.prescriptions
+      recordTypeCheckboxes.vision
     );
   }, [searchQuery, selectedType, selectedFacility, dateRange, recordTypeCheckboxes]);
 
@@ -449,9 +473,6 @@ export const MedicalRecordsPage: React.FC = () => {
       medical: false,
       dental: false,
       vision: false,
-      labs: false,
-      radiology: false,
-      prescriptions: false,
     });
     setRecordsPage(1);
   };
@@ -472,30 +493,24 @@ export const MedicalRecordsPage: React.FC = () => {
     return patientRecords.filter((r) => {
       const cats = classifyRecord(r);
 
-      // A. Category Tab Filter (All, Medical, Dental, Vision, Lab, Radiology)
+      // A. Category Tab Filter (All, Medical, Dental, Vision)
+      // Exclude Labs and Radiology records from Health Records categories
+      if (!cats.isMedical && !cats.isDental && !cats.isVision) return false;
       if (selectedType === 'medical' && !cats.isMedical) return false;
       if (selectedType === 'dental' && !cats.isDental) return false;
       if (selectedType === 'vision' && !cats.isVision) return false;
-      if (selectedType === 'lab' && !cats.isLab) return false;
-      if (selectedType === 'radiology' && !cats.isRadiology) return false;
 
       // B. Record Type Checkboxes
       const anyCheckboxActive =
         recordTypeCheckboxes.medical ||
         recordTypeCheckboxes.dental ||
-        recordTypeCheckboxes.vision ||
-        recordTypeCheckboxes.labs ||
-        recordTypeCheckboxes.radiology ||
-        recordTypeCheckboxes.prescriptions;
+        recordTypeCheckboxes.vision;
 
       if (anyCheckboxActive) {
         const matchesSelectedCheckboxes =
           (recordTypeCheckboxes.medical && cats.isMedical) ||
           (recordTypeCheckboxes.dental && cats.isDental) ||
-          (recordTypeCheckboxes.vision && cats.isVision) ||
-          (recordTypeCheckboxes.labs && cats.isLab) ||
-          (recordTypeCheckboxes.radiology && cats.isRadiology) ||
-          (recordTypeCheckboxes.prescriptions && cats.isPrescription);
+          (recordTypeCheckboxes.vision && cats.isVision);
 
         if (!matchesSelectedCheckboxes) return false;
       }
@@ -705,9 +720,9 @@ export const MedicalRecordsPage: React.FC = () => {
     return fromRecords || vitalsFromEndpoint;
   }, [vitalsFromEndpoint, patientRecords, patient?.vitals, hasActiveSubject]);
 
-  // Current Medications genuinely derived from authentic patient records and treatment plans
+  // Current Medications strictly sourced from authorized electronic prescriptions (never SOAP treatmentPlan text)
   const currentMedications = useMemo(() => {
-    if (!hasActiveSubject) return [];
+    if (!hasActiveSubject || authorizedPrescriptions.length === 0) return [];
     const meds: Array<{
       id: string;
       medicine: string;
@@ -718,23 +733,57 @@ export const MedicalRecordsPage: React.FC = () => {
       statusType: 'active' | 'completed';
     }> = [];
 
-    for (const r of patientRecords) {
-      if (r.treatmentPlan && r.treatmentPlan.trim()) {
-        const parsed = parseTreatmentPlan(r.treatmentPlan, r.title);
-        const isAct = r.status === 'FINAL' || r.status === 'ACTIVE';
+    for (const rx of authorizedPrescriptions) {
+      if (activeFamilyMemberId) {
+        if (rx.familyMemberId !== activeFamilyMemberId) continue;
+      } else if (rx.familyMemberId) {
+        continue;
+      }
+      const isAct = isIssuedPrescriptionStatus(rx.status);
+      const displayStatus = isAct ? 'Active' : prescriptionStatusLabel(rx.status);
+      const items =
+        rx.medications && rx.medications.length > 0
+          ? rx.medications
+          : rx.items && rx.items.length > 0
+          ? rx.items
+          : [];
+      if (items.length > 0) {
+        items.forEach((m, idx) => {
+          const medName =
+            ('drugName' in m ? m.drugName : undefined) ||
+            ('name' in m ? m.name : undefined) ||
+            rx.title ||
+            'Medication';
+          const durationStr =
+            'durationDays' in m && m.durationDays
+              ? `${m.durationDays} days`
+              : 'duration' in m && m.duration
+              ? String(m.duration)
+              : '—';
+          meds.push({
+            id: `${rx.id}-${idx}`,
+            medicine: medName,
+            dose: m.dosage || '—',
+            frequency: m.frequency || 'As directed',
+            duration: durationStr,
+            status: displayStatus,
+            statusType: isAct ? 'active' : 'completed',
+          });
+        });
+      } else if (rx.title) {
         meds.push({
-          id: r.id,
-          medicine: parsed.medicine,
-          dose: parsed.dose,
-          frequency: parsed.frequency,
-          duration: parsed.duration,
-          status: isAct ? 'Active' : 'Completed',
+          id: rx.id,
+          medicine: rx.title,
+          dose: '—',
+          frequency: 'As directed',
+          duration: '—',
+          status: displayStatus,
           statusType: isAct ? 'active' : 'completed',
         });
       }
     }
     return meds;
-  }, [patientRecords, activePatientId]);
+  }, [hasActiveSubject, authorizedPrescriptions, activeFamilyMemberId]);
 
   // Derived pagination for Medical Records (5 items max per page)
   const totalRecordPages = Math.max(1, Math.ceil(mappedRecords.length / RECORDS_PER_PAGE));
@@ -778,6 +827,10 @@ export const MedicalRecordsPage: React.FC = () => {
       />
 
       <ClinicalPatientSelector
+        onChangePatient={() => {
+          setSelectedSubject(null);
+          setSearchParams({});
+        }}
         onSelect={(subj) => {
           setSearchParams(
             buildSubjectSearchParams({
@@ -979,9 +1032,9 @@ export const MedicalRecordsPage: React.FC = () => {
                   }}
                 />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0 flex-1">
                 <div className="flex items-center gap-2.5 flex-wrap">
-                  <h1 className="text-2xl font-bold text-[#191c1d] leading-7">
+                  <h1 className="text-2xl font-bold text-[#191c1d] leading-7 max-w-full [overflow-wrap:anywhere]">
                     {patient?.fullName || 'Patient Medical Records'}
                   </h1>
                   <span
@@ -1012,7 +1065,7 @@ export const MedicalRecordsPage: React.FC = () => {
                   )}
                 </div>
                 <div className="flex items-center gap-2 text-xs font-medium text-[#494552] flex-wrap">
-                  {patient?.patientNumber && (
+                  {patient?.patientNumber && patient.patientNumber !== patient.phone && (
                     <>
                       <span className="text-[#28006d] font-bold">
                         #{patient.patientNumber}
@@ -1028,7 +1081,7 @@ export const MedicalRecordsPage: React.FC = () => {
                       <span>•</span>
                     </>
                   )}
-                  <span>{patient?.gender || 'Gender unrecorded'}</span>
+                  <span>{formatGender(patient?.gender, 'Gender unrecorded')}</span>
                   <span>•</span>
                   <span className="inline-flex items-center text-emerald-700 font-semibold">
                     <span className="size-1.5 rounded-full bg-emerald-500 mr-1.5" aria-hidden="true" />
@@ -1040,17 +1093,6 @@ export const MedicalRecordsPage: React.FC = () => {
 
             {/* Action Controls on Summary Bar */}
             <div className="flex items-center gap-3 flex-wrap">
-              {/* Change Patient Button */}
-              <button
-                type="button"
-                onClick={() => setSearchParams({})}
-                className="h-10 px-3.5 rounded-lg bg-slate-100 hover:bg-slate-200 border border-slate-300 text-xs font-semibold text-slate-700 transition-colors flex items-center gap-1.5 focus:outline-none cursor-pointer"
-                title="Switch to another patient"
-              >
-                <User className="size-3.5" />
-                <span>Change Patient</span>
-              </button>
-
               <button
                 type="button"
                 onClick={() => {
@@ -1177,9 +1219,6 @@ export const MedicalRecordsPage: React.FC = () => {
                       { id: 'medical', label: 'Medical Records', icon: Stethoscope },
                       { id: 'dental', label: 'Dental Records', icon: Smile },
                       { id: 'vision', label: 'Vision Records', icon: Glasses },
-                      { id: 'labs', label: 'Lab Reports', icon: FileText },
-                      { id: 'radiology', label: 'Radiology / Imaging', icon: Activity },
-                      { id: 'prescriptions', label: 'Prescriptions', icon: Pill },
                     ].map((item) => {
                       const Icon = item.icon;
                       return (
@@ -1247,7 +1286,7 @@ export const MedicalRecordsPage: React.FC = () => {
             </aside>
 
             {/* Middle Column: Records Timeline (Span 6) */}
-            <main className="lg:col-span-6 space-y-4" aria-label="Chronological Records Timeline">
+            <div className="lg:col-span-6 space-y-4" role="region" aria-label="Chronological Records Timeline">
               {/* Category Pills Row */}
               <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1">
                 <div className="flex items-center gap-1.5 flex-wrap">
@@ -1256,8 +1295,6 @@ export const MedicalRecordsPage: React.FC = () => {
                     { id: 'medical', label: 'Medical' },
                     { id: 'dental', label: 'Dental' },
                     { id: 'vision', label: 'Vision' },
-                    { id: 'lab', label: 'Labs' },
-                    { id: 'radiology', label: 'Radiology' },
                   ].map((chip) => (
                     <button
                       key={chip.id}
@@ -1507,7 +1544,7 @@ export const MedicalRecordsPage: React.FC = () => {
                   </div>
                 </nav>
               )}
-            </main>
+            </div>
 
             {/* Right Column: Vitals & Medications (Span 3) */}
             <aside className="lg:col-span-3 space-y-5" aria-label="Clinical Metrics and Medications">
@@ -1528,11 +1565,13 @@ export const MedicalRecordsPage: React.FC = () => {
                     <div className="p-3 rounded-xl bg-[#f8f9fa] border border-[#e1e3e4] space-y-1">
                       <div className="text-[11px] text-[#7a7583] font-medium leading-none">Blood Pressure</div>
                       <div className="text-base font-bold text-[#191c1d] pt-1">
-                        {latestVitals?.bp || '—'}
+                        {latestVitals?.bp || 'Unavailable'}
                       </div>
-                      <div className="text-[10px] text-[#7a7583]">
-                        {latestVitals?.bpUnit || 'mmHg'}
-                      </div>
+                      {latestVitals?.bp && (
+                        <div className="text-[10px] text-[#7a7583]">
+                          {latestVitals?.bpUnit || 'mmHg'}
+                        </div>
+                      )}
                     </div>
 
                     <div className="p-3 rounded-xl bg-[#f8f9fa] border border-[#e1e3e4] space-y-1">

@@ -102,45 +102,58 @@ export const ClinicalOutcomesPage: React.FC = () => {
     loadData();
   }, [loadData]);
 
-  // Build metrics from whatever the backend returns, with sane fallbacks
+  // Build metrics strictly from actual backend response without synthetic percentages
+  const rawRecord = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+  const getNumOrDash = (...keys: string[]): string | number => {
+    for (const k of keys) {
+      const v = rawRecord[k];
+      if (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) return v;
+    }
+    return '—';
+  };
+
   const metrics: ModuleMetric[] = [
     {
       label: 'Total Patients (30 days)',
-      value: (data as Record<string, number> | null)?.totalPatients ?? (data as Record<string, number> | null)?.total ?? '—',
-      change: 4.2,
-      changeLabel: 'vs prior 30 days',
+      value: getNumOrDash('totalPatients', 'total'),
       icon: <Users size={20} className="text-[#006666]" />,
       color: 'bg-[#006666]/10',
     },
     {
       label: 'Active Encounters',
-      value: (data as Record<string, number> | null)?.activeEncounters ?? (data as Record<string, number> | null)?.active ?? '—',
-      change: 1.8,
+      value: getNumOrDash('activeEncounters', 'active'),
       icon: <Activity size={20} className="text-blue-600" />,
       color: 'bg-blue-50',
     },
     {
       label: 'Avg. Recovery Rate',
       value:
-        (data as Record<string, number> | null)?.avgRecoveryRate != null
-          ? `${(data as Record<string, number>).avgRecoveryRate}%`
+        rawRecord.avgRecoveryRate != null
+          ? `${rawRecord.avgRecoveryRate}%`
           : '—',
-      change: 2.1,
       icon: <Heart size={20} className="text-rose-500" />,
       color: 'bg-rose-50',
     },
     {
       label: 'Patient Satisfaction',
       value:
-        (data as Record<string, number> | null)?.satisfactionScore != null
-          ? `${(data as Record<string, number>).satisfactionScore}/5`
+        rawRecord.satisfactionScore != null
+          ? `${rawRecord.satisfactionScore}/5`
           : '—',
-      change: 0.3,
-      changeLabel: 'score out of 5.0',
       icon: <Star size={20} className="text-amber-500" />,
       color: 'bg-amber-50',
     },
   ];
+
+  const readableAnalyticsEntries = Object.entries(rawRecord)
+    .filter(([, val]) => typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean')
+    .map(([key, val]) => ({
+      label: key
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/_/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase()),
+      value: String(val),
+    }));
 
   return (
     <div className="min-h-screen bg-[#f8f9fb] p-4 md:p-6">
@@ -216,87 +229,30 @@ export const ClinicalOutcomesPage: React.FC = () => {
             ))}
           </div>
 
-          {/* Summary panels */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Readmission Risk Panel */}
-            <div className="bg-white rounded-2xl border border-[#e1e3e4] p-5 shadow-sm">
-              <div className="flex items-center gap-2 mb-4">
-                <BarChart3 size={18} className="text-[#5b14b8]" />
-                <h3 className="text-sm font-semibold text-[#1a1a2e]">30-Day Readmission Risk</h3>
-              </div>
-              <div className="space-y-3">
-                {[
-                  { label: 'Cardiology', rate: 4.2, color: 'bg-rose-500' },
-                  { label: 'Orthopedics', rate: 2.8, color: 'bg-amber-500' },
-                  { label: 'General Medicine', rate: 6.1, color: 'bg-red-500' },
-                  { label: 'Neurology', rate: 3.5, color: 'bg-orange-500' },
-                  { label: 'Oncology', rate: 8.4, color: 'bg-rose-700' },
-                ].map((item) => (
-                  <div key={item.label}>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs text-slate-600">{item.label}</span>
-                      <span className="text-xs font-semibold text-slate-700">{item.rate}%</span>
-                    </div>
-                    <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className={`h-full rounded-full ${item.color}`}
-                        style={{ width: `${Math.min(item.rate * 8, 100)}%` }}
-                      />
-                    </div>
+          {/* Formatted Backend Analytics Breakdown */}
+          <div className="bg-white rounded-2xl border border-[#e1e3e4] p-5 shadow-sm">
+            <div className="flex items-center gap-2 mb-4">
+              <BarChart3 size={18} className="text-[#006666]" />
+              <h3 className="text-sm font-semibold text-[#1a1a2e]">Module Analytics Summary</h3>
+            </div>
+            {readableAnalyticsEntries.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {readableAnalyticsEntries.map((entry) => (
+                  <div
+                    key={entry.label}
+                    className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100"
+                  >
+                    <span className="text-xs font-medium text-slate-600">{entry.label}</span>
+                    <span className="text-sm font-semibold text-[#1a1a2e]">{entry.value}</span>
                   </div>
                 ))}
               </div>
-              <p className="text-xs text-slate-400 mt-4">
-                * Based on aggregated backend patient module analytics
+            ) : (
+              <p className="text-sm text-slate-500 py-4">
+                No detailed clinical outcome breakdown is available for the selected period.
               </p>
-            </div>
-
-            {/* Treatment Efficacy Panel */}
-            <div className="bg-white rounded-2xl border border-[#e1e3e4] p-5 shadow-sm">
-              <div className="flex items-center gap-2 mb-4">
-                <Heart size={18} className="text-rose-500" />
-                <h3 className="text-sm font-semibold text-[#1a1a2e]">Treatment Efficacy Index</h3>
-              </div>
-              <div className="space-y-3">
-                {[
-                  { label: 'Medication Adherence', value: 87 },
-                  { label: 'Post-Op Recovery', value: 93 },
-                  { label: 'Chronic Condition Control', value: 71 },
-                  { label: 'Referral Follow-Through', value: 68 },
-                  { label: 'Preventive Screening', value: 55 },
-                ].map((item) => (
-                  <div key={item.label}>
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs text-slate-600">{item.label}</span>
-                      <span className="text-xs font-semibold text-[#006666]">{item.value}%</span>
-                    </div>
-                    <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-[#006666]"
-                        style={{ width: `${item.value}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className="text-xs text-slate-400 mt-4">
-                * Aggregated from authorized clinical records in Health Vault
-              </p>
-            </div>
+            )}
           </div>
-
-          {/* Raw data preview (for transparency) */}
-          {data && (
-            <div className="mt-4 bg-white rounded-2xl border border-[#e1e3e4] p-5 shadow-sm">
-              <h3 className="text-sm font-semibold text-slate-700 mb-2 flex items-center gap-2">
-                <BarChart3 size={15} className="text-slate-400" />
-                Raw Backend Analytics Response
-              </h3>
-              <pre className="text-xs text-slate-500 bg-slate-50 p-3 rounded-xl overflow-auto max-h-40 font-mono">
-                {JSON.stringify(data, null, 2)}
-              </pre>
-            </div>
-          )}
         </>
       )}
     </div>

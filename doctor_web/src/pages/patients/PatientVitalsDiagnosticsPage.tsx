@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { patientService, PatientProfileDetail, VitalSignsDTO, RecordVitalSignsPayload, calculateAge } from '@/services/patientService';
+import { formatBloodGroup, formatGender } from '@/utils/enumFormatters';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
 import { ClinicalPatientSelector } from '@/components/ClinicalPatientSelector';
 import {
@@ -227,7 +228,7 @@ export const PatientVitalsDiagnosticsPage: React.FC = () => {
               )}
             </div>
             <p className="text-sm text-[#716d7a] mt-0.5">
-              {patient.gender || 'Not recorded'} • Age {calculateAge(patient.dateOfBirth) ?? 'Unknown'} • Blood Group: <span className="font-semibold text-[#1a1721]">{patient.bloodGroup || 'Not recorded'}</span>
+              {formatGender(patient.gender, 'Not recorded')} • Age {calculateAge(patient.dateOfBirth) ?? 'Unknown'} • Blood Group: <span className="font-semibold text-[#1a1721]">{formatBloodGroup(patient.bloodGroup, 'Not recorded')}</span>
             </p>
           </div>
         </div>

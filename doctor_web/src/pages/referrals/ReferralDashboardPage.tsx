@@ -45,6 +45,15 @@ export const ReferralDashboardPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [currentDoctorId, setCurrentDoctorId] = useState<string | null>(null);
+  const [showMoreFiltersModal, setShowMoreFiltersModal] = useState(false);
+  const [directionFilter, setDirectionFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [priorityFilter, setPriorityFilter] = useState<string>('all');
+  const [specialtyFilter, setSpecialtyFilter] = useState<string>('all');
+  const [draftDirection, setDraftDirection] = useState<string>('all');
+  const [draftStatus, setDraftStatus] = useState<string>('all');
+  const [draftPriority, setDraftPriority] = useState<string>('all');
+  const [draftSpecialty, setDraftSpecialty] = useState<string>('all');
 
   const [, setBackendStats] = useState({
     totalReferrals: 0,
@@ -139,6 +148,50 @@ export const ReferralDashboardPage: React.FC = () => {
     loadReferralData();
   }, [loadReferralData]);
 
+  const availableSpecialties = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of referrals) {
+      if (r.specialty?.trim()) set.add(r.specialty.trim());
+    }
+    return Array.from(set).sort();
+  }, [referrals]);
+
+  const activeMoreFiltersCount =
+    (directionFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'all' ? 1 : 0) +
+    (priorityFilter !== 'all' ? 1 : 0) +
+    (specialtyFilter !== 'all' ? 1 : 0);
+
+  const openMoreFiltersModal = () => {
+    setDraftDirection(directionFilter);
+    setDraftStatus(statusFilter);
+    setDraftPriority(priorityFilter);
+    setDraftSpecialty(specialtyFilter);
+    setShowMoreFiltersModal(true);
+  };
+
+  const applyMoreFilters = () => {
+    setDirectionFilter(draftDirection);
+    setStatusFilter(draftStatus);
+    setPriorityFilter(draftPriority);
+    setSpecialtyFilter(draftSpecialty);
+    setCurrentPage(1);
+    setShowMoreFiltersModal(false);
+  };
+
+  const clearMoreFilters = () => {
+    setDraftDirection('all');
+    setDraftStatus('all');
+    setDraftPriority('all');
+    setDraftSpecialty('all');
+    setDirectionFilter('all');
+    setStatusFilter('all');
+    setPriorityFilter('all');
+    setSpecialtyFilter('all');
+    setCurrentPage(1);
+    setShowMoreFiltersModal(false);
+  };
+
   // Filtered referrals
   const filteredReferrals = useMemo(() => {
     return referrals.filter((item) => {
@@ -148,6 +201,12 @@ export const ReferralDashboardPage: React.FC = () => {
       if (selectedFilter === 'Pending' && item.status !== 'pending') return false;
       if (selectedFilter === 'Accepted' && item.status !== 'accepted') return false;
       if (selectedFilter === 'Urgent' && item.priority !== 'urgent') return false;
+
+      // More Filters modal filtering
+      if (directionFilter !== 'all' && item.direction !== directionFilter) return false;
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+      if (priorityFilter !== 'all' && item.priority !== priorityFilter) return false;
+      if (specialtyFilter !== 'all' && item.specialty !== specialtyFilter) return false;
 
       // Search query filtering
       if (searchQuery.trim() !== '') {
@@ -168,7 +227,7 @@ export const ReferralDashboardPage: React.FC = () => {
 
       return true;
     });
-  }, [referrals, selectedFilter, searchQuery]);
+  }, [referrals, selectedFilter, searchQuery, directionFilter, statusFilter, priorityFilter, specialtyFilter]);
 
   // Dynamic statistics calculated strictly from authenticated doctor's live records
   const stats = useMemo(() => {
@@ -433,11 +492,16 @@ export const ReferralDashboardPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => triggerToast('Advanced referral filtering modal opened')}
-            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 text-xs font-medium flex items-center gap-1.5 shadow-sm"
+            onClick={openMoreFiltersModal}
+            className="h-9 px-3 bg-white border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 text-xs font-medium flex items-center gap-1.5 shadow-sm cursor-pointer"
           >
             <SlidersHorizontal className="size-3.5 text-slate-500" />
             <span>More Filters</span>
+            {activeMoreFiltersCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#3f1d8b] text-white text-[10px] font-bold">
+                {activeMoreFiltersCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -704,6 +768,134 @@ export const ReferralDashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* More Filters Modal */}
+      {showMoreFiltersModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="referrals-more-filters-title"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="size-4 text-[#5b14b8]" />
+                <h2 id="referrals-more-filters-title" className="text-base font-bold text-slate-900">
+                  Filter Referrals
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMoreFiltersModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
+                aria-label="Close filters"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="space-y-1">
+                <label htmlFor="ref-filter-direction" className="font-semibold text-slate-700 block">
+                  Direction
+                </label>
+                <select
+                  id="ref-filter-direction"
+                  value={draftDirection}
+                  onChange={(e) => setDraftDirection(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
+                >
+                  <option value="all">All Directions</option>
+                  <option value="incoming">Incoming</option>
+                  <option value="outgoing">Outgoing</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="ref-filter-status" className="font-semibold text-slate-700 block">
+                  Status
+                </label>
+                <select
+                  id="ref-filter-status"
+                  value={draftStatus}
+                  onChange={(e) => setDraftStatus(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="pending">Pending</option>
+                  <option value="accepted">Accepted</option>
+                  <option value="completed">Completed</option>
+                  <option value="declined">Declined</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="ref-filter-priority" className="font-semibold text-slate-700 block">
+                  Priority
+                </label>
+                <select
+                  id="ref-filter-priority"
+                  value={draftPriority}
+                  onChange={(e) => setDraftPriority(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
+                >
+                  <option value="all">All Priorities</option>
+                  <option value="routine">Routine</option>
+                  <option value="urgent">Urgent</option>
+                  <option value="emergent">Emergent</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label htmlFor="ref-filter-specialty" className="font-semibold text-slate-700 block">
+                  Specialty
+                </label>
+                <select
+                  id="ref-filter-specialty"
+                  value={draftSpecialty}
+                  onChange={(e) => setDraftSpecialty(e.target.value)}
+                  className="w-full h-9 px-3 rounded-lg border border-slate-200 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#5b14b8]"
+                >
+                  <option value="all">All Specialties</option>
+                  {availableSpecialties.map((spec) => (
+                    <option key={spec} value={spec}>
+                      {spec}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={clearMoreFilters}
+                className="px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Clear Filters
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowMoreFiltersModal(false)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={applyMoreFilters}
+                  className="px-4 py-2 rounded-lg bg-[#3f1d8b] hover:bg-[#5b14b8] text-white text-xs font-semibold cursor-pointer"
+                >
+                  Apply Filters
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -2,7 +2,7 @@ import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 import { useClinicalSubject } from '@/context/ClinicalSubjectContext';
-import { resolveProfileRoute, resolveSubjectFromSearchParams } from '@/utils/clinicalSubject';
+import { appendSubjectQueryParams, resolveProfileRoute, resolveSubjectFromSearchParams } from '@/utils/clinicalSubject';
 
 export interface BreadcrumbItem {
   label: string;
@@ -74,6 +74,38 @@ export const Breadcrumbs: React.FC<BreadcrumbsProps> = ({ items }) => {
       return [
         { label: 'Reports', href: '/reports' },
         { label: 'Imaging' },
+      ];
+    }
+    if (location.pathname === '/patients/new') {
+      return [
+        { label: 'Dashboard', href: '/dashboard' },
+        { label: 'Patients', href: '/patients' },
+        { label: 'New Patient' },
+      ];
+    }
+    if (location.pathname === '/records/prescriptions/new') {
+      return [
+        { label: 'Dashboard', href: '/dashboard' },
+        { label: 'Patients', href: '/patients' },
+        {
+          label: 'Prescriptions',
+          href: appendSubjectQueryParams('/records/prescriptions', {
+            patientId: resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || undefined,
+            bookingAccountId: resolvedSubject.bookingAccountId || undefined,
+            familyMemberId: resolvedSubject.familyMemberId || undefined,
+            recipientType: resolvedSubject.clinicalSubjectType,
+          }),
+        },
+        { label: 'New Prescription' },
+      ];
+    }
+    if (
+      location.pathname === '/cash-discount-requests' ||
+      location.pathname.startsWith('/cash-discount-requests/')
+    ) {
+      return [
+        { label: 'Dashboard', href: '/dashboard' },
+        { label: 'Cash Discount Requests' },
       ];
     }
     if (location.pathname === '/records/prescriptions') {

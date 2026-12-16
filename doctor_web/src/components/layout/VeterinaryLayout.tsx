@@ -324,7 +324,7 @@ export const VeterinaryLayout: React.FC = () => {
               className={cn(
                 'w-full min-h-11 flex items-center gap-3 px-3 py-1 rounded-full text-sm transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8] focus:ring-inset',
                 isVaultActive
-                  ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
+                  ? 'bg-[#3f1d8b] text-[#ab8efd] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
                   : 'text-[#494552] hover:bg-slate-200/60 font-normal'
               )}
             >

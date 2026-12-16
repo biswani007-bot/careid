@@ -270,7 +270,9 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <span className="text-slate-400 font-bold uppercase text-[10px] block">Patient</span>
-                  <span className="font-bold text-[#0f172a]">{offer.patientName} ({offer.patientCid})</span>
+                  <span className="font-bold text-[#0f172a]">
+                    {offer.patientCid ? `${offer.patientName} (${offer.patientCid})` : offer.patientName || 'Patient'}
+                  </span>
                 </div>
                 <div>
                   <span className="text-slate-400 font-bold uppercase text-[10px] block">Procedure</span>
@@ -293,7 +295,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
                 </div>
                 <div className="flex justify-between text-emerald-600 font-semibold">
                   <span>Authorized Settlement Discount ({discountPercent}%):</span>
-                  <span>-${formatCurrency(offer.calculatedDiscount)}</span>
+                  <span>{offer.calculatedDiscount > 0 ? `-$${formatCurrency(offer.calculatedDiscount)}` : 'None'}</span>
                 </div>
                 <div className="flex justify-between border-t border-slate-100 pt-1 font-bold text-slate-800">
                   <span>Net Patient Responsibility:</span>
@@ -376,15 +378,15 @@ export const TreatmentOfferStatusPage: React.FC = () => {
               </span>
             </div>
             <div className="flex items-center gap-2 text-[13px] text-[#64748b] font-medium">
-              <span>CID: {offer.patientCid}</span>
+              <span>CID: {offer.patientCid || '—'}</span>
               <span>•</span>
-              <span>{offer.patientAge} {offer.patientGender}</span>
+              <span>{offer.patientAge || '—'} {offer.patientGender || ''}</span>
               <span>•</span>
-              <span>{offer.patientBlood}</span>
+              <span>{offer.patientBlood || '—'}</span>
               <span>•</span>
               <span className="flex items-center gap-1 text-[#e11d48] font-semibold">
                 <AlertTriangle className="w-3.5 h-3.5" />
-                {offer.patientAllergy}
+                {offer.patientAllergy || 'No known allergies'}
               </span>
             </div>
           </div>
@@ -739,7 +741,7 @@ export const TreatmentOfferStatusPage: React.FC = () => {
                   </span>
                 </div>
                 <span className="font-extrabold text-emerald-700 text-sm">
-                  -${formatCurrency(offer.calculatedDiscount)}
+                  {offer.calculatedDiscount > 0 ? `-$${formatCurrency(offer.calculatedDiscount)}` : 'None'}
                 </span>
               </div>
               <div className="flex items-center justify-between p-3 border-b border-slate-100 bg-[#f8fafc]">

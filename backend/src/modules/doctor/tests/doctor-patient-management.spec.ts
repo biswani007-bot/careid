@@ -429,5 +429,93 @@ describe('Doctor Patient Module Management APIs (Integration & Security)', () =>
       await expect(controller.createPatientVitals(req, 'pat-profile-200', validVitalsDto)).rejects.toThrow(ForbiddenException);
     });
   });
+
+  describe('8. Bug #1 Clinical Timeline & Record Isolation (Unit)', () => {
+    const createIsolatedDoctorService = (doctorPracticeType: string, timelineItems: any[], records: any[] = []) => {
+      const repo: any = {
+        db: {
+          doctorProfile: {
+            findFirst: jest.fn().mockResolvedValue({
+              id: 'doc-1',
+              userId: 'u-doc-1',
+              fullName: 'Dr. Test',
+              clinicalPracticeType: doctorPracticeType,
+              verificationStatus: 'VERIFIED',
+              isDeleted: false,
+            }),
+          },
+          patientProfile: {
+            findFirst: jest.fn().mockResolvedValue({ id: 'pat-1', userId: 'u-pat-1' }),
+          },
+          appointment: {
+            findFirst: jest.fn().mockResolvedValue({ id: 'appt-1', status: 'COMPLETED', familyMemberId: null }),
+          },
+        },
+        findDoctorByUserId: jest.fn().mockResolvedValue({
+          id: 'doc-1',
+          userId: 'u-doc-1',
+          fullName: 'Dr. Test',
+          clinicalPracticeType: doctorPracticeType,
+          verificationStatus: 'VERIFIED',
+          isDeleted: false,
+        }),
+        findPatientProfileByIdOrUserId: jest.fn().mockResolvedValue({ id: 'pat-1', userId: 'u-pat-1' }),
+        checkDoctorPatientRelationship: jest.fn().mockResolvedValue({ authorized: true, source: 'APPOINTMENT' }),
+        getPatientTimeline: jest.fn().mockResolvedValue({ items: timelineItems, total: timelineItems.length }),
+        findPatientMedicalRecords: jest.fn().mockResolvedValue({ items: records, total: records.length }),
+        findMedicalRecordById: jest.fn().mockResolvedValue(records[0] || null),
+        createMedicalRecordAuditLog: jest.fn().mockResolvedValue(undefined),
+      };
+      const svc = new DoctorService(repo, { generateAndPersistQrPayload: jest.fn() } as any, { info: jest.fn(), warn: jest.fn(), error: jest.fn(), log: jest.fn() } as any);
+      jest.spyOn(svc as any, 'verifyDoctorPatientAccess').mockResolvedValue({
+        doctor: { id: 'doc-1', userId: 'u-doc-1', fullName: 'Dr. Test', clinicalPracticeType: doctorPracticeType },
+        patient: { id: 'pat-1', userId: 'u-pat-1' },
+        authSource: 'APPOINTMENT',
+      });
+      return { svc, repo };
+    };
+
+    const mixedTimeline = [
+      { id: 'hum-1', type: 'MEDICAL_RECORD', title: 'Cardiology Follow-Up', date: '2026-12-15T10:00:00Z', status: 'ACTIVE', details: { summary: 'BP 120/80' } },
+      { id: 'vet-legacy-1', type: 'MEDICAL_RECORD', title: 'Northside Veterinary Hospital & Specialty Clinic Medical Record', date: '2026-12-14T10:00:00Z', status: 'ACTIVE', details: { summary: 'Species: Canine (Dog)' } },
+      { id: 'vet-pet-1', type: 'MEDICAL_RECORD', petId: 'pet-1', title: 'Canine Wellness', date: '2026-12-13T10:00:00Z', status: 'ACTIVE', category: 'PET_HEALTH_RECORD', details: {} },
+    ];
+
+    it('excludes legacy pet_id=NULL and pet-linked vet items from Human Doctor timeline while preserving valid human events', async () => {
+      const { svc } = createIsolatedDoctorService('HUMAN_HEALTHCARE', mixedTimeline);
+      const res = await svc.getPatientTimeline('u-doc-1', 'pat-1', { page: 1, limit: 20 });
+      expect(res.data.map((d) => d.id)).toEqual(['hum-1']);
+      expect(res.meta.totalItems).toBe(1);
+    });
+
+    it('excludes human timeline items from Veterinary Doctor timeline', async () => {
+      const { svc } = createIsolatedDoctorService('VETERINARY_MEDICINE', mixedTimeline);
+      const res = await svc.getPatientTimeline('u-doc-1', 'pat-1', { page: 1, limit: 20 });
+      expect(res.data.map((d) => d.id)).toEqual(['vet-legacy-1', 'vet-pet-1']);
+      expect(res.meta.totalItems).toBe(2);
+    });
+
+    it('fails closed for UNMAPPED clinicalPracticeType on timeline', async () => {
+      const { svc, repo } = createIsolatedDoctorService('UNMAPPED', mixedTimeline);
+      const res = await svc.getPatientTimeline('u-doc-1', 'pat-1', { page: 1, limit: 20 });
+      expect(res.data).toEqual([]);
+      expect(res.meta.totalItems).toBe(0);
+      expect(repo.getPatientTimeline).not.toHaveBeenCalled();
+    });
+
+    it('blocks Human Doctor from updating a legacy pet_id=NULL veterinary record by ID', async () => {
+      const vetLegacyRecord = {
+        id: 'vet-legacy-1',
+        patientProfileId: 'pat-1',
+        petId: null,
+        title: 'SUMMIT VETERINARY HOSPITAL & ANIMAL CLINIC',
+        clinicalNotes: 'Species: Canine (Dog)',
+        status: 'ACTIVE',
+      };
+      const { svc } = createIsolatedDoctorService('HUMAN_HEALTHCARE', [], [vetLegacyRecord]);
+      await expect(svc.updatePatientMedicalRecord('u-doc-1', 'pat-1', 'vet-legacy-1', { title: 'Tamper' } as any))
+        .rejects.toThrow(ForbiddenException);
+    });
+  });
 });
 

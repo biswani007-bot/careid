@@ -32,6 +32,13 @@ import {
   AddPetVaccinationDto,
 } from '@/services/doctorPetService';
 
+function formatVeterinaryTemperature(temp?: number | null): string {
+  if (temp === undefined || temp === null || !Number.isFinite(temp)) return 'Unavailable';
+  if (temp >= 85 && temp <= 115) return `${temp} °F`;
+  if (temp >= 30 && temp <= 45) return `${temp} °C`;
+  return `${temp} (unit unverified)`;
+}
+
 export const VeterinaryPetPage: React.FC = () => {
   const { user } = useAuth();
   const location = useLocation();
@@ -116,6 +123,19 @@ export const VeterinaryPetPage: React.FC = () => {
     setSearch(requestedSearch);
     setSubmittedSearch(requestedSearch);
   }, [requestedSearch]);
+
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === submittedSearch) return;
+    if (!trimmed) {
+      setSubmittedSearch('');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setSubmittedSearch(trimmed);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [search, submittedSearch]);
 
   useEffect(() => {
     let active = true;
@@ -674,7 +694,7 @@ export const VeterinaryPetPage: React.FC = () => {
 
                           <div className="flex flex-wrap items-center gap-4 pt-1 text-[11px] text-slate-500 border-t border-slate-200/60">
                             {rec.weightKg != null && <span>Weight: {rec.weightKg} kg</span>}
-                            {rec.temperatureC != null && <span>Temp: {rec.temperatureC} °C</span>}
+                            {rec.temperatureC != null && <span>Temp: {formatVeterinaryTemperature(rec.temperatureC)}</span>}
                             {rec.doctorName && (
                               <span>
                                 Clinician: {rec.doctorName.startsWith('Dr.') ? rec.doctorName : `Dr. ${rec.doctorName}`}

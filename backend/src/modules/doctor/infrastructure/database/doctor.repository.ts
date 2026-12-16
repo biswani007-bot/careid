@@ -803,6 +803,14 @@ export class DoctorRepository implements IDoctorRepository {
                   { clinicalNotes: { contains: 'policyNumber:' } },
                 ],
               },
+              { title: { contains: 'veterinary', mode: 'insensitive' } },
+              { title: { contains: 'animal clinic', mode: 'insensitive' } },
+              { title: { contains: 'animal hospital', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'Species: Canine', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'Species: Feline', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'Patient ID: PET-', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'veterinary hospital', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'animal clinic', mode: 'insensitive' } },
             ],
           },
         },
@@ -934,6 +942,14 @@ export class DoctorRepository implements IDoctorRepository {
                   { clinicalNotes: { contains: 'policyNumber:' } },
                 ],
               },
+              { title: { contains: 'veterinary', mode: 'insensitive' } },
+              { title: { contains: 'animal clinic', mode: 'insensitive' } },
+              { title: { contains: 'animal hospital', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'Species: Canine', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'Species: Feline', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'Patient ID: PET-', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'veterinary hospital', mode: 'insensitive' } },
+              { clinicalNotes: { contains: 'animal clinic', mode: 'insensitive' } },
             ],
           },
         },
@@ -1023,6 +1039,8 @@ export class DoctorRepository implements IDoctorRepository {
                 AND ma2.is_deleted = false
                 AND ma2.category::text IN ('PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD')
             )
+            AND COALESCE(medical_records.title, '') !~* '\m(veterinary|animal\s+clinic|animal\s+hospital)\M'
+            AND COALESCE(medical_records.clinical_notes, '') !~* '\m(Species:\s*(Canine|Feline|Avian|Equine|Rabbit|Reptile)|Patient\s+ID:\s*PET-|prescribingDoctor:.*\mDVM\M|veterinary\s+hospital|animal\s+clinic)\M'
           `
         : Prisma.empty;
 
@@ -1035,7 +1053,11 @@ export class DoctorRepository implements IDoctorRepository {
                 NOT EXISTS (
                   SELECT 1 FROM medical_records mr_pet
                   WHERE mr_pet.id = medical_attachments.medical_record_id
-                    AND mr_pet.pet_id IS NOT NULL
+                    AND (
+                      mr_pet.pet_id IS NOT NULL
+                      OR COALESCE(mr_pet.title, '') ~* '\m(veterinary|animal\s+clinic|animal\s+hospital)\M'
+                      OR COALESCE(mr_pet.clinical_notes, '') ~* '\m(Species:\s*(Canine|Feline|Avian|Equine|Rabbit|Reptile)|Patient\s+ID:\s*PET-|prescribingDoctor:.*\mDVM\M|veterinary\s+hospital|animal\s+clinic)\M'
+                    )
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM medical_encounters me2
@@ -1480,6 +1502,8 @@ export class DoctorRepository implements IDoctorRepository {
           where: {
             doctorProfileId: { in: doctorIdentifiers },
             isDeleted: false,
+            familyMemberId: null,
+            petId: null,
             status: { in: ['SCHEDULED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'RESCHEDULED'] },
           },
           select: { patientProfileId: true },
@@ -1499,6 +1523,7 @@ export class DoctorRepository implements IDoctorRepository {
         const referrals = await this.db.patientReferral.findMany({
           where: {
             isDeleted: false,
+            familyMemberId: null,
             status: { in: ['ACCEPTED', 'IN_PROGRESS'] },
             OR: [
               { expiresAt: null },
@@ -1542,6 +1567,7 @@ export class DoctorRepository implements IDoctorRepository {
             status: 'GRANTED',
             consentType: { in: ['TREATMENT', 'DATA_SHARING'] },
             withdrawnAt: null,
+            NOT: { purpose: { startsWith: 'FAMILY_MEMBER_SHARE:' } },
             OR: [
               { expiresAt: null },
               { expiresAt: { gte: new Date() } },

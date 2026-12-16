@@ -120,7 +120,7 @@ export class PrescriptionService {
     }
 
     const cleanNotes = p.notes && typeof p.notes === 'string'
-      ? p.notes.split(/\[PICKUP_REMINDER\]:|\[JSON_MEDICATIONS\]:/)[0].trim() || undefined
+      ? p.notes.split(/\[PICKUP_REMINDER\]:|\[JSON_MEDICATIONS\]:|\[DISCONTINUED\]:/)[0].trim() || undefined
       : p.notes || undefined;
 
     const familyMemberId = p.familyMemberId ?? null;
@@ -518,8 +518,16 @@ export class PrescriptionService {
         appointmentId: context?.appointmentId ?? dto.appointmentId, encounterId: dto.encounterId,
         medications: normalizedItems,
       }, roles);
-      if (screening.screeningStatus !== 'COMPLETE' || screening.severity === 'MAJOR') {
-        throw new BadRequestException('Prescription issuance requires completed clinical safety screening and resolution of major findings');
+      const blockingMissingData = (screening.missingData || []).filter(
+        (code) => code !== 'MEDICATION_OWNERSHIP_OR_CONTENT_UNVERIFIED',
+      );
+      if (blockingMissingData.length > 0 || screening.severity === 'MAJOR') {
+        throw new BadRequestException(
+          this.buildScreeningRejectionMessage({
+            ...screening,
+            missingData: blockingMissingData,
+          }),
+        );
       }
     }
     let created: Awaited<ReturnType<PrescriptionRepository['create']>>;
@@ -928,6 +936,46 @@ export class PrescriptionService {
 
     const reloaded = await this.repo.findById(id);
     return this.mapDto(reloaded || existing);
+  }
+
+  private buildScreeningRejectionMessage(screening: CheckDrugInteractionResponseDto): string {
+    const reasons: string[] = [];
+
+    for (const allergy of screening.allergyAlerts || []) {
+      reasons.push(
+        `Allergy contraindication: ${allergy.drugName} conflicts with documented allergy "${allergy.allergyMatched}"${allergy.reaction ? ` (${allergy.reaction})` : ''}`,
+      );
+    }
+
+    for (const interaction of screening.interactions || []) {
+      if (interaction.severity === 'MAJOR') {
+        reasons.push(
+          `Major drug interaction: ${interaction.drugA} + ${interaction.drugB} (${interaction.clinicalDescription})`,
+        );
+      }
+    }
+
+    for (const dup of screening.duplicateTherapyAlerts || []) {
+      reasons.push(`Duplicate therapy alert: ${dup.drugA} and ${dup.drugB} (${dup.therapeuticClass})`);
+    }
+
+    const missingLabels: Record<string, string> = {
+      ALLERGY_DATA_UNAVAILABLE: 'patient allergy records are currently unavailable',
+      ALLERGY_HISTORY_NOT_DOCUMENTED: 'patient allergy history is not documented',
+      MEDICATION_DATA_UNAVAILABLE: 'patient current medication history is currently unavailable',
+      MEDICATION_HISTORY_NOT_DOCUMENTED: 'patient current medication history is not documented',
+      MEDICATION_OWNERSHIP_OR_CONTENT_UNVERIFIED: 'patient has prior prescriptions with unverified subject ownership or content',
+    };
+
+    for (const code of screening.missingData || []) {
+      reasons.push(missingLabels[code] || code);
+    }
+
+    if (reasons.length === 0) {
+      return 'Cannot issue active prescription due to an unresolved clinical safety finding.';
+    }
+
+    return `Cannot issue active prescription: ${reasons.join('; ')}. You may save as a draft until resolved.`;
   }
 
   async checkInteractions(userId: string, dto: CheckDrugInteractionRequestDto, roles: string[] = []): Promise<CheckDrugInteractionResponseDto> {

@@ -19,11 +19,13 @@ import {
   Layers,
   Eye,
   Loader2,
+  User,
 } from 'lucide-react';
 import { ApiError } from '@/services/apiClient';
 import { patientService, MedicalRecord, PatientProfileDetail } from '@/services/patientService';
 import { dashboardService, DoctorProfile } from '@/services/dashboardService';
 import { authService } from '@/services/authService';
+import { ClinicalRecordPatientSelector } from '@/components/ClinicalRecordPatientSelector';
 import { RecordErrorBoundary } from '@/components/shared/RecordErrorBoundary';
 import { ClinicalRecordPrintView } from './ClinicalRecordPrintView';
 import { parseClinicalNotes } from '@/utils/clinicalNotesFormatter';
@@ -98,15 +100,19 @@ function getFormatBadge(mimeType?: string, fileName?: string): string {
 const RecordDetailContent: React.FC = () => {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { selectedSubject } = useClinicalSubject();
+  const explicitPatientId = searchParams.get('patientId')?.trim() || searchParams.get('id')?.trim() || undefined;
+  const explicitFamilyMemberId = searchParams.get('familyMemberId')?.trim() || undefined;
+  const isClinicalRoute = window.location.pathname.includes('/records/clinical');
+  const needsPatientSelection = isClinicalRoute && (!id || id === 'clinical') && !explicitPatientId && !explicitFamilyMemberId;
   const resolvedSubject = resolveSubjectFromSearchParams(
     searchParams,
     undefined,
-    selectedSubject
+    needsPatientSelection ? null : selectedSubject
   );
-  const patientIdParam = resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || null;
-  const familyMemberIdParam = resolvedSubject.familyMemberId;
+  const patientIdParam = explicitPatientId || resolvedSubject.bookingAccountId || resolvedSubject.patientProfileId || null;
+  const familyMemberIdParam = explicitFamilyMemberId || resolvedSubject.familyMemberId;
   const recipientTypeParam = resolvedSubject.recipientType;
   const returnTo = getSafeReturnTo(searchParams);
 
@@ -125,9 +131,24 @@ const RecordDetailContent: React.FC = () => {
   const [isPreparingPrint, setIsPreparingPrint] = useState<boolean>(false);
   const [printError, setPrintError] = useState<string | null>(null);
 
-  const isClinicalRoute = window.location.pathname.includes('/records/clinical');
+  const handleChangePatient = React.useCallback(() => {
+    setRecord(null);
+    setPatient(null);
+    setError(null);
+    setErrorStatusCode(null);
+    setSearchParams({});
+    navigate('/records/clinical', { replace: true });
+  }, [navigate, setSearchParams]);
 
   const loadData = React.useCallback(async () => {
+    if (needsPatientSelection) {
+      setRecord(null);
+      setPatient(null);
+      setError(null);
+      setErrorStatusCode(null);
+      setIsLoading(false);
+      return;
+    }
     setIsLoading(true);
     setError(null);
     setErrorStatusCode(null);
@@ -142,14 +163,7 @@ const RecordDetailContent: React.FC = () => {
 
       // 2. Fetch medical record details
       let rec: MedicalRecord | null = null;
-      let targetPatientId = patientIdParam;
-
-      if (!targetPatientId && !familyMemberIdParam) {
-        const recent = patientService.getRecentlyViewed();
-        if (recent.length > 0) {
-          targetPatientId = recent[0].bookingAccountId || recent[0].patientProfileId || recent[0].id;
-        }
-      }
+      const targetPatientId = patientIdParam;
 
       const subjectOptions = familyMemberIdParam
         ? { familyMemberId: familyMemberIdParam, recipientType: 'FAMILY_MEMBER' as const }
@@ -215,7 +229,7 @@ const RecordDetailContent: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [id, patientIdParam, familyMemberIdParam, recipientTypeParam, isClinicalRoute]);
+  }, [id, patientIdParam, familyMemberIdParam, recipientTypeParam, isClinicalRoute, needsPatientSelection]);
 
   useEffect(() => {
     loadData();
@@ -324,6 +338,29 @@ const RecordDetailContent: React.FC = () => {
     };
   }, [activeAttachment]);
 
+  if (needsPatientSelection) {
+    return (
+      <ClinicalRecordPatientSelector
+        title="Select Patient to View Clinical Records"
+        description="CareID requires an explicit clinical patient context. Select a patient from your authorized clinical registry to view clinical records."
+        onSelectPatient={(p) => {
+          const isFamily =
+            p.clinicalSubjectType === 'FAMILY_MEMBER' ||
+            p.subjectType === 'FAMILY_MEMBER' ||
+            Boolean(p.familyMemberId);
+          const nextParams: Record<string, string> = {
+            patientId: p.id,
+            clinicalSubjectType: isFamily ? 'FAMILY_MEMBER' : 'SELF',
+          };
+          if (isFamily && p.familyMemberId) {
+            nextParams.familyMemberId = p.familyMemberId;
+          }
+          setSearchParams(nextParams);
+        }}
+      />
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="w-full space-y-4 animate-pulse">
@@ -365,7 +402,17 @@ const RecordDetailContent: React.FC = () => {
         <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-rose-800 max-w-md mx-auto leading-relaxed">
           {error || `Unable to locate clinical record with ID #${id}.`}
         </div>
-        <div className="flex items-center justify-center gap-3 pt-2">
+        <div className="flex items-center justify-center gap-3 pt-2 flex-wrap">
+          {isClinicalRoute && (
+            <button
+              type="button"
+              onClick={handleChangePatient}
+              className="px-4 py-2.5 rounded-xl bg-[#28006d] text-white text-xs font-semibold hover:bg-[#3f1d8b] transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <User className="size-3.5" />
+              <span>Change Patient</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={loadData}
@@ -554,6 +601,16 @@ const RecordDetailContent: React.FC = () => {
       {/* 1. Document Viewer Top Bar (Figma node 1:5721) */}
       <div className="bg-white border border-[#cbc4d4] rounded-xl px-4 py-2.5 flex items-center justify-between gap-4 shadow-sm flex-wrap">
         <div className="flex items-center gap-2.5">
+          {isClinicalRoute && (
+            <button
+              type="button"
+              onClick={handleChangePatient}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-[#cbc4d4] text-xs font-semibold text-[#191c1d] hover:bg-slate-100 transition-colors inline-flex items-center gap-1.5 cursor-pointer mr-1"
+            >
+              <User className="size-3.5" />
+              <span>Change Patient</span>
+            </button>
+          )}
           {returnTo && (
             <button
               type="button"

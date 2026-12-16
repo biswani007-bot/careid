@@ -107,6 +107,24 @@ describe('PrescriptionService (Phase 22)', () => {
       await expect(svc.createForPatient('user-doc', patientId, await parse(body(familyA)), ['DOCTOR'])).rejects.toThrow(BadRequestException);
       expect(repo.create).not.toHaveBeenCalled();
     });
+    it('allows active issuance when only historical MEDICATION_OWNERSHIP_OR_CONTENT_UNVERIFIED is flagged, but still blocks MAJOR allergy conflicts', async () => {
+      const { svc } = scoped(null);
+      repo.getSubjectScreeningData.mockResolvedValue({
+        allergies: ['Penicillin allergy'],
+        currentMedicationNames: ['Atorvastatin'],
+        missingData: ['MEDICATION_OWNERSHIP_OR_CONTENT_UNVERIFIED'],
+      } as any);
+      repo.create.mockResolvedValue({ ...mockPrescription, status: 'ACTIVE', isVerified: true, patientProfileId: patientId, familyMemberId: null } as any);
+      await expect(svc.createForPatient('user-doc', patientId, await parse(body(null)), ['DOCTOR'])).resolves.toMatchObject({ status: 'ACTIVE', isVerified: true });
+
+      repo.create.mockClear();
+      const majorDto = await parse({
+        ...body(null),
+        items: [{ drugName: 'Amoxicillin', dosage: '500mg', form: 'Capsule', route: 'ORAL', frequency: 'BID', durationDays: 7 }],
+      });
+      await expect(svc.createForPatient('user-doc', patientId, majorDto, ['DOCTOR'])).rejects.toThrow(/Allergy contraindication: Amoxicillin/);
+      expect(repo.create).not.toHaveBeenCalled();
+    });
     it.each([[null, false], [familyA, false], [null, true], [familyB, true]] as const)('accepts actual create shape: member=%s app=%s', async (member, app) => {
       const { svc, scope } = scoped(member);
       repo.create.mockResolvedValue({ ...mockPrescription, patientProfileId: patientId, familyMemberId: member } as any);

@@ -838,6 +838,50 @@ export class DoctorService {
 
   // ─── Doctor Access to Patient Medical Records & Timeline ────────────────────
 
+  private isVeterinaryClinicalRecord(r: any, mapped?: any): boolean {
+    if (!r) return false;
+    if (r.petId) return true;
+    if (mapped?.category === 'PET') return true;
+
+    const encounters: any[] = Array.isArray(r.encounters) ? r.encounters : [];
+    if (
+      encounters.some((enc) =>
+        ['PET', 'VETERINARY', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD'].includes(
+          String(enc?.encounterType || '').toUpperCase(),
+        ),
+      )
+    ) {
+      return true;
+    }
+
+    const attachments: any[] = Array.isArray(r.attachments) ? r.attachments : [];
+    if (
+      attachments.some((att) =>
+        ['PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD', 'PET'].includes(
+          String(att?.category || '').toUpperCase(),
+        ),
+      )
+    ) {
+      return true;
+    }
+
+    const title = String(r.title || '');
+    if (/\b(veterinary|animal\s+clinic|animal\s+hospital)\b/i.test(title)) {
+      return true;
+    }
+
+    const notes = String(r.clinicalNotes || '');
+    if (
+      /\b(Species:\s*(Canine|Feline|Avian|Equine|Rabbit|Reptile)|Patient\s+ID:\s*PET-|prescribingDoctor:.*\bDVM\b|veterinary\s+hospital|animal\s+clinic)\b/i.test(
+        notes,
+      )
+    ) {
+      return true;
+    }
+
+    return false;
+  }
+
   private isPureVeterinarian(doctor: any): boolean {
     if (!doctor) return false;
     if (doctor.clinicalPracticeType === 'VETERINARY_MEDICINE') return true;
@@ -949,6 +993,12 @@ export class DoctorService {
     const startDate = query.startDate ? new Date(query.startDate) : undefined;
     const endDate = query.endDate ? new Date(query.endDate) : undefined;
     const normalizedCategory = this.normalizeCategoryQuery(query.category);
+    if (String(doctor?.clinicalPracticeType || '').toUpperCase() === 'UNMAPPED') {
+      return {
+        data: [],
+        meta: buildPaginationMeta(0, page, limit),
+      };
+    }
     const isVet = this.isPureVeterinarian(doctor);
 
     if (normalizedCategory === 'PET' && !isVet) {
@@ -984,12 +1034,12 @@ export class DoctorService {
       mapped: this.mapMedicalRecord(raw),
     }));
 
-    const nonPetPairs = !isVet
-      ? mappedPairs.filter((p) => !p.raw?.petId && p.mapped.category !== 'PET')
-      : mappedPairs;
+    const scopedPairs = isVet
+      ? mappedPairs.filter((p) => this.isVeterinaryClinicalRecord(p.raw, p.mapped))
+      : mappedPairs.filter((p) => !this.isVeterinaryClinicalRecord(p.raw, p.mapped));
 
     if (normalizedCategory) {
-      const filtered = nonPetPairs
+      const filtered = scopedPairs
         .filter((p) => this.matchesCategoryFilter(p.mapped, p.raw, normalizedCategory))
         .map((p) => p.mapped);
       const total = filtered.length;
@@ -1000,11 +1050,11 @@ export class DoctorService {
       };
     }
 
-    const excludedPetCount = mappedPairs.length - nonPetPairs.length;
-    const adjustedTotal = Math.max(0, result.total - excludedPetCount);
+    const excludedCount = mappedPairs.length - scopedPairs.length;
+    const adjustedTotal = Math.max(0, result.total - excludedCount);
 
     return {
-      data: nonPetPairs.map((p) => p.mapped),
+      data: scopedPairs.map((p) => p.mapped),
       meta: buildPaginationMeta(adjustedTotal, page, limit),
     };
   }
@@ -1035,6 +1085,12 @@ export class DoctorService {
 
     const page = query.page || 1;
     const limit = query.limit || 20;
+    if (String(doctor?.clinicalPracticeType || '').toUpperCase() === 'UNMAPPED') {
+      return {
+        data: [],
+        meta: buildPaginationMeta(0, page, limit),
+      };
+    }
     const isVet = this.isPureVeterinarian(doctor);
 
     const result = await this.repository.getPatientTimeline(patient.id, {
@@ -1053,7 +1109,28 @@ export class DoctorService {
       ipAddress,
     });
 
-    const mappedItems: MedicalTimelineItemDto[] = result.items.map((item) => ({
+    const isVetTimelineItem = (item: any): boolean => {
+      const cat = String(item?.category || '').toUpperCase();
+      if (['PET', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD', 'VETERINARY'].includes(cat)) {
+        return true;
+      }
+      return this.isVeterinaryClinicalRecord({
+        petId: item?.petId || item?.details?.petId,
+        title: item?.title,
+        clinicalNotes: item?.details?.summary || item?.details?.clinicalNotes || item?.summary,
+        encounters: item?.details?.encounters,
+      });
+    };
+
+    const rawItems = Array.isArray(result.items) ? result.items : [];
+    const scopedItems = isVet
+      ? rawItems.filter((item) => isVetTimelineItem(item))
+      : rawItems.filter((item) => !isVetTimelineItem(item));
+
+    const excludedCount = rawItems.length - scopedItems.length;
+    const adjustedTotal = Math.max(0, result.total - excludedCount);
+
+    const mappedItems: MedicalTimelineItemDto[] = scopedItems.map((item) => ({
       id: item.id,
       eventType: item.type || item.eventType || 'MEDICAL_RECORD',
       title: item.title,
@@ -1065,7 +1142,7 @@ export class DoctorService {
 
     return {
       data: mappedItems,
-      meta: buildPaginationMeta(result.total, page, limit),
+      meta: buildPaginationMeta(adjustedTotal, page, limit),
     };
   }
 
@@ -1186,6 +1263,14 @@ export class DoctorService {
         false,
         (record as any).familyMemberId ?? null,
       );
+    }
+
+    if (String(doctor?.clinicalPracticeType || '').toUpperCase() === 'UNMAPPED') {
+      throw new ForbiddenException('Unmapped clinical practice type cannot access clinical records');
+    }
+
+    if (this.isPureVeterinarian(doctor) !== this.isVeterinaryClinicalRecord(record)) {
+      throw new ForbiddenException('Cross-practice clinical record access is prohibited');
     }
 
     if (record.status === 'ARCHIVED') {
