@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
@@ -376,7 +377,7 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '256-Bit Encrypted Healthcare Vault • HIPAA Compliant',
+                        '256-Bit Encrypted Healthcare Vault',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -742,7 +743,7 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Last Sync',
+                            context.tr('last_sync'),
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 12,
                               fontWeight: FontWeight.w400,
@@ -751,9 +752,9 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '12m ago',
+                            context.tr('unavailable'),
                             style: GoogleFonts.plusJakartaSans(
-                              fontSize: 24,
+                              fontSize: 16,
                               fontWeight: FontWeight.w700,
                               color: const Color(0xFF00696B),
                             ),

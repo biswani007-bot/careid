@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/localization/app_locale_manager.dart';
+import '../../../../core/network/api_constants.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import '../../../auth/data/auth_service.dart';
 import '../../../family/data/family_service.dart';
 import '../../data/demo_patient_profile_store.dart';
 
@@ -22,10 +25,17 @@ class ProfileSettingsHubPage extends StatefulWidget {
 class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
   bool _biometricLoginEnabled = true;
   int? _familyCount;
+  int? _activeSessionsCount;
+  bool _isLoadingSessions = false;
+  bool _sessionsUnavailable = false;
+  String? _installedVersion;
+
+  static const MethodChannel _appInfoChannel = MethodChannel('com.careid.patient/app_info');
 
   @override
   void initState() {
     super.initState();
+    _loadAppVersion();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _loadLiveProfileHubData();
@@ -33,17 +43,73 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
     });
   }
 
+  Future<void> _loadAppVersion() async {
+    try {
+      final version = await _appInfoChannel.invokeMethod<String>('getVersionName');
+      if (!mounted) return;
+      if (version != null && version.trim().isNotEmpty) {
+        setState(() {
+          _installedVersion = version.trim();
+        });
+      }
+    } catch (_) {
+      // Fallback handled in _versionDisplayLabel
+    }
+  }
+
+  String _versionDisplayLabel() {
+    final envLabel = ApiConstants.isUsingLocalBackend ? 'Local Integration' : 'Production';
+    final ver = _installedVersion;
+    if (ver == null || ver.isEmpty) {
+      return 'Version unavailable ($envLabel)';
+    }
+    return 'v$ver ($envLabel)';
+  }
+
   Future<void> _loadLiveProfileHubData() async {
     final store = DemoPatientProfileStore.instance;
     if (store.isTestMode) return;
-    await store.loadFromBackend();
-    final famRes = await FamilyService.instance.getMembers();
-    if (!mounted) return;
-    if (famRes.isSuccess && famRes.data != null) {
+    if (mounted) {
       setState(() {
-        _familyCount = famRes.data!.length;
+        _isLoadingSessions = true;
+        _sessionsUnavailable = false;
       });
     }
+    await store.loadFromBackend();
+    final famRes = await FamilyService.instance.getMembers();
+    final sessRes = await AuthService.instance.getActiveSessions();
+    if (!mounted) return;
+    setState(() {
+      if (famRes.isSuccess && famRes.data != null) {
+        _familyCount = famRes.data!.length;
+      }
+      _isLoadingSessions = false;
+      if (sessRes.isSuccess && sessRes.data != null) {
+        _activeSessionsCount = sessRes.data!.length;
+        _sessionsUnavailable = false;
+      } else {
+        _activeSessionsCount = null;
+        _sessionsUnavailable = true;
+      }
+    });
+  }
+
+  String _sessionsSubtitle() {
+    if (_isLoadingSessions && _activeSessionsCount == null) {
+      return context.tr('checking_sessions');
+    }
+    if (_sessionsUnavailable || _activeSessionsCount == null) {
+      return context.tr('session_unavailable');
+    }
+    if (_activeSessionsCount == 0) {
+      return context.tr('no_active_sessions');
+    }
+    if (_activeSessionsCount == 1) {
+      return context.isSpanish ? '1 sesión activa' : '1 active session';
+    }
+    return context.isSpanish
+        ? '$_activeSessionsCount sesiones activas'
+        : '$_activeSessionsCount active sessions';
   }
 
   void _showLogoutDialog() {
@@ -779,8 +845,10 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                     ),
                     Text(
                       context.isSpanish
-                          ? 'Usar FaceID o huella dactilar'
-                          : 'Use FaceID or Fingerprint',
+                          ? 'Usar biometría del dispositivo'
+                          : (Theme.of(context).platform == TargetPlatform.iOS
+                              ? 'Use Face ID or Touch ID'
+                              : 'Use device biometrics'),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 14,
                         color: const Color(0xFF494552),
@@ -818,10 +886,11 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         const _DividerLine(),
         _SettingsRowItem(
           icon: Icons.devices_outlined,
-          title: 'Active Sessions',
-          subtitle: '2 active on Mobile & Web',
-          onTap: () {
-            Navigator.of(context).pushNamed(AppRoutes.profileSecurityPrivacy);
+          title: context.tr('active_sessions'),
+          subtitle: _sessionsSubtitle(),
+          onTap: () async {
+            await Navigator.of(context).pushNamed(AppRoutes.profileSecurityPrivacy);
+            if (mounted) _loadLiveProfileHubData();
           },
         ),
       ],
@@ -839,7 +908,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
               ? 'Quién puede ver tus datos'
               : 'Who can view your data',
           onTap: () {
-            Navigator.of(context).pushNamed(AppRoutes.profileSecurityPrivacy);
+            Navigator.of(context).pushNamed(AppRoutes.manageSharedAccess);
           },
         ),
         const _DividerLine(),
@@ -884,7 +953,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
                       ),
                     ),
                     Text(
-                      'v3.4.2 (Production)',
+                      _versionDisplayLabel(),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 14,
                         color: const Color(0xFF494552),
@@ -901,7 +970,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
           icon: Icons.description_outlined,
           title: context.tr('terms_privacy'),
           onTap: () {
-            Navigator.of(context).pushNamed(AppRoutes.privacyConsents);
+            Navigator.of(context).pushNamed(AppRoutes.termsPrivacyPolicy);
           },
         ),
         const _DividerLine(),
@@ -910,7 +979,7 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
           title: context.tr('support_center'),
           subtitle: context.tr('support_subtitle'),
           onTap: () {
-            Navigator.of(context).pushNamed(AppRoutes.liveChat);
+            Navigator.of(context).pushNamed(AppRoutes.supportCenter);
           },
         ),
       ],

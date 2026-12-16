@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../insurance/data/mock_insurance_repository.dart';
@@ -65,8 +66,12 @@ class _MedicalInformationSummaryPageState
                   ),
                   children: [
                     // Header Section: Vault Summary
-                    _buildVaultSummaryHeader(context),
+                    _buildVaultSummaryHeader(context, store),
                     const SizedBox(height: 20),
+
+                    // Body Measurements (Height & Weight)
+                    _buildBodyMeasurementsCard(context, store),
+                    const SizedBox(height: 16),
 
                     // Bento Grid Item 1: Known Allergies
                     _buildKnownAllergiesCard(context, store),
@@ -196,7 +201,26 @@ class _MedicalInformationSummaryPageState
     );
   }
 
-  Widget _buildVaultSummaryHeader(BuildContext context) {
+  String _formatUpdatedTimestamp(DateTime? dt) {
+    if (dt == null) return 'Not available';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year} • $hh:$mm';
+  }
+
+  String _formatMeasure(double? value, String unit) {
+    if (value == null) return 'Not recorded';
+    final formatted = value == value.roundToDouble()
+        ? value.toInt().toString()
+        : value.toStringAsFixed(1);
+    return '$formatted $unit';
+  }
+
+  Widget _buildVaultSummaryHeader(
+    BuildContext context,
+    DemoPatientProfileStore store,
+  ) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -205,7 +229,7 @@ class _MedicalInformationSummaryPageState
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Vault Summary',
+              context.tr('vault_summary'),
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 20,
                 fontWeight: FontWeight.w600,
@@ -214,7 +238,7 @@ class _MedicalInformationSummaryPageState
             ),
             const SizedBox(height: 2),
             Text(
-              'Last updated: Today, 10:45 AM',
+              '${context.tr('last_updated')}: ${store.profileUpdatedAt != null ? _formatUpdatedTimestamp(store.profileUpdatedAt) : context.tr('not_available')}',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 color: const Color(0xFF494552),
@@ -236,6 +260,113 @@ class _MedicalInformationSummaryPageState
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildBodyMeasurementsCard(
+    BuildContext context,
+    DemoPatientProfileStore store,
+  ) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.9),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFCBC4D4)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF4FF),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(
+                  Icons.straighten_rounded,
+                  color: Color(0xFF28006D),
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                context.tr('body_measurements'),
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF0B1C30),
+                  letterSpacing: 0.7,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.tr('height_label'),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF494552),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      store.heightCm != null ? _formatMeasure(store.heightCm, 'cm') : context.tr('not_recorded'),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF0B1C30),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.tr('weight_label'),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF494552),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      store.weightKg != null ? _formatMeasure(store.weightKg, 'kg') : context.tr('not_recorded'),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF0B1C30),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 

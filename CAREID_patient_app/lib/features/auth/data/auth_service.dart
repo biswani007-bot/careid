@@ -150,11 +150,23 @@ class AuthService {
   /// Lists active user sessions from GET /auth/sessions
   Future<ApiResponse<List<Map<String, dynamic>>>> getActiveSessions() async {
     final response = await _client.get('/auth/sessions');
-    if (response.isSuccess && response.data is List) {
-      final list = (response.data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-      return ApiResponse.success(response.statusCode, list);
+    if (response.isSuccess) {
+      dynamic raw = response.data;
+      if (raw is Map && raw['data'] != null) {
+        raw = raw['data'];
+      }
+      if (raw is List) {
+        final list = raw
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        return ApiResponse.success(response.statusCode, list);
+      }
     }
-    return ApiResponse.error(response.statusCode, response.errorMessage ?? 'Failed to load sessions');
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to load sessions',
+    );
   }
 
   /// Revokes a specific session via DELETE /auth/sessions/:sessionId

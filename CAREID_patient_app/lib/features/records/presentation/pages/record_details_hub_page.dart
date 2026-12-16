@@ -619,7 +619,7 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
                             ),
                             const SizedBox(width: 4),
                             Text(
-                              'Family Vault Active',
+                              'CareID Health Vault',
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 13,
                                 fontWeight: FontWeight.w600,
@@ -639,7 +639,7 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            'HIPAA Compliant',
+                            'Encrypted Access',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,

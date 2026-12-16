@@ -182,66 +182,67 @@ class _HomePageState extends State<HomePage> {
       backgroundColor: const Color(0xFFF8F9FF),
       body: Stack(
         children: [
-          // 1. Scrollable Main Content
-          SafeArea(
-            bottom: false,
-            child: SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.only(
-                top: 68,
-                bottom: 132 + MediaQuery.paddingOf(context).bottom,
+          // 1. Fixed Top App Bar above Scrollable Main Content (prevents heading clipping)
+          Column(
+            children: [
+              _buildTopAppBar(),
+              Expanded(
+                child: SingleChildScrollView(
+                  physics: const BouncingScrollPhysics(),
+                  padding: EdgeInsets.only(
+                    top: 8,
+                    bottom: 132 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const SizedBox(height: 12),
+
+                      // Hero Digital Health Card
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: _buildHeroHealthCard(),
+                      ),
+
+                      // Dedicated vertical clearance so the card shadow does not interfere with the text
+                      const SizedBox(height: 34),
+
+                      // Provider Invitation Notice
+                      _buildProviderInvitation(),
+
+                      const SizedBox(height: 24),
+
+                      // Health Records Section (2x2 Grid)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: _buildHealthRecordsSection(),
+                      ),
+
+                      const SizedBox(height: 28),
+
+                      // Quick Actions Section (2x2 Grid with identical drop shadows)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: _buildQuickActionsSection(),
+                      ),
+
+                      const SizedBox(height: 28),
+
+                      // Upcoming Appointments Card
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: _buildUpcomingSection(),
+                      ),
+
+                      const SizedBox(height: 24),
+                    ],
+                  ),
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  const SizedBox(height: 12),
-
-                  // Hero Digital Health Card
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _buildHeroHealthCard(),
-                  ),
-
-                  // Dedicated vertical clearance so the card shadow does not interfere with the text
-                  const SizedBox(height: 34),
-
-                  // Provider Invitation Notice
-                  _buildProviderInvitation(),
-
-                  const SizedBox(height: 24),
-
-                  // Health Records Section (2x2 Grid)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _buildHealthRecordsSection(),
-                  ),
-
-                  const SizedBox(height: 28),
-
-                  // Quick Actions Section (2x2 Grid with identical drop shadows)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _buildQuickActionsSection(),
-                  ),
-
-                  const SizedBox(height: 28),
-
-                  // Upcoming Appointments Card
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: _buildUpcomingSection(),
-                  ),
-
-                  const SizedBox(height: 24),
-                ],
-              ),
-            ),
+            ],
           ),
 
-          // 2. Fixed Top App Bar (Frosted Glass)
-          Positioned(top: 0, left: 0, right: 0, child: _buildTopAppBar()),
-
-          // 3. Fixed Unified Bottom Navigation Bar with Central Floating QR Action
+          // 2. Fixed Unified Bottom Navigation Bar with Central Floating QR Action
           const Positioned(
             bottom: 0,
             left: 0,

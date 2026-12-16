@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import 'package:care_id_patient_app/features/family/data/family_service.dart';
+import 'package:care_id_patient_app/features/profile/data/demo_patient_profile_store.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 import '../widgets/family_member_avatar.dart';
 
@@ -306,8 +308,19 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                       shape: BoxShape.circle,
                       border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
                     ),
-                    child: const CircleAvatar(
-                      backgroundImage: AssetImage('assets/images/patient_avatar.png'),
+                    child: ClipOval(
+                      child: ListenableBuilder(
+                        listenable: DemoPatientProfileStore.instance,
+                        builder: (context, _) => CareIDAvatarImage(
+                          avatarUrl: DemoPatientProfileStore
+                              .instance
+                              .currentProfile
+                              .avatarAsset,
+                          width: 34,
+                          height: 34,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
                     ),
                   ),
                 ),

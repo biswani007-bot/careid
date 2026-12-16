@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import 'package:care_id_patient_app/features/family/data/family_service.dart';
@@ -395,20 +396,16 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
                     ),
                   ),
                   child: ClipOval(
-                    child: Image.asset(
-                      'assets/images/patient_avatar.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        color: const Color(0xFF3F1D8B),
-                        alignment: Alignment.center,
-                        child: Text(
-                          'A',
-                          style: GoogleFonts.plusJakartaSans(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
-                          ),
-                        ),
+                    child: ListenableBuilder(
+                      listenable: DemoPatientProfileStore.instance,
+                      builder: (context, _) => CareIDAvatarImage(
+                        avatarUrl: DemoPatientProfileStore
+                            .instance
+                            .currentProfile
+                            .avatarAsset,
+                        width: 36,
+                        height: 36,
+                        fit: BoxFit.cover,
                       ),
                     ),
                   ),
@@ -1092,17 +1089,13 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
                               border: Border.all(color: Colors.white, width: 2),
                             ),
                             child: ClipOval(
-                              child: Image.asset(
-                                'assets/images/doctor_male_avatar.png',
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  color: const Color(0xFF006971),
-                                  alignment: Alignment.center,
-                                  child: const Icon(
-                                    Icons.person,
-                                    size: 16,
-                                    color: Colors.white,
-                                  ),
+                              child: Container(
+                                color: const Color(0xFF006971),
+                                alignment: Alignment.center,
+                                child: const Icon(
+                                  Icons.person,
+                                  size: 16,
+                                  color: Colors.white,
                                 ),
                               ),
                             ),

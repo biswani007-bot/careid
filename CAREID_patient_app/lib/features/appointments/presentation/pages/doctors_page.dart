@@ -2,6 +2,7 @@
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_avatar_image.dart';
@@ -705,21 +706,50 @@ class _DoctorsPageState extends State<DoctorsPage> {
             ],
           ),
           const SizedBox(height: 6),
-          // Heading 1
-          Text(
-            'Doctors/ Providers',
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 28,
-              fontWeight: FontWeight.w700,
-              color: const Color(0xFF28006D),
-              letterSpacing: -0.7,
-              height: 36 / 28,
-            ),
+          // Heading 1 + Doctor Chat button
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  context.tr('doctors_providers_title'),
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF28006D),
+                    letterSpacing: -0.7,
+                    height: 36 / 28,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.of(context).pushNamed(AppRoutes.liveChat);
+                },
+                icon: const Icon(Icons.chat_bubble_outline_rounded, size: 16),
+                label: Text(
+                  context.tr('doctor_chat'),
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF28006D),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  elevation: 0,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 4),
           // Subtitle
           Text(
-            'Find and manage doctors connected to CareID',
+            context.tr('find_manage_doctors'),
             style: GoogleFonts.plusJakartaSans(
               fontSize: 15,
               fontWeight: FontWeight.w400,

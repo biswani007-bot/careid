@@ -208,6 +208,27 @@ class _EmergencyCenterPageState extends State<EmergencyCenterPage>
     }
   }
 
+  ScaffoldMessengerState? _scaffoldMessenger;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scaffoldMessenger = ScaffoldMessenger.maybeOf(context);
+  }
+
+  @override
+  void deactivate() {
+    final messenger = _scaffoldMessenger;
+    if (messenger != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (messenger.mounted) {
+          messenger.clearSnackBars();
+        }
+      });
+    }
+    super.deactivate();
+  }
+
   @override
   void dispose() {
     _profileStore.removeListener(_onProfileChanged);
@@ -324,6 +345,7 @@ class _EmergencyCenterPageState extends State<EmergencyCenterPage>
           ),
           backgroundColor: const Color(0xFFBA1A1A),
           behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 4),
           action: SnackBarAction(
             label: 'Contacts',
             textColor: Colors.white,

@@ -9,6 +9,7 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private val CALENDAR_CHANNEL = "com.careid.patient/calendar"
+    private val APP_INFO_CHANNEL = "com.careid.patient/app_info"
 
     override fun getInitialRoute(): String? {
         return intent.getStringExtra("route") ?: super.getInitialRoute()
@@ -16,6 +17,18 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_INFO_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method == "getVersionName") {
+                try {
+                    val info = packageManager.getPackageInfo(packageName, 0)
+                    result.success(info.versionName ?: "")
+                } catch (e: Exception) {
+                    result.error("PACKAGE_INFO_ERROR", e.message, null)
+                }
+            } else {
+                result.notImplemented()
+            }
+        }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CALENDAR_CHANNEL).setMethodCallHandler { call, result ->
             if (call.method == "insertCalendarEvent") {
                 val title = call.argument<String>("title")

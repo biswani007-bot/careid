@@ -130,6 +130,9 @@ class DemoPatientProfileStore extends ChangeNotifier {
   bool _emailNotifications = true;
   bool _smsNotifications = true;
   bool _pushNotifications = true;
+  double? _heightCm;
+  double? _weightKg;
+  DateTime? _profileUpdatedAt;
 
   PatientProfile get currentProfile => _currentProfile;
   bool get isLoading => _isLoading;
@@ -157,6 +160,9 @@ class DemoPatientProfileStore extends ChangeNotifier {
   bool get emailNotifications => _emailNotifications;
   bool get smsNotifications => _smsNotifications;
   bool get pushNotifications => _pushNotifications;
+  double? get heightCm => _heightCm;
+  double? get weightKg => _weightKg;
+  DateTime? get profileUpdatedAt => _profileUpdatedAt;
 
   // Convenience reactive getters
   String get fullName => _currentProfile.fullName;
@@ -360,6 +366,17 @@ class DemoPatientProfileStore extends ChangeNotifier {
             _memberSince = '${months[parsedCreated.month - 1]} ${parsedCreated.year}';
           }
         }
+
+        final rawHeight = map['heightCm'];
+        _heightCm = rawHeight is num
+            ? rawHeight.toDouble()
+            : double.tryParse(rawHeight?.toString() ?? '');
+        final rawWeight = map['weightKg'];
+        _weightKg = rawWeight is num
+            ? rawWeight.toDouble()
+            : double.tryParse(rawWeight?.toString() ?? '');
+        final rawUpdated = map['updatedAt']?.toString() ?? map['createdAt']?.toString();
+        _profileUpdatedAt = rawUpdated != null ? DateTime.tryParse(rawUpdated)?.toLocal() : null;
 
         _currentProfile = PatientProfile(
           fullName: fullName,

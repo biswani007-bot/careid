@@ -30,6 +30,7 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
   bool _isUpdatingPrefs = false;
   List<Map<String, dynamic>> _activeSessions = [];
   bool _isLoadingSessions = false;
+  bool _sessionsUnavailable = false;
   bool _isRevokingSession = false;
 
   @override
@@ -40,13 +41,20 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
   }
 
   Future<void> _loadActiveSessions() async {
-    setState(() => _isLoadingSessions = true);
+    setState(() {
+      _isLoadingSessions = true;
+      _sessionsUnavailable = false;
+    });
     final res = await AuthService.instance.getActiveSessions();
     if (!mounted) return;
     setState(() {
       _isLoadingSessions = false;
       if (res.isSuccess && res.data != null) {
         _activeSessions = res.data!;
+        _sessionsUnavailable = false;
+      } else {
+        _activeSessions = [];
+        _sessionsUnavailable = true;
       }
     });
   }
@@ -514,7 +522,7 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Vault Protection: High',
+                  'Vault Protection',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 16,
                     fontWeight: FontWeight.bold,
@@ -523,7 +531,7 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Your biometric and session data are secured using military-grade encryption.',
+                  'Your session and health records are protected with encrypted transport and access controls.',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 14,
                     height: 1.4,
@@ -596,7 +604,9 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Face ID',
+                            Theme.of(context).platform == TargetPlatform.iOS
+                                ? 'Face ID / Biometrics'
+                                : 'Biometric Unlock',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 16,
                               fontWeight: FontWeight.w600,
@@ -604,7 +614,7 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                             ),
                           ),
                           Text(
-                            'Unlock vault using facial recognition',
+                            'Use device biometrics when supported',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 14,
                               color: const Color(0xFF494552),
@@ -685,28 +695,13 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                               ),
                             ),
                             Text(
-                              'Manage stored fingerprints',
+                              'Managed by your device security settings',
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 14,
                                 color: const Color(0xFF494552),
                               ),
                             ),
                           ],
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF75F2FE),
-                          borderRadius: BorderRadius.circular(9999),
-                        ),
-                        child: Text(
-                          'Set',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF006971),
-                          ),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -792,7 +787,7 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                           ),
                         ),
                         Text(
-                          'Last changed 3 months ago',
+                          'Last changed: Not available',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 14,
                             color: const Color(0xFF494552),
@@ -875,7 +870,20 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                     child: CircularProgressIndicator(color: Color(0xFF28006D)),
                   ),
                 )
-              : _activeSessions.isEmpty
+              : _sessionsUnavailable
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: Text(
+                          'Unable to load active sessions.',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            color: const Color(0xFF494552),
+                          ),
+                        ),
+                      ),
+                    )
+                  : _activeSessions.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.symmetric(vertical: 16),
                       child: Center(

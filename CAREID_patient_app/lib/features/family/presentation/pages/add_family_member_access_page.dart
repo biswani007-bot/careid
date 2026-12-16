@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 
 /// Page 41: Add Family Member – Access (Figma node 20:19424)
 /// Exact implementation matching Figma node 20:19424
@@ -200,14 +202,14 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
         ),
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Row(
               children: [
                 InkWell(
                   onTap: () => Navigator.of(context).pop(),
                   borderRadius: BorderRadius.circular(9999),
                   child: const Padding(
-                    padding: EdgeInsets.all(8),
+                    padding: EdgeInsets.all(6),
                     child: Icon(
                       Icons.arrow_back_ios_new,
                       size: 18,
@@ -215,27 +217,34 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    'Add Family Member',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF28006D),
-                      letterSpacing: -0.3,
-                    ),
-                    overflow: TextOverflow.ellipsis,
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Add Family Member',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF28006D),
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Image.asset(
+                        'assets/images/card_id_badge.png',
+                        height: 18,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => const SizedBox(),
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                Image.asset(
-                  'assets/images/card_id_badge.png',
-                  height: 20,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const SizedBox(),
-                ),
-                const Spacer(),
                 GestureDetector(
                   onTap: () => Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
                   child: Container(
@@ -245,8 +254,19 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
                       shape: BoxShape.circle,
                       border: Border.all(color: const Color(0xFFE8DDFF), width: 2),
                     ),
-                    child: const CircleAvatar(
-                      backgroundImage: AssetImage('assets/images/patient_avatar.png'),
+                    child: ClipOval(
+                      child: ListenableBuilder(
+                        listenable: DemoPatientProfileStore.instance,
+                        builder: (context, _) => CareIDAvatarImage(
+                          avatarUrl: DemoPatientProfileStore
+                              .instance
+                              .currentProfile
+                              .avatarAsset,
+                          width: 34,
+                          height: 34,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
                     ),
                   ),
                 ),

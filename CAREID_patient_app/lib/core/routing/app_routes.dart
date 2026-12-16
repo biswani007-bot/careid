@@ -95,6 +95,8 @@ import '../../features/profile/presentation/pages/profile_settings_hub_page.dart
 import '../../features/profile/presentation/pages/medical_information_summary_page.dart';
 import '../../features/profile/presentation/pages/personal_details_identity_page.dart';
 import '../../features/profile/presentation/pages/security_privacy_controls_page.dart';
+import '../../features/profile/presentation/pages/terms_privacy_policy_page.dart';
+import '../../features/profile/presentation/pages/support_center_page.dart';
 
 class AppRoutes {
   AppRoutes._();
@@ -192,6 +194,8 @@ class AppRoutes {
   static const String profileMedicalSummary = '/profile-medical-summary';
   static const String profilePersonalDetails = '/profile-personal-details';
   static const String profileSecurityPrivacy = '/profile-security-privacy';
+  static const String termsPrivacyPolicy = '/terms-privacy-policy';
+  static const String supportCenter = '/support-center';
 
   static Map<String, WidgetBuilder> get routes => {
         splash: (context) => const SplashPage(),
@@ -472,5 +476,7 @@ class AppRoutes {
         profileMedicalSummary: (context) => const MedicalInformationSummaryPage(),
         profilePersonalDetails: (context) => const PersonalDetailsIdentityPage(),
         profileSecurityPrivacy: (context) => const SecurityPrivacyControlsPage(),
+        termsPrivacyPolicy: (context) => const TermsPrivacyPolicyPage(),
+        supportCenter: (context) => const SupportCenterPage(),
       };
 }

@@ -341,6 +341,36 @@ class AppLocaleManager extends ChangeNotifier {
     'confirm_save': 'Confirm & Save',
     'retake': 'Retake',
     'use_this': 'Use This',
+
+    // Doctors & Chat
+    'doctors_providers_title': 'Doctors/ Providers',
+    'find_manage_doctors': 'Find and manage doctors connected to CareID',
+    'doctor_chat': 'Doctor Chat',
+
+    // Medical Information & Measurements
+    'vault_summary': 'Vault Summary',
+    'body_measurements': 'BODY MEASUREMENTS',
+    'height_label': 'Height',
+    'weight_label': 'Weight',
+    'not_recorded': 'Not recorded',
+    'not_available': 'Not available',
+    'last_updated': 'Last updated',
+
+    // Records Sync & Badges
+    'last_sync': 'Last Sync',
+    'unavailable': 'Unavailable',
+    'careid_health_vault': 'CareID Health Vault',
+    'encrypted_access': 'Encrypted Access',
+
+    // Security, Support & Legal
+    'vault_protection': 'Vault Protection',
+    'biometric_unlock': 'Biometric Unlock',
+    'session_management': 'SESSION MANAGEMENT',
+    'no_active_sessions': 'No active sessions found',
+    'checking_sessions': 'Checking active sessions...',
+    'session_unavailable': 'Session status unavailable',
+    'new_ticket': 'New Ticket',
+    'no_support_tickets': 'No Support Tickets Yet',
   };
 
   // ── Spanish ────────────────────────────────────────────────────────────────
@@ -621,6 +651,36 @@ class AppLocaleManager extends ChangeNotifier {
     'confirm_save': 'Confirmar y guardar',
     'retake': 'Volver a tomar',
     'use_this': 'Usar esta',
+
+    // Doctors & Chat
+    'doctors_providers_title': 'Médicos / Proveedores',
+    'find_manage_doctors': 'Encuentra y gestiona médicos conectados a CareID',
+    'doctor_chat': 'Chat con el médico',
+
+    // Medical Information & Measurements
+    'vault_summary': 'Resumen de bóveda',
+    'body_measurements': 'MEDIDAS CORPORALES',
+    'height_label': 'Estatura',
+    'weight_label': 'Peso',
+    'not_recorded': 'No registrado',
+    'not_available': 'No disponible',
+    'last_updated': 'Última actualización',
+
+    // Records Sync & Badges
+    'last_sync': 'Última sinc.',
+    'unavailable': 'No disponible',
+    'careid_health_vault': 'Bóveda de Salud CareID',
+    'encrypted_access': 'Acceso cifrado',
+
+    // Security, Support & Legal
+    'vault_protection': 'Protección de bóveda',
+    'biometric_unlock': 'Desbloqueo biométrico',
+    'session_management': 'GESTIÓN DE SESIONES',
+    'no_active_sessions': 'No se encontraron sesiones activas',
+    'checking_sessions': 'Verificando sesiones activas...',
+    'session_unavailable': 'Estado de sesión no disponible',
+    'new_ticket': 'Nuevo ticket',
+    'no_support_tickets': 'Aún no hay tickets de soporte',
   };
 }
 

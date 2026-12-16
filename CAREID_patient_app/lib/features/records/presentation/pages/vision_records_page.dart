@@ -6,10 +6,12 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/session/session_manager.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../../../core/utils/document_picker_helper.dart';
 
+import 'package:care_id_patient_app/features/profile/data/demo_patient_profile_store.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
 
 import '../models/record_detail_data.dart';
@@ -775,9 +777,17 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                       ),
                     ),
                     child: ClipOval(
-                      child: Image.asset(
-                        'assets/images/patient_avatar.png',
-                        fit: BoxFit.cover,
+                      child: ListenableBuilder(
+                        listenable: DemoPatientProfileStore.instance,
+                        builder: (context, _) => CareIDAvatarImage(
+                          avatarUrl: DemoPatientProfileStore
+                              .instance
+                              .currentProfile
+                              .avatarAsset,
+                          width: 36,
+                          height: 36,
+                          fit: BoxFit.cover,
+                        ),
                       ),
                     ),
                   ),
@@ -939,7 +949,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '12m ago',
+                            'Unavailable',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,

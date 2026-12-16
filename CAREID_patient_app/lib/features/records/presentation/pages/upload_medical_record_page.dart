@@ -507,7 +507,7 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '256-Bit Encrypted Healthcare Vault • HIPAA Compliant',
+                        '256-Bit Encrypted Healthcare Vault',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,

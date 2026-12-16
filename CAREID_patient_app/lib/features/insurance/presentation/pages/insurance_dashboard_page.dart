@@ -4,8 +4,10 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 import '../../data/mock_insurance_repository.dart';
 import '../../domain/models/insurance_models.dart';
 import '../widgets/insurance_assets.dart';
@@ -369,13 +371,16 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                     ),
                   ),
                   child: ClipOval(
-                    child: Image.asset(
-                      InsuranceAssets.avatarUser,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const Icon(
-                        Icons.person,
-                        color: Color(0xFF28006D),
-                        size: 24,
+                    child: ListenableBuilder(
+                      listenable: DemoPatientProfileStore.instance,
+                      builder: (context, _) => CareIDAvatarImage(
+                        avatarUrl: DemoPatientProfileStore
+                            .instance
+                            .currentProfile
+                            .avatarAsset,
+                        width: 36,
+                        height: 36,
+                        fit: BoxFit.cover,
                       ),
                     ),
                   ),

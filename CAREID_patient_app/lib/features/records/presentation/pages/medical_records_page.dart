@@ -7,6 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/session/session_manager.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../../../core/utils/document_picker_helper.dart';
@@ -730,9 +731,17 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                       ),
                     ),
                     child: ClipOval(
-                      child: Image.asset(
-                        'assets/images/patient_avatar.png',
-                        fit: BoxFit.cover,
+                      child: ListenableBuilder(
+                        listenable: DemoPatientProfileStore.instance,
+                        builder: (context, _) => CareIDAvatarImage(
+                          avatarUrl: DemoPatientProfileStore
+                              .instance
+                              .currentProfile
+                              .avatarAsset,
+                          width: 36,
+                          height: 36,
+                          fit: BoxFit.cover,
+                        ),
                       ),
                     ),
                   ),
@@ -894,7 +903,7 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '12m ago',
+                            'Unavailable',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
