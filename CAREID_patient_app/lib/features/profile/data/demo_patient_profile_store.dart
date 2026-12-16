@@ -734,13 +734,31 @@ class DemoPatientProfileStore extends ChangeNotifier {
 
         _insuranceProvider = '';
         _insurancePolicyNumber = '';
-        _insuranceStatus = '';
+        _insuranceStatus = 'Pending';
         if (dash['activeInsurance'] is Map) {
           final ins = dash['activeInsurance'] as Map;
           _insuranceProvider = ins['providerName']?.toString() ?? '';
           _insurancePolicyNumber = ins['policyNumber']?.toString() ?? '';
-          _insuranceStatus = ins['verificationStatus']?.toString() ?? '';
-          _currentProfile = _currentProfile.copyWith(isInsuranceActive: true);
+          final polStatus = (ins['status'] ?? '').toString().toUpperCase();
+          final verStatus = (ins['verificationStatus'] ?? '').toString().toUpperCase();
+          final expiry = DateTime.tryParse(ins['expiryDate']?.toString() ?? '');
+          if (polStatus == 'EXPIRED' || (expiry != null && expiry.isBefore(DateTime.now()))) {
+            _insuranceStatus = 'Expired';
+            _currentProfile = _currentProfile.copyWith(isInsuranceActive: false);
+          } else if (polStatus == 'CANCELLED' ||
+              polStatus == 'SUSPENDED' ||
+              polStatus == 'INACTIVE' ||
+              polStatus == 'DRAFT' ||
+              verStatus == 'REJECTED') {
+            _insuranceStatus = 'Inactive';
+            _currentProfile = _currentProfile.copyWith(isInsuranceActive: false);
+          } else if (verStatus == 'VERIFIED' || verStatus == 'APPROVED') {
+            _insuranceStatus = 'Active';
+            _currentProfile = _currentProfile.copyWith(isInsuranceActive: true);
+          } else {
+            _insuranceStatus = 'Pending Verification';
+            _currentProfile = _currentProfile.copyWith(isInsuranceActive: true);
+          }
         } else {
           _currentProfile = _currentProfile.copyWith(isInsuranceActive: false);
         }

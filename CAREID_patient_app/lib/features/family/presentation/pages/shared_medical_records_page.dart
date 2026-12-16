@@ -10,6 +10,7 @@ import 'package:care_id_patient_app/features/records/data/health_records_service
 import 'package:care_id_patient_app/features/records/presentation/models/record_detail_data.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
+import '../widgets/family_member_avatar.dart';
 import 'member_record_request.dart';
 
 /// Page 47: Shared Medical Records (Figma node 20:22594)
@@ -63,13 +64,12 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
           final fullName = m['fullName']?.toString() ?? m['name']?.toString() ?? 'Family Member';
           final rel = m['relationship']?.toString() ?? 'Member';
           final initial = fullName.trim().isNotEmpty ? fullName.trim()[0].toUpperCase() : 'F';
-          final bool isDep = m['isDependent'] == true;
           loaded.add({
             'id': m['id']?.toString() ?? '',
             'name': '$fullName ($rel)',
             'rawName': fullName,
             'initial': initial,
-            'avatar': isDep ? 'assets/images/patient_avatar.png' : 'assets/images/doctor_male_avatar.png',
+            'avatar': (m['photoUrl'] ?? m['profilePhotoUrl'] ?? '').toString(),
           });
         }
         if (mounted) {
@@ -615,23 +615,10 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
                     ]
                   : null,
             ),
-            child: ClipOval(
-              child: Image.asset(
-                avatar,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => Container(
-                  color: const Color(0xFF3F1D8B),
-                  alignment: Alignment.center,
-                  child: Text(
-                    initial,
-                    style: GoogleFonts.plusJakartaSans(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 20,
-                    ),
-                  ),
-                ),
-              ),
+            child: FamilyMemberAvatar(
+              photoUrl: avatar.isEmpty ? null : avatar,
+              size: 62,
+              borderRadius: 31,
             ),
           ),
           const SizedBox(height: 8),

@@ -38,6 +38,8 @@ export class FamilyService {
       acceptedAt: inv.acceptedAt?.toISOString() || undefined,
       rejectedAt: inv.rejectedAt?.toISOString() || undefined,
       cancelledAt: inv.cancelledAt?.toISOString() || undefined,
+      permissions: inv.permissions ?? null,
+      temporaryDurationDays: inv.temporaryDurationDays ?? null,
       createdAt: inv.createdAt.toISOString(),
     };
   }
@@ -104,6 +106,10 @@ export class FamilyService {
 
     const invitationToken = randomUUID();
     const expiresAt = dto.expiresAt ? new Date(dto.expiresAt) : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days default
+    const temporaryDurationDays =
+      dto.permissions?.temporaryAccess
+        ? Math.max(1, (dto.permissions.durationMonths || 12) * 30)
+        : null;
 
     const invitation = await this.familyRepository.createInvitation(profileId, {
       inviteePhone: dto.inviteePhone,
@@ -112,7 +118,9 @@ export class FamilyService {
       relationshipType: dto.relationshipType || 'OTHER',
       invitationToken,
       expiresAt,
-    });
+      permissions: dto.permissions ? { ...dto.permissions } : undefined,
+      temporaryDurationDays,
+    } as any);
 
     return this.mapInvitation(invitation);
   }
@@ -137,26 +145,37 @@ export class FamilyService {
   }
 
   async acceptInvitation(userId: string, invitationId: string): Promise<{ message: string; memberId?: string }> {
-    const profileId = await this.resolveProfile(userId);
     const invitation = await this.familyRepository.findInvitationById(invitationId);
-
     if (!invitation) throw new NotFoundException('Invitation not found');
-    if (invitation.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+
+    const callerProfile = await this.familyRepository.findProfileByUserId(userId);
+    const prisma = (this.familyRepository as any).db;
+    const callerUser = prisma?.user?.findUnique
+      ? await prisma.user.findUnique({ where: { id: userId }, select: { phone: true } })
+      : null;
+
+    const isOwner = callerProfile?.id === invitation.patientProfileId;
+    const isInvitee =
+      Boolean(callerUser?.phone) &&
+      String(callerUser.phone).trim() === String(invitation.inviteePhone).trim();
+
+    if (!isOwner && !isInvitee) throw new ForbiddenException('Access denied');
     if (invitation.status !== 'PENDING') {
       throw new BadRequestException(`Invitation is already ${invitation.status}`);
     }
-    if (invitation.expiresAt && new Date() > invitation.expiresAt) {
+    const acceptedAt = new Date();
+    if (invitation.expiresAt && acceptedAt > invitation.expiresAt) {
       await this.familyRepository.updateInvitation(invitationId, { status: 'EXPIRED' as any });
       throw new BadRequestException('Invitation has expired');
     }
 
     await this.familyRepository.updateInvitation(invitationId, {
       status: 'ACCEPTED' as any,
-      acceptedAt: new Date(),
+      acceptedAt,
     });
 
-    // Auto-create family member from accepted invitation
-    const member = await this.familyRepository.createFamilyMember(profileId, {
+    // Auto-create family member from accepted invitation under the inviting patient's profile
+    const member = await this.familyRepository.createFamilyMember(invitation.patientProfileId, {
       fullName: invitation.inviteeName || 'Family Member',
       relationship: invitation.relationship,
       relationshipType: invitation.relationshipType,
@@ -165,6 +184,34 @@ export class FamilyService {
       isDependent: invitation.relationshipType === 'DEPENDENT' || invitation.relationshipType === 'CHILD',
       isCaregiver: invitation.relationshipType === 'CAREGIVER',
     });
+
+    const perms = (invitation as any).permissions;
+    if (perms && typeof perms === 'object') {
+      const durationDays = Number((invitation as any).temporaryDurationDays || 0);
+      const consentExpiresAt =
+        perms.temporaryAccess && durationDays > 0
+          ? new Date(acceptedAt.getTime() + durationDays * 24 * 60 * 60 * 1000)
+          : undefined;
+      const categoryMap: Array<[boolean, string]> = [
+        [Boolean(perms.medicalRecords), 'MEDICAL_RECORDS'],
+        [Boolean(perms.dentalRecords), 'DENTAL_RECORDS'],
+        [Boolean(perms.visionRecords), 'VISION_RECORDS'],
+        [Boolean(perms.emergencyContact), 'EMERGENCY_ACCESS'],
+      ];
+      for (const [enabled, category] of categoryMap) {
+        if (!enabled) continue;
+        const consent = await this.familyRepository.createConsentRecord(
+          invitation.patientProfileId,
+          member.id,
+          {
+            category: category as any,
+            expiresAt: consentExpiresAt,
+            notes: 'Granted on family invitation acceptance',
+          },
+        );
+        await this.familyRepository.createConsentHistory(consent.id, 'GRANTED', userId);
+      }
+    }
 
     return { message: 'Invitation accepted and family member added', memberId: member.id };
   }

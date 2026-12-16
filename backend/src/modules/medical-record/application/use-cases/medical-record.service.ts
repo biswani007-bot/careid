@@ -592,6 +592,19 @@ export class MedicalRecordService {
       },
       true,
     );
+    if (resolvedSubject.familyMemberId && this.scopeService) {
+      const catUpper = (category || '').trim().toUpperCase();
+      const consentCat =
+        catUpper === 'DENTAL'
+          ? 'DENTAL_RECORDS'
+          : catUpper === 'VISION'
+            ? 'VISION_RECORDS'
+            : 'MEDICAL_RECORDS';
+      await this.scopeService.verifyFamilyMemberCategoryAccess(
+        resolvedSubject.familyMemberId,
+        consentCat,
+      );
+    }
     const records = await this.repository.findRecordsByProfile(
       profileId,
       true,
@@ -812,6 +825,16 @@ export class MedicalRecordService {
 
     const profileId = await this.resolveProfile(userId);
     if (record.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+    if (record.familyMemberId && this.scopeService) {
+      const cat = this.deriveCategory(record);
+      const consentCat =
+        cat === 'DENTAL'
+          ? 'DENTAL_RECORDS'
+          : cat === 'VISION'
+            ? 'VISION_RECORDS'
+            : 'MEDICAL_RECORDS';
+      await this.scopeService.verifyFamilyMemberCategoryAccess(record.familyMemberId, consentCat);
+    }
     const favIds = (typeof this.repository.getFavoriteRecordIds === 'function' ? await this.repository.getFavoriteRecordIds(profileId, userId) : []) || [];
     return this.mapRecord(record, favIds.includes(record.id));
   }

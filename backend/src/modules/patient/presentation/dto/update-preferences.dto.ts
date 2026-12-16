@@ -1,4 +1,4 @@
-import { IsBoolean, IsOptional, IsEnum, IsString } from 'class-validator';
+import { IsBoolean, IsOptional, IsIn, IsString } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class UpdatePreferencesDto {
@@ -22,8 +22,9 @@ export class UpdatePreferencesDto {
   @IsString()
   prefContactMethod?: string;
 
-  @ApiProperty({ example: 'PRIVATE', enum: ['PRIVATE', 'PUBLIC', 'CARE_TEAM'], required: false })
+  @ApiProperty({ example: 'PRIVATE', enum: ['PRIVATE', 'CARE_TEAM'], required: false })
   @IsOptional()
   @IsString()
+  @IsIn(['PRIVATE', 'CARE_TEAM'])
   profileVisibility?: string;
 }

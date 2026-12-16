@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 
 /// Page 43: Invitation Sent (Figma node 20:19138)
 /// Exact implementation matching Figma node 20:19138
@@ -121,17 +123,24 @@ class InvitationSentPage extends StatelessWidget {
                   errorBuilder: (_, __, ___) => const SizedBox(),
                 ),
                 const Spacer(),
-                GestureDetector(
-                  onTap: () => Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
-                  child: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0xFFE8DDFF), width: 2),
-                    ),
-                    child: const CircleAvatar(
-                      backgroundImage: AssetImage('assets/images/patient_avatar.png'),
+                ListenableBuilder(
+                  listenable: DemoPatientProfileStore.instance,
+                  builder: (context, _) => GestureDetector(
+                    onTap: () => Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFFE8DDFF), width: 2),
+                      ),
+                      child: ClipOval(
+                        child: CareIDAvatarImage(
+                          avatarUrl: DemoPatientProfileStore.instance.currentProfile.avatarAsset,
+                          width: 34,
+                          height: 34,
+                        ),
+                      ),
                     ),
                   ),
                 ),

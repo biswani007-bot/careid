@@ -1484,6 +1484,40 @@ export class QrService {
         familyMemberId: fm.id,
       });
 
+      if (!clinicalAccess.granted) {
+        await this.repository.createScanLog({
+          qrCodeId: qr.id,
+          entityId: fm.id,
+          entityType: 'DEPENDENT_IDENTITY',
+          verifierUserId,
+          validationResult: 'DENIED',
+          accessOutcome: 'DENIED_UNAUTHORIZED',
+          disclosedFields: [],
+          viewerIdentity,
+          failureReason: 'Patient information unavailable',
+          deviceInfo: dto.deviceInfo,
+          ipAddress,
+          location: dto.location,
+          platform: 'DOCTOR_APP',
+        });
+
+        return {
+          isValid: false,
+          valid: false,
+          status: 'CLINICAL_ACCESS_DENIED',
+          errorCode: 'CLINICAL_ACCESS_DENIED',
+          failureReason: 'Patient information unavailable',
+          entityType: 'DEPENDENT_IDENTITY',
+          entityId: fm.id,
+          ownerId: profile.id,
+          scannedAt,
+          patient: undefined,
+          familyMember: null,
+          guardian: null,
+          clinicalAccess,
+        };
+      }
+
       const guardianFullName =
         [profile.firstName, profile.lastName]
           .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
@@ -1615,7 +1649,6 @@ export class QrService {
       };
     }
 
-    const patient = this.buildVerifiedPatientSummary(profile);
     const clinicalAccess = await this.evaluateReadOnlyClinicalAccess({
       isAdmin: Boolean(callerContext?.isAdmin),
       doctorId: callerContext?.doctorId,
@@ -1624,6 +1657,42 @@ export class QrService {
       patientProfileId: profile.id,
       patientUserId: profile.userId,
     });
+
+    if (!clinicalAccess.granted) {
+      await this.repository.createScanLog({
+        qrCodeId: qr.id,
+        entityId: profile.id,
+        entityType: 'PATIENT_IDENTITY',
+        verifierUserId,
+        validationResult: 'DENIED',
+        accessOutcome: 'DENIED_UNAUTHORIZED',
+        disclosedFields: [],
+        viewerIdentity,
+        failureReason: 'Patient information unavailable',
+        deviceInfo: dto.deviceInfo,
+        ipAddress,
+        location: dto.location,
+        platform: 'DOCTOR_APP',
+      });
+
+      return {
+        isValid: false,
+        valid: false,
+        status: 'CLINICAL_ACCESS_DENIED',
+        errorCode: 'CLINICAL_ACCESS_DENIED',
+        failureReason: 'Patient information unavailable',
+        entityType: 'PATIENT_IDENTITY',
+        entityId: profile.id,
+        ownerId: profile.id,
+        scannedAt,
+        patient: undefined,
+        familyMember: null,
+        guardian: null,
+        clinicalAccess,
+      };
+    }
+
+    const patient = this.buildVerifiedPatientSummary(profile);
 
     await this.repository.createScanLog({
       qrCodeId: qr.id,

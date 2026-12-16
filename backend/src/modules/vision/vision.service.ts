@@ -239,6 +239,12 @@ export class VisionService {
     );
 
     if (patient.userId === userId && !isClinicianOrAdmin) {
+      if (resolvedSubject.familyMemberId && this.scopeService) {
+        await this.scopeService.verifyFamilyMemberCategoryAccess(
+          resolvedSubject.familyMemberId,
+          'VISION_RECORDS',
+        );
+      }
       const list = await this.repo.findByPatient(
         patient.id,
         includeArchived,

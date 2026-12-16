@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 import '../../data/family_service.dart';
+import '../widgets/family_member_avatar.dart';
 
 /// Page 45: Member Permissions & Sharing (Figma node 20:22307)
 /// Exact implementation matching Figma node 20:22307
@@ -27,7 +31,26 @@ class _MemberPermissionsSharingPageState
   bool _initializedConsents = false;
   List<Map<String, dynamic>> _existingConsents = const [];
   String? _memberId;
+  String? _memberPhotoUrl;
   String _memberName = 'Family Member';
+
+  static String _formatMemberDisplayName(String? raw) {
+    final trimmed = (raw ?? '').trim();
+    if (trimmed.isEmpty) return 'Family Member';
+    final uuidRegex = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    );
+    if (uuidRegex.hasMatch(trimmed)) return 'Family Member';
+    final cleaned = trimmed
+        .replaceAll(RegExp(r'\[[^\]]*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[^\]]*\]\s*'), '')
+        .replaceAll(
+          RegExp(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'),
+          '',
+        )
+        .replaceAll(RegExp(r'\s{2,}'), ' ')
+        .trim();
+    return cleaned.isEmpty ? 'Family Member' : cleaned;
+  }
 
   @override
   void didChangeDependencies() {
@@ -37,6 +60,7 @@ class _MemberPermissionsSharingPageState
     final args = ModalRoute.of(context)?.settings.arguments;
     final data = args is Map<String, dynamic> ? args : <String, dynamic>{};
     _memberId = (data['id'] ?? data['familyMemberId'])?.toString();
+    _memberPhotoUrl = (data['photoUrl'] ?? data['profilePhotoUrl'])?.toString();
     _loadExistingConsents();
   }
 
@@ -49,14 +73,12 @@ class _MemberPermissionsSharingPageState
         .toList();
     setState(() {
       _existingConsents = memberConsents;
-      if (memberConsents.isNotEmpty) {
-        final cats = memberConsents.map((c) => c['category']?.toString() ?? '').toSet();
-        _medicalRecords = cats.contains('MEDICAL_RECORDS');
-        _dentalRecords = cats.contains('DENTAL_RECORDS');
-        _visionRecords = cats.contains('VISION_RECORDS');
-        _emergencyContact = cats.contains('EMERGENCY_ACCESS');
-        _temporaryAccess = memberConsents.any((c) => c['expiresAt'] != null);
-      }
+      final cats = memberConsents.map((c) => c['category']?.toString() ?? '').toSet();
+      _medicalRecords = cats.contains('MEDICAL_RECORDS');
+      _dentalRecords = cats.contains('DENTAL_RECORDS');
+      _visionRecords = cats.contains('VISION_RECORDS');
+      _emergencyContact = cats.contains('EMERGENCY_ACCESS');
+      _temporaryAccess = memberConsents.any((c) => c['expiresAt'] != null);
     });
   }
 
@@ -85,19 +107,47 @@ class _MemberPermissionsSharingPageState
             .where((c) => c['category']?.toString() == entry.key && c['isActive'] == true)
             .toList();
         if (entry.value) {
+          final hasMatchingExpiry = existing.any(
+            (c) => _temporaryAccess ? c['expiresAt'] != null : c['expiresAt'] == null,
+          );
           if (existing.isEmpty) {
-            await FamilyService.instance.grantConsent(
+            final grantRes = await FamilyService.instance.grantConsent(
               familyMemberId: _memberId!,
               category: entry.key,
               expiresAt: expiresAt,
               notes: 'Updated member permissions',
             );
+            if (!grantRes.isSuccess) {
+              throw Exception(grantRes.errorMessage ?? 'Unable to grant ${entry.key}');
+            }
+          } else if (!hasMatchingExpiry) {
+            for (final c in existing) {
+              final cid = c['id']?.toString();
+              if (cid != null && cid.isNotEmpty) {
+                final revRes = await FamilyService.instance.revokeConsent(cid);
+                if (!revRes.isSuccess) {
+                  throw Exception(revRes.errorMessage ?? 'Unable to update ${entry.key}');
+                }
+              }
+            }
+            final grantRes = await FamilyService.instance.grantConsent(
+              familyMemberId: _memberId!,
+              category: entry.key,
+              expiresAt: expiresAt,
+              notes: 'Updated member permissions',
+            );
+            if (!grantRes.isSuccess) {
+              throw Exception(grantRes.errorMessage ?? 'Unable to grant ${entry.key}');
+            }
           }
         } else {
           for (final c in existing) {
             final cid = c['id']?.toString();
             if (cid != null && cid.isNotEmpty) {
-              await FamilyService.instance.revokeConsent(cid);
+              final revRes = await FamilyService.instance.revokeConsent(cid);
+              if (!revRes.isSuccess) {
+                throw Exception(revRes.errorMessage ?? 'Unable to revoke ${entry.key}');
+              }
             }
           }
         }
@@ -219,17 +269,26 @@ class _MemberPermissionsSharingPageState
                           onTap: () async {
                             Navigator.pop(ctx);
                             try {
-                              await ApiClient().post('/family/members/$_memberId/share-doctor', body: {
+                              final shareRes = await ApiClient().post('/family/members/$_memberId/share-doctor', body: {
                                 'doctorProfileId': doc['id'],
                                 'categories': categories,
                               });
                               if (!mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text('Shared with ${doc['fullName']}'),
-                                  backgroundColor: const Color(0xFF006971),
-                                ),
-                              );
+                              if (shareRes.isSuccess) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Shared with ${doc['fullName']}'),
+                                    backgroundColor: const Color(0xFF006971),
+                                  ),
+                                );
+                              } else {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(shareRes.errorMessage ?? 'Share failed'),
+                                    backgroundColor: const Color(0xFFBA1A1A),
+                                  ),
+                                );
+                              }
                             } catch (e) {
                               if (!mounted) return;
                               ScaffoldMessenger.of(context).showSnackBar(
@@ -258,7 +317,9 @@ class _MemberPermissionsSharingPageState
     final args = ModalRoute.of(context)?.settings.arguments;
     final data = args is Map<String, dynamic> ? args : <String, dynamic>{};
     _memberId = (data['id'] ?? data['familyMemberId'])?.toString();
-    final String memberName = data['fullName'] ?? data['name'] ?? 'Family Member';
+    final String memberName = _formatMemberDisplayName(
+      (data['fullName'] ?? data['name'])?.toString(),
+    );
     _memberName = memberName;
     final String role = data['relationship'] ?? data['role'] ?? 'Family Member';
 
@@ -373,38 +434,46 @@ class _MemberPermissionsSharingPageState
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                Flexible(
+                const SizedBox(width: 4),
+                Expanded(
                   child: Text(
-                    'Manage Permissions',
+                    context.tr('manage_permissions'),
                     style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
+                      fontSize: 18,
                       fontWeight: FontWeight.w700,
                       color: const Color(0xFF28006D),
                       letterSpacing: -0.3,
                     ),
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Image.asset(
                   'assets/images/card_id_badge.png',
-                  height: 20,
+                  height: 18,
                   fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => const SizedBox(),
                 ),
-                const Spacer(),
-                GestureDetector(
-                  onTap: () => Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
-                  child: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
-                    ),
-                    child: const CircleAvatar(
-                      backgroundImage: AssetImage('assets/images/patient_avatar.png'),
+                const SizedBox(width: 8),
+                ListenableBuilder(
+                  listenable: DemoPatientProfileStore.instance,
+                  builder: (context, _) => GestureDetector(
+                    onTap: () => Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
+                      ),
+                      child: ClipOval(
+                        child: CareIDAvatarImage(
+                          avatarUrl: DemoPatientProfileStore.instance.currentProfile.avatarAsset,
+                          width: 34,
+                          height: 34,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -444,8 +513,11 @@ class _MemberPermissionsSharingPageState
                   shape: BoxShape.circle,
                   border: Border.all(color: const Color(0xFFE8DDFF), width: 2),
                 ),
-                child: const CircleAvatar(
-                  backgroundImage: AssetImage('assets/images/patient_avatar.png'),
+                child: FamilyMemberAvatar(
+                  memberId: _memberId,
+                  photoUrl: _memberPhotoUrl,
+                  size: 60,
+                  borderRadius: 30,
                 ),
               ),
               Positioned(
@@ -470,8 +542,10 @@ class _MemberPermissionsSharingPageState
               children: [
                 Text(
                   name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.plusJakartaSans(
-                    fontSize: 20,
+                    fontSize: 18,
                     fontWeight: FontWeight.w700,
                     color: const Color(0xFF28006D),
                   ),
@@ -673,6 +747,7 @@ class _MemberPermissionsSharingPageState
         style: ElevatedButton.styleFrom(
           backgroundColor: Colors.transparent,
           shadowColor: Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
         ),
         onPressed: _isSaving ? null : _onSave,
@@ -681,12 +756,15 @@ class _MemberPermissionsSharingPageState
           children: [
             const Icon(Icons.check_rounded, color: Colors.white, size: 20),
             const SizedBox(width: 8),
-            Text(
-              _isSaving ? 'Saving...' : 'Save Permissions',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: Colors.white,
+            Flexible(
+              child: Text(
+                _isSaving ? 'Saving...' : context.tr('save_permissions'),
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
               ),
             ),
           ],

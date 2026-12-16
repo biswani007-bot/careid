@@ -1266,7 +1266,7 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                       ),
                     ),
                     DropdownButton<String>(
-                      value: const ['PRIVATE', 'CARE_TEAM', 'PUBLIC'].contains(_profileVisibility)
+                      value: const ['PRIVATE', 'CARE_TEAM'].contains(_profileVisibility)
                           ? _profileVisibility
                           : 'PRIVATE',
                       underline: const SizedBox.shrink(),
@@ -1278,7 +1278,6 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                       items: const [
                         DropdownMenuItem(value: 'PRIVATE', child: Text('Private')),
                         DropdownMenuItem(value: 'CARE_TEAM', child: Text('Care Team')),
-                        DropdownMenuItem(value: 'PUBLIC', child: Text('Public')),
                       ],
                       onChanged: (val) {
                         if (val != null) _updateProfileVisibility(val);

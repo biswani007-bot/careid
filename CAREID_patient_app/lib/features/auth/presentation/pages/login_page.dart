@@ -65,7 +65,7 @@ class _LoginPageState extends State<LoginPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Rate limit reached: Please wait $_cooldownSeconds seconds before requesting another code.',
+            '${context.tr('rate_limit_wait_prefix')} $_cooldownSeconds ${context.tr('rate_limit_wait_suffix')}',
             style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFFBA1A1A),
@@ -91,7 +91,7 @@ class _LoginPageState extends State<LoginPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            phoneResult.errorMessage ?? 'Please enter a valid mobile number',
+            phoneResult.errorMessage ?? context.tr('enter_valid_mobile'),
             style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFFBA1A1A),
@@ -135,7 +135,7 @@ class _LoginPageState extends State<LoginPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              response.errorMessage ?? 'Failed to send verification code. Please try again.',
+              response.errorMessage ?? context.tr('failed_send_otp'),
               style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
             ),
             backgroundColor: const Color(0xFFBA1A1A),
@@ -148,7 +148,7 @@ class _LoginPageState extends State<LoginPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Unable to send verification code: $e',
+            '${context.tr('unable_send_otp')} $e',
             style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFFBA1A1A),
@@ -165,8 +165,8 @@ class _LoginPageState extends State<LoginPage> {
   void _onBiometricLogin() {
     if (!SessionManager.instance.isAuthenticated) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please sign in with your phone number and OTP first.'),
+        SnackBar(
+          content: Text(context.tr('sign_in_otp_first')),
         ),
       );
       return;
@@ -201,7 +201,7 @@ class _LoginPageState extends State<LoginPage> {
             ),
             const SizedBox(height: 16),
             Text(
-              'Biometrics Recognized',
+              context.tr('biometrics_recognized'),
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
@@ -210,7 +210,7 @@ class _LoginPageState extends State<LoginPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Identity verified. Entering your secure CareID...',
+              context.tr('identity_verified_entering'),
               textAlign: TextAlign.center,
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 13,
@@ -238,7 +238,7 @@ class _LoginPageState extends State<LoginPage> {
                   elevation: 0,
                 ),
                 child: Text(
-                  'Continue to Vault',
+                  context.tr('continue_to_vault'),
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -280,7 +280,7 @@ class _LoginPageState extends State<LoginPage> {
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: Text(
-              'Close',
+              context.tr('close'),
               style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, color: const Color(0xFF5B14B8)),
             ),
           ),
@@ -581,7 +581,7 @@ class _LoginPageState extends State<LoginPage> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Text(
-                          'Need help?',
+                          context.tr('need_help'),
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 14,
                             fontWeight: FontWeight.w600,
@@ -631,7 +631,7 @@ class _LoginPageState extends State<LoginPage> {
                                 children: [
                                   Text(
                                     _cooldownSeconds > 0
-                                        ? 'Wait ${_cooldownSeconds}s'
+                                        ? '${context.tr('wait')} ${_cooldownSeconds}s'
                                         : (_isSendingOtp ? context.tr('sending_otp') : context.tr('send_otp')),
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 16,
@@ -668,7 +668,7 @@ class _LoginPageState extends State<LoginPage> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Text(
-                      'OR',
+                      context.tr('or'),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
@@ -714,13 +714,16 @@ class _LoginPageState extends State<LoginPage> {
                         height: 20,
                       ),
                       const SizedBox(width: 12),
-                      Text(
-                        'Login with Biometrics',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: const Color(0xFF007261),
-                          letterSpacing: 0.1,
+                      Flexible(
+                        child: Text(
+                          context.tr('login_with_biometrics'),
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                            color: const Color(0xFF007261),
+                            letterSpacing: 0.1,
+                          ),
                         ),
                       ),
                     ],
@@ -736,8 +739,9 @@ class _LoginPageState extends State<LoginPage> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: RichText(
+                    textAlign: TextAlign.center,
                     text: TextSpan(
-                      text: "Don't have an account? ",
+                      text: context.tr('dont_have_vault'),
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 14,
                         fontWeight: FontWeight.w400,
@@ -746,7 +750,7 @@ class _LoginPageState extends State<LoginPage> {
                       ),
                       children: [
                         TextSpan(
-                          text: 'Create Account',
+                          text: context.tr('create_account'),
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
@@ -792,7 +796,7 @@ class _LoginPageState extends State<LoginPage> {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              'Your health information is protected using AES-256 encryption.',
+              context.tr('aes_encrypted_banner'),
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 fontWeight: FontWeight.w400,
@@ -821,13 +825,16 @@ class _LoginPageState extends State<LoginPage> {
               height: 20,
             ),
             const SizedBox(width: 8),
-            Text(
-              'END-TO-END ENCRYPTED STORAGE',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: const Color(0xFF414754),
-                letterSpacing: 1.1,
+            Flexible(
+              child: Text(
+                context.tr('e2e_encrypted_storage'),
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: const Color(0xFF414754),
+                  letterSpacing: 1.1,
+                ),
               ),
             ),
           ],
@@ -836,16 +843,18 @@ class _LoginPageState extends State<LoginPage> {
         const SizedBox(height: 16),
 
         // Compliance Links Row
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
+        Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 20,
+          runSpacing: 8,
           children: [
             GestureDetector(
               onTap: () => _showPolicyModal(
-                'Privacy Policy',
-                'Care ID protects patient health information according to strict zero-knowledge cryptographic vault standards.',
+                context.tr('privacy_policy'),
+                context.tr('privacy_policy_body'),
               ),
               child: Text(
-                'Privacy Policy',
+                context.tr('privacy_policy'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 12,
                   fontWeight: FontWeight.w400,
@@ -853,14 +862,13 @@ class _LoginPageState extends State<LoginPage> {
                 ),
               ),
             ),
-            const SizedBox(width: 20),
             GestureDetector(
               onTap: () => _showPolicyModal(
-                'Terms of Service',
-                'By using Care ID, you retain complete and immutable ownership of your personal health credentials.',
+                context.tr('terms_of_service'),
+                context.tr('terms_of_service_body'),
               ),
               child: Text(
-                'Terms of Service',
+                context.tr('terms_of_service'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 12,
                   fontWeight: FontWeight.w400,
@@ -868,14 +876,13 @@ class _LoginPageState extends State<LoginPage> {
                 ),
               ),
             ),
-            const SizedBox(width: 20),
             GestureDetector(
               onTap: () => _showPolicyModal(
-                'Compliance',
-                'Care ID is fully compliant with HIPAA technical safeguards, ISO 27001, and SOC-2 Type II standards.',
+                context.tr('compliance'),
+                context.tr('compliance_body'),
               ),
               child: Text(
-                'Compliance',
+                context.tr('compliance'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 12,
                   fontWeight: FontWeight.w400,

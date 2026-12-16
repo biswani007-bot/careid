@@ -318,9 +318,11 @@ model FamilyConsent {
   relationship     String
   relationshipType FamilyRelationshipType @default(OTHER) @map("relationship_type")
   status           ConsentStatus          @default(PENDING)
-  invitationToken  String                 @unique @map("invitation_token")
-  resendCount      Int                    @default(0) @map("resend_count")
-  expiresAt        DateTime?              @map("expires_at")
+  invitationToken       String                 @unique @map("invitation_token")
+  resendCount           Int                    @default(0) @map("resend_count")
+  permissions           Json?
+  temporaryDurationDays Int?                   @map("temporary_duration_days")
+  expiresAt             DateTime?              @map("expires_at")
   acceptedAt       DateTime?              @map("accepted_at")
   rejectedAt       DateTime?              @map("rejected_at")
   cancelledAt      DateTime?              @map("cancelled_at")

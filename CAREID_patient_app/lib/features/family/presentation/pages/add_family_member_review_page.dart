@@ -24,6 +24,13 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
   bool _isSending = false;
   bool _isCreating = false;
 
+  int _parseDurationMonths(String? raw) {
+    if (raw == null || raw.isEmpty) return 12;
+    final match = RegExp(r'(\d+)').firstMatch(raw);
+    final parsed = match != null ? int.tryParse(match.group(1) ?? '') : null;
+    return (parsed != null && parsed > 0) ? parsed : 12;
+  }
+
   void _onSendInvitation(Map<String, dynamic> data) async {
     if (_isSending || _isCreating) return;
     if (!_consentCertified) {
@@ -59,11 +66,22 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
       relType = 'PARENT';
     }
 
+    final int durationMonths = _parseDurationMonths(data['duration']?.toString());
+    final permissionsPayload = <String, dynamic>{
+      'medicalRecords': data['shareMedical'] ?? true,
+      'dentalRecords': data['shareDental'] ?? true,
+      'visionRecords': data['shareVision'] ?? false,
+      'emergencyContact': data['shareEmergency'] ?? true,
+      'temporaryAccess': data['temporaryAccess'] ?? false,
+      'durationMonths': durationMonths,
+    };
+
     final res = await FamilyService.instance.createInvitation(
       phone: phone,
       relationship: relationship,
       inviteeName: name,
       relationshipType: relType,
+      permissions: permissionsPayload,
     );
 
     if (!res.isSuccess) {

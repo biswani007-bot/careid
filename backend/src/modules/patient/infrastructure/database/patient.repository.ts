@@ -303,17 +303,19 @@ export class PatientRepository implements IPatientRepository {
       this.db.healthCard.findUnique({
         where: { patientProfileId: profileId },
       }),
-      this.db.insurancePolicy.findFirst({
-        where: {
-          patientProfileId: profileId,
-          isDeleted: false,
-          status: { not: 'ARCHIVED' },
-        },
-        orderBy: [
-          { isPrimary: { sort: 'desc', nulls: 'last' } },
-          { createdAt: 'desc' },
-        ],
-      }),
+      familyMemberId
+        ? Promise.resolve(null)
+        : this.db.insurancePolicy.findFirst({
+            where: {
+              patientProfileId: profileId,
+              isDeleted: false,
+              status: { not: 'ARCHIVED' },
+            },
+            orderBy: [
+              { isPrimary: { sort: 'desc', nulls: 'last' } },
+              { createdAt: 'desc' },
+            ],
+          }),
       this.db.emergencyContact.findFirst({
         where: { patientProfileId: profileId },
         orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],

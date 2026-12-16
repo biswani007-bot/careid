@@ -86,7 +86,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Please enter the full 6-digit verification code',
+            context.tr('enter_full_6_digit'),
             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFFBA1A1A),
@@ -145,7 +145,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            response.errorMessage ?? 'Invalid verification code. Please check and try again.',
+            response.errorMessage ?? context.tr('invalid_otp_code'),
             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFFBA1A1A),
@@ -167,7 +167,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'A new verification code was sent to $phone',
+            '${context.tr('new_code_sent_to')} $phone',
             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFF00696B),
@@ -198,7 +198,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            response.errorMessage ?? 'Failed to resend code. Please try again.',
+            response.errorMessage ?? context.tr('failed_resend_code'),
             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFFBA1A1A),
@@ -214,18 +214,18 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text(
-          'Clinical Support Team',
+          context.tr('clinical_support_team'),
           style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, color: const Color(0xFF0B1C30)),
         ),
         content: Text(
-          'Our clinical concierge and account security team is available 24/7 at +1 (800) 555-CARE or support@careid.health.',
+          context.tr('clinical_support_body'),
           style: GoogleFonts.inter(fontSize: 14, color: const Color(0xFF494552), height: 1.5),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: Text(
-              'Close',
+              context.tr('close'),
               style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, color: const Color(0xFF5B14B8)),
             ),
           ),
@@ -362,7 +362,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
           child: Text(
             widget.phoneNumber != null
                 ? '${context.tr('enter_code')}\n${widget.phoneNumber}.'
-                : '${context.tr('enter_code')} your\nmobile.',
+                : '${context.tr('enter_code')}${context.tr('your_mobile')}',
             textAlign: TextAlign.center,
             style: GoogleFonts.inter(
               fontSize: 16,
@@ -421,7 +421,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                   const SizedBox(width: 8),
                   if (_secondsRemaining > 0)
                     Text(
-                      '${context.tr('resend_otp')} in 00:${_secondsRemaining.toString().padLeft(2, '0')}',
+                      '${context.tr('resend_in')} 00:${_secondsRemaining.toString().padLeft(2, '0')}',
                       style: GoogleFonts.inter(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
@@ -480,13 +480,16 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                       : Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Text(
-                              _isVerifying ? context.tr('verifying') : context.tr('verify_proceed'),
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                                letterSpacing: -0.8,
+                            Flexible(
+                              child: Text(
+                                _isVerifying ? context.tr('verifying') : context.tr('verify_proceed'),
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                  letterSpacing: -0.8,
+                                ),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -588,7 +591,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Secure Vault',
+                      context.tr('secure_vault'),
                       style: GoogleFonts.inter(
                         fontSize: 14,
                         fontWeight: FontWeight.w500,
@@ -598,7 +601,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Your data is encrypted with AES-256 standard.',
+                      context.tr('data_encrypted_aes256'),
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         fontWeight: FontWeight.w500,
@@ -640,7 +643,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Need Help?',
+                        context.tr('need_help'),
                         style: GoogleFonts.inter(
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
@@ -650,7 +653,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Contact our 24/7 clinical support team.',
+                        context.tr('contact_support_24_7'),
                         style: GoogleFonts.inter(
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
@@ -696,7 +699,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              _lastErrorMessage ?? 'Connection error. Please try again.',
+              _lastErrorMessage ?? context.tr('connection_error_retry'),
               style: GoogleFonts.inter(
                 fontSize: 14,
                 fontWeight: FontWeight.w400,
@@ -716,7 +719,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                 borderRadius: BorderRadius.circular(9999),
               ),
               child: Text(
-                'Retry',
+                context.tr('retry'),
                 style: GoogleFonts.inter(
                   fontSize: 14,
                   fontWeight: FontWeight.w500,
@@ -774,7 +777,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
 
                 // "Identity Verified"
                 Text(
-                  'Identity Verified',
+                  context.tr('identity_verified'),
                   textAlign: TextAlign.center,
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 32,
@@ -791,7 +794,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                     colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
                   ).createShader(bounds),
                   child: Text(
-                    'Redirecting to CareID...',
+                    context.tr('redirecting_to_careid'),
                     textAlign: TextAlign.center,
                     style: GoogleFonts.inter(
                       fontSize: 16,

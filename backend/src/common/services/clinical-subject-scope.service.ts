@@ -132,6 +132,34 @@ export class ClinicalSubjectScopeService {
   }
 
   /**
+   * Verifies that an active, non-expired ConsentRecord exists for the given
+   * familyMemberId and category (MEDICAL_RECORDS, DENTAL_RECORDS, VISION_RECORDS, EMERGENCY_ACCESS).
+   */
+  async verifyFamilyMemberCategoryAccess(
+    familyMemberId: string,
+    category: 'MEDICAL_RECORDS' | 'DENTAL_RECORDS' | 'VISION_RECORDS' | 'EMERGENCY_ACCESS',
+  ): Promise<void> {
+    if (!this.db?.consentRecord?.findMany) {
+      return;
+    }
+    const records = await this.db.consentRecord.findMany({
+      where: {
+        familyMemberId,
+        category: category as any,
+      },
+    });
+    const now = new Date();
+    const hasActive = (records || []).some(
+      (r: any) => r.isActive === true && (!r.expiresAt || new Date(r.expiresAt) > now),
+    );
+    if (!hasActive) {
+      throw new ForbiddenException(
+        `Access denied: ${category} permission is not granted or has expired for this family member`,
+      );
+    }
+  }
+
+  /**
    * Validates that an appointmentId (when provided) belongs to patientProfileId,
    * is not cancelled/no-show, and matches the resolved clinical subject (SELF vs FAMILY_MEMBER).
    */

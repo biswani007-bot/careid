@@ -632,10 +632,10 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
             ? '${store.healthCardStatus[0].toUpperCase()}${store.healthCardStatus.substring(1).toLowerCase()}'
             : (isTest ? 'Active' : 'Active');
         final insVal = store.insuranceStatus.isNotEmpty
-            ? '${store.insuranceStatus[0].toUpperCase()}${store.insuranceStatus.substring(1).toLowerCase()}'
+            ? store.insuranceStatus
             : (store.isInsuranceActive
-                  ? 'Not verified'
-                  : (isTest ? 'Verified' : 'None'));
+                  ? 'Pending Verification'
+                  : (isTest ? 'Verified' : 'Pending'));
         final recVal = isTest ? '142' : '${store.totalRecordsCount}';
         final famVal = isTest ? '4' : '${_familyCount ?? 0}';
         final items = [

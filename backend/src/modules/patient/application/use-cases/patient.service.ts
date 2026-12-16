@@ -980,7 +980,7 @@ export class PatientService {
       emailNotifications: profile.emailNotifications ?? true,
       smsNotifications: profile.smsNotifications ?? true,
       pushNotifications: profile.pushNotifications ?? true,
-      profileVisibility: profile.profileVisibility || 'PRIVATE',
+      profileVisibility: profile.profileVisibility === 'CARE_TEAM' ? 'CARE_TEAM' : 'PRIVATE',
       onboardingStep: profile.onboardingStep,
       status: profile.status,
       createdAt: profile.createdAt.toISOString(),

@@ -1,5 +1,40 @@
-import { IsNotEmpty, IsString, IsOptional, IsDateString, Matches, IsEnum } from 'class-validator';
+import { IsNotEmpty, IsString, IsOptional, IsDateString, Matches, IsEnum, IsBoolean, IsInt, Min, Max, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
+
+export class InvitationPermissionsDto {
+  @ApiProperty({ required: false, default: true })
+  @IsOptional()
+  @IsBoolean()
+  medicalRecords?: boolean;
+
+  @ApiProperty({ required: false, default: true })
+  @IsOptional()
+  @IsBoolean()
+  dentalRecords?: boolean;
+
+  @ApiProperty({ required: false, default: false })
+  @IsOptional()
+  @IsBoolean()
+  visionRecords?: boolean;
+
+  @ApiProperty({ required: false, default: true })
+  @IsOptional()
+  @IsBoolean()
+  emergencyContact?: boolean;
+
+  @ApiProperty({ required: false, default: false })
+  @IsOptional()
+  @IsBoolean()
+  temporaryAccess?: boolean;
+
+  @ApiProperty({ required: false, example: 12 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  durationMonths?: number;
+}
 
 export enum FamilyRelationshipType {
   GUARDIAN = 'GUARDIAN',
@@ -38,6 +73,12 @@ export class CreateInvitationDto {
   @IsOptional()
   @IsDateString()
   expiresAt?: string;
+
+  @ApiProperty({ type: InvitationPermissionsDto, required: false })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => InvitationPermissionsDto)
+  permissions?: InvitationPermissionsDto;
 }
 
 export class InvitationResponseDto {
@@ -53,5 +94,7 @@ export class InvitationResponseDto {
   @ApiProperty({ nullable: true }) acceptedAt?: string;
   @ApiProperty({ nullable: true }) rejectedAt?: string;
   @ApiProperty({ nullable: true }) cancelledAt?: string;
+  @ApiProperty({ nullable: true }) permissions?: Record<string, any> | null;
+  @ApiProperty({ nullable: true }) temporaryDurationDays?: number | null;
   @ApiProperty() createdAt!: string;
 }

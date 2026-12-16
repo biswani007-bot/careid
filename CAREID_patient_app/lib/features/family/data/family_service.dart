@@ -140,12 +140,14 @@ class FamilyService {
     required String relationship,
     String? inviteeName,
     String? relationshipType,
+    Map<String, dynamic>? permissions,
   }) async {
-    final body = {
+    final body = <String, dynamic>{
       'inviteePhone': phone,
       'relationship': relationship,
       if (inviteeName != null) 'inviteeName': inviteeName,
       if (relationshipType != null) 'relationshipType': relationshipType,
+      if (permissions != null) 'permissions': permissions,
     };
     return await _client.post('/family/invitations', body: body);
   }

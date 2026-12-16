@@ -99,7 +99,7 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
             'insurance': statusDisplay,
             'consentStatus': consent,
             'consentColor': const Color(0xFF006971),
-            'avatar': isDependent ? 'assets/images/patient_avatar.png' : 'assets/images/doctor_male_avatar.png',
+            'avatar': (member['photoUrl'] ?? member['profilePhotoUrl'] ?? '').toString(),
             'isPending': member['status'] != 'ACTIVE',
           });
         }
@@ -134,7 +134,7 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
               'insurance': 'Awaiting Acceptance',
               'consentStatus': 'Invite Sent',
               'consentColor': const Color(0xFFBA1A1A),
-              'avatar': 'assets/images/user_avatar_sarah.png',
+              'avatar': '',
               'isPending': true,
             });
           }

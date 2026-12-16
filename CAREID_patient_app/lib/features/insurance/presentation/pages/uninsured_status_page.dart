@@ -3,8 +3,10 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 import '../widgets/insurance_assets.dart';
 
 class UninsuredStatusPage extends StatelessWidget {
@@ -129,10 +131,13 @@ class UninsuredStatusPage extends StatelessWidget {
                           border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
                         ),
                         child: ClipOval(
-                          child: Image.asset(
-                            InsuranceAssets.avatarUserHub,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(Icons.person, color: Color(0xFF3F1D8B)),
+                          child: ListenableBuilder(
+                            listenable: DemoPatientProfileStore.instance,
+                            builder: (context, _) => CareIDAvatarImage(
+                              avatarUrl: DemoPatientProfileStore.instance.currentProfile.avatarAsset,
+                              width: 36,
+                              height: 36,
+                            ),
                           ),
                         ),
                       ),

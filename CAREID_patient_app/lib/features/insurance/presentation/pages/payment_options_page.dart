@@ -2,13 +2,89 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 import '../widgets/insurance_assets.dart';
 
 /// Screen 74: Payment Options (Figma Node 20:33152)
-class PaymentOptionsPage extends StatelessWidget {
+class PaymentOptionsPage extends StatefulWidget {
   const PaymentOptionsPage({super.key});
+
+  @override
+  State<PaymentOptionsPage> createState() => _PaymentOptionsPageState();
+}
+
+class _PaymentOptionsPageState extends State<PaymentOptionsPage> {
+  int? _pendingOffersCount;
+  int? _financingPlansCount;
+  int? _cashFacilitiesCount;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPaymentOptionsSummary();
+  }
+
+  Future<void> _loadPaymentOptionsSummary() async {
+    try {
+      final results = await Future.wait([
+        ApiClient.instance.get('/patients/treatment-offers'),
+        ApiClient.instance.get('/financing/options'),
+        ApiClient.instance.get('/cash-discounts/facilities'),
+      ]);
+
+      int? offersCount;
+      final offersRes = results[0];
+      if (offersRes.isSuccess && offersRes.data is Map) {
+        final raw = offersRes.data['offers'] ?? offersRes.data['data'];
+        if (raw is List) {
+          offersCount = raw.where((o) {
+            if (o is! Map) return false;
+            final s = (o['status'] ?? '').toString().toUpperCase();
+            return s == 'PENDING' || s == 'OFFERED' || s == 'SENT' || s == 'AVAILABLE';
+          }).length;
+        }
+      } else if (offersRes.isSuccess && offersRes.data is List) {
+        final raw = offersRes.data as List;
+        offersCount = raw.where((o) {
+          if (o is! Map) return false;
+          final s = (o['status'] ?? '').toString().toUpperCase();
+          return s == 'PENDING' || s == 'OFFERED' || s == 'SENT' || s == 'AVAILABLE';
+        }).length;
+      }
+
+      int? plansCount;
+      final finRes = results[1];
+      if (finRes.isSuccess && finRes.data is Map) {
+        final raw = finRes.data['plans'] ?? finRes.data['options'] ?? finRes.data['data'];
+        if (raw is List) plansCount = raw.length;
+      } else if (finRes.isSuccess && finRes.data is List) {
+        plansCount = (finRes.data as List).length;
+      }
+
+      int? facilitiesCount;
+      final cashRes = results[2];
+      if (cashRes.isSuccess && cashRes.data is Map) {
+        final raw = cashRes.data['facilities'] ?? cashRes.data['data'];
+        if (raw is List) facilitiesCount = raw.length;
+      } else if (cashRes.isSuccess && cashRes.data is List) {
+        facilitiesCount = (cashRes.data as List).length;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _pendingOffersCount = offersCount;
+        _financingPlansCount = plansCount;
+        _cashFacilitiesCount = facilitiesCount;
+      });
+    } catch (_) {
+      // Keep neutral backend-safe fallback labels on error.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -61,97 +137,99 @@ class PaymentOptionsPage extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           // Left: Back Nav Button + Title + Badge
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              InkWell(
-                onTap: () {
-                  if (Navigator.of(context).canPop()) {
-                    Navigator.of(context).pop();
-                  } else {
-                    Navigator.of(context).pushReplacementNamed(AppRoutes.treatmentOffers);
-                  }
-                },
-                borderRadius: BorderRadius.circular(9999),
-                child: Container(
-                  width: 40,
-                  height: 40,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFEFF4FF),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Center(
-                    child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'Payment Options',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF28006D),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Image.asset(
-                'assets/images/card_id_badge.png',
-                height: 20,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const SizedBox(),
-              ),
-            ],
-          ),
-
-          // Right: Profile Avatar
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-                GestureDetector(
+          Expanded(
+            child: Row(
+              children: [
+                InkWell(
                   onTap: () {
-                    Navigator.of(context).pushNamed(AppRoutes.profileSettingsHub);
+                    if (Navigator.of(context).canPop()) {
+                      Navigator.of(context).pop();
+                    } else {
+                      Navigator.of(context).pushReplacementNamed(AppRoutes.treatmentOffers);
+                    }
                   },
-                  behavior: HitTestBehavior.opaque,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          border: Border.all(color: const Color(0xFF5B14B8), width: 2),
-                        ),
-                        child: ClipOval(
-                          child: Image.asset(
-                            InsuranceAssets.avatarUserHub,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => const Icon(
-                              Icons.person,
-                              color: Color(0xFF5B14B8),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        right: 0,
-                        bottom: 0,
-                        child: Container(
-                          width: 11,
-                          height: 11,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF22C55E),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2),
-                          ),
-                        ),
-                      ),
-                    ],
+                  borderRadius: BorderRadius.circular(9999),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFFEFF4FF),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Center(
+                      child: Icon(Icons.arrow_back_ios_new, size: 16, color: Color(0xFF28006D)),
+                    ),
                   ),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    context.tr('payment_options'),
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF28006D),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Image.asset(
+                  'assets/images/card_id_badge.png',
+                  height: 20,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox(),
                 ),
               ],
             ),
+          ),
+
+          // Right: Authenticated Patient Profile Avatar
+          ListenableBuilder(
+            listenable: DemoPatientProfileStore.instance,
+            builder: (context, _) {
+              final avatarUrl = DemoPatientProfileStore.instance.currentProfile.avatarAsset;
+              return GestureDetector(
+                onTap: () {
+                  Navigator.of(context).pushNamed(AppRoutes.profileSettingsHub);
+                },
+                behavior: HitTestBehavior.opaque,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: const Color(0xFF5B14B8), width: 2),
+                      ),
+                      child: ClipOval(
+                        child: CareIDAvatarImage(
+                          avatarUrl: avatarUrl,
+                          width: 36,
+                          height: 36,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        width: 11,
+                        height: 11,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF22C55E),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
         ],
       ),
     );
@@ -165,7 +243,7 @@ class PaymentOptionsPage extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Treatment & Finance',
+              context.tr('treatment_and_finance'),
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 fontWeight: FontWeight.bold,
@@ -173,7 +251,7 @@ class PaymentOptionsPage extends StatelessWidget {
               ),
             ),
             Text(
-              'Payment options',
+              context.tr('payment_options_lower'),
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 12,
                 fontWeight: FontWeight.normal,
@@ -201,7 +279,7 @@ class PaymentOptionsPage extends StatelessWidget {
               ),
               const SizedBox(width: 5),
               Text(
-                'SECURE',
+                context.tr('secure_badge'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 10,
                   fontWeight: FontWeight.bold,
@@ -221,7 +299,7 @@ class PaymentOptionsPage extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'CHOOSE WHAT WORKS FOR YOU',
+          context.tr('choose_what_works'),
           style: GoogleFonts.plusJakartaSans(
             fontSize: 11,
             fontWeight: FontWeight.bold,
@@ -231,7 +309,7 @@ class PaymentOptionsPage extends StatelessWidget {
         ),
         const SizedBox(height: 5),
         Text(
-          'How would you like to manage your care costs?',
+          context.tr('manage_care_costs_title'),
           style: GoogleFonts.plusJakartaSans(
             fontSize: 20,
             fontWeight: FontWeight.bold,
@@ -241,7 +319,7 @@ class PaymentOptionsPage extends StatelessWidget {
         ),
         const SizedBox(height: 5),
         Text(
-          'Compare personalized offers, flexible financing, or direct-pay savings.',
+          context.tr('compare_offers_subtitle'),
           style: GoogleFonts.plusJakartaSans(
             fontSize: 13,
             color: const Color(0xFF494552),
@@ -252,6 +330,20 @@ class PaymentOptionsPage extends StatelessWidget {
   }
 
   Widget _buildChoicesList(BuildContext context) {
+    final offersBadge = _pendingOffersCount == null
+        ? context.tr('no_pending_offers')
+        : (_pendingOffersCount! > 0
+            ? '$_pendingOffersCount ${_pendingOffersCount == 1 ? context.tr('offers_ready_singular') : context.tr('offers_ready_plural')}'
+            : context.tr('no_pending_offers'));
+
+    final financingBadge = (_financingPlansCount != null && _financingPlansCount! > 0)
+        ? '$_financingPlansCount ${context.tr('plans_available')}'
+        : context.tr('check_eligibility');
+
+    final cashBadge = (_cashFacilitiesCount != null && _cashFacilitiesCount! > 0)
+        ? '$_cashFacilitiesCount ${context.tr('verified_facilities')}'
+        : context.tr('facility_discounts');
+
     return Column(
       children: [
         _buildChoiceCard(
@@ -259,10 +351,9 @@ class PaymentOptionsPage extends StatelessWidget {
           iconBgColor: const Color(0xFFFFDAD6),
           iconAsset: InsuranceAssets.tagOffer,
           iconColor: const Color(0xFFBA1A1A),
-          title: 'Explore Treatment Offers',
-          description:
-              'Review personalized quotes from your care team and compare available savings.',
-          badgeText: '2 offers ready',
+          title: context.tr('explore_treatment_offers'),
+          description: context.tr('explore_treatment_offers_desc'),
+          badgeText: offersBadge,
           badgeTextColor: const Color(0xFF28006D),
           onTap: () {
             Navigator.pushNamed(context, AppRoutes.treatmentOffers);
@@ -274,10 +365,9 @@ class PaymentOptionsPage extends StatelessWidget {
           iconBgColor: const Color(0xFF56F5F8),
           iconAsset: InsuranceAssets.creditCard,
           iconColor: const Color(0xFF00696B),
-          title: 'Explore Financing Options',
-          description:
-              'Split care costs into manageable monthly payments and check eligibility.',
-          badgeText: '0% APR eligible',
+          title: context.tr('explore_financing_options'),
+          description: context.tr('explore_financing_options_desc'),
+          badgeText: financingBadge,
           badgeTextColor: const Color(0xFF00696B),
           onTap: () {
             Navigator.pushNamed(context, AppRoutes.financingOptionDetails);
@@ -289,10 +379,9 @@ class PaymentOptionsPage extends StatelessWidget {
           iconBgColor: const Color(0xFFDCE9FF),
           iconAsset: InsuranceAssets.badgeDollarSign,
           iconColor: const Color(0xFF28006D),
-          title: 'Explore Cash Discount Options',
-          description:
-              'See prompt-pay discounts when you pay directly without insurance.',
-          badgeText: 'Up to 20% off',
+          title: context.tr('explore_cash_discount_options'),
+          description: context.tr('explore_cash_discount_options_desc'),
+          badgeText: cashBadge,
           badgeTextColor: const Color(0xFF00696B),
           onTap: () {
             Navigator.pushNamed(context, AppRoutes.cashDiscountOptions);
@@ -436,11 +525,13 @@ class PaymentOptionsPage extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 7),
-        Text(
-          'No commitment until you review and confirm an option.',
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 11,
-            color: const Color(0xFF494552),
+        Flexible(
+          child: Text(
+            context.tr('payment_options_security_note'),
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 11,
+              color: const Color(0xFF494552),
+            ),
           ),
         ),
       ],

@@ -235,6 +235,12 @@ export class DentalService {
     );
 
     if (patient.userId === userId && !isClinicianOrAdmin) {
+      if (resolvedSubject.familyMemberId && this.scopeService) {
+        await this.scopeService.verifyFamilyMemberCategoryAccess(
+          resolvedSubject.familyMemberId,
+          'DENTAL_RECORDS',
+        );
+      }
       const list = await this.repo.findByPatient(
         patient.id,
         includeArchived,

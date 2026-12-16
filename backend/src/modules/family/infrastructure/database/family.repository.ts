@@ -23,6 +23,8 @@ export class FamilyRepository implements IFamilyRepository {
         relationshipType: data.relationshipType as any || 'OTHER',
         invitationToken: data.invitationToken!,
         expiresAt: data.expiresAt || null,
+        permissions: (data as any).permissions ?? undefined,
+        temporaryDurationDays: (data as any).temporaryDurationDays ?? null,
         status: 'PENDING',
         resendCount: 0,
       },
