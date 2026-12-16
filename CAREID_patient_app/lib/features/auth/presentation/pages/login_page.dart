@@ -730,14 +730,14 @@ class _LoginPageState extends State<LoginPage> {
 
               const SizedBox(height: 24),
 
-              // Footer: "Don't have a vault? Create Account"
+              // Footer: "Don't have an account? Create Account"
               GestureDetector(
                 onTap: _onCreateAccount,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: RichText(
                     text: TextSpan(
-                      text: "Don't have a vault? ",
+                      text: "Don't have an account? ",
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 14,
                         fontWeight: FontWeight.w400,

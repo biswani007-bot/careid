@@ -2,8 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
+import '../../../profile/data/demo_patient_profile_store.dart';
 import '../../../chat/data/chat_service.dart';
 import '../../../chat/data/patient_messaging_service.dart';
 import 'patient_chat_thread_page.dart';
@@ -174,14 +176,17 @@ class _LiveChatPageState extends State<LiveChatPage> {
                   shape: BoxShape.circle,
                   border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
                 ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(9999),
-                  child: Image.asset(
-                    'assets/images/user_avatar_sarah.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      color: const Color(0xFF28006D),
-                      child: const Icon(Icons.person, color: Colors.white, size: 20),
+                child: ClipOval(
+                  child: ListenableBuilder(
+                    listenable: DemoPatientProfileStore.instance,
+                    builder: (context, _) => CareIDAvatarImage(
+                      avatarUrl: DemoPatientProfileStore
+                          .instance
+                          .currentProfile
+                          .avatarAsset,
+                      width: 36,
+                      height: 36,
+                      fit: BoxFit.cover,
                     ),
                   ),
                 ),
@@ -283,7 +288,7 @@ class _LiveChatPageState extends State<LiveChatPage> {
                     ],
                   ),
                   Text(
-                    'Securely communicate with your…',
+                    'Securely communicate with your care team',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 12,
                       fontWeight: FontWeight.w400,

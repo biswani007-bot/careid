@@ -9,6 +9,7 @@ import '../../features/qr/data/qr_service.dart';
 import '../../features/notifications/data/notifications_service.dart';
 import '../../features/records/data/health_records_service.dart';
 import '../../features/records/data/record_background_manager.dart';
+import '../../features/records/data/records_sync_tracker.dart';
 import '../state/app_data_sync_manager.dart';
 
 /// Centralized user-scoped cache cleanup coordinator.
@@ -25,6 +26,7 @@ class SessionCleanup {
     NotificationsService.instance.clearCache();
     HealthRecordsService.instance.clearCache();
     RecordBackgroundManager.instance.clearActiveSession();
+    RecordsSyncTracker.instance.clearAccountSyncs();
     AppDataSyncManager.instance.invalidateAndRefreshAll();
   }
 

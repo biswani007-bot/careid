@@ -279,6 +279,10 @@ class _ReviewAppointmentPageState extends State<ReviewAppointmentPage> {
 
   /// Progress Tracker: STEP 3 OF 4 • Verify Booking
   Widget _buildStepIndicator() {
+    final args = ModalRoute.of(context)?.settings.arguments;
+    final stepNum = (args is Map && args['stepNumber'] is int)
+        ? args['stepNumber'] as int
+        : (AppointmentsRepository.instance.pendingRecipientType != null ? 4 : 3);
     return Column(
       children: [
         Row(
@@ -286,7 +290,7 @@ class _ReviewAppointmentPageState extends State<ReviewAppointmentPage> {
           children: [
             Flexible(
               child: Text(
-                'STEP 3 OF 4',
+                'STEP $stepNum OF 4',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: GoogleFonts.plusJakartaSans(

@@ -59,6 +59,24 @@ class _CashDiscountOptionsPageState extends State<CashDiscountOptionsPage> {
   Map<String, dynamic>? _activeRequest;
   String? _pendingIdempotencyKey;
 
+  String _formatFacilityType(String? raw) {
+    switch ((raw ?? '').trim().toUpperCase()) {
+      case 'HOSPITAL':
+        return 'Hospital';
+      case 'CLINIC':
+        return 'Clinic';
+      case 'SPECIALTY_CENTER':
+        return 'Specialty Center';
+      default:
+        final cleaned = (raw ?? '').trim().replaceAll('_', ' ');
+        if (cleaned.isEmpty) return 'Facility';
+        return cleaned
+            .split(RegExp(r'\s+'))
+            .map((w) => w.isEmpty ? '' : '${w[0].toUpperCase()}${w.substring(1).toLowerCase()}')
+            .join(' ');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -714,7 +732,7 @@ class _CashDiscountOptionsPageState extends State<CashDiscountOptionsPage> {
           children: [null, 'HOSPITAL', 'CLINIC', 'SPECIALTY_CENTER'].map((ft) {
             final selected = _selectedFacilityType == ft;
             return ChoiceChip(
-              label: Text(ft ?? 'All Types'),
+              label: Text(ft == null ? 'All Types' : _formatFacilityType(ft)),
               selected: selected,
               onSelected: (_) {
                 setState(() => _selectedFacilityType = ft);
@@ -799,7 +817,7 @@ class _CashDiscountOptionsPageState extends State<CashDiscountOptionsPage> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${fac['facilityType'] ?? 'HOSPITAL'} • ${fac['city'] ?? ''}, ${fac['state'] ?? ''}',
+                      '${_formatFacilityType(fac['facilityType']?.toString() ?? 'HOSPITAL')} • ${fac['city'] ?? ''}, ${fac['state'] ?? ''}',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         color: const Color(0xFF494552),

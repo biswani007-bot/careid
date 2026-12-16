@@ -3,6 +3,7 @@ import 'package:flutter/scheduler.dart';
 import '../../../../core/network/api_client.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
+import '../../records/data/records_sync_tracker.dart';
 import 'patient_profile_service.dart';
 
 /// Patient profile and identity details model.
@@ -773,6 +774,10 @@ class DemoPatientProfileStore extends ChangeNotifier {
 
         _unreadNotificationsCount =
             (dash['unreadNotificationsCount'] as num?)?.toInt() ?? 0;
+
+        await RecordsSyncTracker.instance.recordSyncSuccess(
+          RecordsSyncTracker.datasetAggregate,
+        );
 
         if (notify) {
           notifyListeners();

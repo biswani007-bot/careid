@@ -359,27 +359,6 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
                             ),
                           ),
                         ),
-                        InkWell(
-                          onTap: _navigateToAddPet,
-                          borderRadius: BorderRadius.circular(8),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.add_rounded, size: 16, color: Color(0xFF28006D)),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'Add Pet',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                    color: const Color(0xFF28006D),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
                       ],
                     ),
 
@@ -517,8 +496,8 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
                 _errorMessage != null
                     ? 'Connection unavailable'
                     : (_isLoading && _pets.isEmpty
-                        ? 'Syncing with PostgreSQL DB'
-                        : 'Stored in PostgreSQL DB'),
+                        ? 'Syncing pet records...'
+                        : 'Synced with CareID'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 12,
                   color: _errorMessage != null

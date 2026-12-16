@@ -58,12 +58,11 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
   }
 
   String _versionDisplayLabel() {
-    final envLabel = ApiConstants.isUsingLocalBackend ? 'Local Integration' : 'Production';
     final ver = _installedVersion;
     if (ver == null || ver.isEmpty) {
-      return 'Version unavailable ($envLabel)';
+      return 'Version unavailable';
     }
-    return 'v$ver ($envLabel)';
+    return 'v$ver';
   }
 
   Future<void> _loadLiveProfileHubData() async {

@@ -427,6 +427,11 @@ class _BookAppointmentDateTimePageState
                               'selectedTime': _selectedTime,
                               'selectedSlot': _selectedSlot,
                               'timezone': _doctorTimezone,
+                              'stepNumber': ((ModalRoute.of(context)?.settings.arguments is Map &&
+                                          (ModalRoute.of(context)?.settings.arguments as Map)['stepNumber'] is int)
+                                      ? (ModalRoute.of(context)?.settings.arguments as Map)['stepNumber'] as int
+                                      : (AppointmentsRepository.instance.pendingRecipientType != null ? 3 : 2)) +
+                                  1,
                               if (_pet != null) 'pet': _pet,
                               if (_recipientType != null)
                                 'recipientType': _recipientType,
@@ -549,6 +554,10 @@ class _BookAppointmentDateTimePageState
 
   /// Progress Header: Step 2 of 4 & Progress Bar
   Widget _buildStepIndicator() {
+    final args = ModalRoute.of(context)?.settings.arguments;
+    final stepNum = (args is Map && args['stepNumber'] is int)
+        ? args['stepNumber'] as int
+        : (AppointmentsRepository.instance.pendingRecipientType != null ? 3 : 2);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -556,7 +565,7 @@ class _BookAppointmentDateTimePageState
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              'Step 2 of 4',
+              'Step $stepNum of 4',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 fontWeight: FontWeight.w600,

@@ -323,11 +323,15 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
   }
 
   Widget _buildStepIndicator() {
+    final args = ModalRoute.of(context)?.settings.arguments;
+    final stepNum = (args is Map && args['stepNumber'] is int)
+        ? args['stepNumber'] as int
+        : (AppointmentsRepository.instance.pendingRecipientType != null ? 2 : 1);
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         Text(
-          'STEP 1 OF 4',
+          'STEP $stepNum OF 4',
           style: GoogleFonts.plusJakartaSans(
             fontSize: 13,
             fontWeight: FontWeight.w700,
@@ -804,6 +808,11 @@ class _BookAppointmentTypePageState extends State<BookAppointmentTypePage> {
                   arguments: {
                     'doctor': _doctor,
                     'consultationType': selectedOption,
+                    'stepNumber': ((ModalRoute.of(context)?.settings.arguments is Map &&
+                                (ModalRoute.of(context)?.settings.arguments as Map)['stepNumber'] is int)
+                            ? (ModalRoute.of(context)?.settings.arguments as Map)['stepNumber'] as int
+                            : (AppointmentsRepository.instance.pendingRecipientType != null ? 2 : 1)) +
+                        1,
                     if (_pet != null) 'pet': _pet,
                     if (_recipientType != null) 'recipientType': _recipientType,
                     if (_familyMemberId != null)

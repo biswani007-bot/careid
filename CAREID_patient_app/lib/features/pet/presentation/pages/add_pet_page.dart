@@ -57,7 +57,6 @@ class _AddPetPageState extends State<AddPetPage> {
         _isLoadingSpecies = false;
         if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
           _speciesOptions = res.data!;
-          _selectedSpecies = _speciesOptions.first['name'] as String?;
         } else {
           // Fallback defaults if offline
           _speciesOptions = [
@@ -68,7 +67,6 @@ class _AddPetPageState extends State<AddPetPage> {
             {'name': 'REPTILE', 'label': 'Reptile'},
             {'name': 'OTHER', 'label': 'Other Companion'},
           ];
-          _selectedSpecies = 'DOG';
         }
       });
     }
@@ -257,6 +255,17 @@ class _AddPetPageState extends State<AddPetPage> {
                                 )
                               : DropdownButtonFormField<String>(
                                   value: _selectedSpecies,
+                                  hint: Text(
+                                    'Select Pet Type',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 14,
+                                      color: const Color(0xFF7A7583),
+                                    ),
+                                  ),
+                                  validator: (val) =>
+                                      (val == null || val.trim().isEmpty)
+                                          ? 'Please select a pet type'
+                                          : null,
                                   items: _speciesOptions.map((s) {
                                     return DropdownMenuItem<String>(
                                       value: s['name'] as String,
@@ -274,7 +283,7 @@ class _AddPetPageState extends State<AddPetPage> {
                                     setState(() => _selectedSpecies = val);
                                   },
                                   decoration: _inputDecoration(
-                                    hintText: 'Select species',
+                                    hintText: 'Select Pet Type',
                                     prefixIcon: Icons.category_rounded,
                                   ),
                                 ),

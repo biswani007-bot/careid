@@ -127,12 +127,13 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
-      find.textContaining('Local Integration'),
+      find.text('Version unavailable'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('v3.4.2 (Production)'), findsNothing);
-    expect(find.textContaining('Local Integration'), findsOneWidget);
+    expect(find.textContaining('Local Integration'), findsNothing);
+    expect(find.text('Version unavailable'), findsOneWidget);
   });
 
   testWidgets('Bug 15: Records screens remove hardcoded 12m ago, Family Vault Active, and HIPAA Compliant', (tester) async {
@@ -147,7 +148,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('12m ago'), findsNothing);
-    expect(find.text('Unavailable'), findsOneWidget);
+    expect(find.text('Not synced yet'), findsOneWidget);
     expect(find.textContaining('HIPAA Compliant'), findsNothing);
 
     await tester.pumpWidget(

@@ -114,6 +114,7 @@ class _BookAppointmentRecipientPageState
           if (_selectedPet!['id'] != null)
             'petId': _selectedPet!['id'].toString(),
           'recipientType': 'PET',
+          'stepNumber': 2,
         },
       );
       return;
@@ -151,6 +152,7 @@ class _BookAppointmentRecipientPageState
         if (widget.doctor != null) 'doctor': widget.doctor,
         if (widget.pet != null) 'pet': widget.pet,
         'recipientType': _recipientType,
+        'stepNumber': 2,
         if (familyMemberId != null) 'familyMemberId': familyMemberId,
         if (patientName != null) 'patientName': patientName,
         if (relationship != null && relationship.isNotEmpty)

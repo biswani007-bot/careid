@@ -85,7 +85,7 @@ class AppLocaleManager extends ChangeNotifier {
     'resend_code': 'Resend Code',
     'login_with_biometrics': 'Login with Biometrics',
     'create_account': 'Create Account',
-    'dont_have_vault': "Don't have a vault? ",
+    'dont_have_vault': "Don't have an account? ",
     'need_help': 'Need help?',
     'wait': 'Wait',
 
@@ -395,7 +395,7 @@ class AppLocaleManager extends ChangeNotifier {
     'resend_code': 'Reenviar código',
     'login_with_biometrics': 'Iniciar con biometría',
     'create_account': 'Crear cuenta',
-    'dont_have_vault': '¿No tiene cuenta? ',
+    'dont_have_vault': '¿No tienes una cuenta? ',
     'need_help': '¿Necesita ayuda?',
     'wait': 'Espere',
 

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/session/session_manager.dart';
 import '../../../../core/widgets/care_id_avatar_image.dart';
@@ -13,6 +14,7 @@ import '../../../../core/utils/document_picker_helper.dart';
 
 import 'package:care_id_patient_app/features/profile/data/demo_patient_profile_store.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
+import 'package:care_id_patient_app/features/records/data/records_sync_tracker.dart';
 
 import '../models/record_detail_data.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
@@ -99,13 +101,15 @@ class _DentalRecordsPageState extends State<DentalRecordsPage> {
     } else if (!HealthRecordsService.isTestMode) {
       _isLoading = true;
     }
+    RecordsSyncTracker.instance.loadPersistedSync(RecordsSyncTracker.datasetDental);
     _loadRecords();
     AppDataSyncManager.instance.recordsTick.addListener(_onRecordsTick);
   }
 
   void _onRecordsTick() {
     if (mounted) {
-      _loadRecords();
+      RecordsSyncTracker.instance.loadPersistedSync(RecordsSyncTracker.datasetDental);
+    _loadRecords();
     }
   }
 
@@ -168,6 +172,9 @@ class _DentalRecordsPageState extends State<DentalRecordsPage> {
       final res = await resFuture;
       if (!mounted || _currentCacheKey() != keyAtStart) return;
       if (res.isSuccess) {
+        await RecordsSyncTracker.instance.recordSyncSuccess(
+          RecordsSyncTracker.datasetDental,
+        );
         final base = res.data ?? const <RecordDetailData>[];
         final initial = _mergeAndSort(base, null);
         setState(() {
@@ -952,7 +959,7 @@ class _DentalRecordsPageState extends State<DentalRecordsPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Last Sync',
+                            context.tr('last_sync'),
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
@@ -960,13 +967,26 @@ class _DentalRecordsPageState extends State<DentalRecordsPage> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            'Unavailable',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
-                            ),
+                          ListenableBuilder(
+                            listenable: RecordsSyncTracker.instance,
+                            builder: (context, _) {
+                              final syncTime = RecordsSyncTracker.instance.getLastSync(
+                                RecordsSyncTracker.datasetDental,
+                              );
+                              return Text(
+                                RecordsSyncTracker.instance.formatLastSync(
+                                  syncTime,
+                                  isSpanish: context.isSpanish,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
+                              );
+                            },
                           ),
                         ],
                       ),

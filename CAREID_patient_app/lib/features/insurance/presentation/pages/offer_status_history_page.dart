@@ -487,64 +487,6 @@ class _OfferStatusHistoryPageState extends State<OfferStatusHistoryPage> {
           ),
         ),
         const SizedBox(width: 8),
-
-        // Quick Demo Interactive Toggle
-        GestureDetector(
-          onTap: () {
-            setState(() {
-              _isDemoMode = !_isDemoMode;
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  _isDemoMode
-                      ? 'Demo mode enabled: showing all audit records'
-                      : 'Demo mode disabled: standard timeline view',
-                  style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-                backgroundColor: const Color(0xFF006E70),
-                duration: const Duration(seconds: 1),
-                behavior: SnackBarBehavior.floating,
-              ),
-            );
-          },
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-            decoration: BoxDecoration(
-              color: _isDemoMode ? const Color(0xFF28006D) : const Color(0xFF56F5F8),
-              borderRadius: BorderRadius.circular(9999),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(0.05),
-                  blurRadius: 1,
-                  offset: const Offset(0, 1),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.tune_rounded,
-                  size: 16,
-                  color: _isDemoMode ? Colors.white : const Color(0xFF006E70),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Demo\nToggle',
-                  textAlign: TextAlign.center,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    height: 1.15,
-                    color: _isDemoMode ? Colors.white : const Color(0xFF006E70),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ],
     );
   }

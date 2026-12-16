@@ -1,4 +1,5 @@
-﻿import 'dart:ui';
+﻿import 'dart:async';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -10,6 +11,7 @@ import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 import '../../data/health_records_service.dart';
+import '../../data/records_sync_tracker.dart';
 
 /// Page 25: Care ID - Health Records Landing (Refined)
 /// Figma node: 20:25209
@@ -36,10 +38,15 @@ class HealthRecordsLandingPage extends StatefulWidget {
 class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  Timer? _syncLabelTimer;
 
   @override
   void initState() {
     super.initState();
+    RecordsSyncTracker.instance.loadPersistedSync(RecordsSyncTracker.datasetAggregate);
+    _syncLabelTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
     if (!DemoPatientProfileStore.instance.isTestMode &&
         !HealthRecordsService.isTestMode) {
       DemoPatientProfileStore.instance.loadDashboardFromBackend();
@@ -48,6 +55,7 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
 
   @override
   void dispose() {
+    _syncLabelTimer?.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -751,13 +759,26 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
                             ),
                           ),
                           const SizedBox(height: 2),
-                          Text(
-                            context.tr('unavailable'),
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFF00696B),
-                            ),
+                          ListenableBuilder(
+                            listenable: RecordsSyncTracker.instance,
+                            builder: (context, _) {
+                              final syncTime = RecordsSyncTracker.instance.getLastSync(
+                                RecordsSyncTracker.datasetAggregate,
+                              );
+                              return Text(
+                                RecordsSyncTracker.instance.formatLastSync(
+                                  syncTime,
+                                  isSpanish: context.isSpanish,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF00696B),
+                                ),
+                              );
+                            },
                           ),
                         ],
                       ),
