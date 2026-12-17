@@ -29,6 +29,8 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
   Timer? _timer;
   String _challengeId = '';
   String _phone = '+16505550003';
+  String _email = '';
+  String _channel = 'phone';
   bool _isDemo = false;
   bool _isLoading = false;
 
@@ -48,6 +50,12 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
       }
       if (args['phone'] != null) {
         _phone = args['phone'].toString();
+      }
+      if (args['email'] != null) {
+        _email = args['email'].toString();
+      }
+      if (args['channel'] != null) {
+        _channel = args['channel'].toString();
       }
       if (args['isDemo'] is bool) {
         _isDemo = args['isDemo'] as bool;
@@ -111,11 +119,13 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     });
 
     try {
-      final verifyResult = await _authService.verifyOtp(
-        _challengeId,
-        otp,
-        isDemo: _isDemo || AuthService.activeDemoFlow,
-      );
+      final verifyResult = _channel == 'email'
+          ? await _authService.verifyDoctorEmailOtp(_challengeId, _email, otp)
+          : await _authService.verifyOtp(
+              _challengeId,
+              otp,
+              isDemo: _isDemo || AuthService.activeDemoFlow,
+            );
       DoctorProfile? profile;
       try {
         profile = await _doctorService.getMyProfile();
@@ -208,7 +218,12 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
     if (_countdownSeconds == 0) {
       try {
         if (_challengeId.isNotEmpty) {
-          final res = await _authService.resendOtp(_challengeId);
+          final res = _channel == 'email'
+              ? await _authService.resendDoctorEmailOtp(
+                  _challengeId,
+                  email: _email,
+                )
+              : await _authService.resendOtp(_challengeId);
           _challengeId = res.challengeId;
         }
         _startCountdown();

@@ -72,6 +72,8 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     challengeId?: string;
     phone?: string;
     maskedPhone?: string;
+    channel?: 'phone' | 'email';
+    email?: string;
   } | null;
 
   const storedChallenge = authService.getChallengeData();
@@ -81,12 +83,14 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
   const [maskedPhone, setMaskedPhone] = useState<string>(() => {
     if (locationState?.maskedPhone) return locationState.maskedPhone;
     if (storedChallenge?.maskedPhone) return storedChallenge.maskedPhone;
+    if (storedChallenge?.email) return authService.maskEmailAddress(storedChallenge.email);
     if (storedChallenge?.phone) return authService.maskPhoneNumber(storedChallenge.phone);
     return '';
   });
 
   // Login screen form state (Phone & Email options)
   const [loginMode, setLoginMode] = useState<'phone' | 'email'>('phone');
+  const [emailAuthMethod, setEmailAuthMethod] = useState<'otp' | 'password'>('otp');
   const [selectedCountry, setSelectedCountry] = useState<CountryOption>(COUNTRY_OPTIONS[0]);
   const [isCountryOpen, setIsCountryOpen] = useState(false);
   const [mobileNumber, setMobileNumber] = useState('');
@@ -186,6 +190,57 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
       if (err instanceof ApiError) {
         setErrorMessage(err.message);
       } else if (err instanceof Error) {
+        setErrorMessage(err.message);
+      } else {
+        setErrorMessage('Failed to send verification code. Please try again.');
+      }
+    } finally {
+      isSubmittingRef.current = false;
+      setIsLoading(false);
+    }
+  };
+
+  // Step 1a: Request Doctor Email OTP handler (/auth/login with email OTP)
+  const handleRequestEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmittingRef.current || isLoading) return;
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    const emailValidation = authService.validateEmail(email);
+    if (!emailValidation.isValid) {
+      setErrorMessage(emailValidation.error || 'Please enter a valid email address');
+      return;
+    }
+
+    const cleanEmail = email.trim().toLowerCase();
+    isSubmittingRef.current = true;
+    setIsLoading(true);
+
+    try {
+      const result = await authService.requestDoctorEmailOtp(cleanEmail);
+      const masked = authService.maskEmailAddress(cleanEmail);
+      authService.saveChallengeData({
+        challengeId: result.challengeId,
+        phone: '',
+        maskedPhone: masked,
+        requestedAt: Date.now(),
+        channel: 'email',
+        email: cleanEmail,
+      });
+      setChallengeId(result.challengeId);
+      setMaskedPhone(masked);
+
+      navigate(nextRoute, {
+        state: {
+          challengeId: result.challengeId,
+          email: cleanEmail,
+          channel: 'email',
+          maskedPhone: masked,
+        },
+      });
+    } catch (err: unknown) {
+      if (err instanceof ApiError || err instanceof Error) {
         setErrorMessage(err.message);
       } else {
         setErrorMessage('Failed to send verification code. Please try again.');
@@ -345,8 +400,14 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     setIsLoading(true);
 
     try {
+      const activeChannel = locationState?.channel || authService.getChallengeData()?.channel || 'phone';
+      const activeEmail = locationState?.email || authService.getChallengeData()?.email || email.trim().toLowerCase();
+
       // 1. Submit OTP verification to backend
-      const tokens = await authService.verifyPhoneOtp(activeChallengeId, otpCode);
+      const tokens =
+        activeChannel === 'email'
+          ? await authService.verifyDoctorEmailOtp(activeChallengeId, activeEmail, otpCode)
+          : await authService.verifyPhoneOtp(activeChallengeId, otpCode);
 
       // 2. Persist authentication tokens (preserve authenticated session)
       authService.saveTokens(tokens);
@@ -428,6 +489,8 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     setSuccessMessage(null);
 
     const activeChallengeId = challengeId || authService.getChallengeData()?.challengeId;
+    const activeChannel = locationState?.channel || authService.getChallengeData()?.channel || 'phone';
+    const activeEmail = locationState?.email || authService.getChallengeData()?.email || email.trim().toLowerCase();
     const phone =
       locationState?.phone ||
       authService.getChallengeData()?.phone ||
@@ -438,7 +501,10 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     try {
       if (activeChallengeId) {
         try {
-          const result = await authService.resendPhoneOtp(activeChallengeId);
+          const result =
+            activeChannel === 'email'
+              ? await authService.resendDoctorEmailOtp(activeChallengeId, activeEmail)
+              : await authService.resendPhoneOtp(activeChallengeId);
           if (result.challengeId) {
             setChallengeId(result.challengeId);
             const existing = authService.getChallengeData();
@@ -450,12 +516,33 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
               });
             }
           }
-          setSuccessMessage('A new verification code has been sent to your device.');
+          setSuccessMessage(
+            activeChannel === 'email'
+              ? 'A new verification code has been sent to your email address.'
+              : 'A new verification code has been sent to your device.'
+          );
           setResendCooldown(60);
           setOtpDigits(['', '', '', '', '', '']);
           inputRefs.current[0]?.focus();
           return;
         } catch (resendErr) {
+          if (activeChannel === 'email' && activeEmail) {
+            const fresh = await authService.requestDoctorEmailOtp(activeEmail);
+            setChallengeId(fresh.challengeId);
+            const existing = authService.getChallengeData();
+            if (existing) {
+              authService.saveChallengeData({
+                ...existing,
+                challengeId: fresh.challengeId,
+                requestedAt: Date.now(),
+              });
+            }
+            setSuccessMessage('A new verification code has been sent to your email address.');
+            setResendCooldown(60);
+            setOtpDigits(['', '', '', '', '', '']);
+            inputRefs.current[0]?.focus();
+            return;
+          }
           // If the challenge was already verified, expired, or locked, fall back to requesting a fresh challenge with phone
           if (phone) {
             console.log('[Auth] Existing challenge cannot be resent, requesting fresh challenge for:', phone);
@@ -640,7 +727,9 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     : isRegister
     ? 'Submit your medical credentials for registry verification and clinical onboarding.'
     : loginMode === 'email'
-    ? 'Sign in with your email and password to access your clinical workspace.'
+    ? emailAuthMethod === 'otp'
+      ? 'Enter your registered clinical email address to receive a 6-digit verification code.'
+      : 'Sign in with your email and password to access your clinical workspace.'
     : subtitle;
 
   return (
@@ -744,7 +833,9 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
               : isRegister
               ? handleRegister
               : loginMode === 'email'
-              ? handleEmailLogin
+              ? emailAuthMethod === 'otp'
+                ? handleRequestEmailOtp
+                : handleEmailLogin
               : handleRequestOtp
           }
           className="mt-7 space-y-6"
@@ -1038,61 +1129,86 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
                 </div>
               </div>
 
-              {/* Password Input with Show/Hide Toggle */}
-              <div className="space-y-2">
-                <label
-                  htmlFor="auth-password"
-                  className="block text-sm font-medium text-[#191c1d] tracking-[0.1px] leading-5"
-                >
-                  Password
-                </label>
-                <div
-                  className={cn(
-                    'relative h-14 bg-white border rounded-[16px] flex items-center transition-colors shadow-[0px_1px_2px_0px_rgba(0,0,0,0.02)]',
-                    errorMessage && !password
-                      ? 'border-[#ba1a1a] focus-within:ring-2 focus-within:ring-[#ba1a1a]/20'
-                      : 'border-[#cbc4d4] hover:border-[#7a7583] focus-within:ring-2 focus-within:ring-[#5b14b8]/20 focus-within:border-[#5b14b8]'
-                  )}
-                >
-                  <div className="absolute left-4 flex items-center pointer-events-none text-[#7a7583]">
-                    <Lock className="size-[18px]" aria-hidden="true" />
+              {emailAuthMethod === 'password' ? (
+                /* Password Input with Show/Hide Toggle */
+                <div className="space-y-2">
+                  <label
+                    htmlFor="auth-password"
+                    className="block text-sm font-medium text-[#191c1d] tracking-[0.1px] leading-5"
+                  >
+                    Password
+                  </label>
+                  <div
+                    className={cn(
+                      'relative h-14 bg-white border rounded-[16px] flex items-center transition-colors shadow-[0px_1px_2px_0px_rgba(0,0,0,0.02)]',
+                      errorMessage && !password
+                        ? 'border-[#ba1a1a] focus-within:ring-2 focus-within:ring-[#ba1a1a]/20'
+                        : 'border-[#cbc4d4] hover:border-[#7a7583] focus-within:ring-2 focus-within:ring-[#5b14b8]/20 focus-within:border-[#5b14b8]'
+                    )}
+                  >
+                    <div className="absolute left-4 flex items-center pointer-events-none text-[#7a7583]">
+                      <Lock className="size-[18px]" aria-hidden="true" />
+                    </div>
+                    <input
+                      id="auth-password"
+                      type={showPassword ? 'text' : 'password'}
+                      name="password"
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (errorMessage) setErrorMessage(null);
+                      }}
+                      placeholder="••••••••••••"
+                      className="w-full h-full pl-11 pr-12 rounded-[16px] bg-transparent text-base text-[#191c1d] placeholder:text-[#cbc4d4] outline-none font-sans"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-4 p-1 text-[#7a7583] hover:text-[#191c1d] focus:outline-none focus:text-[#5b14b8] transition-colors cursor-pointer"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="size-5" aria-hidden="true" />
+                      ) : (
+                        <Eye className="size-5" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
-                  <input
-                    id="auth-password"
-                    type={showPassword ? 'text' : 'password'}
-                    name="password"
-                    autoComplete="current-password"
-                    required
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (errorMessage) setErrorMessage(null);
-                    }}
-                    placeholder="••••••••••••"
-                    className="w-full h-full pl-11 pr-12 rounded-[16px] bg-transparent text-base text-[#191c1d] placeholder:text-[#cbc4d4] outline-none font-sans"
-                  />
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEmailAuthMethod('otp');
+                        setErrorMessage(null);
+                      }}
+                      className="text-xs font-semibold text-[#5b14b8] hover:text-[#4a0f96] hover:underline cursor-pointer"
+                    >
+                      Use Email OTP instead
+                    </button>
+                    <Link
+                      to="/auth/forgot-password"
+                      className="text-xs font-semibold text-[#5b14b8] hover:text-[#4a0f96] hover:underline"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-4 p-1 text-[#7a7583] hover:text-[#191c1d] focus:outline-none focus:text-[#5b14b8] transition-colors cursor-pointer"
+                    onClick={() => {
+                      setEmailAuthMethod('password');
+                      setErrorMessage(null);
+                    }}
+                    className="text-xs font-semibold text-[#5b14b8] hover:text-[#4a0f96] hover:underline cursor-pointer"
                   >
-                    {showPassword ? (
-                      <EyeOff className="size-5" aria-hidden="true" />
-                    ) : (
-                      <Eye className="size-5" aria-hidden="true" />
-                    )}
+                    Sign in with Password instead
                   </button>
                 </div>
-                <div className="flex justify-end pt-1">
-                  <Link
-                    to="/auth/forgot-password"
-                    className="text-xs font-semibold text-[#5b14b8] hover:text-[#4a0f96] hover:underline"
-                  >
-                    Forgot password?
-                  </Link>
-                </div>
-              </div>
+              )}
             </>
           ) : (
             /* Standard Login Form Fields (Figma node 1:2) */
@@ -1233,7 +1349,9 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
                       : isRegister
                       ? 'Submitting Registration...'
                       : loginMode === 'email'
-                      ? 'Signing In...'
+                      ? emailAuthMethod === 'otp'
+                        ? 'Sending OTP...'
+                        : 'Signing In...'
                       : 'Requesting OTP...'}
                   </span>
                 </>
@@ -1249,7 +1367,9 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
                       : isRegister
                       ? 'Submit Registration'
                       : loginMode === 'email'
-                      ? 'Sign In'
+                      ? emailAuthMethod === 'otp'
+                        ? 'Send OTP'
+                        : 'Sign In'
                       : buttonText}
                   </span>
                   <ArrowRight className="size-4 stroke-[2.5]" aria-hidden="true" />

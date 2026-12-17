@@ -1,7 +1,7 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
-export type EmailOtpPurpose = 'SIGNUP' | 'LOGIN';
+export type EmailOtpPurpose = 'SIGNUP' | 'LOGIN' | 'DOCTOR_LOGIN';
 
 const CAREID_LOGO_URL = 'https://careidadmin.vnvision.in/assets/CareIDlogo-C790OuH6.png';
 
@@ -22,7 +22,9 @@ export function buildCareIdOtpEmailContent(params: {
   const heading =
     params.purpose === 'SIGNUP'
       ? 'Verify Your CareID Account'
-      : 'Your CareID Login Code';
+      : params.purpose === 'DOCTOR_LOGIN'
+        ? 'Your CareID Doctor Login Code'
+        : 'Your CareID Login Code';
   const safeHeading = escapeHtml(heading);
   const subject = 'Your CareID Verification Code';
 

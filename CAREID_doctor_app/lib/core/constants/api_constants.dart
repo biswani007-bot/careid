@@ -86,6 +86,9 @@ class ApiConstants {
   static const String otpRequest = '/auth/otp/request';
   static const String otpVerify = '/auth/otp/verify';
   static const String otpResend = '/auth/otp/resend';
+  static const String doctorEmailOtpRequest = '/auth/doctor/email-otp/request';
+  static const String doctorEmailOtpVerify = '/auth/doctor/email-otp/verify';
+  static const String doctorEmailOtpResend = '/auth/doctor/email-otp/resend';
   static const String tokenRefresh = '/auth/token/refresh';
   static const String logout = '/auth/logout';
   static const String logoutAll = '/auth/logout-all';

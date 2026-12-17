@@ -18,6 +18,7 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
   final _formKey = GlobalKey<FormState>();
   final AuthService _authService = AuthService();
   CountryDialCode _selectedCountry = defaultCountryDialCode();
+  bool _useEmailLogin = false;
   bool _isLoading = false;
 
   @override
@@ -27,7 +28,60 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
   }
 
   Future<void> _handleLogin() async {
+    if (_isLoading) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    if (_useEmailLogin) {
+      final String email = _idController.text.trim().toLowerCase();
+      if (ApiClient.isTestEnvironment) {
+        Navigator.pushNamed(
+          context,
+          AppRoutes.otp,
+          arguments: {
+            'email': email,
+            'channel': 'email',
+            'challengeId': 'test_challenge_id',
+          },
+        );
+        return;
+      }
+
+      setState(() => _isLoading = true);
+      try {
+        final result = await _authService.requestDoctorEmailOtp(email);
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        Navigator.pushNamed(
+          context,
+          AppRoutes.otp,
+          arguments: {
+            'email': email,
+            'channel': 'email',
+            'challengeId': result.challengeId,
+          },
+        );
+      } on ApiException catch (e) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.message),
+            backgroundColor: Colors.red.shade700,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to request OTP: $e'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+      return;
+    }
 
     final String phone = _selectedCountry.formatE164(_idController.text);
 
@@ -242,7 +296,9 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
 
                           // Form Label (Node 10:116)
                           Text(
-                            'Doctor ID / Registered Mobile Number',
+                            _useEmailLogin
+                                ? 'Registered Clinical Email Address'
+                                : 'Doctor ID / Registered Mobile Number',
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
@@ -257,17 +313,31 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              CountryCodeSelectorButton(
-                                selected: _selectedCountry,
-                                onSelected: (country) =>
-                                    setState(() => _selectedCountry = country),
-                              ),
-                              const SizedBox(width: 8),
+                              if (!_useEmailLogin) ...[
+                                CountryCodeSelectorButton(
+                                  selected: _selectedCountry,
+                                  onSelected: (country) =>
+                                      setState(() => _selectedCountry = country),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
                               Expanded(
                                 child: TextFormField(
                                   controller: _idController,
-                                  keyboardType: TextInputType.phone,
-                                  validator: _selectedCountry.validateNationalNumber,
+                                  keyboardType: _useEmailLogin
+                                      ? TextInputType.emailAddress
+                                      : TextInputType.phone,
+                                  validator: _useEmailLogin
+                                      ? (val) {
+                                          final v = (val ?? '').trim();
+                                          if (v.isEmpty ||
+                                              !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                                                  .hasMatch(v)) {
+                                            return 'Please enter a valid email address';
+                                          }
+                                          return null;
+                                        }
+                                      : _selectedCountry.validateNationalNumber,
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w400,
@@ -280,7 +350,9 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
                                       horizontal: 16,
                                       vertical: 16,
                                     ),
-                                    hintText: 'Mobile Number',
+                                    hintText: _useEmailLogin
+                                        ? 'doctor@hospital.org'
+                                        : 'Mobile Number',
                                     hintStyle: GoogleFonts.plusJakartaSans(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w400,
@@ -390,7 +462,39 @@ class _DoctorLoginScreenState extends State<DoctorLoginScreen> {
                             ),
                           ),
 
-                          const SizedBox(height: 24),
+                          const SizedBox(height: 12),
+
+                          Center(
+                            child: TextButton.icon(
+                              onPressed: _isLoading
+                                  ? null
+                                  : () {
+                                      setState(() {
+                                        _useEmailLogin = !_useEmailLogin;
+                                        _idController.clear();
+                                      });
+                                    },
+                              icon: Icon(
+                                _useEmailLogin
+                                    ? Icons.phone_outlined
+                                    : Icons.email_outlined,
+                                size: 18,
+                                color: const Color(0xFF5B14B8),
+                              ),
+                              label: Text(
+                                _useEmailLogin
+                                    ? 'Login with Mobile Number'
+                                    : 'Login with Email',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF5B14B8),
+                                ),
+                              ),
+                            ),
+                          ),
+
+                          const SizedBox(height: 16),
 
                           // Divider with "OR" (Node 10:126)
                           Row(

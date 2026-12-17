@@ -88,6 +88,44 @@ export class AuthController {
   }
 
   @HttpCode(HttpStatus.OK)
+  @Post('doctor/email-otp/request')
+  @ApiOperation({ summary: 'Request Doctor Login Email OTP via Brevo' })
+  @SwaggerResponse({ status: 200, description: 'Doctor Email OTP challenge generated', type: RequestEmailOtpResponseDto })
+  async requestDoctorEmailOtp(@Req() req: any, @Body() dto: RequestEmailOtpDto): Promise<RequestEmailOtpResponseDto> {
+    const ipAddress = req.ip || '';
+    return this.authService.requestEmailOtp(
+      { ...dto, purpose: 'DOCTOR_LOGIN', role: 'DOCTOR' },
+      String(ipAddress),
+    );
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('doctor/email-otp/verify')
+  @ApiOperation({ summary: 'Verify Doctor Login Email OTP & issue JWT pair' })
+  @SwaggerResponse({ status: 200, description: 'Doctor Email OTP verified, JWT pair issued', type: VerifyOtpResponseDto })
+  async verifyDoctorEmailOtp(@Req() req: any, @Body() dto: VerifyEmailOtpDto): Promise<VerifyOtpResponseDto> {
+    const ipAddress = req.ip || '';
+    const userAgent = req.headers['user-agent'] || '';
+    return this.authService.verifyEmailOtp(
+      { ...dto, purpose: 'DOCTOR_LOGIN', role: 'DOCTOR' },
+      String(ipAddress),
+      String(userAgent),
+    );
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('doctor/email-otp/resend')
+  @ApiOperation({ summary: 'Resend Doctor Login Email OTP via Brevo' })
+  @SwaggerResponse({ status: 200, description: 'Doctor Email OTP resent', type: RequestEmailOtpResponseDto })
+  async resendDoctorEmailOtp(@Req() req: any, @Body() dto: ResendEmailOtpDto): Promise<RequestEmailOtpResponseDto> {
+    const ipAddress = req.ip || '';
+    return this.authService.resendEmailOtp(
+      { ...dto, purpose: 'DOCTOR_LOGIN' },
+      String(ipAddress),
+    );
+  }
+
+  @HttpCode(HttpStatus.OK)
   @Post('otp/request')
   @ApiOperation({ summary: 'Request Phone OTP' })
   @SwaggerResponse({ status: 200, description: 'OTP challenge generated', type: RequestOtpResponseDto })

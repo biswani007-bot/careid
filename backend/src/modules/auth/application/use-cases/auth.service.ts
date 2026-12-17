@@ -172,7 +172,7 @@ export class AuthService {
     const genericMessage = 'If eligible, a 6-digit verification code has been sent to the email address.';
     let user: any = await this.authRepository.findUserByEmail(email);
 
-    if (purpose === 'LOGIN') {
+    if (purpose === 'LOGIN' || purpose === 'DOCTOR_LOGIN') {
       if (!user) {
         return { challengeId: crypto.randomUUID(), message: genericMessage };
       }
@@ -182,6 +182,12 @@ export class AuthService {
       const roles = await this.authRepository.findUserRoles(user.id);
       if (roles.some((r) => r === 'ADMIN' || r === 'SUPER_ADMIN')) {
         throw new ForbiddenException('Administrator accounts must sign in with email and password');
+      }
+      if (
+        purpose === 'DOCTOR_LOGIN' &&
+        !roles.some((r) => r === 'DOCTOR' || r === 'VETERINARIAN')
+      ) {
+        return { challengeId: crypto.randomUUID(), message: genericMessage };
       }
     } else {
       if (!user && dto.phone?.trim()) {
@@ -252,6 +258,12 @@ export class AuthService {
     const targetEmail = (dto.email || dbUser?.email || '').trim().toLowerCase();
     if (!targetEmail) {
       throw new BadRequestException('No email address associated with this challenge');
+    }
+    if (dto.purpose === 'DOCTOR_LOGIN') {
+      const roles = await this.authRepository.findUserRoles(otpRecord.userId);
+      if (!roles.some((r) => r === 'DOCTOR' || r === 'VETERINARIAN')) {
+        throw new ForbiddenException('Doctor account required');
+      }
     }
 
     const rawOtp = crypto.randomInt(100000, 1000000).toString();
@@ -326,13 +338,20 @@ export class AuthService {
     if (roles.includes('ADMIN') || roles.includes('SUPER_ADMIN')) {
       throw new ForbiddenException('Administrator accounts must sign in with email and password');
     }
+    if (
+      dto.purpose === 'DOCTOR_LOGIN' &&
+      !roles.some((r) => r === 'DOCTOR' || r === 'VETERINARIAN')
+    ) {
+      throw new ForbiddenException('Doctor account required');
+    }
 
     await this.authRepository.markOtpVerified(otpRecord.id);
     const session = await this.authRepository.createSession(otpRecord.userId, ipAddress, userAgent);
 
     let accountVerificationStatus = dbUser.accountVerificationStatus || 'PENDING';
     if (
-      roles.includes('PATIENT')
+      dto.purpose !== 'DOCTOR_LOGIN'
+      && roles.includes('PATIENT')
       && accountVerificationStatus !== 'VERIFIED'
       && this.authRepository.markAccountVerified
     ) {

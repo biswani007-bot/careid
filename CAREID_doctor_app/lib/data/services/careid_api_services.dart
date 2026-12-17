@@ -104,6 +104,83 @@ class AuthService {
     return response.data!;
   }
 
+  Future<OtpRequestResult> requestDoctorEmailOtp(String email) async {
+    final response = await _client.post<OtpRequestResult>(
+      ApiConstants.doctorEmailOtpRequest,
+      body: {
+        'email': email.trim().toLowerCase(),
+        'purpose': 'DOCTOR_LOGIN',
+        'role': 'DOCTOR',
+      },
+      requiresAuth: false,
+      fromJsonT: (json) => OtpRequestResult.fromJson(json as Map<String, dynamic>),
+    );
+    return response.data!;
+  }
+
+  Future<OtpVerifyResult> verifyDoctorEmailOtp(
+    String challengeId,
+    String email,
+    String otpCode,
+  ) async {
+    final response = await _client.post<OtpVerifyResult>(
+      ApiConstants.doctorEmailOtpVerify,
+      body: {
+        'challengeId': challengeId,
+        'email': email.trim().toLowerCase(),
+        'otpCode': otpCode.trim(),
+        'purpose': 'DOCTOR_LOGIN',
+        'role': 'DOCTOR',
+      },
+      requiresAuth: false,
+      fromJsonT: (json) => OtpVerifyResult.fromJson(json as Map<String, dynamic>),
+    );
+    final result = response.data!;
+    await _session.saveAuthTokens(
+      accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
+    );
+    if (result.user != null) {
+      await _session.saveUserProfile(
+        userId: result.user!['id']?.toString() ?? '',
+        phone: result.user!['phone']?.toString() ?? '',
+        roles: (result.user!['roles'] as List?)?.map((e) => e.toString()).toList(),
+        permissions: (result.user!['permissions'] as List?)?.map((e) => e.toString()).toList(),
+      );
+    }
+    if (result.doctorProfile != null) {
+      await _session.saveDoctorProfile(
+        doctorId: result.doctorProfile!['id']?.toString() ?? '',
+        fullName: result.doctorProfile!['fullName']?.toString() ?? '',
+        specialization: result.doctorProfile!['primarySpecialization']?.toString() ?? '',
+        licenseNumber: result.doctorProfile!['licenseNumber']?.toString() ??
+            result.doctorProfile!['registrationNumber']?.toString() ??
+            '',
+        practiceType: result.doctorProfile!['clinicalPracticeType']?.toString(),
+      );
+    }
+    unawaited(FcmService.instance.initialize());
+    return result;
+  }
+
+  Future<OtpRequestResult> resendDoctorEmailOtp(
+    String challengeId, {
+    String? email,
+  }) async {
+    final response = await _client.post<OtpRequestResult>(
+      ApiConstants.doctorEmailOtpResend,
+      body: {
+        'challengeId': challengeId,
+        'purpose': 'DOCTOR_LOGIN',
+        if (email != null && email.trim().isNotEmpty)
+          'email': email.trim().toLowerCase(),
+      },
+      requiresAuth: false,
+      fromJsonT: (json) => OtpRequestResult.fromJson(json as Map<String, dynamic>),
+    );
+    return response.data!;
+  }
+
   Future<UserMe> getMe() async {
     final response = await _client.get<UserMe>(
       ApiConstants.authMe,

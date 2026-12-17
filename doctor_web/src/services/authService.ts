@@ -43,6 +43,8 @@ export interface ChallengeSessionData {
   phone: string;
   maskedPhone: string;
   requestedAt: number;
+  channel?: 'phone' | 'email';
+  email?: string;
 }
 
 export interface AuthMeData {
@@ -222,6 +224,106 @@ export const authService = {
       challengeId: newChallengeId,
       message: payload?.message || 'OTP resent successfully to registered phone number',
     };
+  },
+
+  /**
+   * Request Doctor Login Email OTP via Brevo
+   * Endpoint: POST /api/v1/auth/doctor/email-otp/request
+   */
+  async requestDoctorEmailOtp(email: string): Promise<OtpRequestData> {
+    const cleanEmail = email.trim().toLowerCase();
+    const response: ApiResponse<OtpRequestData> = await apiClient.post<OtpRequestData>(
+      '/api/v1/auth/doctor/email-otp/request',
+      { email: cleanEmail, purpose: 'DOCTOR_LOGIN', role: 'DOCTOR' }
+    );
+    const raw = response as unknown as { data?: OtpRequestData } & OtpRequestData;
+    const payload = raw?.data || raw;
+    const challengeId = payload?.challengeId || (raw as unknown as { data?: { challengeId?: string } })?.data?.challengeId;
+    if (!challengeId) {
+      throw new Error(payload?.message || 'Failed to retrieve OTP challenge from server');
+    }
+    return {
+      challengeId,
+      message: payload?.message || 'If eligible, a 6-digit verification code has been sent to your email address.',
+    };
+  },
+
+  /**
+   * Verify Doctor Login Email OTP and establish clinical session
+   * Endpoint: POST /api/v1/auth/doctor/email-otp/verify
+   */
+  async verifyDoctorEmailOtp(challengeId: string, email: string, otpCode: string): Promise<OtpVerifyData> {
+    const cleanChallengeId = challengeId.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanOtpCode = otpCode.trim();
+    if (!cleanChallengeId) {
+      throw new Error('Authentication challenge ID is required. Please request a new OTP.');
+    }
+    if (!cleanEmail) {
+      throw new Error('Email address is required to verify OTP.');
+    }
+    if (!cleanOtpCode) {
+      throw new Error('Please enter the 6-digit OTP code.');
+    }
+
+    const response: ApiResponse<OtpVerifyData> = await apiClient.post<OtpVerifyData>(
+      '/api/v1/auth/doctor/email-otp/verify',
+      {
+        challengeId: cleanChallengeId,
+        email: cleanEmail,
+        otpCode: cleanOtpCode,
+        purpose: 'DOCTOR_LOGIN',
+        role: 'DOCTOR',
+      }
+    );
+    const raw = response as unknown as { data?: OtpVerifyData } & OtpVerifyData;
+    const payload = raw?.data || raw;
+    if (!payload?.accessToken) {
+      throw new Error('Server response did not include an access token');
+    }
+    return {
+      accessToken: payload.accessToken,
+      refreshToken: payload.refreshToken,
+      expiresIn: payload.expiresIn,
+    };
+  },
+
+  /**
+   * Resend Doctor Login Email OTP via Brevo
+   * Endpoint: POST /api/v1/auth/doctor/email-otp/resend
+   */
+  async resendDoctorEmailOtp(challengeId: string, email?: string): Promise<OtpRequestData> {
+    const cleanChallengeId = challengeId.trim();
+    if (!cleanChallengeId) {
+      throw new Error('Authentication challenge ID is required to resend OTP.');
+    }
+    const body: Record<string, string> = {
+      challengeId: cleanChallengeId,
+      purpose: 'DOCTOR_LOGIN',
+    };
+    if (email && email.trim()) {
+      body.email = email.trim().toLowerCase();
+    }
+    const response: ApiResponse<OtpRequestData> = await apiClient.post<OtpRequestData>(
+      '/api/v1/auth/doctor/email-otp/resend',
+      body
+    );
+    const raw = response as unknown as { data?: OtpRequestData } & OtpRequestData;
+    const payload = raw?.data || raw;
+    const newChallengeId = payload?.challengeId || cleanChallengeId;
+    return {
+      challengeId: newChallengeId,
+      message: payload?.message || 'Verification code resent to your email address.',
+    };
+  },
+
+  maskEmailAddress(email: string): string {
+    const clean = email.trim();
+    const at = clean.indexOf('@');
+    if (at <= 1) return clean;
+    const local = clean.slice(0, at);
+    const domain = clean.slice(at);
+    return `${local.slice(0, 2)}${'*'.repeat(Math.max(2, local.length - 2))}${domain}`;
   },
 
   /**

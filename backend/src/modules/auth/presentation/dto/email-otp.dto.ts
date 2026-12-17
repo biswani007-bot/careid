@@ -6,9 +6,9 @@ export class RequestEmailOtpDto {
   @IsEmail()
   email!: string;
 
-  @ApiProperty({ enum: ['SIGNUP', 'LOGIN'], default: 'LOGIN' })
-  @IsIn(['SIGNUP', 'LOGIN'])
-  purpose!: 'SIGNUP' | 'LOGIN';
+  @ApiProperty({ enum: ['SIGNUP', 'LOGIN', 'DOCTOR_LOGIN'], default: 'LOGIN' })
+  @IsIn(['SIGNUP', 'LOGIN', 'DOCTOR_LOGIN'])
+  purpose!: 'SIGNUP' | 'LOGIN' | 'DOCTOR_LOGIN';
 
   @ApiPropertyOptional({ example: '+16505550101' })
   @IsOptional()
@@ -43,9 +43,9 @@ export class VerifyEmailOtpDto {
   @IsEmail()
   email!: string;
 
-  @ApiProperty({ enum: ['SIGNUP', 'LOGIN'] })
-  @IsIn(['SIGNUP', 'LOGIN'])
-  purpose!: 'SIGNUP' | 'LOGIN';
+  @ApiProperty({ enum: ['SIGNUP', 'LOGIN', 'DOCTOR_LOGIN'] })
+  @IsIn(['SIGNUP', 'LOGIN', 'DOCTOR_LOGIN'])
+  purpose!: 'SIGNUP' | 'LOGIN' | 'DOCTOR_LOGIN';
 
   @ApiPropertyOptional({ example: 'PATIENT' })
   @IsOptional()
@@ -58,9 +58,9 @@ export class ResendEmailOtpDto {
   @IsUUID()
   challengeId!: string;
 
-  @ApiProperty({ enum: ['SIGNUP', 'LOGIN'] })
-  @IsIn(['SIGNUP', 'LOGIN'])
-  purpose!: 'SIGNUP' | 'LOGIN';
+  @ApiProperty({ enum: ['SIGNUP', 'LOGIN', 'DOCTOR_LOGIN'] })
+  @IsIn(['SIGNUP', 'LOGIN', 'DOCTOR_LOGIN'])
+  purpose!: 'SIGNUP' | 'LOGIN' | 'DOCTOR_LOGIN';
 
   @ApiPropertyOptional({ example: 'patient@example.com' })
   @IsOptional()
