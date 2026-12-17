@@ -26,6 +26,7 @@ class _AddInsurancePageState extends State<AddInsurancePage> {
   final TextEditingController _providerController = TextEditingController();
   final TextEditingController _memberIdController = TextEditingController();
   final TextEditingController _groupNumberController = TextEditingController();
+  bool _cardSavedViaOcr = false;
 
   @override
   void dispose() {
@@ -40,7 +41,7 @@ class _AddInsurancePageState extends State<AddInsurancePage> {
     final memberId = _memberIdController.text.trim();
     final group = _groupNumberController.text.trim();
 
-    if (provider.isNotEmpty && memberId.isNotEmpty) {
+    if (!_cardSavedViaOcr && provider.isNotEmpty && memberId.isNotEmpty) {
       try {
         await ApiClient.instance.post('/patients/onboarding/insurance', body: {
           'providerName': provider,
@@ -48,6 +49,10 @@ class _AddInsurancePageState extends State<AddInsurancePage> {
           'coverageDetails': group.isNotEmpty ? group : 'Standard Medical Coverage',
           'expiryDate': '2028-12-31',
         });
+        await DemoPatientProfileStore.instance.loadFromBackend();
+      } catch (_) {}
+    } else if (_cardSavedViaOcr) {
+      try {
         await DemoPatientProfileStore.instance.loadFromBackend();
       } catch (_) {}
     }
@@ -60,24 +65,34 @@ class _AddInsurancePageState extends State<AddInsurancePage> {
     Navigator.of(context).pushNamed(AppRoutes.privacyConsents);
   }
 
-  void _openCameraSimulator() {
-    // Simulated instant OCR card scan
-    setState(() {
-      _providerController.text = 'Blue Cross Blue Shield';
-      _memberIdController.text = 'BCBS-98421049';
-      _groupNumberController.text = 'GRP-00482';
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Card captured: Blue Cross Blue Shield details auto-filled',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
-        ),
-        backgroundColor: const Color(0xFF00696B),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-      ),
+  Future<void> _openCameraCapture() async {
+    final result = await Navigator.of(context).pushNamed(
+      AppRoutes.insuranceCameraCapture,
+      arguments: {'fromOnboarding': true},
     );
+    if (!mounted) return;
+    if (result is Map && result['saved'] == true) {
+      setState(() {
+        _cardSavedViaOcr = true;
+        final p = result['providerName']?.toString() ?? '';
+        final m = result['policyNumber']?.toString() ?? '';
+        final g = result['groupNumber']?.toString() ?? '';
+        if (p.isNotEmpty) _providerController.text = p;
+        if (m.isNotEmpty) _memberIdController.text = m;
+        if (g.isNotEmpty) _groupNumberController.text = g;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Insurance card saved (pending verification). Tap Save & Continue to proceed.',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
+          ),
+          backgroundColor: const Color(0xFF00696B),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+    }
   }
 
   @override
@@ -390,7 +405,7 @@ class _AddInsurancePageState extends State<AddInsurancePage> {
 
           // Action Button: "Open Camera"
           GestureDetector(
-            onTap: _openCameraSimulator,
+            onTap: _openCameraCapture,
             behavior: HitTestBehavior.opaque,
             child: Container(
               width: double.infinity,

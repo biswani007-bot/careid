@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
@@ -228,12 +229,7 @@ class _AddAddendumScreenState extends State<AddAddendumScreen> {
               color: Color(0xFFE1E3E4),
             ),
             clipBehavior: Clip.antiAlias,
-            child: Image.asset(
-              'assets/images/doctor_profile_avatar_appbar.png',
-              fit: BoxFit.cover,
-              errorBuilder: (context, error, stackTrace) =>
-                  const Icon(Icons.person, color: Color(0xFF494552), size: 24),
-            ),
+            child: const DoctorAvatarWidget(size: 40),
           ),
         ],
       ),

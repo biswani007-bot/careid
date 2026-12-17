@@ -1,5 +1,6 @@
 import '../../data/services/careid_api_services.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../data/models/api_models.dart';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
@@ -370,7 +371,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
               height: 22.05,
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) => const Text(
-                'CAREiD',
+                'CareID',
                 style: TextStyle(
                   fontFamily: 'Plus Jakarta Sans',
                   fontSize: 20,
@@ -406,24 +407,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
                 ],
               ),
               child: ClipOval(
-                child: Image.asset(
-                  'assets/images/doctor_sarah_jenkins.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Container(
-                    color: const Color(0xFFEADDFF),
-                    child: const Center(
-                      child: Text(
-                        'DR',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF28006D),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
+                child: const DoctorAvatarWidget(size: 36),
               ),
             ),
           ),

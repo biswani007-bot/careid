@@ -432,6 +432,7 @@ class AppRoutes {
               fileBytes: args['fileBytes'] is List<int> ? (args['fileBytes'] as List<int>) : null,
               policyId: args['policyId']?.toString(),
               isEditMode: args['isEditMode'] == true,
+              fromOnboarding: args['fromOnboarding'] == true,
             );
           }
           return const InsuranceManualReviewPage();

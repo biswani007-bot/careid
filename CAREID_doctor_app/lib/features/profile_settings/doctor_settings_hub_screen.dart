@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
+import '../../data/models/api_models.dart';
 import '../../data/services/careid_api_services.dart';
+import 'edit_doctor_profile_screen.dart';
 
 /// Doctor Settings Hub Screen — Pixel-perfect reproduction of Figma node 10:3847
 /// (CAREID-AIO-FIGMA)
@@ -45,10 +48,23 @@ class DoctorSettingsHubScreen extends StatefulWidget {
 }
 
 class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
+  DoctorProfile? _liveProfile;
   String? _liveName;
   String? _liveSpecialty;
   String? _liveReg;
   String? _livePhotoUrl;
+  String? _liveHospital;
+  String? _liveYearsExp;
+  String? _liveConsultationFee;
+  String? _rawFeeNumber;
+  String? _feeCurrency;
+  String? _standardServiceId;
+  String? _liveLanguages;
+  String? _liveBio;
+  String? _liveStatus;
+  String? _livePatientsToday;
+  String? _liveAvgRating;
+  List<Map<String, String>> _liveScheduleRows = const [];
 
   @override
   void initState() {
@@ -71,22 +87,135 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
 
     try {
       final profile = await DoctorService().getMyProfile();
-      if (mounted) {
+      if (!mounted) return;
+      setState(() {
+        _liveProfile = profile;
+        if (profile.fullName.isNotEmpty) _liveName = profile.fullName;
+        if (profile.primarySpecialization.isNotEmpty) {
+          _liveSpecialty = profile.primarySpecialization;
+        }
+        if (profile.registrationNumber != null &&
+            profile.registrationNumber!.isNotEmpty) {
+          _liveReg = 'REG: ${profile.registrationNumber}';
+        } else if (profile.licenseNumber != null &&
+            profile.licenseNumber!.isNotEmpty) {
+          _liveReg = 'REG: ${profile.licenseNumber}';
+        }
+        _livePhotoUrl = profile.profilePhotoUrl;
+        _liveHospital = profile.primaryFacilityName;
+        _liveYearsExp = profile.yearsOfExperience != null
+            ? '${profile.yearsOfExperience} Years'
+            : null;
+        _liveLanguages = profile.languagesSpoken.isNotEmpty
+            ? profile.languagesSpoken.join(', ')
+            : null;
+        final bioText =
+            (profile.professionalSummary ?? profile.biography ?? '').trim();
+        _liveBio = bioText.isNotEmpty ? bioText : null;
+        _liveStatus =
+            profile.verificationStatus.toUpperCase() == 'VERIFIED'
+                ? 'Accepting Consultations'
+                : 'Unavailable';
+      });
+
+      // Fetch live consultation services, appointments, ratings, and schedule in parallel
+      final servicesFuture = DoctorService().getMyConsultationServices();
+      final appointmentsFuture = AppointmentService().getMyAppointments(limit: 100);
+      final ratingsFuture = DoctorService().getDoctorRatingsSummary(profile.id);
+      final now = DateTime.now();
+      final fromDate =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final slotsFuture = AppointmentService().getMyScheduleSlots(fromDate: fromDate);
+
+      final services = await servicesFuture;
+      if (mounted && services.isNotEmpty) {
+        final std = services.firstWhere(
+          (s) => s['isActive'] == true,
+          orElse: () => services.first,
+        );
+        final price = std['price']?.toString() ?? '';
+        final currency = std['currency']?.toString() ?? 'USD';
         setState(() {
-          if (profile.fullName.isNotEmpty) _liveName = profile.fullName;
-          if (profile.primarySpecialization.isNotEmpty) {
-            _liveSpecialty = profile.primarySpecialization;
-          }
-          if (profile.registrationNumber != null &&
-              profile.registrationNumber!.isNotEmpty) {
-            _liveReg = 'REG: ${profile.registrationNumber}';
-          } else if (profile.licenseNumber != null &&
-              profile.licenseNumber!.isNotEmpty) {
-            _liveReg = 'REG: ${profile.licenseNumber}';
-          }
-          _livePhotoUrl = profile.profilePhotoUrl;
+          _standardServiceId = std['id']?.toString();
+          _rawFeeNumber = price;
+          _feeCurrency = currency;
+          _liveConsultationFee = price.isNotEmpty ? '$currency $price' : null;
         });
       }
+
+      try {
+        final appointments = await appointmentsFuture;
+        int todayCount = 0;
+        for (final apt in appointments) {
+          final st = apt.status.toUpperCase();
+          if (st == 'CANCELLED') continue;
+          String aptDate = apt.appointmentDate.length >= 10
+              ? apt.appointmentDate.substring(0, 10)
+              : '';
+          if (apt.startAtUtc != null && apt.startAtUtc!.isNotEmpty) {
+            final local = DateTime.tryParse(apt.startAtUtc!)?.toLocal();
+            if (local != null) {
+              aptDate =
+                  '${local.year.toString().padLeft(4, '0')}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+            }
+          }
+          if (aptDate == fromDate) todayCount++;
+        }
+        if (mounted) {
+          setState(() => _livePatientsToday = todayCount.toString());
+        }
+      } catch (_) {}
+
+      final ratings = await ratingsFuture;
+      if (mounted && ratings != null) {
+        final total = (ratings['totalRatings'] as num?)?.toInt() ?? 0;
+        final avg = (ratings['averageRating'] as num?)?.toDouble();
+        setState(() {
+          _liveAvgRating =
+              (total > 0 && avg != null) ? avg.toStringAsFixed(1) : null;
+        });
+      }
+
+      try {
+        final slotsResp = await slotsFuture;
+        final rawSlots = (slotsResp['slots'] as List<dynamic>?) ??
+            (slotsResp['data'] as List<dynamic>?) ??
+            [];
+        final rows = <Map<String, String>>[];
+        final seenDays = <String>{};
+        for (final item in rawSlots) {
+          if (item is! Map) continue;
+          final dateStr = item['date']?.toString() ??
+              item['slotDate']?.toString() ??
+              '';
+          final start = item['startTime']?.toString() ?? '';
+          final end = item['endTime']?.toString() ?? '';
+          if (dateStr.isEmpty || start.isEmpty) continue;
+          final parsed = DateTime.tryParse(dateStr);
+          const weekdays = [
+            'Monday',
+            'Tuesday',
+            'Wednesday',
+            'Thursday',
+            'Friday',
+            'Saturday',
+            'Sunday',
+          ];
+          final dayLabel = parsed != null
+              ? weekdays[parsed.weekday - 1]
+              : dateStr;
+          if (seenDays.add(dayLabel)) {
+            rows.add({
+              'day': dayLabel,
+              'time': end.isNotEmpty ? '$start - $end' : start,
+            });
+          }
+          if (rows.length >= 7) break;
+        }
+        if (mounted) {
+          setState(() => _liveScheduleRows = rows);
+        }
+      } catch (_) {}
     } catch (_) {}
   }
 
@@ -112,35 +241,49 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
         args?['regNumber'] as String? ??
         'Reg No: —';
     final hospitalName =
+        _liveHospital ??
         widget.hospitalName ??
         args?['hospitalName'] as String? ??
-        'Not specified';
+        'No primary hospital affiliated';
     final specialty =
+        _liveSpecialty ??
         widget.specialty ??
         args?['specialty'] as String? ??
         'Not specified';
     final yearsExperience =
+        _liveYearsExp ??
         widget.yearsExperience ??
         args?['yearsExperience'] as String? ??
         '—';
     final consultationFee =
+        _liveConsultationFee ??
         widget.consultationFee ??
         args?['consultationFee'] as String? ??
         '—';
     final languages =
-        widget.languages ?? args?['languages'] as String? ?? '—';
+        _liveLanguages ??
+        widget.languages ??
+        args?['languages'] as String? ??
+        '—';
     final bio =
+        _liveBio ??
         widget.bio ??
         args?['bio'] as String? ??
-        'Board-certified cardiologist specializing in preventive cardiology and echocardiography. Committed to delivering patient-centered care and leveraging digital health tools for better patient outcomes.';
+        'No professional bio recorded yet.';
     final status =
+        _liveStatus ??
         widget.status ??
         args?['status'] as String? ??
-        'Accepting Consultations';
+        'Unavailable';
     final patientsToday =
-        widget.patientsToday ?? args?['patientsToday'] as String? ?? '24';
+        _livePatientsToday ??
+        widget.patientsToday ??
+        args?['patientsToday'] as String? ??
+        '—';
     final avgRating =
-        widget.avgRating ?? args?['avgRating'] as String? ?? '4.9';
+        _liveAvgRating ??
+        widget.avgRating ??
+        args?['avgRating'] as String?;
 
     return Scaffold(
       backgroundColor: const Color(0xFFFFF7ED),
@@ -340,21 +483,13 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
                     ),
                   ),
                   child: ClipOval(
-                    child: (_livePhotoUrl != null && _livePhotoUrl!.isNotEmpty)
-                        ? Image.network(
-                            _livePhotoUrl!,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => const Icon(
-                              Icons.person,
-                              size: 64,
-                              color: Color(0xFF494552),
-                            ),
-                          )
-                        : const Icon(
-                            Icons.person,
-                            size: 64,
-                            color: Color(0xFF494552),
-                          ),
+                    child: PatientAvatarHelper.buildAvatar(
+                      name: doctorName,
+                      photoUrl: _livePhotoUrl,
+                      radius: 52,
+                      backgroundColor: const Color(0xFFE8DDFF),
+                      textColor: const Color(0xFF28006D),
+                    ),
                   ),
                 ),
 
@@ -486,10 +621,39 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
 
           // Edit Profile Button (Node 10:3906)
           GestureDetector(
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Edit Profile opened')),
+            key: const Key('doctor_settings_edit_profile_button'),
+            onTap: () async {
+              final profile = _liveProfile ??
+                  DoctorProfile(
+                    id: await SessionService().getDoctorId() ?? '',
+                    userId: await SessionService().getUserId() ?? '',
+                    fullName: _liveName ?? 'Doctor',
+                    primarySpecialization: _liveSpecialty ?? '',
+                    verificationStatus: 'PENDING',
+                  );
+              if (!context.mounted) return;
+              if (profile.id.isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Unable to load profile for editing.'),
+                  ),
+                );
+                return;
+              }
+              final updated = await Navigator.push<bool>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => EditDoctorProfileScreen(
+                    profile: profile,
+                    initialConsultationFee: _rawFeeNumber,
+                    initialCurrency: _feeCurrency,
+                    standardServiceId: _standardServiceId,
+                  ),
+                ),
               );
+              if (updated == true && mounted) {
+                _loadLiveDoctorProfile();
+              }
             },
             behavior: HitTestBehavior.opaque,
             child: Container(
@@ -697,7 +861,7 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
   Widget _buildCurrentStatusCard({
     required String status,
     required String patientsToday,
-    required String avgRating,
+    String? avgRating,
   }) {
     return Container(
       width: double.infinity,
@@ -801,37 +965,38 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
                 ),
               ),
 
-              // Stat 2: Avg Rating
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      avgRating,
-                      style: const TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 40,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: -0.8,
-                        color: Colors.white,
-                        height: 1.2,
+              // Stat 2: Avg Rating (shown only when real rating data exists)
+              if (avgRating != null && avgRating.isNotEmpty)
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        avgRating,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 40,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: -0.8,
+                          color: Colors.white,
+                          height: 1.2,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    const Text(
-                      'Avg Rating',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.5,
-                        color: Color(0xCCE8DDFF),
-                        height: 1.33,
+                      const SizedBox(height: 2),
+                      const Text(
+                        'Avg Rating',
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: 0.5,
+                          color: Color(0xCCE8DDFF),
+                          height: 1.33,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
             ],
           ),
         ],
@@ -875,29 +1040,21 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
           ),
           const SizedBox(height: 12),
 
-          // Row 1: Mon - Fri (Node 10:3970)
-          _buildAvailabilityRow(
-            day: 'Mon - Fri',
-            time: '09:00 - 17:00',
-            hasDivider: true,
-            isUnavailable: false,
-          ),
-
-          // Row 2: Sat (Node 10:3975)
-          _buildAvailabilityRow(
-            day: 'Sat',
-            time: '10:00 - 14:00',
-            hasDivider: true,
-            isUnavailable: false,
-          ),
-
-          // Row 3: Sun (Node 10:3980)
-          _buildAvailabilityRow(
-            day: 'Sun',
-            time: 'Unavailable',
-            hasDivider: false,
-            isUnavailable: true,
-          ),
+          if (_liveScheduleRows.isEmpty)
+            _buildAvailabilityRow(
+              day: 'Schedule',
+              time: 'No upcoming slots configured',
+              hasDivider: false,
+              isUnavailable: true,
+            )
+          else
+            for (int i = 0; i < _liveScheduleRows.length; i++)
+              _buildAvailabilityRow(
+                day: _liveScheduleRows[i]['day'] ?? '',
+                time: _liveScheduleRows[i]['time'] ?? '',
+                hasDivider: i < _liveScheduleRows.length - 1,
+                isUnavailable: false,
+              ),
         ],
       ),
     );
@@ -1160,7 +1317,7 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text('Sign Out'),
         content: const Text(
-          'Are you sure you want to sign out of CAREiD Doctor?',
+          'Are you sure you want to sign out of CareID Doctor?',
         ),
         actions: [
           TextButton(

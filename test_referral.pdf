@@ -1,0 +1,141 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 2374 >>
+stream
+BT
+/F2 16 Tf
+50 780 Td
+(CAREID CLINICAL REFERRAL DOSSIER) Tj
+-50 -780 Td
+/F1 8 Tf
+50 754 Td
+(CareID Health Network   Generated: Mon, 30 Nov 2026 19:36:34 GMT   Confidential Medical Record) Tj
+-50 -754 Td
+/F2 12 Tf
+50 726 Td
+(CLINICAL REFERRAL DOSSIER: #REF-2026-00012) Tj
+-50 -726 Td
+/F2 10 Tf
+50 710 Td
+(Referral ID: 930107c1-8453-441a-a9c3-cd0e384768a8 | Status: SUBMITTED | Priority: URGENT) Tj
+-50 -710 Td
+/F1 9 Tf
+50 695 Td
+(Created Date: Mon, 30 Nov 2026 19:36:04 GMT) Tj
+-50 -695 Td
+/F1 8 Tf
+50 681 Td
+(Clinical Access Scope: REFERRAL_ONLY) Tj
+-50 -681 Td
+/F2 12 Tf
+50 654 Td
+(PATIENT INFORMATION) Tj
+-50 -654 Td
+/F2 10 Tf
+50 638 Td
+(Full Name: biswaswagat) Tj
+-50 -638 Td
+/F1 9 Tf
+50 623 Td
+(Patient ID / MRN: PT-1795663524689 | Gender: MALE | DOB: Fri Mar 16) Tj
+-50 -623 Td
+/F1 8 Tf
+50 609 Td
+(Contact Phone: N/A | Email: N/A) Tj
+-50 -609 Td
+/F2 12 Tf
+50 582 Td
+(REFERRING PROVIDER & FACILITY) Tj
+-50 -582 Td
+/F2 9 Tf
+50 566 Td
+(Referring Clinician: Dr. Dr. doctor test) Tj
+-50 -566 Td
+/F1 9 Tf
+50 552 Td
+(Originating Facility: Metro General Hospital) Tj
+-50 -552 Td
+/F2 12 Tf
+50 524 Td
+(RECEIVING SPECIALIST & FACILITY) Tj
+-50 -524 Td
+/F2 9 Tf
+50 508 Td
+(Consultant Specialist: Dr. Dr. Sarah Jenkins, MD) Tj
+-50 -508 Td
+/F1 9 Tf
+50 494 Td
+(Receiving Facility: Metro General Hospital) Tj
+-50 -494 Td
+/F2 12 Tf
+50 466 Td
+(CLINICAL INDICATION & SUMMARY) Tj
+-50 -466 Td
+/F2 9 Tf
+50 450 Td
+(Reason for Referral: Suspected severe CAD and ischemic episodes) Tj
+-50 -450 Td
+/F1 8 Tf
+50 436 Td
+(Clinical Summary: Patient presents with chest tightness upon exertion. Abnormal stress test. Requesting cardiology consult.) Tj
+-50 -436 Td
+/F2 12 Tf
+50 409 Td
+(ATTACHED CLINICAL DOCUMENTS) Tj
+-50 -409 Td
+/F1 8 Tf
+55 393 Td
+(1. sample.pdf \(application/pdf - 18 KB\) - Attached: 2026-11-30) Tj
+-55 -393 Td
+/F1 8 Tf
+55 380 Td
+(2. scaled_redmi_doc_viewer2.png \(image/png - 113 KB\) - Attached: 2026-11-30) Tj
+-55 -380 Td
+/F2 12 Tf
+50 353 Td
+(ACTIVITY TIMELINE & AUDIT TRAIL) Tj
+-50 -353 Td
+/F1 8 Tf
+55 337 Td
+(  [2026-11-30 19:36] Status: SUBMITTED - Initial Referral Creation) Tj
+-55 -337 Td
+/F1 8 Tf
+50 324 Td
+(Confidentiality Notice: Protected Health Information \(PHI\). Transmission strictly governed by CareID clinical protocols.) Tj
+-50 -324 Td
+/F1 8 Tf
+50 40 Td
+(CareID Digital Clinical System   ISO 27799 / HIPAA Compliant   Verified Digital Document) Tj
+-50 -40 Td
+ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000257 00000 n 
+0000000327 00000 n 
+0000000402 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+2827
+%%EOF

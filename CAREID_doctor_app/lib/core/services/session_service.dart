@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/painting.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class SessionService {
@@ -23,6 +24,23 @@ class SessionService {
   SharedPreferences? _prefs;
   Completer<void>? _initCompleter;
   String? _cachedAccessToken;
+  static final List<void Function()> _sessionResetListeners = [];
+
+  static void registerSessionResetListener(void Function() listener) {
+    if (!_sessionResetListeners.contains(listener)) {
+      _sessionResetListeners.add(listener);
+    }
+  }
+
+  void _notifySessionReset() {
+    for (final cb in _sessionResetListeners) {
+      cb();
+    }
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+    } catch (_) {}
+  }
 
   String? get cachedAccessToken => _cachedAccessToken;
 
@@ -47,7 +65,11 @@ class SessionService {
     required String refreshToken,
   }) async {
     await init();
+    final tokenChanged = _cachedAccessToken != accessToken;
     _cachedAccessToken = accessToken;
+    if (tokenChanged) {
+      _notifySessionReset();
+    }
     await Future.wait([
       if (_prefs != null) _prefs!.setString(_keyAccessToken, accessToken),
       if (_prefs != null) _prefs!.setString(_keyRefreshToken, refreshToken),
@@ -193,6 +215,7 @@ class SessionService {
 
   Future<void> clearSession() async {
     _cachedAccessToken = null;
+    _notifySessionReset();
     await init();
     if (_prefs == null) return;
     await Future.wait([

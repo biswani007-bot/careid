@@ -112,6 +112,9 @@ class DemoPatientProfileStore extends ChangeNotifier {
   // Extended clinical, dashboard & preference fields from /patients/me/full & /patients/me/dashboard
   List<String> _knownAllergies = const [];
   List<String> _chronicConditions = const [];
+  List<Map<String, dynamic>> _currentMedications = const [];
+  List<Map<String, dynamic>> _previousSurgeries = const [];
+  List<String> _familyHealthHistory = const [];
   String _emergencyContactName = '';
   String _emergencyContactRelationship = '';
   String _emergencyContactPhone = '';
@@ -142,6 +145,9 @@ class DemoPatientProfileStore extends ChangeNotifier {
 
   List<String> get knownAllergies => List.unmodifiable(_knownAllergies);
   List<String> get chronicConditions => List.unmodifiable(_chronicConditions);
+  List<Map<String, dynamic>> get currentMedications => List.unmodifiable(_currentMedications);
+  List<Map<String, dynamic>> get previousSurgeries => List.unmodifiable(_previousSurgeries);
+  List<String> get familyHealthHistory => List.unmodifiable(_familyHealthHistory);
   String get emergencyContactName => _emergencyContactName;
   String get emergencyContactRelationship => _emergencyContactRelationship;
   String get emergencyContactPhone => _emergencyContactPhone;
@@ -344,6 +350,26 @@ class DemoPatientProfileStore extends ChangeNotifier {
             : const [];
         _chronicConditions = (map['chronicConditions'] is List)
             ? (map['chronicConditions'] as List)
+                .map((e) => e.toString())
+                .where((e) => e.trim().isNotEmpty)
+                .toList()
+            : const [];
+        _currentMedications = (map['currentMedications'] is List)
+            ? (map['currentMedications'] as List)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+            : const [];
+        _previousSurgeries = (map['previousSurgeries'] is List)
+            ? (map['previousSurgeries'] as List)
+                .map((e) => e is Map
+                    ? Map<String, dynamic>.from(e)
+                    : <String, dynamic>{'name': e.toString()})
+                .where((e) => (e['name'] ?? '').toString().trim().isNotEmpty)
+                .toList()
+            : const [];
+        _familyHealthHistory = (map['familyHealthHistory'] is List)
+            ? (map['familyHealthHistory'] as List)
                 .map((e) => e.toString())
                 .where((e) => e.trim().isNotEmpty)
                 .toList()

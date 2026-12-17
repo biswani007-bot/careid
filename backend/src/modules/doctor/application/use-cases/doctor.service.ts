@@ -127,6 +127,14 @@ export class DoctorService {
         verificationStatus: doc.verificationStatus,
         createdAt: doc.createdAt.toISOString(),
       })) || [],
+      facilities: Array.isArray(d.facilities)
+        ? d.facilities.map((f: any) => ({
+            id: f.id,
+            facilityId: f.facilityId,
+            facilityName: f.facility?.name || f.facilityName || undefined,
+            isPrimary: Boolean(f.isPrimary),
+          }))
+        : undefined,
       createdAt: d.createdAt.toISOString(),
       updatedAt: d.updatedAt.toISOString(),
     };
@@ -329,11 +337,60 @@ export class DoctorService {
       }
 
       if (!isSuperAdmin && !isAdmin) {
-        if ((dto as any).clinicalPracticeType !== undefined) {
-          throw new ForbiddenException(
-            'Clinicians are strictly prohibited from altering their clinical practice type or authorization scope',
-          );
+        const protectedFields = [
+          'clinicalPracticeType',
+          'verificationStatus',
+          'verificationNotes',
+          'verifiedBy',
+          'verifiedAt',
+          'registrationNumber',
+          'licenseNumber',
+          'providerIdentifier',
+          'medicalCouncil',
+          'isDeleted',
+          'deletedAt',
+          'userId',
+        ];
+        for (const field of protectedFields) {
+          if ((dto as any)[field] !== undefined) {
+            throw new ForbiddenException(
+              `Clinicians are not authorized to modify protected credential or administrative field: ${field}`,
+            );
+          }
         }
+      }
+    }
+
+    if (dto.yearsOfExperience !== undefined) {
+      const yrs = Number(dto.yearsOfExperience);
+      if (!Number.isFinite(yrs) || !Number.isInteger(yrs) || yrs < 0 || yrs > 80) {
+        throw new BadRequestException(
+          'yearsOfExperience must be a whole number between 0 and 80',
+        );
+      }
+    }
+
+    if (dto.professionalSummary !== undefined && dto.professionalSummary !== null) {
+      if (String(dto.professionalSummary).trim().length > 2000) {
+        throw new BadRequestException(
+          'professionalSummary must not exceed 2000 characters',
+        );
+      }
+    }
+
+    if ((dto as any).biography !== undefined && (dto as any).biography !== null) {
+      if (String((dto as any).biography).trim().length > 2000) {
+        throw new BadRequestException(
+          'biography must not exceed 2000 characters',
+        );
+      }
+    }
+
+    if (dto.primarySpecialization !== undefined) {
+      if (String(dto.primarySpecialization).trim().length < 2) {
+        throw new BadRequestException(
+          'primarySpecialization must be at least 2 characters',
+        );
       }
     }
 
@@ -866,7 +923,8 @@ export class DoctorService {
     }
 
     const title = String(r.title || '');
-    if (/\b(veterinary|animal\s+clinic|animal\s+hospital)\b/i.test(title)) {
+    const facilityNames = encounters.map((e) => String(e?.facilityName || '')).join(' ');
+    if (/\b(veterinary|animal\s+clinic|animal\s+hospital)\b/i.test(`${title} ${facilityNames}`)) {
       return true;
     }
 
@@ -1790,7 +1848,7 @@ export class DoctorService {
       return {
         id: p.id,
         userId: p.userId,
-        patientNumber: p.user?.phone || p.id,
+        patientNumber: p.patientNumber || p.id,
         firstName: p.firstName ?? null,
         lastName: p.lastName ?? null,
         dateOfBirth: dob,
@@ -1842,7 +1900,7 @@ export class DoctorService {
         fmSubjects.push({
           id: pp?.id || appt.patientProfileId,
           userId: pp?.userId || '',
-          patientNumber: pp?.user?.phone || fm.id,
+          patientNumber: pp?.patientNumber || fm.id,
           firstName: fm.fullName,
           lastName: '',
           dateOfBirth: null,
@@ -2125,7 +2183,7 @@ export class DoctorService {
     return {
       id: fullPatient.id,
       userId: fullPatient.userId,
-      patientNumber: fullPatient.user?.phone || fullPatient.id,
+      patientNumber: fullPatient.patientNumber || fullPatient.id,
       firstName: fullPatient.firstName ?? null,
       lastName: fullPatient.lastName ?? null,
       dateOfBirth: fullPatient.dateOfBirth ? new Date(fullPatient.dateOfBirth).toISOString().split('T')[0] : null,
@@ -2159,6 +2217,9 @@ export class DoctorService {
       knownAllergies: fullPatient.knownAllergies || [],
       chronicConditions: fullPatient.chronicConditions || [],
       disabilities: fullPatient.disabilities || [],
+      currentMedications: Array.isArray(fullPatient.currentMedications) ? fullPatient.currentMedications : [],
+      previousSurgeries: Array.isArray(fullPatient.previousSurgeries) ? fullPatient.previousSurgeries : [],
+      familyHealthHistory: Array.isArray(fullPatient.familyHealthHistory) ? fullPatient.familyHealthHistory : [],
       prefContactMethod: fullPatient.prefContactMethod ?? null,
       emergencyContact: (() => {
         const primaryEc = fullPatient.emergencyContact || fullPatient.emergencyContacts?.[0];

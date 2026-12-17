@@ -1,11 +1,61 @@
 import 'package:flutter/material.dart';
+import '../constants/api_constants.dart';
 import '../services/session_service.dart';
 
 class PatientAvatarHelper {
-  /// Returns a clean, consistent initials string (e.g. "BW", "JD", "P")
+  /// Returns a clean, consistent initials string (e.g. "BW", "JD", "SJ", "P")
   static String getInitials(String name) {
-    if (name.trim().isEmpty) return '?';
-    final parts = name.trim().split(RegExp(r'\s+'));
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return '?';
+
+    const leadingTitles = {'dr', 'mr', 'ms', 'mrs', 'miss', 'prof', 'rev'};
+    const trailingCreds = {
+      'md',
+      'do',
+      'dvm',
+      'phd',
+      'mbbs',
+      'dds',
+      'dmd',
+      'od',
+      'np',
+      'pa',
+      'rn',
+      'facp',
+      'facs',
+      'mph',
+      'ms',
+      'jr',
+      'sr',
+      'ii',
+      'iii',
+    };
+
+    final rawParts = trimmed
+        .split(RegExp(r'[\s,]+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (rawParts.isEmpty) return '?';
+
+    final cleaned = List<String>.from(rawParts);
+    while (cleaned.length > 1) {
+      final norm = cleaned.first.replaceAll('.', '').toLowerCase();
+      if (leadingTitles.contains(norm)) {
+        cleaned.removeAt(0);
+      } else {
+        break;
+      }
+    }
+    while (cleaned.length > 1) {
+      final norm = cleaned.last.replaceAll('.', '').toLowerCase();
+      if (trailingCreds.contains(norm)) {
+        cleaned.removeLast();
+      } else {
+        break;
+      }
+    }
+
+    final parts = cleaned.isNotEmpty ? cleaned : rawParts;
     if (parts.length == 1) {
       return parts[0].isNotEmpty ? parts[0].substring(0, 1).toUpperCase() : '?';
     }
@@ -16,7 +66,9 @@ class PatientAvatarHelper {
 
   /// Formats raw clinical enum strings to human-readable strings
   static String formatGender(String? rawGender) {
-    if (rawGender == null || rawGender.isEmpty) return 'Not Specified';
+    if (rawGender == null || rawGender.trim().isEmpty || rawGender.trim().toUpperCase() == 'UNKNOWN') {
+      return 'Not recorded';
+    }
     final g = rawGender.toUpperCase();
     if (g == 'MALE') return 'Male';
     if (g == 'FEMALE') return 'Female';
@@ -61,19 +113,28 @@ class PatientAvatarHelper {
     return '--';
   }
 
-  /// Resolves a backend photo path or URL into a full HTTP URL.
+  /// Resolves a backend photo path or URL into a full HTTP URL using the
+  /// active [ApiConstants.baseUrl] origin.
   /// Returns null for empty values or hardcoded asset paths.
   static String? resolvePhotoUrl(String? rawUrl) {
     if (rawUrl == null) return null;
     final trimmed = rawUrl.trim();
-    if (trimmed.isEmpty || trimmed.startsWith('assets/')) return null;
+    if (trimmed.isEmpty ||
+        trimmed.startsWith('assets/') ||
+        trimmed.toLowerCase() == 'null') {
+      return null;
+    }
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return trimmed;
     }
+    final baseUri = Uri.tryParse(ApiConstants.baseUrl);
+    final origin = (baseUri != null && baseUri.hasScheme && baseUri.host.isNotEmpty)
+        ? '${baseUri.scheme}://${baseUri.host}${baseUri.hasPort ? ':${baseUri.port}' : ''}'
+        : 'http://127.0.0.1:3001';
     if (trimmed.startsWith('/')) {
-      return 'http://127.0.0.1:3001$trimmed';
+      return '$origin$trimmed';
     }
-    return 'http://127.0.0.1:3001/api/v1/$trimmed';
+    return '${ApiConstants.baseUrl}/$trimmed';
   }
 
   /// Builds a neutral CircleAvatar with initials or authenticated real network image.
@@ -115,6 +176,7 @@ class PatientAvatarHelper {
       return ClipOval(
         child: Image.network(
           fullUrl,
+          key: ValueKey('$fullUrl|${token ?? ''}'),
           headers: headers,
           width: radius * 2,
           height: radius * 2,

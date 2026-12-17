@@ -171,6 +171,15 @@ export class DoctorPatientDetailDto extends DoctorPatientSummaryDto {
   @ApiProperty({ example: [], type: [String] })
   disabilities!: string[];
 
+  @ApiPropertyOptional({ type: Array, default: [] })
+  currentMedications?: any[];
+
+  @ApiPropertyOptional({ type: Array, default: [] })
+  previousSurgeries?: any[];
+
+  @ApiPropertyOptional({ type: [String], default: [] })
+  familyHealthHistory?: string[];
+
   @ApiProperty({ example: 'PHONE', nullable: true })
   prefContactMethod!: string | null;
 

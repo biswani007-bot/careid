@@ -51,6 +51,11 @@ export class PatientSurgeryItemDto {
   @IsString()
   year?: string;
 
+  @ApiProperty({ example: 'March', required: false })
+  @IsOptional()
+  @IsString()
+  month?: string;
+
   @ApiProperty({ required: false })
   @IsOptional()
   @IsString()

@@ -85,6 +85,49 @@ class _MedicalInformationSummaryPageState
                     _buildMedicalConditionsCard(store),
                     const SizedBox(height: 16),
 
+                    // Current Medications
+                    _buildReportedClinicalListCard(
+                      title: 'CURRENT MEDICATIONS',
+                      icon: Icons.medication_outlined,
+                      emptyText: 'No current medications recorded',
+                      items: store.currentMedications.map((m) {
+                        final name = (m['name'] ?? '').toString().trim();
+                        final sched = (m['schedule'] ?? '').toString().trim();
+                        final extra = [m['dosage'], m['frequency'], m['timing']]
+                            .where((v) => v != null && v.toString().trim().isNotEmpty)
+                            .join(' • ');
+                        final sub = sched.isNotEmpty ? sched : extra;
+                        return sub.isNotEmpty ? '$name — $sub' : name;
+                      }).where((s) => s.isNotEmpty).toList(),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Previous Surgeries
+                    _buildReportedClinicalListCard(
+                      title: 'SURGICAL HISTORY',
+                      icon: Icons.medical_services_outlined,
+                      emptyText: 'No previous surgeries recorded',
+                      items: store.previousSurgeries.map((s) {
+                        final name = (s['name'] ?? '').toString().trim();
+                        final month = (s['month'] ?? '').toString().trim();
+                        final year = (s['year'] ?? '').toString().trim();
+                        if (month.isNotEmpty && year.isNotEmpty) return '$name ($month $year)';
+                        if (year.isNotEmpty) return '$name ($year)';
+                        if (month.isNotEmpty) return '$name ($month)';
+                        return name;
+                      }).where((s) => s.isNotEmpty).toList(),
+                    ),
+                    const SizedBox(height: 16),
+
+                    // Family Health History
+                    _buildReportedClinicalListCard(
+                      title: 'FAMILY HEALTH HISTORY',
+                      icon: Icons.family_restroom_outlined,
+                      emptyText: 'No family health history recorded',
+                      items: store.familyHealthHistory,
+                    ),
+                    const SizedBox(height: 16),
+
                     // Bento Grid Item 4: Primary Physician
                     _buildPrimaryPhysicianCard(context),
                     const SizedBox(height: 16),
@@ -567,6 +610,93 @@ class _MedicalInformationSummaryPageState
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReportedClinicalListCard({
+    required String title,
+    required IconData icon,
+    required String emptyText,
+    required List<String> items,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.9),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFCBC4D4)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEFF4FF),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: const Color(0xFF28006D), size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: const Color(0xFF494552),
+                    letterSpacing: 0.28,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (items.isEmpty)
+            Text(
+              emptyText,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                color: const Color(0xFF7A7583),
+              ),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: items
+                  .map(
+                    (item) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEFF4FF),
+                        borderRadius: BorderRadius.circular(9999),
+                      ),
+                      child: Text(
+                        item,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF28006D),
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
         ],
       ),
     );

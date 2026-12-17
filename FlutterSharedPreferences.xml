@@ -1,0 +1,15 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <string name="flutter.careid_doctor_access_token">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIzZDJlZWU0MC0wZjE1LTRjOTAtOTI5NS0yNWI3NzJhMmJmY2IiLCJwaG9uZSI6Iis5MTgxMTQ1NTIyODgiLCJzZXNzaW9uSWQiOiIwMjRjOTI0NS1mYzFmLTRiMTQtODVlNS1mYzNmMzY2MjIwYzMiLCJyb2xlcyI6WyJET0NUT1IiXSwicGVybWlzc2lvbnMiOlsicmVhZDpwcm9maWxlIiwicmVhZDpyZXBvcnRzIiwid3JpdGU6cmVwb3J0cyIsInJlYWQ6aGVhbHRoLWNhcmQiLCJ2ZXJpZnk6aGVhbHRoLWNhcmQiLCJyZWFkOnNlbGYtYXVkaXQiXSwiaWF0IjoxNzk2MDYwNTE1LCJleHAiOjE3OTYwNjE0MTV9.OwtGfZsmbssMixJextut9yWbm2oQ7uYdUI_0b2ESXsk</string>
+    <string name="flutter.careid_doctor_refresh_token">eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIzZDJlZWU0MC0wZjE1LTRjOTAtOTI5NS0yNWI3NzJhMmJmY2IiLCJzZXNzaW9uSWQiOiIwMjRjOTI0NS1mYzFmLTRiMTQtODVlNS1mYzNmMzY2MjIwYzMiLCJqdGkiOiI3NDg4OWUyNS05NWE0LTQ4YTItOTNjZi1iMzY0ZDIyN2M4YmUiLCJ0eXBlIjoicmVmcmVzaCIsImlhdCI6MTc5NjA2MDUxNSwiZXhwIjoxNzk2NjY1MzE1fQ.jPTm_XMhjARx3_ut2iwiwoevJYMVqhuhUxwpDObcGek</string>
+    <string name="flutter.careid_doctor_practice_type">HUMAN_HEALTHCARE</string>
+    <string name="flutter.careid_doctor_user_id">3d2eee40-0f15-4c90-9295-25b772a2bfcb</string>
+    <string name="flutter.careid_doctor_profile_id">034f0173-0787-47fd-862a-faec568ab2aa</string>
+    <string name="flutter.careid_doctor_name">Dr. doctor test</string>
+    <string name="flutter.careid_doctor_license">MED-REG-MD - 85246</string>
+    <string name="flutter.careid_doctor_phone">+918114552288</string>
+    <string name="flutter.careid_doctor_roles">VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIGxpc3Qu![&quot;DOCTOR&quot;]</string>
+    <string name="flutter.careid_doctor_specialization">Oncology</string>
+    <string name="flutter.careid_recent_patient_ids">VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIGxpc3Qu![&quot;fe398232-7c19-49af-adc0-ec26d71d8aec&quot;,&quot;3896bc97-bd3b-40ae-80c1-0cc0455ca3a4&quot;,&quot;b0756cad-5336-46ac-9dee-744bfc079696&quot;,&quot;d83c4328-ea4d-4d06-9ca9-345420cf3073&quot;,&quot;7c3b5879-cc0e-4269-9b27-78ee4c788b38&quot;]</string>
+    <string name="flutter.careid_doctor_permissions">VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIGxpc3Qu![&quot;read:profile&quot;,&quot;read:reports&quot;,&quot;write:reports&quot;,&quot;read:health-card&quot;,&quot;verify:health-card&quot;,&quot;read:self-audit&quot;]</string>
+</map>

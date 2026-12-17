@@ -118,10 +118,14 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
               p['age'],
               p['dateOfBirth'] ?? p['dob'],
             );
-            final rawGender = p['gender']?.toString() ?? 'Unknown';
-            final rawBloodGroup = p['bloodGroup']?.toString() ?? p['bloodType']?.toString() ?? 'O+';
-            final careId = p['mrn']?.toString() ?? p['patientNumber']?.toString() ??
-                (p['id'] != null ? 'CID-${p['id'].toString().substring(0, 4).toUpperCase()}' : 'CID-0000');
+            final rawGender = p['gender']?.toString() ?? '';
+            final rawBloodGroup = p['bloodGroup']?.toString() ?? p['bloodType']?.toString() ?? '';
+            final rawCareId = p['patientNumber']?.toString().trim() ?? p['mrn']?.toString().trim() ?? '';
+            final careId = (rawCareId.isNotEmpty && !rawCareId.startsWith('+'))
+                ? rawCareId
+                : (p['id'] != null && p['id'].toString().length >= 6
+                    ? 'PT-${p['id'].toString().substring(0, 6).toUpperCase()}'
+                    : 'Unavailable');
             final photoUrl = p['photoUrl']?.toString() ??
                 p['profilePhotoUrl']?.toString() ??
                 p['avatarUrl']?.toString() ??
@@ -797,7 +801,7 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'HV-ID: ${patient.careId}',
+                                  'CareID: ${patient.careId}',
                                   style: const TextStyle(
                                     fontFamily: 'Plus Jakarta Sans',
                                     fontSize: 12,
@@ -846,34 +850,33 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
 
                       const SizedBox(height: 16),
 
-                      // 2. Middle Row: 3 Bento Boxes (Internal Rating, Age/Gender, Blood Group)
+                      // 2. Middle Row: Bento Boxes (Species for Vet, Age/Gender, Blood Group)
                       Row(
                         children: [
-                          // Internal Rating Box (Node 10:1192: width 105)
-                          Container(
-                            width: 105,
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF3F4F5),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _isVet ? 'SPECIES' : 'INTERNAL RATING',
-                                  style: const TextStyle(
-                                    fontFamily: 'Plus Jakarta Sans',
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFF7A7583),
-                                    letterSpacing: 0.5,
-                                    height: 1.5,
+                          if (_isVet) ...[
+                            Container(
+                              width: 105,
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF3F4F5),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'SPECIES',
+                                    style: TextStyle(
+                                      fontFamily: 'Plus Jakarta Sans',
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF7A7583),
+                                      letterSpacing: 0.5,
+                                      height: 1.5,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 4),
-                                if (_isVet)
-                                  const Text(
+                                  SizedBox(height: 4),
+                                  Text(
                                     'Animal',
                                     style: TextStyle(
                                       fontFamily: 'Plus Jakarta Sans',
@@ -882,27 +885,12 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                                       color: Color(0xFF006971),
                                     ),
                                     overflow: TextOverflow.ellipsis,
-                                  )
-                                else
-                                  Row(
-                                    children: List.generate(
-                                      5,
-                                      (index) => Padding(
-                                        padding: EdgeInsets.only(
-                                          right: index < 4 ? 4 : 0,
-                                        ),
-                                        child: const Icon(
-                                          Icons.star_rounded,
-                                          size: 14,
-                                          color: Color(0xFFFFB800),
-                                        ),
-                                      ),
-                                    ),
                                   ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
+                            const SizedBox(width: 12),
+                          ],
 
                           // Age/Gender Box
                           Expanded(
@@ -929,8 +917,8 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                                   const SizedBox(height: 2),
                                   Text(
                                     _isVet
-                                        ? patient.gender
-                                        : '${patient.age > 0 ? "${patient.age}y" : "--"} / ${patient.gender}',
+                                        ? (patient.gender.isNotEmpty ? patient.gender : 'Not recorded')
+                                        : '${patient.age > 0 ? "${patient.age}y" : "Age unavailable"} / ${patient.gender.isNotEmpty ? patient.gender : "Not recorded"}',
                                     style: const TextStyle(
                                       fontFamily: 'Plus Jakarta Sans',
                                       fontSize: 16,

@@ -1247,6 +1247,8 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
         return [
           _buildClinicalAlertsCard(patient),
           const SizedBox(height: 16),
+          _buildPatientReportedClinicalHistoryCard(),
+          const SizedBox(height: 16),
           _buildOtherRelevantInfoCard(patient),
           const SizedBox(height: 16),
           _buildLatestVitalsSection(),
@@ -2140,6 +2142,155 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
     );
   }
 
+  Widget _buildPatientReportedClinicalHistoryCard() {
+    final detail = _patientDetail;
+    if (detail == null) return const SizedBox.shrink();
+
+    final conditions = (detail['chronicConditions'] is List)
+        ? (detail['chronicConditions'] as List)
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+
+    final medications = (detail['currentMedications'] is List)
+        ? (detail['currentMedications'] as List)
+            .whereType<Map>()
+            .map((m) {
+              final name = m['name']?.toString().trim() ?? '';
+              if (name.isEmpty) return '';
+              final parts = [
+                m['strength']?.toString().trim() ?? '',
+                m['dosage']?.toString().trim() ?? '',
+                m['frequency']?.toString().trim() ?? '',
+                m['timing']?.toString().trim() ?? '',
+              ].where((s) => s.isNotEmpty).toList();
+              return parts.isEmpty ? name : '$name (${parts.join(' • ')})';
+            })
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+
+    final surgeries = (detail['previousSurgeries'] is List)
+        ? (detail['previousSurgeries'] as List)
+            .whereType<Map>()
+            .map((s) {
+              final name = s['name']?.toString().trim() ?? '';
+              if (name.isEmpty) return '';
+              final month = s['month']?.toString().trim() ?? '';
+              final year = s['year']?.toString().trim() ?? '';
+              if (month.isNotEmpty && month != 'Unknown' && year.isNotEmpty) {
+                return '$name ($month $year)';
+              }
+              if (year.isNotEmpty) return '$name ($year)';
+              if (month.isNotEmpty && month != 'Unknown') return '$name ($month)';
+              return name;
+            })
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+
+    final familyHistory = (detail['familyHealthHistory'] is List)
+        ? (detail['familyHealthHistory'] as List)
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : <String>[];
+
+    if (conditions.isEmpty &&
+        medications.isEmpty &&
+        surgeries.isEmpty &&
+        familyHistory.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    Widget buildSection(String title, List<String> items) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF494552),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: items
+                  .map(
+                    (item) => Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF3F4F6),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE5E7EB)),
+                      ),
+                      child: Text(
+                        item,
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF191C1D),
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
+      ),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.fact_check_outlined, size: 18, color: Color(0xFF28006D)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Patient-Reported Clinical History',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF191C1D),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (conditions.isNotEmpty) buildSection('Medical History', conditions),
+          if (medications.isNotEmpty)
+            buildSection('Current Medications (Patient-Reported)', medications),
+          if (surgeries.isNotEmpty) buildSection('Previous Surgeries', surgeries),
+          if (familyHistory.isNotEmpty)
+            buildSection('Family Health History', familyHistory),
+        ],
+      ),
+    );
+  }
+
   // ==========================================
   // CARD 3: OTHER RELEVANT INFO (Node 10:1728)
   // ==========================================
@@ -2196,12 +2347,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
 
           const SizedBox(height: 10),
 
-          // 3. Behaviour Row (Node 10:1742)
-          _buildInfoRow(label: 'Behaviour', pillText: 'Normal'),
-
-          const SizedBox(height: 10),
-
-          // 4. Blood Type Row (Node 10:1747)
+          // 3. Blood Type Row (Node 10:1747)
           Builder(
             builder: (context) {
               final bloodGroupText = _formatBloodGroup(patient.bloodGroup);

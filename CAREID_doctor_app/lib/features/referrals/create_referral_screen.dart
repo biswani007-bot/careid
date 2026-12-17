@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/services/session_service.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/models/api_models.dart';
@@ -150,9 +152,18 @@ class _CreateReferralScreenState extends State<CreateReferralScreen> {
     });
     try {
       final results = await DoctorService().searchDoctors(query.trim());
+      final currentDoctorId = await SessionService().getDoctorId();
+      final filtered = results
+          .where(
+            (d) =>
+                currentDoctorId == null ||
+                currentDoctorId.isEmpty ||
+                d.id != currentDoctorId,
+          )
+          .toList();
       if (mounted) {
         setState(() {
-          _searchResults = results;
+          _searchResults = filtered;
           _isSearchingDoctors = false;
         });
       }
@@ -175,10 +186,10 @@ class _CreateReferralScreenState extends State<CreateReferralScreen> {
   }
 
   Future<void> _submitReferral() async {
-    if (!_hasSelectedDoctor) {
+    if (!_hasSelectedDoctor || _doctorId.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Please select a specialist before sending the referral.'),
+          content: Text('Please select a receiving doctor before sending the referral.'),
           backgroundColor: Color(0xFFBA1A1A),
         ),
       );
@@ -484,7 +495,7 @@ class _CreateReferralScreenState extends State<CreateReferralScreen> {
                     height: 22.05,
                     fit: BoxFit.contain,
                     errorBuilder: (_, _, _) => const Text(
-                      'CAREiD',
+                      'CareID',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 20,
@@ -518,26 +529,7 @@ class _CreateReferralScreenState extends State<CreateReferralScreen> {
                         ),
                       ],
                     ),
-                    child: ClipOval(
-                      child: Image.asset(
-                        'assets/images/doctor_sarah_jenkins.png',
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(
-                          color: const Color(0xFFEADDFF),
-                          child: const Center(
-                            child: Text(
-                              'DR',
-                              style: TextStyle(
-                                fontFamily: 'Plus Jakarta Sans',
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF28006D),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                    child: const DoctorAvatarWidget(size: 36),
                   ),
                 ),
               ],
@@ -918,44 +910,36 @@ class _CreateReferralScreenState extends State<CreateReferralScreen> {
             ),
           )
         else
-          GestureDetector(
-            key: const Key('create_referral_select_default_doctor_button'),
-            onTap: () {
-              setState(() {
-                _hasSelectedDoctor = true;
-                _doctorId = '771bee09-3092-4599-9e76-fc31f97f7d05';
-                _doctorName = 'Dr. Sarah Jenkins, MD';
-                _doctorSpecialty = 'Cardiology • Metro General Hospital';
-              });
-            },
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: const Color(0x4DCBC4D4),
-                  width: 1,
-                ),
+          Container(
+            key: const Key('create_referral_select_doctor_prompt'),
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: const Color(0x4DCBC4D4),
+                width: 1,
               ),
-              child: const Row(
-                children: [
-                  Icon(
-                    Icons.add_circle_outline_rounded,
-                    color: Color(0xFF28006D),
-                  ),
-                  SizedBox(width: 12),
-                  Text(
-                    'Tap to re-select Dr. Sarah Jenkins, MD',
+            ),
+            child: const Row(
+              children: [
+                Icon(
+                  Icons.person_search_outlined,
+                  color: Color(0xFF494552),
+                ),
+                SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'Search above to select a receiving doctor',
                     style: TextStyle(
                       fontFamily: 'Plus Jakarta Sans',
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
-                      color: Color(0xFF28006D),
+                      color: Color(0xFF494552),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
       ],

@@ -37,10 +37,17 @@ class _TermsPrivacyPolicyPageState extends State<TermsPrivacyPolicyPage> {
         raw = raw['data'];
       }
       if (raw is List) {
-        final parsed = raw
-            .whereType<Map>()
-            .map<Map<String, dynamic>>((e) => Map<String, dynamic>.from(e))
-            .toList();
+        final seenKeys = <String>{};
+        final parsed = <Map<String, dynamic>>[];
+        for (final item in raw.whereType<Map>()) {
+          final map = Map<String, dynamic>.from(item);
+          final type = (map['policyType'] ?? map['type'] ?? '').toString().toUpperCase().trim();
+          final version = (map['version'] ?? '').toString().trim();
+          final key = '$type::$version';
+          if (seenKeys.add(key)) {
+            parsed.add(map);
+          }
+        }
         setState(() {
           _policies = parsed;
           _isLoading = false;

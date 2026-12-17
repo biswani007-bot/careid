@@ -863,7 +863,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                 height: 22,
                 fit: BoxFit.contain,
                 errorBuilder: (_, _, _) => const Text(
-                  'CAREiD',
+                  'CareID',
                   style: TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 20,

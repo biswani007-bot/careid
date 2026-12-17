@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/services/record_view_history_service.dart';
 import '../../core/services/session_service.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
 import 'clinical_notes_parser.dart';
@@ -279,20 +280,7 @@ class _MedicalRecordDetailsScreenState
                       width: 1,
                     ),
                   ),
-                  child: ClipOval(
-                    child: Image.asset(
-                      'assets/images/doctor_profile_avatar_appbar.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        color: const Color(0xFFE8DDFF),
-                        child: const Icon(
-                          Icons.person,
-                          size: 20,
-                          color: Color(0xFF28006D),
-                        ),
-                      ),
-                    ),
-                  ),
+                  child: const DoctorAvatarWidget(size: 36),
                 ),
               ),
             ],

@@ -4,6 +4,7 @@ import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
 import '../../core/theme/app_responsive.dart';
+import '../../core/utils/app_version_helper.dart';
 import '../../data/services/careid_api_services.dart';
 
 /// Doctor Profile Screen — Pixel-perfect reproduction of Figma node 10:2982
@@ -35,6 +36,10 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
   String _liveSpecialty = '';
   String _liveLicense = '';
   String _liveHospital = '';
+  AppVersionInfo? _appVersionInfo;
+  int? _todayPatientsCount;
+  int? _completedCount;
+  int? _pendingCount;
 
   @override
   void initState() {
@@ -44,6 +49,63 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
     _liveLicense = widget.licenseNumber ?? '';
     _liveHospital = widget.hospitalName ?? '';
     _loadLiveDoctorProfile();
+    _loadAppVersion();
+    _loadProfileStats();
+  }
+
+  Future<void> _loadProfileStats() async {
+    try {
+      final appointments = await AppointmentService().getMyAppointments(
+        limit: 100,
+      );
+      final now = DateTime.now();
+      final todayStr =
+          '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      int today = 0;
+      int completed = 0;
+      int pending = 0;
+      for (final apt in appointments) {
+        final status = apt.status.toUpperCase();
+        String aptDateStr = apt.appointmentDate.length >= 10
+            ? apt.appointmentDate.substring(0, 10)
+            : '';
+        if (apt.startAtUtc != null && apt.startAtUtc!.isNotEmpty) {
+          final local = DateTime.tryParse(apt.startAtUtc!)?.toLocal();
+          if (local != null) {
+            aptDateStr =
+                '${local.year.toString().padLeft(4, '0')}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
+          }
+        }
+        if (aptDateStr == todayStr && status != 'CANCELLED') {
+          today++;
+        }
+        if (status == 'COMPLETED') {
+          completed++;
+        } else if (status == 'PENDING' ||
+            status == 'SCHEDULED' ||
+            status == 'CONFIRMED' ||
+            status == 'CHECKED_IN' ||
+            status == 'IN_PROGRESS') {
+          pending++;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _todayPatientsCount = today;
+        _completedCount = completed;
+        _pendingCount = pending;
+      });
+    } catch (_) {
+      // Keep '—' when stats cannot be loaded from backend.
+    }
+  }
+
+  Future<void> _loadAppVersion() async {
+    final info = await AppVersionHelper.getAppVersion();
+    if (!mounted || info == null) return;
+    setState(() {
+      _appVersionInfo = info;
+    });
   }
 
   Future<void> _loadLiveDoctorProfile() async {
@@ -72,6 +134,10 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
           } else if (profile.licenseNumber != null && profile.licenseNumber!.isNotEmpty) {
             _liveLicense = profile.licenseNumber!;
           }
+          if (profile.primaryFacilityName != null &&
+              profile.primaryFacilityName!.isNotEmpty) {
+            _liveHospital = profile.primaryFacilityName!;
+          }
         });
       }
     } catch (_) {}
@@ -81,16 +147,16 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
   Widget build(BuildContext context) {
     final doctorName = (widget.doctorName != null && widget.doctorName!.isNotEmpty)
         ? widget.doctorName!
-        : (_liveDoctorName.isNotEmpty ? _liveDoctorName : 'Dr. Richard  Malouf');
+        : (_liveDoctorName.isNotEmpty ? _liveDoctorName : 'Doctor');
     final specialty = (widget.specialty != null && widget.specialty!.isNotEmpty)
         ? widget.specialty!
-        : (_liveSpecialty.isNotEmpty ? _liveSpecialty : 'Senior Cardiologist');
+        : (_liveSpecialty.isNotEmpty ? _liveSpecialty : 'Specialty not specified');
     final licenseNumber = (widget.licenseNumber != null && widget.licenseNumber!.isNotEmpty)
         ? widget.licenseNumber!
-        : (_liveLicense.isNotEmpty ? _liveLicense : 'MED-884920-XC');
+        : (_liveLicense.isNotEmpty ? _liveLicense : '—');
     final hospitalName = (widget.hospitalName != null && widget.hospitalName!.isNotEmpty)
         ? widget.hospitalName!
-        : (_liveHospital.isNotEmpty ? _liveHospital : 'Metropolitan General Hospital');
+        : (_liveHospital.isNotEmpty ? _liveHospital : 'No primary hospital affiliated');
 
     return Scaffold(
       backgroundColor: const Color(0xFFFFF7ED),
@@ -152,11 +218,6 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                         licenseNumber: licenseNumber,
                         hospitalName: hospitalName,
                       ),
-                      const SizedBox(height: 24),
-
-                      // Action CTA Buttons (Node 10:3188)
-                      _buildActionButtons(context),
-
                       // Extra spacing for floating bottom navigation shell
                       SizedBox(height: AppResponsive.bottomNavClearance(context)),
                     ],
@@ -458,10 +519,10 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
-                      children: const [
+                      children: [
                         Text(
-                          '—',
-                          style: TextStyle(
+                          _todayPatientsCount?.toString() ?? '—',
+                          style: const TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
                             fontSize: 24,
                             fontWeight: FontWeight.w600,
@@ -469,8 +530,8 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                             height: 1.33,
                           ),
                         ),
-                        SizedBox(height: 4),
-                        Text(
+                        const SizedBox(height: 4),
+                        const Text(
                           "Today's\nPatients",
                           textAlign: TextAlign.center,
                           style: TextStyle(
@@ -498,10 +559,10 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 24),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
-                      children: const [
+                      children: [
                         Text(
-                          '—',
-                          style: TextStyle(
+                          _completedCount?.toString() ?? '—',
+                          style: const TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
                             fontSize: 24,
                             fontWeight: FontWeight.w600,
@@ -509,8 +570,8 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                             height: 1.33,
                           ),
                         ),
-                        SizedBox(height: 4),
-                        Text(
+                        const SizedBox(height: 4),
+                        const Text(
                           'Completed',
                           textAlign: TextAlign.center,
                           style: TextStyle(
@@ -557,10 +618,10 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                           child: Center(
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
-                              children: const [
+                              children: [
                                 Text(
-                                  '—',
-                                  style: TextStyle(
+                                  _pendingCount?.toString() ?? '—',
+                                  style: const TextStyle(
                                     fontFamily: 'Plus Jakarta Sans',
                                     fontSize: 24,
                                     fontWeight: FontWeight.w600,
@@ -801,9 +862,12 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
   // Health Vault 360 Doctor App v3.4.1 (Build 892)
   // ==========================================
   Widget _buildAppVersion() {
-    return const Center(
+    final versionText = _appVersionInfo != null
+        ? 'CareID Doctor App v${_appVersionInfo!.version}'
+        : 'CareID Doctor App';
+    return Center(
       child: Text(
-        'Health Vault 360 Doctor App v3.4.1 (Build 892)',
+        versionText,
         textAlign: TextAlign.center,
         style: TextStyle(
           fontFamily: 'Plus Jakarta Sans',
@@ -1160,9 +1224,9 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                               ),
                             ),
                             const SizedBox(height: 2),
-                            const Text(
-                              'Department of Cardiology • Primary',
-                              style: TextStyle(
+                            Text(
+                              '$specialty • Primary',
+                              style: const TextStyle(
                                 fontFamily: 'Plus Jakarta Sans',
                                 fontSize: 14,
                                 fontWeight: FontWeight.normal,
@@ -1227,7 +1291,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                       onTap: () {
                         Navigator.pushNamed(
                           context,
-                          AppRoutes.appointmentsOverview,
+                          AppRoutes.scheduleSlots,
                         );
                       },
                       child: const Text(
@@ -1245,15 +1309,9 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                 ),
                 const SizedBox(height: 14),
 
-                // Consultation days list with dividers
-                _buildDayRow('Monday', '09:00 AM - 05:00 PM'),
-                _buildDayRow('Tuesday', '09:00 AM - 05:00 PM'),
-                _buildDayRow('Wednesday', '09:00 AM - 01:00 PM'),
-                _buildDayRow('Thursday', '09:00 AM - 05:00 PM'),
-                _buildDayRow('Friday', '09:00 AM - 05:00 PM'),
                 _buildDayRow(
-                  'Weekend',
-                  'Off Duty',
+                  'Schedule',
+                  'Manage slots in Edit Schedule',
                   isOffDuty: true,
                   isLast: true,
                 ),
@@ -1312,209 +1370,6 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
           ],
         ),
       ),
-    );
-  }
-
-  // ==========================================
-  // Action CTA Buttons Area (Figma Node 10:3188)
-  // Row 1: Book an Appointment + Chat
-  // Row 2: View Shared Records (5) + Directory
-  // ==========================================
-  Widget _buildActionButtons(BuildContext context) {
-    return Column(
-      children: [
-        // Row 1: Book an Appointment + Chat (Node 10:3189)
-        Row(
-          children: [
-            // Primary Button: Book an Appointment (Node 10:3190)
-            Expanded(
-              child: GestureDetector(
-                onTap: () {
-                  Navigator.pushNamed(context, AppRoutes.appointmentsOverview);
-                },
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  height: 48,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF28006D),
-                    borderRadius: BorderRadius.circular(9999),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x3328006D), // rgba(40,0,109,0.2)
-                        offset: Offset(0, 10),
-                        blurRadius: 15,
-                        spreadRadius: -3,
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: const [
-                      Icon(
-                        Icons.calendar_today_outlined,
-                        size: 16,
-                        color: Colors.white,
-                      ),
-                      SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          'Book an Appointment',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: 'Plus Jakarta Sans',
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.white,
-                            height: 1.42,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-
-            // Secondary Button: Chat (Node 10:3196)
-            GestureDetector(
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Starting Clinician Chat...')),
-                );
-              },
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                height: 48,
-                padding: const EdgeInsets.symmetric(horizontal: 18),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(9999),
-                  border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x0D000000), // rgba(0,0,0,0.05)
-                      offset: Offset(0, 1),
-                      blurRadius: 1,
-                    ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: const [
-                    Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      size: 16,
-                      color: Color(0xFF28006D),
-                    ),
-                    SizedBox(width: 6),
-                    Text(
-                      'Chat',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF28006D),
-                        height: 1.42,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-
-        // Row 2: View Shared Records (5) + Directory (Node 10:3201)
-        Row(
-          children: [
-            // View Shared Records (5) (Node 10:3202)
-            Expanded(
-              child: GestureDetector(
-                onTap: () {
-                  Navigator.pushNamed(context, AppRoutes.medicalRecords);
-                },
-                behavior: HitTestBehavior.opaque,
-                child: Container(
-                  height: 40,
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(9999),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x0D000000), // rgba(0,0,0,0.05)
-                        offset: Offset(0, 1),
-                        blurRadius: 1,
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: const [
-                      Icon(
-                        Icons.description_outlined,
-                        size: 14,
-                        color: Color(0xFF28006D),
-                      ),
-                      SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          'View Shared Records (5)',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontFamily: 'Plus Jakarta Sans',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF28006D),
-                            height: 1.5,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-
-            // Directory Button (Node 10:3207)
-            GestureDetector(
-              onTap: () {
-                Navigator.pushReplacementNamed(
-                  context,
-                  AppRoutes.patientDirectory,
-                );
-              },
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                height: 40,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF4FF),
-                  borderRadius: BorderRadius.circular(9999),
-                ),
-                child: const Center(
-                  child: Text(
-                    'Directory',
-                    style: TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF494552),
-                      height: 1.5,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
     );
   }
 

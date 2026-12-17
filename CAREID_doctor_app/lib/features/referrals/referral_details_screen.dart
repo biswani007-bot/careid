@@ -508,7 +508,7 @@ class _ReferralDetailsScreenState extends State<ReferralDetailsScreen> {
                     height: 22.05,
                     fit: BoxFit.contain,
                     errorBuilder: (_, _, _) => const Text(
-                      'CAREiD',
+                      'CareID',
                       style: TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
                         fontSize: 20,

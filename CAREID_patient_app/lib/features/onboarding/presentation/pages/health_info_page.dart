@@ -32,11 +32,13 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
   late final TextEditingController _weightController;
 
   // Section 2: Medical History (multi-select)
-  final Set<String> _selectedMedicalHistory = {};
+  final Set<String> _selectedMedicalHistory = {'None of these'};
+  bool _medicalHistoryTouched = false;
 
   // Section 3: Allergies
-  String _activeAllergyCategory = 'Medication';
+  String _activeAllergyCategory = 'No known allergies';
   final List<String> _recordedAllergies = [];
+  bool _allergiesTouched = false;
 
   // Section 4: Current Medications
   bool _noMedications = false;
@@ -44,7 +46,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
 
   // Section 5: Previous Surgeries
   bool _noSurgeries = false;
-  final List<String> _surgeries = [];
+  final List<Map<String, String>> _surgeries = [];
 
   // Section 6: Family Health History (multi-select)
   final Set<String> _selectedFamilyHistory = {};
@@ -97,19 +99,30 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
         }
 
         if (map['chronicConditions'] is List) {
-          _selectedMedicalHistory
-            ..clear()
-            ..addAll((map['chronicConditions'] as List)
-                .map((e) => e.toString().trim())
-                .where((e) => e.isNotEmpty));
+          final loadedConditions = (map['chronicConditions'] as List)
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+          if (loadedConditions.isNotEmpty) {
+            _selectedMedicalHistory
+              ..clear()
+              ..addAll(loadedConditions);
+            _medicalHistoryTouched = true;
+          }
         }
 
         if (map['knownAllergies'] is List) {
-          _recordedAllergies
-            ..clear()
-            ..addAll((map['knownAllergies'] as List)
-                .map((e) => e.toString().trim())
-                .where((e) => e.isNotEmpty));
+          final loadedAllergies = (map['knownAllergies'] as List)
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+          if (loadedAllergies.isNotEmpty) {
+            _recordedAllergies
+              ..clear()
+              ..addAll(loadedAllergies);
+            _activeAllergyCategory = 'Medication';
+            _allergiesTouched = true;
+          }
         }
 
         if (map['currentMedications'] is List) {
@@ -136,20 +149,20 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
               });
             }
           }
-          _noMedications = _medications.isEmpty && map['currentMedications'] is List;
         }
 
         if (map['previousSurgeries'] is List) {
           _surgeries.clear();
           for (final raw in map['previousSurgeries'] as List) {
             if (raw is String && raw.trim().isNotEmpty) {
-              _surgeries.add(raw.trim());
+              _surgeries.add({'name': raw.trim(), 'year': '', 'month': ''});
             } else if (raw is Map) {
               final m = Map<String, dynamic>.from(raw);
               final name = (m['name'] ?? '').toString().trim();
               final year = (m['year'] ?? '').toString().trim();
+              final month = (m['month'] ?? '').toString().trim();
               if (name.isNotEmpty) {
-                _surgeries.add(year.isNotEmpty ? '$name ($year)' : name);
+                _surgeries.add({'name': name, 'year': year, 'month': month});
               }
             }
           }
@@ -200,63 +213,152 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
     return (kg >= 1 && kg <= 500) ? double.parse(kg.toStringAsFixed(1)) : null;
   }
 
-  Future<void> _showAllergyDialog() async {
-    final allergenCtrl = TextEditingController();
-    final reactionCtrl = TextEditingController();
-    String category = _activeAllergyCategory == 'No known allergies'
-        ? 'Medication'
-        : _activeAllergyCategory;
+  Future<void> _showCustomConditionDialog({
+    required String title,
+    required String hint,
+    required Set<String> targetSet,
+    required String clearNoneLabel,
+    VoidCallback? onSaved,
+  }) async {
+    final ctrl = TextEditingController();
+    String? errorText;
     final saved = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Allergy'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: category,
-              decoration: const InputDecoration(labelText: 'Category'),
-              items: const ['Medication', 'Food', 'Environmental', 'Other']
-                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) category = v;
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            decoration: InputDecoration(
+              labelText: hint,
+              errorText: errorText,
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                final val = ctrl.text.trim();
+                if (val.isEmpty) {
+                  setDlgState(() => errorText = 'Please enter a condition');
+                  return;
+                }
+                Navigator.pop(ctx, val);
               },
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: allergenCtrl,
-              decoration: const InputDecoration(labelText: 'Allergen *'),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: reactionCtrl,
-              decoration: const InputDecoration(labelText: 'Reaction (optional)'),
+              child: const Text('Save'),
             ),
           ],
         ),
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 350), ctrl.dispose);
+    if (saved != null && mounted) {
+      setState(() {
+        targetSet.remove(clearNoneLabel);
+        targetSet.remove('Other');
+        targetSet.add(saved);
+        onSaved?.call();
+      });
+    }
+  }
+
+  Future<bool> _confirmClear(String title, String message) async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           ElevatedButton(
-            onPressed: () {
-              final allergen = allergenCtrl.text.trim();
-              if (allergen.isEmpty) return;
-              final reaction = reactionCtrl.text.trim();
-              final label = reaction.isNotEmpty ? '$allergen ($reaction)' : allergen;
-              Navigator.pop(ctx, label);
-            },
-            child: const Text('Save'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Confirm'),
           ),
         ],
       ),
     );
-    allergenCtrl.dispose();
-    reactionCtrl.dispose();
+    return res == true;
+  }
+
+  Future<void> _showAllergyDialog({int? editIndex, String? forcedCategory}) async {
+    final existing = editIndex != null ? _recordedAllergies[editIndex] : null;
+    String initialAllergen = existing ?? '';
+    String initialReaction = '';
+    if (existing != null && existing.contains('(') && existing.endsWith(')')) {
+      final idx = existing.lastIndexOf('(');
+      initialAllergen = existing.substring(0, idx).trim();
+      initialReaction = existing.substring(idx + 1, existing.length - 1).trim();
+    }
+    final allergenCtrl = TextEditingController(text: initialAllergen);
+    final reactionCtrl = TextEditingController(text: initialReaction);
+    String category = forcedCategory ??
+        (_activeAllergyCategory == 'No known allergies' ? 'Medication' : _activeAllergyCategory);
+    String? errorText;
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(existing == null ? 'Add Allergy' : 'Edit Allergy'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: category,
+                decoration: const InputDecoration(labelText: 'Category'),
+                items: const ['Medication', 'Food', 'Environmental', 'Other']
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) category = v;
+                },
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: allergenCtrl,
+                decoration: InputDecoration(
+                  labelText: 'Allergen *',
+                  errorText: errorText,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: reactionCtrl,
+                decoration: const InputDecoration(labelText: 'Reaction (optional)'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                final allergen = allergenCtrl.text.trim();
+                if (allergen.isEmpty) {
+                  setDlgState(() => errorText = 'Please enter an allergen or trigger');
+                  return;
+                }
+                final reaction = reactionCtrl.text.trim();
+                final label = reaction.isNotEmpty ? '$allergen ($reaction)' : allergen;
+                Navigator.pop(ctx, label);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 350), () {
+      allergenCtrl.dispose();
+      reactionCtrl.dispose();
+    });
     if (saved != null && mounted) {
       setState(() {
         _activeAllergyCategory = category;
+        _allergiesTouched = true;
         _recordedAllergies.remove('No known allergies');
-        if (!_recordedAllergies.contains(saved)) {
+        if (editIndex != null) {
+          _recordedAllergies[editIndex] = saved;
+        } else if (!_recordedAllergies.contains(saved)) {
           _recordedAllergies.add(saved);
         }
       });
@@ -332,11 +434,13 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
         ],
       ),
     );
-    nameCtrl.dispose();
-    strengthCtrl.dispose();
-    dosageCtrl.dispose();
-    freqCtrl.dispose();
-    timingCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 350), () {
+      nameCtrl.dispose();
+      strengthCtrl.dispose();
+      dosageCtrl.dispose();
+      freqCtrl.dispose();
+      timingCtrl.dispose();
+    });
 
     if (saved != null && mounted) {
       setState(() {
@@ -350,48 +454,121 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
     }
   }
 
-  Future<void> _showSurgeryDialog() async {
-    final nameCtrl = TextEditingController();
-    final yearCtrl = TextEditingController();
-    final saved = await showDialog<String>(
+  static const List<String> _monthOptions = [
+    'Unknown',
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+
+  String _formatSurgeryLabel(Map<String, String> surg) {
+    final name = (surg['name'] ?? '').trim();
+    final month = (surg['month'] ?? '').trim();
+    final year = (surg['year'] ?? '').trim();
+    if (month.isNotEmpty && month != 'Unknown' && year.isNotEmpty) {
+      return '$name ($month $year)';
+    }
+    if (year.isNotEmpty) return '$name ($year)';
+    if (month.isNotEmpty && month != 'Unknown') return '$name ($month)';
+    return name;
+  }
+
+  Future<void> _showSurgeryDialog({int? editIndex}) async {
+    final existing = editIndex != null ? _surgeries[editIndex] : null;
+    final nameCtrl = TextEditingController(text: existing?['name'] ?? '');
+    final yearCtrl = TextEditingController(text: existing?['year'] ?? '');
+    String selectedMonth = (existing?['month'] ?? '').isNotEmpty ? existing!['month']! : 'Unknown';
+    String? errorText;
+
+    final saved = await showDialog<Map<String, String>>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Add Procedure'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(labelText: 'Surgery / Procedure *'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(existing == null ? 'Add Procedure' : 'Edit Procedure'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Procedure Name *'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: yearCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'Year * (e.g. 2021)'),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: _monthOptions.contains(selectedMonth) ? selectedMonth : 'Unknown',
+                  decoration: const InputDecoration(labelText: 'Month'),
+                  items: _monthOptions
+                      .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) selectedMonth = v;
+                  },
+                ),
+                if (errorText != null) ...[
+                  const SizedBox(height: 8),
+                  Text(errorText!, style: const TextStyle(color: Color(0xFFBA1A1A), fontSize: 12)),
+                ],
+              ],
             ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: yearCtrl,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Year (optional)'),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () {
+                final name = nameCtrl.text.trim();
+                final yearStr = yearCtrl.text.trim();
+                if (name.isEmpty) {
+                  setDlgState(() => errorText = 'Procedure name is required');
+                  return;
+                }
+                final now = DateTime.now();
+                final parsedYear = int.tryParse(yearStr);
+                if (parsedYear == null || parsedYear < 1900 || parsedYear > now.year) {
+                  setDlgState(() => errorText = 'Enter a valid year (1900–${now.year})');
+                  return;
+                }
+                final monthIdx = _monthOptions.indexOf(selectedMonth);
+                if (parsedYear == now.year && monthIdx > 0 && monthIdx > now.month) {
+                  setDlgState(() => errorText = 'Procedure date cannot be in the future');
+                  return;
+                }
+                Navigator.pop(ctx, {
+                  'name': name,
+                  'year': parsedYear.toString(),
+                  'month': selectedMonth == 'Unknown' ? '' : selectedMonth,
+                });
+              },
+              child: const Text('Save'),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          ElevatedButton(
-            onPressed: () {
-              final name = nameCtrl.text.trim();
-              if (name.isEmpty) return;
-              final year = yearCtrl.text.trim();
-              Navigator.pop(ctx, year.isNotEmpty ? '$name ($year)' : name);
-            },
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
-    nameCtrl.dispose();
-    yearCtrl.dispose();
+    Future.delayed(const Duration(milliseconds: 350), () {
+      nameCtrl.dispose();
+      yearCtrl.dispose();
+    });
     if (saved != null && mounted) {
       setState(() {
         _noSurgeries = false;
-        if (!_surgeries.contains(saved)) {
+        if (editIndex != null) {
+          _surgeries[editIndex] = saved;
+        } else {
           _surgeries.add(saved);
         }
       });
@@ -408,6 +585,7 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
   void _onSaveAndContinue() async {
     if (_isSaving) return;
     String bg = _selectedBloodGroup;
+    if (bg == 'Unknown / Not sure') bg = '';
     if (bg == 'O+') bg = 'O_POSITIVE';
     if (bg == 'O-') bg = 'O_NEGATIVE';
     if (bg == 'A+') bg = 'A_POSITIVE';
@@ -420,17 +598,30 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
     final heightCm = _parseHeightCm();
     final weightKg = _parseWeightKg();
 
+    final chronicToPersist = (!_medicalHistoryTouched &&
+            _selectedMedicalHistory.length == 1 &&
+            _selectedMedicalHistory.contains('None of these'))
+        ? <String>[]
+        : _selectedMedicalHistory.where((e) => e != 'Other').toList();
+
     final body = <String, dynamic>{
       if (bg.isNotEmpty) 'bloodGroup': bg,
-      'knownAllergies': _recordedAllergies,
-      'chronicConditions': _selectedMedicalHistory.toList(),
+      if (_allergiesTouched || _recordedAllergies.isNotEmpty)
+        'knownAllergies': _recordedAllergies,
+      'chronicConditions': chronicToPersist,
       'heightCm': ?heightCm,
       'weightKg': ?weightKg,
       'currentMedications': _noMedications ? <Map<String, String>>[] : _medications,
       'previousSurgeries': _noSurgeries
           ? <Map<String, String>>[]
-          : _surgeries.map((s) => {'name': s}).toList(),
-      'familyHealthHistory': _selectedFamilyHistory.toList(),
+          : _surgeries
+              .map((s) => {
+                    'name': s['name'] ?? '',
+                    if ((s['year'] ?? '').isNotEmpty) 'year': s['year']!,
+                    if ((s['month'] ?? '').isNotEmpty) 'month': s['month']!,
+                  })
+              .toList(),
+      'familyHealthHistory': _selectedFamilyHistory.where((e) => e != 'Other').toList(),
     };
 
     setState(() => _isSaving = true);
@@ -1087,13 +1278,27 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: conditions.map((item) {
+            children: [
+              ...conditions,
+              ..._selectedMedicalHistory.where((c) => !conditions.contains(c)),
+            ].map((item) {
               final isSelected = _selectedMedicalHistory.contains(item);
               final isOther = item == 'Other';
 
               return GestureDetector(
                 onTap: () {
+                  if (isOther) {
+                    _showCustomConditionDialog(
+                      title: 'Other Medical Condition',
+                      hint: 'Specify medical condition',
+                      targetSet: _selectedMedicalHistory,
+                      clearNoneLabel: 'None of these',
+                      onSaved: () => _medicalHistoryTouched = true,
+                    );
+                    return;
+                  }
                   setState(() {
+                    _medicalHistoryTouched = true;
                     if (item == 'None of these') {
                       _selectedMedicalHistory.clear();
                       _selectedMedicalHistory.add('None of these');
@@ -1230,12 +1435,30 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
             children: categories.map((cat) {
               final isActive = _activeAllergyCategory == cat;
               return GestureDetector(
-                onTap: () => setState(() {
-                  _activeAllergyCategory = cat;
+                onTap: () async {
                   if (cat == 'No known allergies') {
-                    _recordedAllergies.clear();
+                    if (_recordedAllergies.isNotEmpty) {
+                      final confirmed = await _confirmClear(
+                        'Clear Recorded Allergies?',
+                        'Selecting "No known allergies" will clear your recorded allergies.',
+                      );
+                      if (!confirmed || !mounted) return;
+                    }
+                    setState(() {
+                      _activeAllergyCategory = cat;
+                      _allergiesTouched = true;
+                      _recordedAllergies.clear();
+                    });
+                    return;
                   }
-                }),
+                  setState(() {
+                    _activeAllergyCategory = cat;
+                    _allergiesTouched = true;
+                  });
+                  if (cat == 'Other') {
+                    await _showAllergyDialog(forcedCategory: 'Other');
+                  }
+                },
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   decoration: BoxDecoration(
@@ -1259,41 +1482,54 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: _recordedAllergies.map((allergy) {
-              return Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFFDAD6),
-                  borderRadius: BorderRadius.circular(9999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SvgPicture.asset(
-                      'assets/icons/allergy_pill.svg',
-                      width: 9,
-                      height: 12,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      allergy,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFF93000A),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    GestureDetector(
-                      onTap: () => setState(() => _recordedAllergies.remove(allergy)),
-                      behavior: HitTestBehavior.opaque,
-                      child: SvgPicture.asset(
-                        'assets/icons/remove_tag_x.svg',
+            children: _recordedAllergies.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final allergy = entry.value;
+              return GestureDetector(
+                onTap: () => _showAllergyDialog(editIndex: idx),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFDAD6),
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SvgPicture.asset(
+                        'assets/icons/allergy_pill.svg',
                         width: 9,
-                        height: 9,
+                        height: 12,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Text(
+                        allergy,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF93000A),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () async {
+                          final confirmed = await _confirmClear(
+                            'Remove Allergy?',
+                            'Remove "$allergy" from your allergy list?',
+                          );
+                          if (confirmed && mounted) {
+                            setState(() => _recordedAllergies.removeAt(idx));
+                          }
+                        },
+                        behavior: HitTestBehavior.opaque,
+                        child: SvgPicture.asset(
+                          'assets/icons/remove_tag_x.svg',
+                          width: 9,
+                          height: 9,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               );
             }).toList(),
@@ -1499,10 +1735,20 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
           ],
           // Checkbox: "I don't currently take any medication"
           GestureDetector(
-            onTap: () => setState(() {
-              _noMedications = !_noMedications;
-              if (_noMedications) _medications.clear();
-            }),
+            onTap: () async {
+              final next = !_noMedications;
+              if (next && _medications.isNotEmpty) {
+                final confirmed = await _confirmClear(
+                  'Clear Current Medications?',
+                  'Selecting "I don\'t currently take any medication" will clear your entered medications.',
+                );
+                if (!confirmed || !mounted) return;
+              }
+              setState(() {
+                _noMedications = next;
+                if (_noMedications) _medications.clear();
+              });
+            },
             behavior: HitTestBehavior.opaque,
             child: Row(
               children: [
@@ -1522,12 +1768,14 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
                       : null,
                 ),
                 const SizedBox(width: 10),
-                Text(
-                  "I don't currently take any medication",
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w400,
-                    color: const Color(0xFF494552),
+                Expanded(
+                  child: Text(
+                    "I don't currently take any medication",
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w400,
+                      color: const Color(0xFF494552),
+                    ),
                   ),
                 ),
               ],
@@ -1590,22 +1838,40 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
           ),
           const SizedBox(height: 12),
           if (!_noSurgeries) ...[
-            ..._surgeries.map((surg) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8.0),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(surg, style: GoogleFonts.plusJakartaSans(fontSize: 14)),
-                      GestureDetector(
-                        onTap: () => setState(() => _surgeries.remove(surg)),
-                        child: const Icon(Icons.close, size: 16),
+            ..._surgeries.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final surg = entry.value;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8.0),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => _showSurgeryDialog(editIndex: idx),
+                        child: Text(
+                          _formatSurgeryLabel(surg),
+                          style: GoogleFonts.plusJakartaSans(fontSize: 14),
+                        ),
                       ),
-                    ],
-                  ),
-                )),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(),
+                      onPressed: () => _showSurgeryDialog(editIndex: idx),
+                    ),
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: () => setState(() => _surgeries.removeAt(idx)),
+                      child: const Icon(Icons.close, size: 16),
+                    ),
+                  ],
+                ),
+              );
+            }),
           ],
           GestureDetector(
-            onTap: _showSurgeryDialog,
+            onTap: () => _showSurgeryDialog(),
             child: Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1636,10 +1902,20 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
           ),
           const SizedBox(height: 12),
           GestureDetector(
-            onTap: () => setState(() {
-              _noSurgeries = !_noSurgeries;
-              if (_noSurgeries) _surgeries.clear();
-            }),
+            onTap: () async {
+              final next = !_noSurgeries;
+              if (next && _surgeries.isNotEmpty) {
+                final confirmed = await _confirmClear(
+                  'Clear Recorded Procedures?',
+                  'Selecting "I have no previous surgeries or major procedures" will clear your entered procedures.',
+                );
+                if (!confirmed || !mounted) return;
+              }
+              setState(() {
+                _noSurgeries = next;
+                if (_noSurgeries) _surgeries.clear();
+              });
+            },
             behavior: HitTestBehavior.opaque,
             child: Row(
               children: [
@@ -1739,11 +2015,23 @@ class _HealthInfoPageState extends State<HealthInfoPage> {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: familyConditions.map((item) {
+            children: [
+              ...familyConditions,
+              ..._selectedFamilyHistory.where((c) => !familyConditions.contains(c)),
+            ].map((item) {
               final isSelected = _selectedFamilyHistory.contains(item);
 
               return GestureDetector(
                 onTap: () {
+                  if (item == 'Other') {
+                    _showCustomConditionDialog(
+                      title: 'Other Family History',
+                      hint: 'Specify family medical condition',
+                      targetSet: _selectedFamilyHistory,
+                      clearNoneLabel: 'None known',
+                    );
+                    return;
+                  }
                   setState(() {
                     if (item == 'None known') {
                       _selectedFamilyHistory.clear();

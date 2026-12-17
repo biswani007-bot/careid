@@ -67,11 +67,13 @@ class _VerificationSuccessScreenState extends State<VerificationSuccessScreen> {
     final effectiveDoctorName = doctorArg ?? (_doctorName.isNotEmpty ? _doctorName : '');
     final greetingPrefix = effectiveDoctorName.isNotEmpty
         ? (effectiveDoctorName.startsWith('Dr. ') ? effectiveDoctorName : 'Dr. $effectiveDoctorName')
-        : 'Dr. Vance';
+        : '';
 
     final subtitle = routeArgs?['subtitle'] as String? ??
         widget.customSubtitle ??
-        'Welcome, $greetingPrefix. Your secure\nclinical workspace is ready.';
+        (greetingPrefix.isNotEmpty
+            ? 'Welcome, $greetingPrefix. Your secure\nclinical workspace is ready.'
+            : 'Welcome. Your secure\nclinical workspace is ready.');
     return Scaffold(
       body: Stack(
         children: [

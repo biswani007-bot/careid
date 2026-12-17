@@ -1186,11 +1186,17 @@ export class PrismaOcrRepository implements IOcrRepository {
       const isInsuranceOnlyDocument =
         docTypeUpperForPublish.includes('INSURANCE') ||
         attCatUpperForPublish === 'INSURANCE_DOCUMENT';
+      const isVeterinaryDocument =
+        attCatUpperForPublish.startsWith('PET') ||
+        attCatUpperForPublish === 'VETERINARY' ||
+        docTypeUpperForPublish.includes('PET') ||
+        docTypeUpperForPublish.includes('VETERINARY');
 
       let publishedRecordId: string | null = attachment?.medicalRecordId || null;
       if (
         isApproving &&
         !isInsuranceOnlyDocument &&
+        !isVeterinaryDocument &&
         attachment &&
         !attachment.medicalRecordId &&
         typeof tx.medicalRecord?.create === 'function'

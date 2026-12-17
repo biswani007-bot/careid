@@ -18,8 +18,18 @@ class InsuranceCameraCapturePage extends StatefulWidget {
 class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
     with SingleTickerProviderStateMixin {
   bool _isFlashOn = false;
+  bool _fromOnboarding = false;
   late AnimationController _scanController;
   late Animation<double> _scanAnimation;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map && args['fromOnboarding'] == true) {
+      _fromOnboarding = true;
+    }
+  }
 
   @override
   void initState() {
@@ -48,6 +58,7 @@ class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
             'mimeType': doc.mimeType,
             'category': 'INSURANCE',
             'isDirectScan': true,
+            if (_fromOnboarding) 'fromOnboarding': true,
           },
         );
       }
@@ -90,7 +101,7 @@ class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
         imageBytes: doc.bytes,
       );
 
-      Navigator.of(context).pushNamed(
+      final navResult = await Navigator.of(context).pushNamed(
         AppRoutes.capturedDocumentPreview,
         arguments: {
           'imageBytes': doc.bytes,
@@ -98,8 +109,12 @@ class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
           'mimeType': doc.mimeType,
           'category': 'INSURANCE',
           'isDirectScan': true,
+          if (_fromOnboarding) 'fromOnboarding': true,
         },
       );
+      if (mounted && _fromOnboarding && navResult is Map && navResult['saved'] == true) {
+        Navigator.of(context).pop(navResult);
+      }
     }
   }
 
@@ -120,7 +135,7 @@ class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
     }
     if (result.document != null) {
       final doc = result.document!;
-      Navigator.of(context).pushNamed(
+      final navResult = await Navigator.of(context).pushNamed(
         AppRoutes.capturedDocumentPreview,
         arguments: {
           'imageBytes': doc.bytes,
@@ -128,8 +143,12 @@ class _InsuranceCameraCapturePageState extends State<InsuranceCameraCapturePage>
           'mimeType': doc.mimeType,
           'category': 'INSURANCE',
           'isDirectScan': true,
+          if (_fromOnboarding) 'fromOnboarding': true,
         },
       );
+      if (mounted && _fromOnboarding && navResult is Map && navResult['saved'] == true) {
+        Navigator.of(context).pop(navResult);
+      }
     }
   }
 

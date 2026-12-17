@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/models/api_models.dart';
 import '../../data/services/careid_api_services.dart';
@@ -273,21 +274,7 @@ class _ProfessionalCredentialsScreenState
               shape: BoxShape.circle,
               border: Border.all(color: const Color(0xFFE7E8E9), width: 2),
             ),
-            child: ClipOval(
-              child: Image.asset(
-                'assets/images/doctor_profile_avatar_topbar.png',
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Image.asset(
-                  'assets/images/doctor_vance_avatar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.person,
-                    size: 22,
-                    color: Color(0xFF494552),
-                  ),
-                ),
-              ),
-            ),
+            child: const DoctorAvatarWidget(size: 36),
           ),
         ],
       ),
@@ -367,12 +354,15 @@ class _ProfessionalCredentialsScreenState
     required String npiNumber,
     required String einNumber,
   }) {
+    final combinedJurisdiction = '${_liveCouncil ?? ''} ${_liveLicense ?? ''} ${_liveProviderId ?? ''}'.toUpperCase();
+    final isUsJurisdiction = RegExp(r'\b(US|USA|DEA|NPI|AMA|ABMS)\b').hasMatch(combinedJurisdiction);
+
     return Column(
       children: [
         // Row 1
         Row(
           children: [
-            // Card 1: DEA License (Node 10:8234)
+            // Card 1: License / Registration
             Expanded(
               child: _buildBentoCard(
                 bgColor: const Color(0xFFEFF6FF),
@@ -380,14 +370,14 @@ class _ProfessionalCredentialsScreenState
                 iconBgColor: const Color(0x333B82F6), // rgba(59,130,246,0.2)
                 iconColor: const Color(0xFF3B82F6),
                 icon: Icons.assignment_ind_outlined,
-                title: 'DEA License',
+                title: isUsJurisdiction ? 'DEA License' : 'License Number',
                 value: deaLicense,
                 valueColor: const Color(0xFF1D4ED8),
               ),
             ),
             const SizedBox(width: 16),
 
-            // Card 2: Education Credit (Node 10:8243)
+            // Card 2: Medical Council / Education Credit
             Expanded(
               child: _buildBentoCard(
                 bgColor: const Color(0xFFECFDF5),
@@ -395,7 +385,7 @@ class _ProfessionalCredentialsScreenState
                 iconBgColor: const Color(0x3310B981), // rgba(16,185,129,0.2)
                 iconColor: const Color(0xFF10B981),
                 icon: Icons.school_outlined,
-                title: 'Education Credit',
+                title: isUsJurisdiction ? 'Education Credit' : 'Medical Council',
                 value: educationCredits,
                 valueColor: const Color(0xFF047857),
               ),
@@ -422,7 +412,7 @@ class _ProfessionalCredentialsScreenState
             ),
             const SizedBox(width: 16),
 
-            // Card 4: NPDB: Letters (Node 10:8261)
+            // Card 4: Regulatory Standing / NPDB
             Expanded(
               child: _buildBentoCard(
                 bgColor: const Color(0xFFFAF5FF),
@@ -430,7 +420,7 @@ class _ProfessionalCredentialsScreenState
                 iconBgColor: const Color(0x33A855F7), // rgba(168,85,247,0.2)
                 iconColor: const Color(0xFFA855F7),
                 icon: Icons.shield_outlined,
-                title: 'NPDB: Letters',
+                title: isUsJurisdiction ? 'NPDB: Letters' : 'Regulatory Standing',
                 value: npdbStatus,
                 valueColor: const Color(0xFF7E22CE),
               ),
@@ -442,7 +432,7 @@ class _ProfessionalCredentialsScreenState
         // Row 3
         Row(
           children: [
-            // Card 5: Personal NPI (Node 10:8270)
+            // Card 5: Provider Identifier / Personal NPI
             Expanded(
               child: _buildBentoCard(
                 bgColor: const Color(0xFFFFF1F2),
@@ -450,14 +440,14 @@ class _ProfessionalCredentialsScreenState
                 iconBgColor: const Color(0x33F43F5E), // rgba(244,63,94,0.2)
                 iconColor: const Color(0xFFF43F5E),
                 icon: Icons.person_outline_rounded,
-                title: 'Personal NPI',
+                title: isUsJurisdiction ? 'Personal NPI' : 'Provider Identifier',
                 value: npiNumber,
                 valueColor: const Color(0xFFBE123C),
               ),
             ),
             const SizedBox(width: 16),
 
-            // Card 6: EIN Number (Node 10:8279)
+            // Card 6: Practice / Tax ID / EIN Number
             Expanded(
               child: _buildBentoCard(
                 bgColor: const Color(0xFFECFEFF),
@@ -465,7 +455,7 @@ class _ProfessionalCredentialsScreenState
                 iconBgColor: const Color(0x3306B6D4), // rgba(6,182,212,0.2)
                 iconColor: const Color(0xFF06B6D4),
                 icon: Icons.business_outlined,
-                title: 'EIN Number',
+                title: isUsJurisdiction ? 'EIN Number' : 'Practice / Tax ID',
                 value: einNumber,
                 valueColor: const Color(0xFF0E7490),
               ),

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
 
@@ -195,7 +197,7 @@ class _IncomingReferralScreenState extends State<IncomingReferralScreen> {
               height: 22.05,
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) => const Text(
-                'CAREiD',
+                'CareID',
                 style: TextStyle(
                   fontFamily: 'Plus Jakarta Sans',
                   fontSize: 20,
@@ -244,26 +246,7 @@ class _IncomingReferralScreenState extends State<IncomingReferralScreen> {
                       width: 2,
                     ),
                   ),
-                  child: ClipOval(
-                    child: Image.asset(
-                      'assets/images/doctor_sarah_jenkins.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        color: const Color(0xFFEADDFF),
-                        child: const Center(
-                          child: Text(
-                            'DR',
-                            style: TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF28006D),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                  child: const DoctorAvatarWidget(size: 36),
                 ),
               ),
             ],
@@ -398,19 +381,12 @@ class _IncomingReferralScreenState extends State<IncomingReferralScreen> {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(9999),
-                  child: Image.asset(
-                    'assets/images/patient_arthur.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      color: const Color(0xFFD8EEF3),
-                      child: const Center(
-                        child: Icon(
-                          Icons.person,
-                          color: Color(0xFF006971),
-                          size: 28,
-                        ),
-                      ),
-                    ),
+                  child: PatientAvatarHelper.buildAvatar(
+                    name: referral.patient.name,
+                    photoUrl: referral.patient.avatarUrl,
+                    radius: 24,
+                    backgroundColor: const Color(0xFFD8EEF3),
+                    textColor: const Color(0xFF006971),
                   ),
                 ),
               ),
@@ -591,23 +567,12 @@ class _IncomingReferralScreenState extends State<IncomingReferralScreen> {
                   color: Color(0xFFF8F9FA),
                 ),
                 child: ClipOval(
-                  child: Image.asset(
-                    'assets/images/doctor_sarah_jenkins.png',
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      color: const Color(0xFFEADDFF),
-                      child: const Center(
-                        child: Text(
-                          'SJ',
-                          style: TextStyle(
-                            fontFamily: 'Plus Jakarta Sans',
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF28006D),
-                          ),
-                        ),
-                      ),
-                    ),
+                  child: PatientAvatarHelper.buildAvatar(
+                    name: referral.targetDoctor,
+                    photoUrl: null,
+                    radius: 24,
+                    backgroundColor: const Color(0xFFEADDFF),
+                    textColor: const Color(0xFF28006D),
                   ),
                 ),
               ),

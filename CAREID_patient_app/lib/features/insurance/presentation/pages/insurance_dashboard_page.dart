@@ -549,9 +549,12 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                             ),
                             const SizedBox(width: 6),
                             Text(
-                              policy.status.isNotEmpty
-                                  ? policy.status.toUpperCase()
-                                  : 'ACTIVE',
+                              (policy.isVerified &&
+                                      policy.status.toUpperCase() == 'ACTIVE')
+                                  ? 'ACTIVE'
+                                  : (policy.verificationStatus.trim().toUpperCase() == 'PENDING'
+                                      ? 'PENDING VERIFICATION'
+                                      : policy.policyVerificationLabel.toUpperCase()),
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,

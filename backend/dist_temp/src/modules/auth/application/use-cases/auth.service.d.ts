@@ -1,0 +1,52 @@
+import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
+import { IAuthRepository } from '../../domain/repositories/auth.repository.interface';
+import { AuthRateLimiterService } from '../../infrastructure/services/auth-rate-limiter.service';
+import { SmsGatewayService } from '../../../notifications/infrastructure/sms-gateway.service';
+import { RequestOtpDto, RequestOtpResponseDto } from '../../presentation/dto/request-otp.dto';
+import { VerifyOtpDto, VerifyOtpResponseDto } from '../../presentation/dto/verify-otp.dto';
+import { ResendOtpDto, ResendOtpResponseDto } from '../../presentation/dto/resend-otp.dto';
+import { RefreshTokenDto, RefreshTokenResponseDto } from '../../presentation/dto/refresh-token.dto';
+import { LogoutDto, LogoutResponseDto } from '../../presentation/dto/logout.dto';
+import { LogoutAllDto, LogoutAllResponseDto } from '../../presentation/dto/logout-all.dto';
+import { SessionResponseDto } from '../../presentation/dto/session-response.dto';
+import { UserMeResponseDto } from '../../presentation/dto/user-me-response.dto';
+import { AdminLoginDto, AdminLoginResponseDto } from '../../presentation/dto/admin-login.dto';
+import { PasswordLoginDto, PasswordLoginResponseEnvelopeDto } from '../../presentation/dto/password-login.dto';
+import { UpdateMeDto } from '../../presentation/dto/update-me.dto';
+import { ChangePasswordDto } from '../../presentation/dto/change-password.dto';
+export declare class AuthService {
+    private readonly authRepository;
+    private readonly jwtService;
+    private readonly configService;
+    private readonly rateLimiter;
+    private readonly smsGateway?;
+    private readonly permissionMap;
+    private readonly recentRotations;
+    private readonly ROTATION_CONCURRENCY_WINDOW_MS;
+    private cleanRecentRotations;
+    constructor(authRepository: IAuthRepository, jwtService: JwtService, configService: ConfigService, rateLimiter: AuthRateLimiterService, smsGateway?: SmsGatewayService | undefined);
+    private isSyntheticTestIdentity;
+    private generateSecureOtp;
+    requestOtp(dto: RequestOtpDto, ipAddress?: string): Promise<RequestOtpResponseDto>;
+    resendOtp(dto: ResendOtpDto, ipAddress?: string): Promise<ResendOtpResponseDto>;
+    verifyOtp(dto: VerifyOtpDto, ipAddress?: string, userAgent?: string): Promise<VerifyOtpResponseDto>;
+    adminLogin(dto: AdminLoginDto, ipAddress?: string, userAgent?: string): Promise<AdminLoginResponseDto>;
+    passwordLogin(dto: PasswordLoginDto, ipAddress?: string, userAgent?: string): Promise<PasswordLoginResponseEnvelopeDto>;
+    refreshToken(dto: RefreshTokenDto, ipAddress?: string): Promise<RefreshTokenResponseDto>;
+    logout(dto: LogoutDto, ipAddress?: string): Promise<LogoutResponseDto>;
+    logoutAll(dto: LogoutAllDto, ipAddress?: string): Promise<LogoutAllResponseDto>;
+    getActiveSessions(userId: string, ipAddress?: string): Promise<SessionResponseDto[]>;
+    revokeSession(sessionId: string, userId: string, ipAddress?: string): Promise<void>;
+    revokeOtherSessions(userId: string, currentSessionId: string, ipAddress?: string): Promise<void>;
+    getMe(userId: string, ipAddress?: string): Promise<UserMeResponseDto>;
+    updateMe(userId: string, dto: UpdateMeDto, ipAddress?: string): Promise<UserMeResponseDto>;
+    changePassword(userId: string, dto: ChangePasswordDto, currentSessionId?: string, ipAddress?: string): Promise<{
+        message: string;
+    }>;
+    private dbUserFetch;
+    getRolesPermissionsMapping(): {
+        roles: string[];
+        permissions: string[];
+    };
+}

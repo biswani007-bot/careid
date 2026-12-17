@@ -1,0 +1,1 @@
+{"success":false,"statusCode":401,"error":"UnauthorizedException","message":"Unauthorized","meta":{"timestamp":"2026-11-27T12:24:09.334Z","path":"/api/v1/patients/me/photo/file/patient-8790ea15-4285-4a4c-af80-59c67618053e-1795643858399-260c0bc3.png?token="}}

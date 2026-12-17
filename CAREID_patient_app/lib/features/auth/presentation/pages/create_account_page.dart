@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -1234,7 +1235,12 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                     style: GoogleFonts.plusJakartaSans(
                       fontWeight: FontWeight.w600,
                       color: const Color(0xFF3F1D8B),
+                      decoration: TextDecoration.underline,
                     ),
+                    recognizer: TapGestureRecognizer()
+                      ..onTap = () {
+                        Navigator.of(context).pushNamed(AppRoutes.termsPrivacyPolicy);
+                      },
                   ),
                   const TextSpan(text: ' and '),
                   TextSpan(
@@ -1242,7 +1248,12 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
                     style: GoogleFonts.plusJakartaSans(
                       fontWeight: FontWeight.w600,
                       color: const Color(0xFF3F1D8B),
+                      decoration: TextDecoration.underline,
                     ),
+                    recognizer: TapGestureRecognizer()
+                      ..onTap = () {
+                        Navigator.of(context).pushNamed(AppRoutes.termsPrivacyPolicy);
+                      },
                   ),
                   const TextSpan(text: '.'),
                 ],

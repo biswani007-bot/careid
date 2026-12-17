@@ -1,0 +1,7 @@
+﻿{
+    "careid_access_token":  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI4OGUzNTkyOS1kM2UwLTQxYTQtODU2YS1jOTY5NmJmMjJkZWEiLCJ1c2VySWQiOiI4OGUzNTkyOS1kM2UwLTQxYTQtODU2YS1jOTY5NmJmMjJkZWEiLCJwYXRpZW50SWQiOiIzODk2YmM5Ny1iZDNiLTQwYWUtODBjMS0wY2MwNDU1Y2EzYTQiLCJwaG9uZSI6IisxNjUwNTU1MDAwNCIsInJvbGUiOiJQQVRJRU5UIiwicm9sZXMiOlsiUEFUSUVOVCJdLCJpYXQiOjE3OTU3MTMxNjksImV4cCI6MTc5NjMxNzk2OX0.tEM3EvnArfehXQxV33pm-A_hDPC_W3-LEDMOHQhlvR0",
+    "careid_patient_id":  "3896bc97-bd3b-40ae-80c1-0cc0455ca3a4",
+    "careid_user_id":  "88e35929-d3e0-41a4-856a-c9696bf22dea",
+    "careid_phone":  "+16505550004",
+    "careid_refresh_token":  "refresh_token_valid_careid_2026"
+}

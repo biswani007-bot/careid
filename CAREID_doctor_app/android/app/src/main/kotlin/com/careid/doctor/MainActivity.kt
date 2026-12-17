@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
@@ -17,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private val channelName = "com.careid.doctor/navigation"
     private val permissionsChannelName = "com.careid.doctor/permissions"
     private val filePickerChannelName = "com.careid.doctor/file_picker"
+    private val appInfoChannelName = "com.careid.doctor/app_info"
     private val cameraRequestCode = 1001
     private val filePickerRequestCode = 1002
 
@@ -41,6 +43,40 @@ class MainActivity : FlutterActivity() {
         if (!route.isNullOrEmpty()) {
             navigationChannel?.invokeMethod("navigate", mapOf("route" to route, "args" to args))
         }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, appInfoChannelName)
+            .setMethodCallHandler { call, result ->
+                if (call.method == "getAppVersion") {
+                    try {
+                        val packageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            packageManager.getPackageInfo(
+                                packageName,
+                                PackageManager.PackageInfoFlags.of(0)
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            packageManager.getPackageInfo(packageName, 0)
+                        }
+                        val versionName = packageInfo.versionName ?: ""
+                        val buildNumber = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            packageInfo.longVersionCode.toString()
+                        } else {
+                            @Suppress("DEPRECATION")
+                            packageInfo.versionCode.toString()
+                        }
+                        result.success(
+                            mapOf(
+                                "version" to versionName,
+                                "buildNumber" to buildNumber
+                            )
+                        )
+                    } catch (e: Exception) {
+                        result.error("APP_INFO_ERROR", e.message, null)
+                    }
+                } else {
+                    result.notImplemented()
+                }
+            }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, permissionsChannelName)
             .setMethodCallHandler { call, result ->

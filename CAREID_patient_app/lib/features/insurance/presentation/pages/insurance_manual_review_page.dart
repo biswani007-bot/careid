@@ -4,9 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/routing/app_routes.dart';
-import '../../data/insurance_service.dart';
 import '../../data/mock_insurance_repository.dart';
-import '../../domain/models/insurance_models.dart';
 
 /// Screen: Dedicated Insurance OCR Review & Manual Edit Screen
 class InsuranceManualReviewPage extends StatefulWidget {
@@ -17,6 +15,7 @@ class InsuranceManualReviewPage extends StatefulWidget {
   final List<int>? fileBytes;
   final String? policyId;
   final bool isEditMode;
+  final bool fromOnboarding;
 
   const InsuranceManualReviewPage({
     super.key,
@@ -27,6 +26,7 @@ class InsuranceManualReviewPage extends StatefulWidget {
     this.fileBytes,
     this.policyId,
     this.isEditMode = false,
+    this.fromOnboarding = false,
   });
 
   @override
@@ -150,6 +150,7 @@ class _InsuranceManualReviewPageState extends State<InsuranceManualReviewPage> {
   }
 
   Future<void> _onSaveInsurance() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) {
       return;
     }
@@ -174,7 +175,7 @@ class _InsuranceManualReviewPageState extends State<InsuranceManualReviewPage> {
       'coverageDetails': notes.isNotEmpty ? notes : '$_selectedInsuranceType Policy',
       'attachmentId': widget.attachmentId,
       'documentUrl': widget.attachedDocumentUrl,
-      'status': 'ACTIVE',
+      if (!widget.isEditMode) 'status': 'DRAFT',
     };
 
     try {
@@ -221,10 +222,19 @@ class _InsuranceManualReviewPageState extends State<InsuranceManualReviewPage> {
               behavior: SnackBarBehavior.floating,
             ),
           );
-          Navigator.of(context).pushNamedAndRemoveUntil(
-            AppRoutes.insuranceDashboard,
-            (route) => route.isFirst,
-          );
+          if (widget.fromOnboarding) {
+            Navigator.of(context).pop(<String, dynamic>{
+              'saved': true,
+              'providerName': provider,
+              'policyNumber': policyNum,
+              'groupNumber': groupNum,
+            });
+          } else {
+            Navigator.of(context).pushNamedAndRemoveUntil(
+              AppRoutes.insuranceDashboard,
+              (route) => route.isFirst,
+            );
+          }
         }
       } else {
         if (mounted) {

@@ -664,6 +664,28 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
                           {doctor.department || '—'}
                         </span>
                       </div>
+
+                      {/* Languages Spoken */}
+                      <div className="doctor-profile-field-block">
+                        <span className="doctor-profile-field-caption">
+                          {t('doctors.profile.professionalDetails.languagesSpoken', 'Languages Spoken')}
+                        </span>
+                        <span className="doctor-profile-field-value bold">
+                          {doctor.languagesSpoken && doctor.languagesSpoken.length > 0
+                            ? doctor.languagesSpoken.join(', ')
+                            : '—'}
+                        </span>
+                      </div>
+
+                      {/* Professional Bio */}
+                      <div className="doctor-profile-field-block col-span-full">
+                        <span className="doctor-profile-field-caption">
+                          {t('doctors.profile.professionalDetails.bio', 'Professional Bio')}
+                        </span>
+                        <span className="doctor-profile-field-value">
+                          {doctor.professionalSummary || doctor.biography || '—'}
+                        </span>
+                      </div>
                     </div>
                   </div>
 

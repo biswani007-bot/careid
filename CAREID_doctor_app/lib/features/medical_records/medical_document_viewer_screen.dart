@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:printing/printing.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
 
@@ -289,20 +290,7 @@ class _MedicalDocumentViewerScreenState
                 shape: BoxShape.circle,
                 border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
               ),
-              child: ClipOval(
-                child: Image.asset(
-                  'assets/images/doctor_profile_avatar_appbar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    color: const Color(0xFFE1E3E4),
-                    child: const Icon(
-                      Icons.person,
-                      color: Color(0xFF494552),
-                      size: 22,
-                    ),
-                  ),
-                ),
-              ),
+              child: const DoctorAvatarWidget(size: 40),
             ),
           ),
         ],

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/services/careid_api_services.dart';
 import '../chat/data/chat_service.dart';
 import 'doctor_chat_thread_screen.dart';
@@ -22,7 +24,7 @@ class _ConversationItemData {
   final String lastMessage;
   final String timestamp;
   final DateTime? lastMessageAt;
-  final String avatarAsset;
+  final String? photoUrl;
   final bool isOnline;
   bool isUnread;
   int unreadCount;
@@ -36,7 +38,7 @@ class _ConversationItemData {
     required this.lastMessage,
     required this.timestamp,
     this.lastMessageAt,
-    required this.avatarAsset,
+    this.photoUrl,
     this.isOnline = false,
     this.isUnread = false,
     this.unreadCount = 0,
@@ -108,7 +110,7 @@ class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
               : 'Tap to view conversation',
           timestamp: _formatConversationTime(c.lastMessageTime),
           lastMessageAt: DateTime.tryParse(c.lastMessageTime),
-          avatarAsset: 'assets/images/patient_aditi_sharma.png',
+          photoUrl: c.patientPhotoUrl,
           isOnline: true,
           isUnread: c.unreadCount > 0,
           unreadCount: c.unreadCount,
@@ -375,7 +377,7 @@ class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
               height: 22.05,
               fit: BoxFit.contain,
               errorBuilder: (_, _, _) => const Text(
-                'CAREiD',
+                'CareID',
                 style: TextStyle(
                   fontFamily: 'Plus Jakarta Sans',
                   fontSize: 20,
@@ -399,26 +401,7 @@ class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
                 shape: BoxShape.circle,
                 border: Border.all(color: const Color(0xFFE7E8E9), width: 2),
               ),
-              child: ClipOval(
-                child: Image.asset(
-                  'assets/images/doctor_profile_avatar_topbar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Container(
-                    color: const Color(0xFFEADDFF),
-                    child: const Center(
-                      child: Text(
-                        'DR',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF28006D),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: const DoctorAvatarWidget(size: 36),
             ),
           ),
         ],
@@ -803,24 +786,12 @@ class _PatientMessagesScreenState extends State<PatientMessagesScreen> {
                       child: ClipOval(
                         child: Opacity(
                           opacity: conversation.isUnread ? 1.0 : 0.9,
-                          child: Image.asset(
-                            conversation.avatarAsset,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => Center(
-                              child: Text(
-                                conversation.name
-                                    .split(' ')
-                                    .map((e) => e[0])
-                                    .take(2)
-                                    .join(),
-                                style: const TextStyle(
-                                  fontFamily: 'Plus Jakarta Sans',
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF28006D),
-                                ),
-                              ),
-                            ),
+                          child: PatientAvatarHelper.buildAvatar(
+                            name: conversation.name,
+                            photoUrl: conversation.photoUrl,
+                            radius: 26,
+                            backgroundColor: const Color(0xFFEDEEEF),
+                            textColor: const Color(0xFF28006D),
                           ),
                         ),
                       ),

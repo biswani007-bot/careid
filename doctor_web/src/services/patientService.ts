@@ -299,6 +299,19 @@ export interface PatientProfileDetail extends PatientProfileResponse {
   consentStatus?: string | null;
   knownAllergies: string[];
   chronicConditions: string[];
+  currentMedications?: Array<{
+    name: string;
+    strength?: string;
+    dosage?: string;
+    frequency?: string;
+    timing?: string;
+  }>;
+  previousSurgeries?: Array<{
+    name: string;
+    month?: string;
+    year?: string;
+  }>;
+  familyHealthHistory?: string[];
   userStatus?: string;
   profileStatus?: string;
   onboardingStep?: number;
@@ -2581,6 +2594,25 @@ function mapRawToProfileDetail(
     photoUrl: resolvePatientPhotoUrl(raw.photoUrl ? String(raw.photoUrl) : null),
     knownAllergies: allergies,
     chronicConditions,
+    currentMedications: Array.isArray(raw.currentMedications)
+      ? (raw.currentMedications as Array<Record<string, unknown>>).map((m) => ({
+          name: String(m?.name || ''),
+          strength: m?.strength ? String(m.strength) : undefined,
+          dosage: m?.dosage ? String(m.dosage) : undefined,
+          frequency: m?.frequency ? String(m.frequency) : undefined,
+          timing: m?.timing ? String(m.timing) : undefined,
+        })).filter((m) => m.name.trim().length > 0)
+      : [],
+    previousSurgeries: Array.isArray(raw.previousSurgeries)
+      ? (raw.previousSurgeries as Array<Record<string, unknown>>).map((s) => ({
+          name: String(s?.name || ''),
+          month: s?.month ? String(s.month) : undefined,
+          year: s?.year ? String(s.year) : undefined,
+        })).filter((s) => s.name.trim().length > 0)
+      : [],
+    familyHealthHistory: Array.isArray(raw.familyHealthHistory)
+      ? (raw.familyHealthHistory as unknown[]).map((f) => String(f || '').trim()).filter(Boolean)
+      : [],
     disabilities,
     emergencyContact: raw.emergencyContact as EmergencyContact | null,
     insurancePolicy: raw.insurancePolicy as InsurancePolicySummary | null,

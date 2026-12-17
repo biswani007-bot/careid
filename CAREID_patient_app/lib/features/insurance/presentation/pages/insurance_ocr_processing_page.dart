@@ -27,6 +27,7 @@ class _InsuranceOcrProcessingPageState extends State<InsuranceOcrProcessingPage>
   bool _isProcessing = false;
   String? _pollErrorMessage;
   bool _hasNoDocument = false;
+  bool _fromOnboarding = false;
 
   @override
   void initState() {
@@ -45,6 +46,9 @@ class _InsuranceOcrProcessingPageState extends State<InsuranceOcrProcessingPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map<String, dynamic> && args['fromOnboarding'] == true) {
+      _fromOnboarding = true;
+    }
     if (!_isProcessing && !_hasNoDocument) {
       _isProcessing = true;
       if (args is Map<String, dynamic> && args['fileBytes'] is List<int>) {
@@ -119,6 +123,7 @@ class _InsuranceOcrProcessingPageState extends State<InsuranceOcrProcessingPage>
               'attachedDocumentName': filename,
               'fileBytes': bytes,
               'initialData': extractedData,
+              if (_fromOnboarding) 'fromOnboarding': true,
             },
           );
         }

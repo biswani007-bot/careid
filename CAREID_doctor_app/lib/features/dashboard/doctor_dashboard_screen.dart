@@ -535,7 +535,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
               AppResponsive.horizontalPadding(context),
               0,
               AppResponsive.horizontalPadding(context),
-              AppResponsive.bottomNavClearance(context),
+              AppResponsive.bottomNavClearance(context) + 32,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1330,7 +1330,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
               runSpacing: 4,
               children: [
                 Text(
-                  _isVeterinarian ? 'Pet\nQueue' : 'Live\nQueue',
+                  _isVeterinarian ? 'Pet Queue' : 'Live Queue',
                   style: const TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 20,
@@ -1348,7 +1348,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                     if (mounted) _loadLiveDashboardData();
                   },
                   child: const Text(
-                    'View\nAll',
+                    'View All',
                     style: TextStyle(
                       fontFamily: 'Plus Jakarta Sans',
                       fontSize: 14,

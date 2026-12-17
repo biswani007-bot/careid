@@ -77,6 +77,7 @@ export class DoctorProfileFullResponseDto {
   @ApiProperty({ type: [CertificationResponseDto] }) certifications!: CertificationResponseDto[];
   @ApiProperty({ type: [ExperienceResponseDto] }) experiences!: ExperienceResponseDto[];
   @ApiProperty({ type: [DoctorDocumentResponseDto] }) documents!: DoctorDocumentResponseDto[];
+  @ApiProperty({ required: false, type: [Object] }) facilities?: any[];
   @ApiProperty({ nullable: true }) qrToken?: string;
   @ApiProperty() createdAt!: string;
   @ApiProperty() updatedAt!: string;

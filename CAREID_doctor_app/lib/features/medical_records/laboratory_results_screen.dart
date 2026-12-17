@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
@@ -193,20 +194,7 @@ class _LaboratoryResultsScreenState extends State<LaboratoryResultsScreen> {
                 shape: BoxShape.circle,
                 border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
               ),
-              child: ClipOval(
-                child: Image.asset(
-                  'assets/images/doctor_profile_avatar_appbar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => Container(
-                    color: const Color(0xFFE1E3E4),
-                    child: const Icon(
-                      Icons.person,
-                      color: Color(0xFF494552),
-                      size: 22,
-                    ),
-                  ),
-                ),
-              ),
+              child: const DoctorAvatarWidget(size: 40),
             ),
           ),
         ],

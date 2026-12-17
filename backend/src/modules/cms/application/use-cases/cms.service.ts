@@ -272,7 +272,15 @@ export class CmsService {
 
   async getPolicies(policyType?: string, status = 'PUBLISHED'): Promise<CmsPolicyResponseDto[]> {
     const policies = await this.cmsRepository.findPolicies(policyType, status);
-    return policies.map((p) => this.mapPolicy(p));
+    const mapped = policies.map((p) => this.mapPolicy(p));
+    const seen = new Map<string, CmsPolicyResponseDto>();
+    for (const item of mapped) {
+      const key = `${String(item.policyType || '').toUpperCase()}::${String(item.version || '').trim()}`;
+      if (!seen.has(key)) {
+        seen.set(key, item);
+      }
+    }
+    return Array.from(seen.values());
   }
 
   async getPolicyById(id: string): Promise<CmsPolicyResponseDto> {

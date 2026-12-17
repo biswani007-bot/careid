@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
 import '../../data/services/careid_api_services.dart';
@@ -217,25 +219,7 @@ class ReviewRescheduleScreen extends StatelessWidget {
                             width: 2,
                           ),
                         ),
-                        child: ClipOval(
-                          child: Image.asset(
-                            'assets/images/doctor_vance_avatar.png',
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) =>
-                                Container(
-                                  color: const Color(0xFF006971),
-                                  alignment: Alignment.center,
-                                  child: const Text(
-                                    'DV',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                          ),
-                        ),
+                        child: const DoctorAvatarWidget(size: 36),
                       ),
                     ],
                   ),
@@ -411,24 +395,12 @@ class ReviewRescheduleScreen extends StatelessWidget {
                             ],
                           ),
                           child: ClipOval(
-                            child: Image.asset(
-                              'assets/images/patient_sterling.png',
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  Container(
-                                    color: const Color(0xFF006971),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      patient.name.isNotEmpty
-                                          ? patient.name[0]
-                                          : 'P',
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 22,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
+                            child: PatientAvatarHelper.buildAvatar(
+                              name: patient.name,
+                              photoUrl: patient.avatarUrl,
+                              radius: 32,
+                              backgroundColor: const Color(0xFF006971),
+                              textColor: Colors.white,
                             ),
                           ),
                         ),

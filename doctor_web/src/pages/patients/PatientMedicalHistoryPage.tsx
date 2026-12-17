@@ -340,6 +340,71 @@ export const PatientMedicalHistoryPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Patient-Reported Medications, Surgeries & Family History */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-sm">
+          <h2 className="text-sm font-bold text-[#1a1721] mb-3">
+            Current Medications (Patient-Reported)
+          </h2>
+          {patient.currentMedications && patient.currentMedications.length > 0 ? (
+            <ul className="space-y-1.5 text-xs text-[#1a1721]">
+              {patient.currentMedications.map((m, i) => (
+                <li key={i} className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg">
+                  <span className="font-semibold">{m.name}</span>
+                  {[m.strength, m.dosage, m.frequency, m.timing].filter(Boolean).length > 0 && (
+                    <span className="text-[#716d7a]">
+                      {' '}• {[m.strength, m.dosage, m.frequency, m.timing].filter(Boolean).join(' • ')}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-[#716d7a]">No patient-reported medications recorded.</p>
+          )}
+        </div>
+
+        <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-sm">
+          <h2 className="text-sm font-bold text-[#1a1721] mb-3">Previous Surgeries</h2>
+          {patient.previousSurgeries && patient.previousSurgeries.length > 0 ? (
+            <ul className="space-y-1.5 text-xs text-[#1a1721]">
+              {patient.previousSurgeries.map((s, i) => {
+                const dateLabel =
+                  s.month && s.month !== 'Unknown' && s.year
+                    ? `${s.month} ${s.year}`
+                    : s.year || (s.month && s.month !== 'Unknown' ? s.month : '');
+                return (
+                  <li key={i} className="px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg">
+                    <span className="font-semibold">{s.name}</span>
+                    {dateLabel && <span className="text-[#716d7a]"> ({dateLabel})</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="text-xs text-[#716d7a]">No previous surgeries recorded.</p>
+          )}
+        </div>
+
+        <div className="bg-white border border-[#e5e7eb] rounded-2xl p-5 shadow-sm">
+          <h2 className="text-sm font-bold text-[#1a1721] mb-3">Family Health History</h2>
+          {patient.familyHealthHistory && patient.familyHealthHistory.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {patient.familyHealthHistory.map((f, i) => (
+                <span
+                  key={i}
+                  className="px-3 py-1 bg-indigo-50 border border-indigo-200 text-indigo-800 rounded-lg text-xs font-medium"
+                >
+                  {f}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-[#716d7a]">No family health history recorded.</p>
+          )}
+        </div>
+      </div>
+
       {/* Longitudinal Clinical History Timeline */}
       <div className="bg-white border border-[#e5e7eb] rounded-2xl p-6 shadow-sm space-y-4">
         <div className="flex items-center justify-between border-b border-gray-100 pb-4">

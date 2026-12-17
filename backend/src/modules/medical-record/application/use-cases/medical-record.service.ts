@@ -79,6 +79,52 @@ export class MedicalRecordService {
     await this.checkPetRecordBoundary(parent, userId, roles);
   }
 
+  private isVeterinaryClinicalRecord(record: any): boolean {
+    if (!record) return false;
+    if (record.petId) return true;
+    const cat = String(record.category || '').trim().toUpperCase();
+    if (['PET', 'VETERINARY', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD'].includes(cat)) {
+      return true;
+    }
+    const encounters: any[] = Array.isArray(record.encounters) ? record.encounters : [];
+    if (
+      encounters.some((enc) =>
+        ['PET', 'VETERINARY', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD'].includes(
+          String(enc?.encounterType || '').trim().toUpperCase(),
+        ),
+      )
+    ) {
+      return true;
+    }
+    const attachments: any[] = Array.isArray(record.attachments) ? record.attachments : [];
+    if (
+      attachments.some((att) =>
+        ['PET', 'VETERINARY', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD'].includes(
+          String(att?.category || '').trim().toUpperCase(),
+        ),
+      )
+    ) {
+      return true;
+    }
+    const title = String(record.title || '');
+    if (/\b(veterinary|animal\s+clinic|animal\s+hospital)\b/i.test(title)) {
+      return true;
+    }
+    const facilityNames = encounters.map((e) => String(e?.facilityName || '')).join(' ');
+    if (/\b(veterinary|animal\s+clinic|animal\s+hospital)\b/i.test(facilityNames)) {
+      return true;
+    }
+    const notes = String(record.clinicalNotes || '');
+    if (
+      /\b(Species:\s*(Canine|Feline|Avian|Equine|Rabbit|Reptile)|Patient\s+ID:\s*PET-|prescribingDoctor:.*\bDVM\b|veterinary\s+hospital|animal\s+clinic)\b/i.test(
+        notes,
+      )
+    ) {
+      return true;
+    }
+    return false;
+  }
+
   private calculateBmi(heightCm?: number, weightKg?: number): number | undefined {
     if (heightCm && weightKg && heightCm > 0) {
       const heightM = heightCm / 100;
@@ -518,6 +564,21 @@ export class MedicalRecordService {
       true,
     );
 
+    const isVetCategoryOrEncounter =
+      ['PET', 'VETERINARY', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD'].includes(
+        String(dto.category || '').trim().toUpperCase(),
+      ) ||
+      ['PET', 'VETERINARY', 'PET_HEALTH_RECORD', 'PET_VACCINATION_RECORD'].includes(
+        String(dto.encounter?.encounterType || '').trim().toUpperCase(),
+      ) ||
+      /\b(veterinary|animal\s+clinic|animal\s+hospital)\b/i.test(
+        `${dto.title || ''} ${dto.encounter?.facilityName || ''}`,
+      );
+
+    if (isVetCategoryOrEncounter && !resolvedSubject.petId) {
+      throw new BadRequestException('Veterinary clinical records require a valid petId association.');
+    }
+
     if (this.scopeService && dto.appointmentId && resolvedSubject.recipientType !== 'PET') {
       await this.scopeService.validateAppointmentSubjectConsistency(
         profileId,
@@ -611,8 +672,11 @@ export class MedicalRecordService {
       resolvedSubject.familyMemberId,
       resolvedSubject.petId,
     );
+    const scopedRawRecords = resolvedSubject.petId
+      ? records.filter((r) => r.petId === resolvedSubject.petId)
+      : records.filter((r) => !this.isVeterinaryClinicalRecord(r));
     const favIds = (typeof this.repository.getFavoriteRecordIds === 'function' ? await this.repository.getFavoriteRecordIds(profileId, userId) : []) || [];
-    let mapped = records.map((r) => this.mapRecord(r, favIds.includes(r.id)));
+    let mapped = scopedRawRecords.map((r) => this.mapRecord(r, favIds.includes(r.id)));
 
     if (onlyFavorites) {
       mapped = mapped.filter((r) => r.isFavorite);
@@ -798,6 +862,12 @@ export class MedicalRecordService {
 
     if (!record) throw new NotFoundException('Medical record not found');
     await this.checkPetRecordBoundary(record, userId, upperRoles);
+
+    if (this.isVeterinaryClinicalRecord(record) && (!record.petId || isClinicianOrStaff)) {
+      throw new ForbiddenException(
+        'Veterinary clinical records cannot be accessed via human medical record endpoints',
+      );
+    }
 
     if (isAdmin) {
       return this.mapRecord(record, false);
@@ -1554,6 +1624,12 @@ export class MedicalRecordService {
     const isClinicianOrStaff = upperRoles.some((r) =>
       ['DOCTOR', 'PRACTITIONER', 'STAFF', 'FACILITY_ADMIN'].includes(r),
     );
+
+    if (this.isVeterinaryClinicalRecord(record) && (!record.petId || isClinicianOrStaff)) {
+      throw new ForbiddenException(
+        'Veterinary clinical records cannot be accessed via human medical record endpoints',
+      );
+    }
 
     if (!isAdmin) {
       if (isClinicianOrStaff) {

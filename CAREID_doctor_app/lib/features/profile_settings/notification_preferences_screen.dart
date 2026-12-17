@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
 import '../../data/models/api_models.dart';
 import '../../data/services/careid_api_services.dart';
@@ -217,21 +218,7 @@ class _NotificationPreferencesScreenState
               shape: BoxShape.circle,
               border: Border.all(color: const Color(0xFFE7E8E9), width: 2),
             ),
-            child: ClipOval(
-              child: Image.asset(
-                'assets/images/doctor_profile_avatar_topbar.png',
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Image.asset(
-                  'assets/images/doctor_vance_avatar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.person,
-                    size: 22,
-                    color: Color(0xFF494552),
-                  ),
-                ),
-              ),
-            ),
+            child: const DoctorAvatarWidget(size: 36),
           ),
         ],
       ),

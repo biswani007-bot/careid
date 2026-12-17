@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
+import '../../core/utils/notification_format_helper.dart';
 import '../../data/services/careid_api_services.dart';
 
 /// Doctor Notification Center Screen
@@ -114,9 +116,16 @@ class _DoctorNotificationCenterScreenState
             typeStr.contains('alert');
         final isRead = n.status.toUpperCase() == 'READ';
         final created = n.createdAt;
-        final timeStr = (created != null && created.length >= 16)
-            ? created.substring(0, 10)
+        final parsedLocal = created != null ? DateTime.tryParse(created)?.toLocal() : null;
+        final timeStr = parsedLocal != null
+            ? '${parsedLocal.year.toString().padLeft(4, '0')}-${parsedLocal.month.toString().padLeft(2, '0')}-${parsedLocal.day.toString().padLeft(2, '0')}'
             : 'Recent';
+        final dateGroup = NotificationFormatHelper.classifyDateGroup(created);
+        final mappedDateGroup = switch (dateGroup) {
+          NotificationDateGroup.today => _NotificationDateGroup.today,
+          NotificationDateGroup.yesterday => _NotificationDateGroup.yesterday,
+          NotificationDateGroup.earlier => _NotificationDateGroup.earlier,
+        };
 
         return _NotificationItemData(
           id: n.id,
@@ -127,14 +136,12 @@ class _DoctorNotificationCenterScreenState
           timestamp: timeStr,
           badgeText: isCritical
               ? 'Critical'
-              : ((n.notificationType != null && n.notificationType!.isNotEmpty)
-                  ? n.notificationType!
-                  : 'Info'),
+              : NotificationFormatHelper.formatNotificationType(n.notificationType),
           badgeBgColor:
               isCritical ? const Color(0xFFBA1A1A) : const Color(0xFFE7E8E9),
           badgeTextColor: isCritical ? Colors.white : const Color(0xFF191C1D),
           category: cat,
-          dateGroup: _NotificationDateGroup.today,
+          dateGroup: mappedDateGroup,
           isCritical: isCritical,
           icon: cat == _NotificationCategory.offers
               ? Icons.assignment_outlined
@@ -512,26 +519,7 @@ class _DoctorNotificationCenterScreenState
                 shape: BoxShape.circle,
                 border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
               ),
-              child: ClipOval(
-                child: Image.asset(
-                  'assets/images/doctor_profile_avatar_topbar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => Container(
-                    color: const Color(0xFFEADDFF),
-                    child: const Center(
-                      child: Text(
-                        'DR',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF28006D),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: const DoctorAvatarWidget(size: 36),
             ),
           ),
         ],
@@ -564,9 +552,7 @@ class _DoctorNotificationCenterScreenState
           children: [
             Expanded(
               child: Text(
-                _unreadCount > 0
-                    ? 'You have $_unreadCount unread ${_unreadCount == 1 ? 'message' : 'messages'}.'
-                    : 'You are all caught up.',
+                NotificationFormatHelper.formatUnreadSummary(_unreadCount),
                 style: const TextStyle(
                   fontFamily: 'Plus Jakarta Sans',
                   fontSize: 16,

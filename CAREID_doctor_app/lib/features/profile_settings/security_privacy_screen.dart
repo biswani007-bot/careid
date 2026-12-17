@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
+import '../../data/models/api_models.dart';
 import '../../data/services/careid_api_services.dart';
 
 /// Security & Privacy Controls Screen — Pixel-perfect reproduction of Figma node 10:4264
@@ -25,13 +27,80 @@ class SecurityPrivacyScreen extends StatefulWidget {
 class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
   late bool _biometricEnabled;
   late bool _twoFactorEnabled;
-  bool _macbookRevoked = false;
+  List<ActiveSession> _sessions = [];
+  bool _isLoadingSessions = true;
+  String? _sessionsError;
 
   @override
   void initState() {
     super.initState();
     _biometricEnabled = widget.initialBiometric ?? true;
     _twoFactorEnabled = widget.initialTwoFactor ?? false;
+    _loadActiveSessions();
+  }
+
+  Future<void> _loadActiveSessions() async {
+    setState(() {
+      _isLoadingSessions = true;
+      _sessionsError = null;
+    });
+    try {
+      final list = await AuthService().getActiveSessions();
+      if (!mounted) return;
+      setState(() {
+        _sessions = list;
+        _isLoadingSessions = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingSessions = false;
+        _sessionsError = 'Unable to load active sessions.';
+      });
+    }
+  }
+
+  String _formatSessionDevice(ActiveSession s) {
+    final ua = (s.userAgent ?? '').trim();
+    if (ua.isEmpty) return 'CareID Session';
+    final lower = ua.toLowerCase();
+    if (lower.contains('dart') || lower.contains('flutter')) {
+      return 'CareID Mobile App (Android)';
+    }
+    if (lower.contains('android')) return 'Android Device';
+    if (lower.contains('iphone') || lower.contains('ios')) return 'iOS Device';
+    if (lower.contains('windows') && lower.contains('chrome')) return 'Windows • Chrome';
+    if (lower.contains('windows') && lower.contains('powershell')) return 'Windows API Client';
+    if (lower.contains('windows')) return 'Windows Device';
+    if (lower.contains('macintosh') || lower.contains('mac os')) return 'macOS Browser';
+    if (lower.contains('linux')) return 'Linux Device';
+    return ua.length > 36 ? '${ua.substring(0, 36)}...' : ua;
+  }
+
+  IconData _iconForSession(ActiveSession s) {
+    final ua = (s.userAgent ?? '').toLowerCase();
+    if (ua.contains('dart') || ua.contains('flutter') || ua.contains('android') || ua.contains('iphone')) {
+      return Icons.phone_android_rounded;
+    }
+    return Icons.laptop_mac_rounded;
+  }
+
+  String _formatSessionMeta(ActiveSession s) {
+    final rawTs = s.lastActiveAt ?? s.createdAt ?? '';
+    String timePart = '';
+    if (rawTs.isNotEmpty) {
+      final dt = DateTime.tryParse(rawTs)?.toLocal();
+      if (dt != null) {
+        final hh = dt.hour.toString().padLeft(2, '0');
+        final mm = dt.minute.toString().padLeft(2, '0');
+        timePart = '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')} $hh:$mm';
+      }
+    }
+    final parts = <String>[
+      if ((s.ipAddress ?? '').isNotEmpty) s.ipAddress!,
+      if (timePart.isNotEmpty) 'Active: $timePart',
+    ];
+    return parts.isEmpty ? 'Active session' : parts.join(' • ');
   }
 
   @override
@@ -187,21 +256,7 @@ class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
               shape: BoxShape.circle,
               border: Border.all(color: const Color(0xFFE7E8E9), width: 2),
             ),
-            child: ClipOval(
-              child: Image.asset(
-                'assets/images/doctor_profile_avatar_topbar.png',
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Image.asset(
-                  'assets/images/doctor_vance_avatar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.person,
-                    size: 22,
-                    color: Color(0xFF494552),
-                  ),
-                ),
-              ),
-            ),
+            child: const DoctorAvatarWidget(size: 36),
           ),
         ],
       ),
@@ -288,8 +343,8 @@ class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
-                      Text(
+                    children: [
+                      const Text(
                         'Biometric Login',
                         style: TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
@@ -300,8 +355,10 @@ class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
                         ),
                       ),
                       Text(
-                        'Use Face ID or Fingerprint',
-                        style: TextStyle(
+                        Theme.of(context).platform == TargetPlatform.iOS
+                            ? 'Use Face ID or Touch ID'
+                            : 'Use Biometric Authentication',
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 14,
                           fontWeight: FontWeight.normal,
@@ -542,8 +599,7 @@ class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
   }
 
   // ==========================================
-  // Section 2.5: Active Devices Card (Figma Node 10:4332)
-  // iPhone 14 Pro (CURRENT SESSION) + MacBook Air M2 (Revoke)
+  // Section 2.5: Active Devices Card (Backend Auth Sessions)
   // ==========================================
   Widget _buildActiveDevicesCard(BuildContext context) {
     return Container(
@@ -554,7 +610,7 @@ class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
         borderRadius: BorderRadius.circular(12),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x0D000000), // rgba(0,0,0,0.05)
+            color: Color(0x0D000000),
             offset: Offset(0, 2),
             blurRadius: 4,
           ),
@@ -563,12 +619,11 @@ class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header: Devices Icon + Active Devices
           Row(
-            children: const [
-              Icon(Icons.devices_rounded, size: 18, color: Color(0xFF191C1D)),
-              SizedBox(width: 12),
-              Expanded(
+            children: [
+              const Icon(Icons.devices_rounded, size: 18, color: Color(0xFF191C1D)),
+              const SizedBox(width: 12),
+              const Expanded(
                 child: Text(
                   'Active Devices',
                   style: TextStyle(
@@ -580,112 +635,70 @@ class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
                   ),
                 ),
               ),
+              if (!_isLoadingSessions)
+                Text(
+                  '${_sessions.length} active',
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF494552),
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 16),
-
-          // Device 1: iPhone 14 Pro (Node 10:4340)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 2),
-                child: Icon(
-                  Icons.phone_iphone_rounded,
-                  size: 22,
-                  color: Color(0xFF494552),
-                ),
+          if (_isLoadingSessions)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: CircularProgressIndicator(strokeWidth: 2),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'iPhone 14 Pro',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.1,
-                        color: Color(0xFF191C1D),
-                        height: 1.42,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    const Text(
-                      'San Francisco, CA • Active Now',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.normal,
-                        color: Color(0xFF494552),
-                        height: 1.42,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    // Cyan Badge: CURRENT SESSION (Node 10:4349)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF76F1FF),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: const Text(
-                        'CURRENT SESSION',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
-                          color: Color(0xFF006D76),
-                          height: 1.5,
-                        ),
-                      ),
-                    ),
+            )
+          else if (_sessionsError != null)
+            Text(
+              _sessionsError!,
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFFBA1A1A),
+              ),
+            )
+          else if (_sessions.isEmpty)
+            const Text(
+              'No active sessions found.',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFF494552),
+              ),
+            )
+          else
+            ...List.generate(_sessions.length, (idx) {
+              final s = _sessions[idx];
+              final isCurrent = s.isCurrent || idx == 0;
+              return Column(
+                children: [
+                  if (idx > 0) ...[
+                    const SizedBox(height: 14),
+                    const Divider(height: 1, thickness: 1, color: Color(0x4DCBC4D4)),
+                    const SizedBox(height: 14),
                   ],
-                ),
-              ),
-            ],
-          ),
-
-          if (!_macbookRevoked) ...[
-            const SizedBox(height: 16),
-            const Divider(
-              height: 1,
-              thickness: 1,
-              color: Color(0x4DCBC4D4), // rgba(203,196,212,0.3)
-            ),
-            const SizedBox(height: 16),
-
-            // Device 2: MacBook Air M2 (Node 10:4352)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Row(
+                  Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Padding(
-                        padding: EdgeInsets.only(top: 2),
-                        child: Icon(
-                          Icons.laptop_mac_rounded,
-                          size: 22,
-                          color: Color(0xFF494552),
-                        ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(_iconForSession(s), size: 22, color: const Color(0xFF494552)),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
-                          children: const [
+                          children: [
                             Text(
-                              'MacBook Air M2',
-                              style: TextStyle(
+                              _formatSessionDevice(s),
+                              style: const TextStyle(
                                 fontFamily: 'Plus Jakarta Sans',
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
@@ -694,62 +707,80 @@ class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
                                 height: 1.42,
                               ),
                             ),
-                            SizedBox(height: 2),
+                            const SizedBox(height: 2),
                             Text(
-                              'San Jose, CA • Last active: 2h ago',
-                              style: TextStyle(
+                              _formatSessionMeta(s),
+                              style: const TextStyle(
                                 fontFamily: 'Plus Jakarta Sans',
-                                fontSize: 14,
-                                fontWeight: FontWeight.normal,
+                                fontSize: 13,
                                 color: Color(0xFF494552),
                                 height: 1.42,
                               ),
                             ),
+                            if (isCurrent) ...[
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF76F1FF),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: const Text(
+                                  'CURRENT SESSION',
+                                  style: TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 0.5,
+                                    color: Color(0xFF006D76),
+                                    height: 1.5,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
+                      if (!isCurrent) ...[
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          onTap: () => _showRevokeDialog(context, s),
+                          behavior: HitTestBehavior.opaque,
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                            child: Text(
+                              'Revoke',
+                              style: TextStyle(
+                                fontFamily: 'Plus Jakarta Sans',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 0.5,
+                                color: Color(0xFFBA1A1A),
+                                height: 1.33,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
-                ),
-                const SizedBox(width: 8),
-
-                // Revoke Button (Node 10:4361, 10:4362)
-                GestureDetector(
-                  onTap: () {
-                    _showRevokeDialog(context);
-                  },
-                  behavior: HitTestBehavior.opaque,
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                    child: Text(
-                      'Revoke',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.5,
-                        color: Color(0xFFBA1A1A),
-                        height: 1.33,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
+                ],
+              );
+            }),
         ],
       ),
     );
   }
 
-  void _showRevokeDialog(BuildContext context) {
+  void _showRevokeDialog(BuildContext context, ActiveSession session) {
+    final deviceLabel = _formatSessionDevice(session);
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Revoke Session'),
-        content: const Text(
-          'Are you sure you want to revoke the session on MacBook Air M2? The user will be logged out immediately.',
+        content: Text(
+          'Are you sure you want to revoke the session on $deviceLabel? The device will be logged out immediately.',
         ),
         actions: [
           TextButton(
@@ -759,16 +790,23 @@ class _SecurityPrivacyScreenState extends State<SecurityPrivacyScreen> {
           ElevatedButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              setState(() => _macbookRevoked = true);
-              try {
-                await AuthService().revokeAllOtherSessions();
-              } catch (_) {}
+              final ok = await AuthService().revokeSession(session.id);
               if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Session revoked successfully via CareID backend'),
-                ),
-              );
+              if (ok) {
+                await _loadActiveSessions();
+                if (!context.mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Session revoked successfully via CareID backend'),
+                  ),
+                );
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Failed to revoke session. Please try again.'),
+                  ),
+                );
+              }
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFBA1A1A),

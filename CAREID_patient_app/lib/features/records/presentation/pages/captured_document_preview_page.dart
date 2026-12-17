@@ -35,6 +35,7 @@ class _CapturedDocumentPreviewPageState extends State<CapturedDocumentPreviewPag
   String _category = 'GENERAL_MEDICAL';
   String? _subcategory;
   String? _petCategory;
+  bool _fromOnboarding = false;
   bool _isLoading = true;
 
   @override
@@ -63,6 +64,7 @@ class _CapturedDocumentPreviewPageState extends State<CapturedDocumentPreviewPag
         _category = args['category'] as String? ?? 'GENERAL_MEDICAL';
         _subcategory = args['subcategory'] as String? ?? args['subCategory'] as String?;
         _petCategory = args['petCategory'] as String?;
+        _fromOnboarding = args['fromOnboarding'] == true;
       }
     }
 
@@ -126,6 +128,7 @@ class _CapturedDocumentPreviewPageState extends State<CapturedDocumentPreviewPag
           'filename': _filename ?? 'insurance_card.jpg',
           'mimeType': _mimeType ?? 'image/jpeg',
           'isDirectScan': true,
+          if (_fromOnboarding) 'fromOnboarding': true,
         },
       );
     } else {

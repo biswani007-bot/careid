@@ -737,6 +737,91 @@ export const PatientProfilePage: React.FC = () => {
             </div>
           </div>
 
+          {/* Patient-Reported Clinical History */}
+          {( (patient.currentMedications && patient.currentMedications.length > 0) ||
+             (patient.previousSurgeries && patient.previousSurgeries.length > 0) ||
+             (patient.familyHealthHistory && patient.familyHealthHistory.length > 0) ) && (
+            <div className="bg-white border border-[#cbc4d4] rounded-xl p-[21px] shadow-sm space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold text-[#191c1d]">
+                  Patient-Reported Clinical History
+                </h2>
+                <span className="text-[11px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#f3f4f5] text-[#494552]">
+                  Patient-Reported
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-[#f8f9fa] border border-[#e1e3e4] rounded-lg p-3.5 space-y-1.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#494552]">
+                    Current Medications (Patient-Reported)
+                  </p>
+                  {patient.currentMedications && patient.currentMedications.length > 0 ? (
+                    <ul className="space-y-1 text-sm text-[#191c1d]">
+                      {patient.currentMedications.map((m, idx) => (
+                        <li key={idx}>
+                          <span className="font-medium">{m.name}</span>
+                          {[m.strength, m.dosage, m.frequency, m.timing].filter(Boolean).length > 0 && (
+                            <span className="text-xs text-[#494552]">
+                              {' '}({[m.strength, m.dosage, m.frequency, m.timing].filter(Boolean).join(' • ')})
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-[#716d7a]">None reported</p>
+                  )}
+                </div>
+
+                <div className="bg-[#f8f9fa] border border-[#e1e3e4] rounded-lg p-3.5 space-y-1.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#494552]">
+                    Previous Surgeries
+                  </p>
+                  {patient.previousSurgeries && patient.previousSurgeries.length > 0 ? (
+                    <ul className="space-y-1 text-sm text-[#191c1d]">
+                      {patient.previousSurgeries.map((s, idx) => {
+                        const dateLabel =
+                          s.month && s.month !== 'Unknown' && s.year
+                            ? `${s.month} ${s.year}`
+                            : s.year || (s.month && s.month !== 'Unknown' ? s.month : '');
+                        return (
+                          <li key={idx}>
+                            <span className="font-medium">{s.name}</span>
+                            {dateLabel && (
+                              <span className="text-xs text-[#494552]"> ({dateLabel})</span>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : (
+                    <p className="text-xs text-[#716d7a]">None reported</p>
+                  )}
+                </div>
+
+                <div className="bg-[#f8f9fa] border border-[#e1e3e4] rounded-lg p-3.5 space-y-1.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#494552]">
+                    Family Health History
+                  </p>
+                  {patient.familyHealthHistory && patient.familyHealthHistory.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {patient.familyHealthHistory.map((item, idx) => (
+                        <span
+                          key={idx}
+                          className="px-2 py-0.5 bg-white border border-[#cbc4d4] rounded text-xs text-[#191c1d]"
+                        >
+                          {item}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#716d7a]">None reported</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 3. Current Vitals Card (Figma node 1:583) */}
           <div className="bg-white border border-[#cbc4d4] rounded-xl p-[21px] shadow-sm space-y-4">
             {/* Vitals Header */}

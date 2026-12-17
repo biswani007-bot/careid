@@ -12,11 +12,21 @@ class DoctorAvatarWidget extends StatefulWidget {
 
   static String? _cachedPhotoUrl;
   static String? _cachedDoctorName;
+  static String? _cachedToken;
   static bool _hasFetched = false;
+  static bool _listenerRegistered = false;
+
+  static void _ensureListenerRegistered() {
+    if (!_listenerRegistered) {
+      _listenerRegistered = true;
+      SessionService.registerSessionResetListener(invalidateCache);
+    }
+  }
 
   static void invalidateCache() {
     _cachedPhotoUrl = null;
     _cachedDoctorName = null;
+    _cachedToken = null;
     _hasFetched = false;
   }
 
@@ -36,10 +46,13 @@ class _DoctorAvatarWidgetState extends State<DoctorAvatarWidget> {
   }
 
   Future<void> _load() async {
+    DoctorAvatarWidget._ensureListenerRegistered();
     final token = await SessionService().getAccessToken();
     final sessionName = await SessionService().getDoctorName();
-    if (!DoctorAvatarWidget._hasFetched) {
+    if (!DoctorAvatarWidget._hasFetched ||
+        DoctorAvatarWidget._cachedToken != token) {
       DoctorAvatarWidget._hasFetched = true;
+      DoctorAvatarWidget._cachedToken = token;
       try {
         final profile = await DoctorService().getMyProfile();
         DoctorAvatarWidget._cachedPhotoUrl =

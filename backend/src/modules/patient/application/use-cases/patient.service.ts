@@ -287,7 +287,7 @@ export class PatientService {
     };
   }
 
-  async completeOnboarding(userId: string): Promise<any> {
+  async completeOnboarding(userId: string, body?: any): Promise<any> {
     const profile = await this.patientRepository.findProfileByUserId(userId);
     if (!profile) {
       throw new NotFoundException('Patient profile not found');
@@ -299,6 +299,49 @@ export class PatientService {
 
     if (!profile.firstName || !contact || !insurance || !card) {
       throw new BadRequestException('Cannot complete onboarding. Mandatory steps details are missing');
+    }
+
+    const prisma = (this.patientRepository as any).db;
+    if (prisma?.securityConsentRecord?.create && body && typeof body === 'object') {
+      const acceptedAt = body.consentTimestamp ? new Date(body.consentTimestamp) : new Date();
+      const validAcceptedAt = Number.isNaN(acceptedAt.getTime()) ? new Date() : acceptedAt;
+      const grants: Array<{ enabled: boolean; consentType: string; purpose: string; version?: string }> = [
+        {
+          enabled: body.termsAccepted === true,
+          consentType: 'OTHER',
+          purpose: 'TERMS_OF_SERVICE_ACCEPTANCE',
+          version: body.termsVersion ? String(body.termsVersion) : undefined,
+        },
+        {
+          enabled: body.privacyAccepted === true,
+          consentType: 'OTHER',
+          purpose: 'PRIVACY_POLICY_ACCEPTANCE',
+          version: body.privacyVersion ? String(body.privacyVersion) : undefined,
+        },
+        {
+          enabled: body.allowHealthStorage === true,
+          consentType: 'DATA_COLLECTION',
+          purpose: 'ONBOARDING_HEALTH_DATA_STORAGE',
+        },
+        {
+          enabled: body.allowSharing === true,
+          consentType: 'DATA_SHARING',
+          purpose: 'ONBOARDING_PROVIDER_DATA_SHARING',
+        },
+      ];
+      for (const g of grants) {
+        if (!g.enabled) continue;
+        await prisma.securityConsentRecord.create({
+          data: {
+            patientId: profile.id,
+            consentType: g.consentType,
+            purpose: g.purpose,
+            status: 'GRANTED',
+            grantedAt: validAcceptedAt,
+            evidenceReference: g.version ? `version:${g.version}` : null,
+          },
+        });
+      }
     }
 
     await this.patientRepository.updateProfile(profile.id, {
@@ -571,6 +614,7 @@ export class PatientService {
     if (dto.previousSurgeries !== undefined) {
       updateData.previousSurgeries = dto.previousSurgeries.map((s) => ({
         name: s.name,
+        ...(s.month !== undefined ? { month: s.month } : {}),
         ...(s.year !== undefined ? { year: s.year } : {}),
         ...(s.notes !== undefined ? { notes: s.notes } : {}),
       }));

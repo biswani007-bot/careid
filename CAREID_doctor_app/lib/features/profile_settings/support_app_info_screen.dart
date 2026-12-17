@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
+import '../../core/utils/app_version_helper.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../data/services/careid_api_services.dart';
 
 /// Support & Application Info Screen — Pixel-perfect reproduction of Figma node 10:4141
@@ -20,9 +22,12 @@ class SupportAppInfoScreen extends StatefulWidget {
 }
 
 class _SupportAppInfoScreenState extends State<SupportAppInfoScreen> {
+  AppVersionInfo? _appVersionInfo;
+
   @override
   void initState() {
     super.initState();
+    _loadAppVersion();
     if (widget.showLogoutSheetImmediately) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -30,6 +35,14 @@ class _SupportAppInfoScreenState extends State<SupportAppInfoScreen> {
         }
       });
     }
+  }
+
+  Future<void> _loadAppVersion() async {
+    final info = await AppVersionHelper.getAppVersion();
+    if (!mounted || info == null) return;
+    setState(() {
+      _appVersionInfo = info;
+    });
   }
 
   @override
@@ -170,21 +183,7 @@ class _SupportAppInfoScreenState extends State<SupportAppInfoScreen> {
               shape: BoxShape.circle,
               border: Border.all(color: const Color(0xFFE7E8E9), width: 2),
             ),
-            child: ClipOval(
-              child: Image.asset(
-                'assets/images/doctor_profile_avatar_topbar.png',
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => Image.asset(
-                  'assets/images/doctor_vance_avatar.png',
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.person,
-                    size: 22,
-                    color: Color(0xFF494552),
-                  ),
-                ),
-              ),
-            ),
+            child: const DoctorAvatarWidget(size: 36),
           ),
         ],
       ),
@@ -508,8 +507,8 @@ class _SupportAppInfoScreenState extends State<SupportAppInfoScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: const [
-                      Expanded(
+                    children: [
+                      const Expanded(
                         child: Text(
                           'Version',
                           style: TextStyle(
@@ -522,8 +521,8 @@ class _SupportAppInfoScreenState extends State<SupportAppInfoScreen> {
                         ),
                       ),
                       Text(
-                        '3.4.1 (Build 892)',
-                        style: TextStyle(
+                        _appVersionInfo?.version ?? 'Unavailable',
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
@@ -575,8 +574,8 @@ class _SupportAppInfoScreenState extends State<SupportAppInfoScreen> {
                   onTap: () {
                     showLicensePage(
                       context: context,
-                      applicationName: 'CAREiD Doctor',
-                      applicationVersion: '3.4.1 (Build 892)',
+                      applicationName: 'CareID Doctor',
+                      applicationVersion: _appVersionInfo?.version ?? '',
                     );
                   },
                 ),
@@ -1403,7 +1402,7 @@ class _SupportAppInfoScreenState extends State<SupportAppInfoScreen> {
               ),
               const SizedBox(height: 12),
               const Text(
-                'By accessing CAREiD Doctor Workstation, you agree to comply with hospital bylaws, patient privacy statutes, and secure credential handling regulations.',
+                'By accessing CareID Doctor Workstation, you agree to comply with hospital bylaws, patient privacy statutes, and secure credential handling regulations.',
                 style: TextStyle(
                   fontFamily: 'Plus Jakarta Sans',
                   fontSize: 14,

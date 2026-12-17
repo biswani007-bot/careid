@@ -20,7 +20,7 @@ describe('UpdateMedicalSummaryDto — onboarding health fields validation', () =
           schedule: '1 tab • daily • Morning',
         },
       ],
-      previousSurgeries: [{ name: 'SynthProcedure (2020)', year: '2020' }],
+      previousSurgeries: [{ name: 'SynthProcedure', month: 'March', year: '2020' }],
       familyHealthHistory: ['Heart Disease'],
     };
 
@@ -33,7 +33,9 @@ describe('UpdateMedicalSummaryDto — onboarding health fields validation', () =
     expect(instance.currentMedications).toHaveLength(1);
     expect(instance.currentMedications![0].name).toBe('SynthMed 10mg');
     expect(instance.previousSurgeries).toHaveLength(1);
-    expect(instance.previousSurgeries![0].name).toBe('SynthProcedure (2020)');
+    expect(instance.previousSurgeries![0].name).toBe('SynthProcedure');
+    expect(instance.previousSurgeries![0].month).toBe('March');
+    expect(instance.previousSurgeries![0].year).toBe('2020');
   });
 
   it('rejects out-of-range height and weight', async () => {

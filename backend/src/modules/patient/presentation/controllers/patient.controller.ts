@@ -145,8 +145,8 @@ export class PatientController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Finalize and Complete Onboarding Registration' })
   @SwaggerResponse({ status: 200, description: 'Final onboarding status transition completed successfully' })
-  async completeOnboarding(@Req() req: any): Promise<any> {
-    return this.patientService.completeOnboarding(req.user.userId);
+  async completeOnboarding(@Req() req: any, @Body() body?: any): Promise<any> {
+    return this.patientService.completeOnboarding(req.user.userId, body);
   }
 
   @Get('onboarding/completion')

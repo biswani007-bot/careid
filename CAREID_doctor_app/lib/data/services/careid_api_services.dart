@@ -195,6 +195,101 @@ class DoctorService {
     return response.data!;
   }
 
+  Future<DoctorProfile> updateDoctorProfile(
+    String doctorId, {
+    String? primarySpecialization,
+    int? yearsOfExperience,
+    List<String>? languagesSpoken,
+    String? professionalSummary,
+    String? biography,
+  }) async {
+    final payload = <String, dynamic>{};
+    if (primarySpecialization != null) {
+      payload['primarySpecialization'] = primarySpecialization.trim();
+    }
+    if (yearsOfExperience != null) {
+      payload['yearsOfExperience'] = yearsOfExperience;
+    }
+    if (languagesSpoken != null) {
+      payload['languagesSpoken'] = languagesSpoken;
+    }
+    if (professionalSummary != null) {
+      payload['professionalSummary'] = professionalSummary.trim();
+    }
+    if (biography != null) {
+      payload['biography'] = biography.trim();
+    }
+
+    final response = await _client.put<DoctorProfile>(
+      ApiConstants.doctorById(doctorId),
+      body: payload,
+      fromJsonT: (json) => DoctorProfile.fromJson(json as Map<String, dynamic>),
+    );
+    final profile = response.data!;
+    await _session.saveDoctorProfile(
+      doctorId: profile.id,
+      fullName: profile.fullName,
+      specialization: profile.primarySpecialization,
+      licenseNumber: profile.registrationNumber,
+      practiceType: profile.clinicalPracticeType,
+    );
+    return profile;
+  }
+
+  Future<Map<String, dynamic>?> getDoctorRatingsSummary(String doctorId) async {
+    try {
+      final response = await _client.get<Map<String, dynamic>>(
+        '/doctors/$doctorId/ratings',
+        fromJsonT: (json) => Map<String, dynamic>.from(json as Map),
+      );
+      return response.data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getMyConsultationServices() async {
+    try {
+      final response = await _client.get<List<dynamic>>(
+        ApiConstants.doctorsMeConsultationServices,
+      );
+      return (response.data ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<Map<String, dynamic>?> upsertStandardConsultationFee({
+    required String? existingServiceId,
+    required double fee,
+    required String currency,
+  }) async {
+    if (existingServiceId != null && existingServiceId.isNotEmpty) {
+      final response = await _client.patch<Map<String, dynamic>>(
+        '/doctors/me/consultation-services/$existingServiceId',
+        body: {'price': fee, 'currency': currency},
+        fromJsonT: (json) => json is Map ? Map<String, dynamic>.from(json) : <String, dynamic>{},
+      );
+      return response.data;
+    }
+    final response = await _client.post<Map<String, dynamic>>(
+      ApiConstants.doctorsMeConsultationServices,
+      body: {
+        'serviceName': 'Standard Consultation',
+        'consultationMode': 'IN_PERSON',
+        'durationMinutes': 30,
+        'price': fee,
+        'currency': currency,
+        'isActive': true,
+      },
+      fromJsonT: (json) => json is Map ? Map<String, dynamic>.from(json) : <String, dynamic>{},
+    );
+    return response.data;
+  }
+
   Future<List<DoctorProfile>> searchDoctors(String query) async {
     final response = await _client.get<List<DoctorProfile>>(
       ApiConstants.doctorsSearch,

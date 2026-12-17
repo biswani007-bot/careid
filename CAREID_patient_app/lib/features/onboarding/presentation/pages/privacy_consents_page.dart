@@ -27,6 +27,62 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
   // Section 1: Mandatory Consents
   bool _termsAgreed = false;
   bool _privacyAcknowledged = false;
+  Map<String, dynamic>? _termsPolicy;
+  Map<String, dynamic>? _privacyPolicy;
+  bool _isLoadingPolicies = false;
+  String? _policyLoadError;
+
+  Future<void> _loadCmsPolicies() async {
+    if (_isLoadingPolicies) return;
+    setState(() {
+      _isLoadingPolicies = true;
+      _policyLoadError = null;
+    });
+    try {
+      final res = await ApiClient.instance.get('/cms/policies');
+      if (!mounted) return;
+      if (res.isSuccess) {
+        dynamic raw = res.data;
+        if (raw is Map && raw['data'] != null) {
+          raw = raw['data'];
+        }
+        if (raw is List) {
+          final list = raw
+              .whereType<Map>()
+              .map<Map<String, dynamic>>((e) => Map<String, dynamic>.from(e))
+              .toList();
+          Map<String, dynamic>? terms;
+          Map<String, dynamic>? privacy;
+          for (final item in list) {
+            final type = item['type']?.toString().toUpperCase() ?? '';
+            final title = item['title']?.toString().toUpperCase() ?? '';
+            if (terms == null && (type == 'TERMS' || title.contains('TERMS'))) {
+              terms = item;
+            } else if (privacy == null &&
+                (type == 'PRIVACY' || title.contains('PRIVACY'))) {
+              privacy = item;
+            }
+          }
+          setState(() {
+            _termsPolicy = terms;
+            _privacyPolicy = privacy;
+            _isLoadingPolicies = false;
+          });
+          return;
+        }
+      }
+      setState(() {
+        _isLoadingPolicies = false;
+        _policyLoadError = res.errorMessage ?? 'Unable to load published policies.';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoadingPolicies = false;
+        _policyLoadError = 'Unable to load published policies.';
+      });
+    }
+  }
 
   // Section 2 & 3: Toggles
   bool _allowHealthStorage = true; // On by default
@@ -43,6 +99,7 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
     if (!DemoPatientProfileStore.instance.isTestMode) {
       // PA-11 READ-ONLY: fetch active security consents snapshot without mutating
       InsuranceService.instance.getSecurityConsents();
+      _loadCmsPolicies();
     }
   }
 
@@ -84,7 +141,17 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
     } catch (_) {}
 
     try {
-      await ApiClient.instance.post('/patients/onboarding/complete', body: {});
+      await ApiClient.instance.post('/patients/onboarding/complete', body: {
+        'termsAccepted': _termsAgreed,
+        if (_termsPolicy?['version'] != null)
+          'termsVersion': _termsPolicy!['version'].toString(),
+        'privacyAccepted': _privacyAcknowledged,
+        if (_privacyPolicy?['version'] != null)
+          'privacyVersion': _privacyPolicy!['version'].toString(),
+        'consentTimestamp': DateTime.now().toUtc().toIso8601String(),
+        'allowHealthStorage': _allowHealthStorage,
+        'allowSharing': _allowSharing,
+      });
     } catch (_) {}
 
     await DemoPatientProfileStore.instance.loadFromBackend();
@@ -108,63 +175,156 @@ class _PrivacyConsentsPageState extends State<PrivacyConsentsPage> {
     );
   }
 
-  void _showTermsDialog() {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'Terms of Service',
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, color: const Color(0xFF0B1C30)),
-        ),
-        content: SingleChildScrollView(
-          child: Text(
-            'Care ID provides a secure, patient-owned cryptographic health passport. By activating your account, you maintain sole ownership of your health records with end-to-end zero-knowledge encryption.',
-            style: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF494552), height: 1.5),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              setState(() => _termsAgreed = true);
-            },
-            child: Text(
-              'Accept Terms',
-              style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600, color: const Color(0xFF5B14B8)),
-            ),
-          ),
-        ],
-      ),
+  Future<void> _showTermsDialog() async {
+    if (_termsPolicy == null && !_isLoadingPolicies) {
+      await _loadCmsPolicies();
+    }
+    if (!mounted) return;
+    _showPolicyModal(
+      fallbackTitle: 'Terms of Service',
+      acceptLabel: 'Accept Terms',
+      policy: _termsPolicy,
+      onAccept: () => setState(() => _termsAgreed = true),
     );
   }
 
-  void _showPrivacyDialog() {
+  Future<void> _showPrivacyDialog() async {
+    if (_privacyPolicy == null && !_isLoadingPolicies) {
+      await _loadCmsPolicies();
+    }
+    if (!mounted) return;
+    _showPolicyModal(
+      fallbackTitle: 'Privacy Policy',
+      acceptLabel: 'Acknowledge Policy',
+      policy: _privacyPolicy,
+      onAccept: () => setState(() => _privacyAcknowledged = true),
+    );
+  }
+
+  void _showPolicyModal({
+    required String fallbackTitle,
+    required String acceptLabel,
+    required Map<String, dynamic>? policy,
+    required VoidCallback onAccept,
+  }) {
+    final title = policy?['title']?.toString().trim().isNotEmpty == true
+        ? policy!['title'].toString().trim()
+        : fallbackTitle;
+    final version = policy?['version']?.toString().trim() ?? '';
+    final effectiveRaw = policy?['effectiveDate']?.toString().trim() ?? '';
+    final effectiveDate = effectiveRaw.contains('T') ? effectiveRaw.split('T').first : effectiveRaw;
+    final content = policy?['content']?.toString().trim() ?? '';
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'Privacy Policy',
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700, color: const Color(0xFF0B1C30)),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              title,
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w700,
+                fontSize: 18,
+                color: const Color(0xFF0B1C30),
+              ),
+            ),
+            if (version.isNotEmpty || effectiveDate.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                [
+                  if (version.isNotEmpty) 'Version $version',
+                  if (effectiveDate.isNotEmpty) 'Effective $effectiveDate',
+                ].join(' • '),
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  color: const Color(0xFF00696B),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
         ),
-        content: SingleChildScrollView(
-          child: Text(
-            'Your privacy is our utmost clinical priority. Care ID will never sell or monetize your medical records. Data is accessed strictly under your per-encounter explicit consent.',
-            style: GoogleFonts.plusJakartaSans(fontSize: 14, color: const Color(0xFF494552), height: 1.5),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_selectedLanguage == 'ES')
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3F4F6),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'El texto legal oficial aprobado se muestra en su idioma publicado original (inglés).',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        color: const Color(0xFF494552),
+                      ),
+                    ),
+                  ),
+                if (content.isNotEmpty)
+                  Text(
+                    content,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13.5,
+                      color: const Color(0xFF494552),
+                      height: 1.5,
+                    ),
+                  )
+                else
+                  Text(
+                    _policyLoadError ?? 'Published policy text is currently unavailable.',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13.5,
+                      height: 1.5,
+                      color: const Color(0xFFBA1A1A),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              setState(() => _privacyAcknowledged = true);
-            },
+            onPressed: () => Navigator.of(ctx).pop(),
             child: Text(
-              'Acknowledge Policy',
-              style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600, color: const Color(0xFF5B14B8)),
+              'Close',
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFF494552),
+              ),
             ),
           ),
+          if (content.isEmpty)
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _loadCmsPolicies();
+              },
+              child: const Text('Retry'),
+            )
+          else
+            TextButton(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                onAccept();
+              },
+              child: Text(
+                acceptLabel,
+                style: GoogleFonts.plusJakartaSans(
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF5B14B8),
+                ),
+              ),
+            ),
         ],
       ),
     );

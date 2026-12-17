@@ -84,6 +84,7 @@ class _AppointmentsOverviewScreenState
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   DateTime _currentDate = DateTime.now();
+  bool _filterBySelectedDate = false;
 
   final List<Map<String, dynamic>> _statusTabs = [
     {'label': 'Upcoming', 'count': 0},
@@ -428,13 +429,13 @@ class _AppointmentsOverviewScreenState
       items = items.where((i) => isCancelledStatus(i.status));
     }
 
-    // Filter by selected date
-    final dateFiltered = items.where((item) {
-      return extractCalendarDate(item.rawAppointment.date) == selectedDateStr;
-    }).toList();
-
-    // Strictly show only appointments matching the selected date
-    final baseList = dateFiltered;
+    // For Upcoming tab, show all qualifying upcoming appointments across dates
+    // unless the doctor explicitly selects a calendar date filter.
+    final baseList = (_selectedStatusTab == 0 && !_filterBySelectedDate)
+        ? items.toList()
+        : items.where((item) {
+            return extractCalendarDate(item.rawAppointment.date) == selectedDateStr;
+          }).toList();
 
     if (_searchQuery.isEmpty) return baseList;
     return baseList.where((item) {
@@ -869,6 +870,7 @@ class _AppointmentsOverviewScreenState
                     _currentDate = _currentDate.subtract(
                       const Duration(days: 1),
                     );
+                    _filterBySelectedDate = true;
                   });
                 },
                 child: Container(
@@ -902,7 +904,9 @@ class _AppointmentsOverviewScreenState
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          _formatDisplayDate(_currentDate),
+                          (_selectedStatusTab == 0 && !_filterBySelectedDate)
+                              ? 'All Upcoming Dates'
+                              : _formatDisplayDate(_currentDate),
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
@@ -923,6 +927,7 @@ class _AppointmentsOverviewScreenState
                 onTap: () {
                   setState(() {
                     _currentDate = _currentDate.add(const Duration(days: 1));
+                    _filterBySelectedDate = true;
                   });
                 },
                 child: Container(

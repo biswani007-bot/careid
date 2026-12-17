@@ -240,7 +240,7 @@ class _CareIdDoctorAppState extends State<CareIdDoctorApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: AppRoutes.navigatorKey,
-      title: 'CAREiD Doctor',
+      title: 'CareID Doctor',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       initialRoute: (WidgetsBinding.instance.platformDispatcher.defaultRouteName.isNotEmpty &&

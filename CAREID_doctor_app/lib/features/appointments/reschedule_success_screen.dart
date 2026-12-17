@@ -2,6 +2,8 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
 
@@ -188,20 +190,7 @@ class RescheduleSuccessScreen extends StatelessWidget {
                               width: 2.0,
                             ),
                           ),
-                          child: ClipOval(
-                            child: Image.asset(
-                              'assets/images/doctor_vance_avatar.png',
-                              width: 36,
-                              height: 36,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) =>
-                                  const Icon(
-                                    Icons.person_rounded,
-                                    size: 24,
-                                    color: Color(0xFF28006D),
-                                  ),
-                            ),
-                          ),
+                          child: const DoctorAvatarWidget(size: 36),
                         ),
                       ),
                     ],
@@ -512,17 +501,12 @@ class RescheduleSuccessScreen extends StatelessWidget {
                         shape: BoxShape.circle,
                       ),
                       child: ClipOval(
-                        child: Image.asset(
-                          'assets/images/patient_sterling.png',
-                          width: 48,
-                          height: 48,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) =>
-                              const Icon(
-                                Icons.person_rounded,
-                                size: 28,
-                                color: Color(0xFF494552),
-                              ),
+                        child: PatientAvatarHelper.buildAvatar(
+                          name: apt.patient.name,
+                          photoUrl: apt.patient.avatarUrl,
+                          radius: 24,
+                          backgroundColor: const Color(0xFFE7E8E9),
+                          textColor: const Color(0xFF494552),
                         ),
                       ),
                     ),

@@ -111,6 +111,7 @@ class DoctorProfile {
   final String? gender;
   final String? dateOfBirth;
   final String? professionalSummary;
+  final String? biography;
   final int? yearsOfExperience;
   final String primarySpecialization;
   final List<String> secondarySpecializations;
@@ -122,6 +123,7 @@ class DoctorProfile {
   final String? department;
   final String? clinicalPracticeType;
   final List<String> languagesSpoken;
+  final List<Map<String, dynamic>> facilities;
   final String? profilePhotoUrl;
   final String? createdAt;
 
@@ -132,6 +134,7 @@ class DoctorProfile {
     this.gender,
     this.dateOfBirth,
     this.professionalSummary,
+    this.biography,
     this.yearsOfExperience,
     required this.primarySpecialization,
     this.secondarySpecializations = const [],
@@ -143,9 +146,24 @@ class DoctorProfile {
     this.department,
     this.clinicalPracticeType,
     this.languagesSpoken = const [],
+    this.facilities = const [],
     this.profilePhotoUrl,
     this.createdAt,
   });
+
+  String? get primaryFacilityName {
+    for (final f in facilities) {
+      if (f['isPrimary'] == true) {
+        final name = f['facilityName']?.toString().trim();
+        if (name != null && name.isNotEmpty) return name;
+      }
+    }
+    for (final f in facilities) {
+      final name = f['facilityName']?.toString().trim();
+      if (name != null && name.isNotEmpty) return name;
+    }
+    return null;
+  }
 
   factory DoctorProfile.fromJson(Map<String, dynamic> json) {
     return DoctorProfile(
@@ -155,6 +173,7 @@ class DoctorProfile {
       gender: json['gender'],
       dateOfBirth: json['dateOfBirth'],
       professionalSummary: json['professionalSummary'],
+      biography: json['biography'],
       yearsOfExperience: json['yearsOfExperience'] as int?,
       primarySpecialization: json['primarySpecialization'] ?? 'General Medicine',
       secondarySpecializations: (json['secondarySpecializations'] as List<dynamic>?)
@@ -170,6 +189,11 @@ class DoctorProfile {
       clinicalPracticeType: json['clinicalPracticeType']?.toString(),
       languagesSpoken: (json['languagesSpoken'] as List<dynamic>?)
               ?.map((e) => e.toString())
+              .toList() ??
+          [],
+      facilities: (json['facilities'] as List<dynamic>?)
+              ?.whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
               .toList() ??
           [],
       profilePhotoUrl: json['profilePhotoUrl']?.toString() ?? json['photoUrl']?.toString(),
@@ -1841,6 +1865,7 @@ class PatientConversationModel {
   final String lastMessageTime;
   final int unreadCount;
   final String? subject;
+  final String? patientPhotoUrl;
 
   PatientConversationModel({
     required this.id,
@@ -1850,6 +1875,7 @@ class PatientConversationModel {
     required this.lastMessageTime,
     required this.unreadCount,
     this.subject,
+    this.patientPhotoUrl,
   });
 
   factory PatientConversationModel.fromJson(Map<String, dynamic> json) {
@@ -1869,6 +1895,12 @@ class PatientConversationModel {
           '',
       unreadCount: (json['unreadCount'] as num?)?.toInt() ?? 0,
       subject: json['subject']?.toString(),
+      patientPhotoUrl: json['patientPhotoUrl']?.toString() ??
+          (json['patient'] is Map<String, dynamic>
+              ? json['patient']['photoUrl']?.toString()
+              : null) ??
+          json['photoUrl']?.toString() ??
+          json['avatarUrl']?.toString(),
     );
   }
 }

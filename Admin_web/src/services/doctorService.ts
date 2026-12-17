@@ -39,6 +39,9 @@ export interface DoctorItem {
   issuingBody?: string;
   licenseExpiry?: string;
   experienceYears?: string | number;
+  languagesSpoken?: string[];
+  professionalSummary?: string;
+  biography?: string;
   subSpecialty?: string;
   department?: string;
   officeNumber?: string;
@@ -75,6 +78,9 @@ export interface CreateDoctorPayload {
   issuingBody?: string;
   licenseExpiry?: string;
   experienceYears?: string | number;
+  languagesSpoken?: string[];
+  professionalSummary?: string;
+  biography?: string;
   clinicalPracticeType?: 'HUMAN' | 'VETERINARY' | string;
   specialty: string;
   subSpecialty?: string;
@@ -322,7 +328,10 @@ export function mapBackendDoctorToItem(d: BackendDoctor, userData?: any): Doctor
     dob: d.dateOfBirth,
     issuingBody: d.medicalCouncil,
     medicalCouncilRegistration: d.registrationNumber,
-    experienceYears: d.yearsOfExperience ? `${d.yearsOfExperience} Years` : undefined,
+    experienceYears: d.yearsOfExperience !== undefined && d.yearsOfExperience !== null ? `${d.yearsOfExperience} Years` : undefined,
+    languagesSpoken: d.languagesSpoken || [],
+    professionalSummary: d.professionalSummary || d.biography || undefined,
+    biography: d.biography || d.professionalSummary || undefined,
     accountStatus: status === 'Suspended' ? 'Suspended' : 'Active',
     npi: d.providerIdentifier,
     primaryFacility: resolvedFacility.primaryFacilityName,
@@ -659,7 +668,8 @@ export const useDoctorQuery = (doctorId: string) => {
     queryKey: ['doctor', doctorId],
     queryFn: () => fetchDoctorById(doctorId),
     enabled: Boolean(doctorId),
-    staleTime: 1000 * 30,
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 };
 

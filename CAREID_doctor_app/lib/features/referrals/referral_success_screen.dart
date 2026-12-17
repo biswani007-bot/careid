@@ -2,6 +2,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/app_bottom_nav.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
 
 /// Referral Success Screen
 ///
@@ -171,7 +172,7 @@ class ReferralSuccessScreen extends StatelessWidget {
                 height: 22,
                 fit: BoxFit.contain,
                 errorBuilder: (_, _, _) => const Text(
-                  'CAREiD',
+                  'CareID',
                   style: TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 20,
@@ -227,24 +228,7 @@ class ReferralSuccessScreen extends StatelessWidget {
                         width: 1.5,
                       ),
                     ),
-                    child: ClipOval(
-                      child: Image.asset(
-                        'assets/images/doctor_profile_avatar_topbar.png',
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Image.asset(
-                          'assets/images/doctor_profile_avatar_appbar.png',
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Container(
-                            color: const Color(0xFF76F1FF),
-                            child: const Icon(
-                              Icons.person,
-                              size: 18,
-                              color: Color(0xFF28006D),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                    child: const DoctorAvatarWidget(size: 36),
                   ),
                 ),
               ],
