@@ -53,8 +53,8 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
   // Error alert banner visibility
   bool _showErrorBanner = false;
 
-  // Countdown timer simulation (00:45)
-  int _secondsRemaining = 45;
+  // Countdown timer (60 seconds resend cooldown)
+  int _secondsRemaining = 60;
   Timer? _countdownTimer;
 
   @override
@@ -146,22 +146,31 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
 
   void _onResendOtp() async {
     if (_secondsRemaining > 0) return;
-    final phone = _phone.isNotEmpty ? _phone : SessionManager.instance.phone;
-    final response = await AuthService.instance.requestOtp(phone, role: 'PATIENT');
+    final email = _email.trim();
+    final response = email.isNotEmpty
+        ? await AuthService.instance.resendEmailOtp(
+            challengeId: _challengeId,
+            purpose: 'SIGNUP',
+            email: email,
+          )
+        : await AuthService.instance.requestOtp(
+            _phone.isNotEmpty ? _phone : SessionManager.instance.phone,
+            role: 'PATIENT',
+          );
     if (!mounted) return;
 
     if (response.isSuccess && response.data != null) {
       _challengeId = response.data!;
       SessionManager.instance.setChallengeId(_challengeId);
       setState(() {
-        _secondsRemaining = 45;
+        _secondsRemaining = 60;
         _showErrorBanner = false;
       });
       _startCountdown();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'New verification code requested for $phone',
+            'New verification code sent to ${email.isNotEmpty ? AuthService.maskEmail(email) : _phone}',
             style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFF00696B),
@@ -195,13 +204,21 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
     final phone = _phone.isNotEmpty ? _phone : SessionManager.instance.phone;
     final challengeId = _challengeId.isNotEmpty ? _challengeId : (SessionManager.instance.lastChallengeId ?? '');
 
-    final response = await AuthService.instance.verifyOtp(
-      challengeId: challengeId,
-      otpCode: code,
-      phone: phone,
-      role: 'PATIENT',
-      isDemo: AuthService.instance.isDemoFlow,
-    );
+    final response = _email.trim().isNotEmpty
+        ? await AuthService.instance.verifyEmailOtp(
+            challengeId: challengeId,
+            otpCode: code,
+            email: _email.trim(),
+            purpose: 'SIGNUP',
+            role: 'PATIENT',
+          )
+        : await AuthService.instance.verifyOtp(
+            challengeId: challengeId,
+            otpCode: code,
+            phone: phone,
+            role: 'PATIENT',
+            isDemo: AuthService.instance.isDemoFlow,
+          );
 
     if (!mounted) return;
 
@@ -569,7 +586,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Verify your mobile number',
+          _email.trim().isNotEmpty ? 'Verify your email' : 'Verify your mobile number',
           style: GoogleFonts.plusJakartaSans(
             fontSize: 28,
             fontWeight: FontWeight.w700,
@@ -579,7 +596,9 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
         ),
         const SizedBox(height: 8),
         Text(
-          'We sent a 6-digit verification code to your\nregistered mobile number.',
+          _email.trim().isNotEmpty
+              ? 'We sent a 6-digit verification code to your\nregistered email address. Expires in 5 minutes.'
+              : 'We sent a 6-digit verification code to your\nregistered mobile number.',
           style: GoogleFonts.plusJakartaSans(
             fontSize: 16,
             fontWeight: FontWeight.w400,
@@ -631,7 +650,7 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Recipient Number',
+                    _email.trim().isNotEmpty ? 'Recipient Email' : 'Recipient Number',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 11,
                       fontWeight: FontWeight.w500,
@@ -640,7 +659,9 @@ class _MobileNumberPageState extends State<MobileNumberPage> {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    _formatMaskedPhone(_phone),
+                    _email.trim().isNotEmpty
+                        ? AuthService.maskEmail(_email)
+                        : _formatMaskedPhone(_phone),
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 16,
                       fontWeight: FontWeight.w600,

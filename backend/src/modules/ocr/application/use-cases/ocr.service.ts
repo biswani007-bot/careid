@@ -13,6 +13,7 @@ import * as fs from 'fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { AntivirusScannerService } from '@modules/storage/infrastructure/antivirus-scanner.service';
 import { IOcrRepository } from '../../domain/repositories/ocr.repository.interface';
+import { evaluateFamilySupportingDocumentOcrMatch } from './family-document-matcher';
 import {
   OCRJobResponseDto, ExtractedFieldResponseDto, OCRTemplateResponseDto,
   OCRVerificationResponseDto, OCRDashboardResponseDto,
@@ -1250,5 +1251,184 @@ export class OCRJobService {
 
     const refreshed = await this.ocrRepository.findJobById(job.id);
     return this.mapJob(refreshed || job);
+  }
+
+  async processFamilySupportingDocument(params: {
+    userId: string;
+    memberId: string;
+    fileBuffer: Buffer;
+    filename: string;
+    mimeType: string;
+    documentCategory: string;
+    documentSubtype?: string;
+    fields: Array<{ label: string; value: string; confidence?: number }>;
+    overallConfidence: number;
+    rawText?: string;
+    extractionFailed?: boolean;
+    engineModel?: string;
+  }): Promise<{
+    ocrJobId: string;
+    medicalAttachmentId: string;
+    medicalRecordId: string | null;
+    status: 'COMPLETED' | 'REVIEW_REQUIRED';
+    autoApproved: boolean;
+    blockedReasons: string[];
+    approvalReason?: string;
+    deduplicated: boolean;
+  }> {
+    const profile = await this.ocrRepository.findPatientProfileByUserId(params.userId);
+    if (!profile) {
+      throw new ForbiddenException('Patient profile not found for this account');
+    }
+
+    const member = await this.ocrRepository.findFamilyMemberById?.(params.memberId);
+    if (!member || member.patientProfileId !== profile.id || member.status !== 'ACTIVE') {
+      throw new ForbiddenException('Family member is not authorized for this account');
+    }
+
+    const checksum = createHash('sha256').update(params.fileBuffer).digest('hex');
+    const prisma = (this.ocrRepository as any).db;
+
+    // Idempotent check: same file checksum already uploaded for this family member
+    if (prisma?.medicalAttachment?.findFirst) {
+      const existingAtt = await prisma.medicalAttachment.findFirst({
+        where: {
+          patientProfileId: profile.id,
+          familyMemberId: member.id,
+          checksum,
+          isDeleted: false,
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (existingAtt) {
+        const existingJob = prisma?.oCRJob?.findFirst
+          ? await prisma.oCRJob.findFirst({
+              where: { medicalAttachmentId: existingAtt.id, isDeleted: false },
+              orderBy: { createdAt: 'desc' },
+            })
+          : null;
+        return {
+          ocrJobId: existingJob?.id || '',
+          medicalAttachmentId: existingAtt.id,
+          medicalRecordId: existingAtt.medicalRecordId || null,
+          status: (existingJob?.status === 'COMPLETED' ? 'COMPLETED' : 'REVIEW_REQUIRED'),
+          autoApproved: existingJob?.status === 'COMPLETED',
+          blockedReasons: [],
+          deduplicated: true,
+        };
+      }
+    }
+
+    const job = await this.registerAiOcrJob({
+      userId: params.userId,
+      targetProfileId: profile.id,
+      targetPatientName: member.fullName,
+      recipientType: 'FAMILY_MEMBER',
+      familyMemberId: member.id,
+      documentType: params.documentCategory || 'IDENTITY',
+      fields: params.fields || [],
+      overallConfidence: params.overallConfidence,
+      rawText: params.rawText,
+      filename: params.filename,
+      fileBuffer: params.fileBuffer,
+      mimeType: params.mimeType,
+      engineModel: params.engineModel,
+    });
+
+    if (prisma?.medicalAttachment?.update && job.medicalAttachmentId) {
+      await prisma.medicalAttachment.update({
+        where: { id: job.medicalAttachmentId },
+        data: { checksum, familyMemberId: member.id },
+      });
+    }
+
+    const guardianName = [profile.firstName, profile.lastName].filter(Boolean).join(' ').trim() || profile.fullName;
+    const match = evaluateFamilySupportingDocumentOcrMatch({
+      memberFullName: member.fullName,
+      memberNotes: (member as any).notes ?? null,
+      guardianFullName: guardianName,
+      documentCategory: params.documentCategory,
+      documentSubtype: params.documentSubtype,
+      fields: params.fields || [],
+      overallConfidence: Number(job.overallConfidence || params.overallConfidence || 0),
+      extractionFailed: params.extractionFailed,
+    });
+
+    let medicalRecordId: string | null = null;
+    if (typeof (this.ocrRepository as any).confirmPatientOcrRecordTransaction === 'function') {
+      const confirmed = await (this.ocrRepository as any).confirmPatientOcrRecordTransaction(job.id, params.userId, {
+        category: 'GENERAL_MEDICAL',
+        subCategory: 'Family Supporting Document',
+        title: `Family Supporting Document - ${member.fullName}`,
+        familyMemberId: member.id,
+        markApproved: match.autoApproved,
+        approvalNotes: match.approvalReason || `Routed to manual review: ${match.blockedReasons.join(', ')}`,
+      });
+      medicalRecordId = confirmed?.medicalRecordId || null;
+    }
+
+    const page = Array.isArray(job.pages) && job.pages.length > 0 ? job.pages[0] : null;
+    const prevMeta = page?.processingMetadata && typeof page.processingMetadata === 'object'
+      ? { ...(page.processingMetadata as any) }
+      : {};
+
+    if (!match.autoApproved) {
+      await this.ocrRepository.updateJobStatus(
+        job.id,
+        'REVIEW_REQUIRED',
+        Number(job.overallConfidence || 0),
+        job.confidenceLevel as any,
+      );
+      if (page && this.ocrRepository.updatePageMetadata) {
+        await this.ocrRepository.updatePageMetadata(page.id, {
+          ...prevMeta,
+          recipientType: 'FAMILY_MEMBER',
+          familyMemberId: member.id,
+          targetPatientName: member.fullName,
+          documentSubjectName: match.extractedName || prevMeta.documentSubjectName || null,
+          approvalSource: 'MANUAL_REVIEW_REQUIRED',
+          autoApprovalBlockedReason: match.blockedReasons.join(', '),
+          documentSubtype: params.documentSubtype || null,
+        });
+      }
+      await this.ocrRepository.createAuditLog({
+        ocrJobId: job.id,
+        action: 'OCR_ROUTED_TO_MANUAL_REVIEW',
+        performedBy: 'SYSTEM_AUTO_EVALUATION',
+        details: `Family supporting document for ${member.fullName} (${member.id}) requires manual review: ${match.blockedReasons.join(', ')}`,
+      });
+    } else {
+      if (page && this.ocrRepository.updatePageMetadata) {
+        await this.ocrRepository.updatePageMetadata(page.id, {
+          ...prevMeta,
+          recipientType: 'FAMILY_MEMBER',
+          familyMemberId: member.id,
+          targetPatientName: member.fullName,
+          documentSubjectName: match.extractedName || member.fullName,
+          approvalSource: 'AUTO_APPROVAL',
+          approvedAt: new Date().toISOString(),
+          approvalReason: match.approvalReason,
+          autoApprovalBlockedReason: null,
+          documentSubtype: params.documentSubtype || null,
+        });
+      }
+      await this.ocrRepository.createAuditLog({
+        ocrJobId: job.id,
+        action: 'OCR_AUTO_APPROVED',
+        performedBy: 'SYSTEM_AUTO_APPROVAL',
+        details: match.approvalReason,
+      });
+    }
+
+    return {
+      ocrJobId: job.id,
+      medicalAttachmentId: job.medicalAttachmentId,
+      medicalRecordId,
+      status: match.status,
+      autoApproved: match.autoApproved,
+      blockedReasons: match.blockedReasons,
+      approvalReason: match.approvalReason,
+      deduplicated: false,
+    };
   }
 }

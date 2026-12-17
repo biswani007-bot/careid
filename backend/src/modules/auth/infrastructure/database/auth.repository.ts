@@ -65,6 +65,36 @@ export class AuthRepository implements IAuthRepository {
     return user as UserEntity;
   }
 
+  async createUserWithEmail(email: string, phone?: string): Promise<UserEntity> {
+    const cleanEmail = email.trim().toLowerCase();
+    const user = await this.db.user.create({
+      data: {
+        email: cleanEmail,
+        phone: phone && phone.trim() ? phone.trim() : `email:${cleanEmail}`,
+      },
+    });
+    let role = await this.db.role.findUnique({ where: { name: 'PATIENT' } });
+    if (!role) {
+      role = await this.db.role.create({
+        data: { name: 'PATIENT', description: 'Default Patient Role' },
+      });
+    }
+    await this.db.userRole.create({
+      data: {
+        userId: user.id,
+        roleId: role.id,
+      },
+    });
+    return user as UserEntity;
+  }
+
+  async invalidateActiveOtps(userId: string): Promise<void> {
+    await this.db.authOtp.updateMany({
+      where: { userId, isVerified: false },
+      data: { isVerified: true },
+    });
+  }
+
   async createDemoDoctor(
     demoPhone: string,
     fullName?: string,

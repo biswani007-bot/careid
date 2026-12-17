@@ -5,6 +5,8 @@ export interface IAuthRepository {
   findUserByEmail(email: string): Promise<UserEntity | null>;
   findUserByIdentifier(identifier: string): Promise<any | null>;
   createUser(phone: string): Promise<UserEntity>;
+  createUserWithEmail?(email: string, phone?: string): Promise<UserEntity>;
+  invalidateActiveOtps?(userId: string): Promise<void>;
   createOtp(userId: string, otpHash: string, expiresAt: Date): Promise<AuthOtpEntity>;
   findOtpByChallengeId(challengeId: string): Promise<AuthOtpEntity | null>;
   markOtpVerified(otpId: string): Promise<void>;

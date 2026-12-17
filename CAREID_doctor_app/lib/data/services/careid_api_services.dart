@@ -2739,6 +2739,10 @@ class InteractionService {
     String? clinicalSubjectId,
     String? appointmentId,
     String? encounterId,
+    String? allergyStatus,
+    List<String>? assessedAllergies,
+    String? medicationHistoryStatus,
+    List<String>? assessedCurrentMedications,
     required List<Map<String, dynamic>> medications,
   }) async {
     final body = <String, dynamic>{
@@ -2753,6 +2757,10 @@ class InteractionService {
       if (clinicalSubjectId != null && clinicalSubjectId.isNotEmpty) 'clinicalSubjectId': clinicalSubjectId,
       if (appointmentId != null && appointmentId.isNotEmpty) 'appointmentId': appointmentId,
       if (encounterId != null && encounterId.isNotEmpty) 'encounterId': encounterId,
+      if (allergyStatus != null && allergyStatus.isNotEmpty) 'allergyStatus': allergyStatus,
+      if (assessedAllergies != null && assessedAllergies.isNotEmpty) 'assessedAllergies': assessedAllergies,
+      if (medicationHistoryStatus != null && medicationHistoryStatus.isNotEmpty) 'medicationHistoryStatus': medicationHistoryStatus,
+      if (assessedCurrentMedications != null && assessedCurrentMedications.isNotEmpty) 'assessedCurrentMedications': assessedCurrentMedications,
     };
     final response = await _client.post<DrugInteractionCheckResponse>(
       ApiConstants.prescriptionCheckInteractions,

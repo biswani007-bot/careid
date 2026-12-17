@@ -561,6 +561,61 @@ export class OCRController {
       engine: 'Google-Gemini-AI',
     };
   }
+
+  @Post('family-members/:memberId/supporting-document')
+  @HttpCode(HttpStatus.CREATED)
+  @Roles('PATIENT', 'ADMIN', 'SUPER_ADMIN')
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload a family member supporting document, run OCR, and apply multi-factor identity matching' })
+  async uploadFamilySupportingDocument(
+    @Req() req: any,
+    @Param('memberId') memberId: string,
+    @UploadedFile() file: any,
+  ) {
+    if (!file?.buffer) {
+      throw new BadRequestException('A supporting PDF or image file is required');
+    }
+    const actualMime = this.normalizeClinicalDocumentMime(file);
+    let extractionFailed = false;
+    let docCategory = 'OTHER';
+    let docSubtype: string | undefined;
+    let fields: Array<{ label: string; value: string; confidence?: number }> = [];
+    let confidence = 0;
+    let rawText: string | undefined;
+
+    try {
+      const result = await this.geminiOcrClient.extractDynamicDocument(file.buffer, actualMime);
+      docCategory = result.documentCategory || 'OTHER';
+      docSubtype = result.documentSubtype;
+      fields = Array.isArray(result.fields) ? result.fields : [];
+      confidence = Number(result.confidence ?? 0);
+      rawText = result.summaryText;
+    } catch {
+      extractionFailed = true;
+    }
+
+    const userId = req?.user?.userId || req?.user?.id;
+    const outcome = await this.ocrJobService.processFamilySupportingDocument({
+      userId,
+      memberId,
+      fileBuffer: file.buffer,
+      filename: file.originalname || 'supporting_document',
+      mimeType: actualMime,
+      documentCategory: docCategory,
+      documentSubtype: docSubtype,
+      fields,
+      overallConfidence: confidence,
+      rawText,
+      extractionFailed,
+      engineModel: this.geminiOcrClient.getModelName(),
+    });
+
+    return {
+      success: true,
+      data: outcome,
+    };
+  }
 }
 
 

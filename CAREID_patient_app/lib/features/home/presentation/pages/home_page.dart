@@ -149,7 +149,10 @@ class _HomePageState extends State<HomePage> {
       return;
     }
     if (actionName == 'Add Family Member') {
-      Navigator.of(context).pushNamed(AppRoutes.addFamilyMemberForm);
+      Navigator.of(context).pushNamed(
+        AppRoutes.addFamilyMemberForm,
+        arguments: const {'originTabIndex': 0},
+      );
       return;
     }
     if (actionName == 'Book Appointment') {

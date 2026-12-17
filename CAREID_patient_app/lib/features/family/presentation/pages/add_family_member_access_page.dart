@@ -98,6 +98,7 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
       'shareEmergency': _emergencyContact,
       'temporaryAccess': _temporaryAccess,
       'duration': _selectedDuration,
+      if (passedData['originTabIndex'] is int) 'originTabIndex': passedData['originTabIndex'],
     };
 
     Navigator.of(context).pushNamed(
@@ -111,6 +112,9 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
     final args = ModalRoute.of(context)?.settings.arguments;
     final passedData = args is Map<String, dynamic> ? args : <String, dynamic>{};
     final String memberName = (passedData['name'] as String?)?.split(' ').first ?? 'Maya';
+    final int originTabIndex = passedData['originTabIndex'] is int
+        ? passedData['originTabIndex'] as int
+        : 2;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
@@ -183,7 +187,7 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
           ],
         ),
       ),
-      bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 2),
+      bottomNavigationBar: CareIDBottomNavBar(currentIndex: originTabIndex),
     );
   }
 
@@ -284,14 +288,19 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Access & Permissions',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF28006D),
+            Expanded(
+              child: Text(
+                'Access & Permissions',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF28006D),
+                ),
               ),
             ),
+            const SizedBox(width: 8),
             Text(
               'Step 2 of 3',
               style: GoogleFonts.plusJakartaSans(

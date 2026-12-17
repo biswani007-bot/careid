@@ -154,9 +154,13 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
     final bool isDependent = relType == 'CHILD';
 
     // Create the family member before uploading; the booking account is not the subject.
-    final docBytes = data['documentBytes'];
+    final rawDocBytes = data['documentBytes'];
+    final docBytes = rawDocBytes is Uint8List
+        ? rawDocBytes
+        : (rawDocBytes is List<int> ? Uint8List.fromList(rawDocBytes) : null);
     final docName = data['document']?.toString();
-    final hasDocument = docBytes is Uint8List && docName != null && docName.isNotEmpty;
+    final hasDocument =
+        docBytes != null && docBytes.isNotEmpty && docName != null && docName.isNotEmpty;
 
     final photoBytes = data['photoBytes'];
     final photoName = data['photoName']?.toString();
@@ -205,6 +209,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
     }
 
     var documentSaved = !hasDocument;
+    String? documentErrorMessage;
     var photoSaved = !hasPhoto;
     String? photoErrorMessage;
     if (memberId != null && memberId.isNotEmpty) {
@@ -227,18 +232,19 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
       }
       if (hasDocument) {
         try {
-          final uploaded = await HealthRecordsService.instance.uploadRecordDirect(
-            title: 'Family Supporting Document - $fullName',
+          final uploaded = await FamilyService.instance.uploadSupportingDocument(
+            memberId,
             fileBytes: docBytes,
-            fileName: docName,
-            category: 'GENERAL_MEDICAL',
-            recordType: 'Family Supporting Document',
+            filename: docName,
             mimeType: data['documentMime']?.toString(),
-            familyMemberId: memberId,
           );
           documentSaved = uploaded.isSuccess;
-        } catch (_) {
+          if (!uploaded.isSuccess) {
+            documentErrorMessage = uploaded.errorMessage;
+          }
+        } catch (e) {
           documentSaved = false;
+          documentErrorMessage = e.toString();
         }
       }
       String? expiresAt;
@@ -342,7 +348,9 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            documentSaved ? '$fullName added to Family Vault successfully' : '$fullName added, but the supporting document was not saved. Open the family profile to retry the document upload.',
+            documentSaved
+                ? '$fullName added to Family Vault successfully'
+                : '$fullName added, but the supporting document was not saved${documentErrorMessage != null ? ' ($documentErrorMessage)' : ''}. Open the family profile to retry the document upload.',
             style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600),
           ),
           backgroundColor: documentSaved ? const Color(0xFF006971) : const Color(0xFFBA1A1A),
@@ -727,68 +735,15 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
               ),
             ),
 
-            const SizedBox(height: 12),
-
-            // Dual Action CTA 2: Send Invitation (Invite via phone)
-            Container(
-              width: double.infinity,
-              height: 54,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
-                ),
-                borderRadius: BorderRadius.circular(9999),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF28006D).withValues(alpha: 0.2),
-                    blurRadius: 14,
-                    offset: const Offset(0, 6),
-                  ),
-                ],
-              ),
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.transparent,
-                  shadowColor: Colors.transparent,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
-                ),
-                onPressed: (_isSending || _isCreating) ? null : () => _onSendInvitation(data),
-                child: _isSending
-                    ? const Center(
-                        child: SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        ),
-                      )
-                    : Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.send_rounded, color: Colors.white, size: 18),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Send Invitation',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ],
-                      ),
-              ),
-            ),
-
             const SizedBox(height: 32),
           ],
         ),
       ),
-      bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 2),
+      bottomNavigationBar: CareIDBottomNavBar(
+        currentIndex: data['originTabIndex'] is int
+            ? data['originTabIndex'] as int
+            : 2,
+      ),
     );
   }
 

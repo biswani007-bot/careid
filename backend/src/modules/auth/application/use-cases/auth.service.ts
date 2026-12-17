@@ -7,9 +7,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { IAuthRepository } from '../../domain/repositories/auth.repository.interface';
 import { AuthRateLimiterService } from '../../infrastructure/services/auth-rate-limiter.service';
+import { BrevoEmailService } from '../../infrastructure/services/brevo-email.service';
 import { SmsGatewayService } from '../../../notifications/infrastructure/sms-gateway.service';
 import { RequestOtpDto, RequestOtpResponseDto } from '../../presentation/dto/request-otp.dto';
 import { VerifyOtpDto, VerifyOtpResponseDto } from '../../presentation/dto/verify-otp.dto';
+import { RequestEmailOtpDto, RequestEmailOtpResponseDto, VerifyEmailOtpDto, ResendEmailOtpDto } from '../../presentation/dto/email-otp.dto';
 import { DemoRegisterDto, DemoRegisterResponseDto } from '../../presentation/dto/demo-register.dto';
 import { ResendOtpDto, ResendOtpResponseDto } from '../../presentation/dto/resend-otp.dto';
 import { RefreshTokenDto, RefreshTokenResponseDto } from '../../presentation/dto/refresh-token.dto';
@@ -61,9 +63,14 @@ export class AuthService {
     private readonly rateLimiter: AuthRateLimiterService,
     @Optional()
     private readonly smsGateway?: SmsGatewayService,
+    @Optional()
+    private readonly brevoEmailService?: BrevoEmailService,
   ) {}
 
   private getDevelopmentTestOtpCode(): string | null {
+    if ((this.configService.get<string>('EMAIL_PROVIDER') || '').trim().toLowerCase() === 'brevo') {
+      return null;
+    }
     const nodeEnv = this.configService.get<string>('NODE_ENV')?.trim().toLowerCase();
     const appEnv = this.configService.get<string>('APP_ENV')?.trim().toLowerCase();
     const depEnv = this.configService.get<string>('DEPLOYMENT_ENV')?.trim().toLowerCase();
@@ -151,6 +158,229 @@ export class AuthService {
       phone: cleanPhone,
       role,
       message: 'Demo account ready. Request OTP and verify using the demo OTP.',
+    };
+  }
+
+  async requestEmailOtp(
+    dto: RequestEmailOtpDto,
+    ipAddress?: string,
+  ): Promise<RequestEmailOtpResponseDto> {
+    const email = dto.email.trim().toLowerCase();
+    const purpose = dto.purpose;
+    this.rateLimiter.checkRequestOtpLimit(ipAddress, `email:${email}`);
+
+    const genericMessage = 'If eligible, a 6-digit verification code has been sent to the email address.';
+    let user: any = await this.authRepository.findUserByEmail(email);
+
+    if (purpose === 'LOGIN') {
+      if (!user) {
+        return { challengeId: crypto.randomUUID(), message: genericMessage };
+      }
+      if (user.status && user.status !== 'ACTIVE') {
+        return { challengeId: crypto.randomUUID(), message: genericMessage };
+      }
+      const roles = await this.authRepository.findUserRoles(user.id);
+      if (roles.some((r) => r === 'ADMIN' || r === 'SUPER_ADMIN')) {
+        throw new ForbiddenException('Administrator accounts must sign in with email and password');
+      }
+    } else {
+      if (!user && dto.phone?.trim()) {
+        const byPhone = await this.authRepository.findUserByPhone(dto.phone.trim());
+        if (byPhone) {
+          user = byPhone;
+        }
+      }
+      if (user && user.status && user.status !== 'ACTIVE') {
+        throw new UnauthorizedException('Account is inactive or blocked');
+      }
+      if (!user) {
+        if (!this.authRepository.createUserWithEmail) {
+          user = await this.authRepository.createUser(dto.phone?.trim() || `email:${email}`);
+        } else {
+          user = await this.authRepository.createUserWithEmail(email, dto.phone?.trim());
+        }
+      }
+    }
+
+    if (this.authRepository.invalidateActiveOtps) {
+      await this.authRepository.invalidateActiveOtps(user.id);
+    }
+
+    const rawOtp = crypto.randomInt(100000, 1000000).toString();
+    const verifierInput = `${purpose}:${email}:${rawOtp}`;
+    const otpHash = await bcrypt.hash(verifierInput, 10);
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    const otpEntity = await this.authRepository.createOtp(user.id, otpHash, expiresAt);
+    await this.authRepository.createAuditLog(
+      user.id,
+      'EMAIL_OTP_REQUESTED',
+      `Email OTP (${purpose}) requested`,
+      ipAddress,
+    );
+
+    await this.brevoEmailService?.sendOtpEmail({
+      toEmail: email,
+      otpCode: rawOtp,
+      purpose,
+    });
+
+    return {
+      challengeId: otpEntity.id,
+      message: genericMessage,
+    };
+  }
+
+  async resendEmailOtp(
+    dto: ResendEmailOtpDto,
+    ipAddress?: string,
+  ): Promise<RequestEmailOtpResponseDto> {
+    this.rateLimiter.checkResendOtpCooldown(dto.challengeId);
+
+    const otpRecord = await this.authRepository.findOtpByChallengeId(dto.challengeId);
+    if (!otpRecord) {
+      throw new BadRequestException('Invalid OTP challenge session');
+    }
+    if (otpRecord.isVerified) {
+      throw new BadRequestException('OTP has already been verified');
+    }
+    if (otpRecord.resendCount >= 3) {
+      throw new BadRequestException('OTP resend limit reached. Please request a new OTP challenge');
+    }
+
+    const dbUser = await this.dbUserFetch(otpRecord.userId);
+    const targetEmail = (dto.email || dbUser?.email || '').trim().toLowerCase();
+    if (!targetEmail) {
+      throw new BadRequestException('No email address associated with this challenge');
+    }
+
+    const rawOtp = crypto.randomInt(100000, 1000000).toString();
+    const verifierInput = `${dto.purpose}:${targetEmail}:${rawOtp}`;
+    const otpHash = await bcrypt.hash(verifierInput, 10);
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await this.authRepository.incrementOtpResends(otpRecord.id, otpHash, expiresAt);
+    await this.authRepository.createAuditLog(
+      otpRecord.userId,
+      'EMAIL_OTP_RESENT',
+      `Email OTP (${dto.purpose}) resent count: ${otpRecord.resendCount + 1}`,
+      ipAddress,
+    );
+
+    await this.brevoEmailService?.sendOtpEmail({
+      toEmail: targetEmail,
+      otpCode: rawOtp,
+      purpose: dto.purpose,
+    });
+
+    return {
+      challengeId: otpRecord.id,
+      message: 'Verification code resent to your email address.',
+    };
+  }
+
+  async verifyEmailOtp(
+    dto: VerifyEmailOtpDto,
+    ipAddress?: string,
+    userAgent?: string,
+  ): Promise<VerifyOtpResponseDto> {
+    this.rateLimiter.checkVerifyOtpLimit(ipAddress);
+
+    const otpRecord = await this.authRepository.findOtpByChallengeId(dto.challengeId);
+    if (!otpRecord) {
+      throw new BadRequestException('Invalid OTP challenge session');
+    }
+    if (otpRecord.isVerified) {
+      throw new BadRequestException('OTP has already been verified');
+    }
+    if (otpRecord.attempts >= 5) {
+      throw new BadRequestException('OTP challenge locked due to excessive incorrect attempts');
+    }
+    if (new Date() > new Date(otpRecord.expiresAt)) {
+      throw new BadRequestException('OTP has expired');
+    }
+
+    const dbUser = await this.dbUserFetch(otpRecord.userId);
+    if (!dbUser) {
+      throw new UnauthorizedException('User account not found');
+    }
+    if (dbUser.status && dbUser.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Account is inactive or blocked');
+    }
+
+    const email = dto.email.trim().toLowerCase();
+    const verifierInput = `${dto.purpose}:${email}:${dto.otpCode.trim()}`;
+    const matches = await bcrypt.compare(verifierInput, otpRecord.otpHash);
+    if (!matches) {
+      await this.authRepository.incrementOtpAttempts(otpRecord.id);
+      await this.authRepository.createAuditLog(
+        otpRecord.userId,
+        'EMAIL_OTP_VERIFICATION_FAILED',
+        `Incorrect or mismatched email OTP (${dto.purpose})`,
+        ipAddress,
+      );
+      throw new UnauthorizedException('Invalid OTP code');
+    }
+
+    const roles = await this.authRepository.findUserRoles(otpRecord.userId);
+    if (roles.includes('ADMIN') || roles.includes('SUPER_ADMIN')) {
+      throw new ForbiddenException('Administrator accounts must sign in with email and password');
+    }
+
+    await this.authRepository.markOtpVerified(otpRecord.id);
+    const session = await this.authRepository.createSession(otpRecord.userId, ipAddress, userAgent);
+
+    let accountVerificationStatus = dbUser.accountVerificationStatus || 'PENDING';
+    if (
+      roles.includes('PATIENT')
+      && accountVerificationStatus !== 'VERIFIED'
+      && this.authRepository.markAccountVerified
+    ) {
+      await this.authRepository.markAccountVerified(otpRecord.userId, 'OTP');
+      accountVerificationStatus = 'VERIFIED';
+    }
+
+    const permissions = Array.from(
+      new Set(roles.flatMap(role => this.permissionMap[role] || [])),
+    );
+    const secretKey = this.configService.get<string>('JWT_SECRET') || 'hvapi_default_secret_key';
+    const accessToken = this.jwtService.sign(
+      { sub: otpRecord.userId, email, phone: dbUser?.phone, sessionId: session.id, roles, permissions, isDemo: false },
+      { secret: secretKey, expiresIn: (this.configService.get<string>('JWT_EXPIRATION') || '15m') as JwtStringValue },
+    );
+    const refreshExpirationStr = this.configService.get<string>('REFRESH_TOKEN_EXPIRATION') || '7d';
+    const refreshDurationMs = parseDurationToMs(refreshExpirationStr);
+    const tokenId = crypto.randomUUID();
+    const rawRefreshToken = this.jwtService.sign(
+      { sub: otpRecord.userId, sessionId: session.id, jti: tokenId, type: 'refresh' },
+      { secret: secretKey, expiresIn: refreshExpirationStr as JwtStringValue },
+    );
+    const refreshHash = await bcrypt.hash(rawRefreshToken, 10);
+    await this.authRepository.createRefreshToken(
+      otpRecord.userId,
+      refreshHash,
+      new Date(Date.now() + refreshDurationMs),
+      tokenId,
+    );
+    await this.authRepository.createAuditLog(
+      otpRecord.userId,
+      'USER_EMAIL_OTP_VERIFIED',
+      `Verified email OTP (${dto.purpose}) for session ${session.id}`,
+      ipAddress,
+    );
+
+    return {
+      accessToken,
+      refreshToken: rawRefreshToken,
+      expiresIn: this.configService.get<string>('JWT_EXPIRATION') || '15m',
+      user: {
+        id: dbUser.id,
+        phone: dbUser.phone ?? '',
+        email,
+        status: dbUser.status || 'ACTIVE',
+        accountVerificationStatus,
+        roles,
+      },
     };
   }
 

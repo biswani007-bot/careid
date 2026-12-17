@@ -10,6 +10,7 @@ import { SuperAdminBootstrapService } from './application/services/super-admin-b
 import { AuthRepository } from './infrastructure/database/auth.repository';
 import { JwtStrategy } from './infrastructure/validators/jwt.strategy';
 import { AuthRateLimiterService } from './infrastructure/services/auth-rate-limiter.service';
+import { BrevoEmailService } from './infrastructure/services/brevo-email.service';
 import { SmsGatewayService } from '../notifications/infrastructure/sms-gateway.service';
 import { DatabaseModule } from '@database/database.module';
 
@@ -34,12 +35,13 @@ import { DatabaseModule } from '@database/database.module';
     SuperAdminBootstrapService,
     JwtStrategy,
     AuthRateLimiterService,
+    BrevoEmailService,
     SmsGatewayService,
     {
       provide: 'IAuthRepository',
       useClass: AuthRepository,
     },
   ],
-  exports: [AuthService, JwtStrategy, PassportModule, AuthRateLimiterService, SmsGatewayService],
+  exports: [AuthService, JwtStrategy, PassportModule, AuthRateLimiterService, BrevoEmailService, SmsGatewayService],
 })
 export class AuthModule {}

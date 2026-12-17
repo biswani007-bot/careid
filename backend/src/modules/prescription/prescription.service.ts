@@ -165,6 +165,15 @@ export class PrescriptionService {
       ? 'SCOPED'
       : verifiedSelf ? 'SELF_VERIFIED' : 'UNSCOPED_LEGACY';
 
+    const clinicalNotesText = String(encounterRecord?.clinicalNotes || '');
+    const extractSection = (prefix: string) => {
+      const m = new RegExp(`(?:^|\\n)${prefix}:\\s*(.+)`).exec(clinicalNotesText);
+      return m ? m[1].trim() : undefined;
+    };
+    const additionalDiag = Array.isArray(encounterRecord?.diagnoses)
+      ? encounterRecord.diagnoses.find((d: any) => d.type === 'SECONDARY')?.description
+      : undefined;
+
     return {
       id: p.id,
       patientProfileId: p.patientProfileId,
@@ -173,6 +182,13 @@ export class PrescriptionService {
       title: p.title || (p.diagnosisCode ? `Prescription (${p.diagnosisCode})` : 'Clinical Prescription'),
       diagnosis: p.diagnosis || undefined,
       diagnosisCode: p.diagnosisCode || undefined,
+      additionalDiagnosis: additionalDiag || undefined,
+      chiefComplaint: encounterRecord?.chiefComplaint || undefined,
+      symptoms: extractSection('Symptoms'),
+      clinicalFindings: extractSection('Clinical Findings'),
+      clinicalRemarks: extractSection('Remarks'),
+      medicalAdvice: encounterRecord?.treatmentPlan || undefined,
+      followUpInstructions: encounterRecord?.followUpInstructions || undefined,
       facilityName: p.facilityName || p.doctorProfile?.facilities?.[0]?.facility?.name || undefined,
       recipientType,
       familyMemberId,
@@ -507,8 +523,31 @@ export class PrescriptionService {
       }
       return this.mapDto(existing, patient);
     };
+    const assessmentPayload = {
+      chiefComplaint: dto.chiefComplaint,
+      symptoms: dto.symptoms,
+      additionalDiagnosis: dto.additionalDiagnosis,
+      clinicalFindings: dto.clinicalFindings,
+      medicalAdvice: dto.medicalAdvice,
+      followUpInstructions: dto.followUpInstructions,
+      clinicalRemarks: dto.clinicalRemarks,
+    };
+
     const previous = await replay();
-    if (previous) return previous;
+    if (previous) {
+      if (!isDraft && (previous.appointmentId || data.appointmentId) && typeof this.repo.completeConsultationForIssuedPrescription === 'function') {
+        try {
+          await this.repo.completeConsultationForIssuedPrescription(
+            (previous.appointmentId || data.appointmentId)!,
+            doctorId,
+            dto.diagnosis,
+            dto.notes,
+            assessmentPayload,
+          );
+        } catch {}
+      }
+      return previous;
+    }
     if (!isDraft) {
       // Re-run authoritative screening for the exact submitted items and subject.
       // Client-side approval is not evidence of a completed check.
@@ -516,6 +555,10 @@ export class PrescriptionService {
         patientProfileId: patient.id, recipientType: resolvedSubject.recipientType,
         familyMemberId: resolvedSubject.familyMemberId ?? undefined,
         appointmentId: context?.appointmentId ?? dto.appointmentId, encounterId: dto.encounterId,
+        allergyStatus: dto.allergyStatus,
+        assessedAllergies: dto.assessedAllergies,
+        medicationHistoryStatus: dto.medicationHistoryStatus,
+        assessedCurrentMedications: dto.assessedCurrentMedications,
         medications: normalizedItems,
       }, roles);
       const blockingMissingData = (screening.missingData || []).filter(
@@ -539,6 +582,27 @@ export class PrescriptionService {
         if (concurrent) return concurrent;
       }
       throw error;
+    }
+
+    if (!isDraft && typeof this.repo.persistConsultationAllergyAssessment === 'function') {
+      try {
+        await this.repo.persistConsultationAllergyAssessment(
+          patient.id,
+          resolvedSubject.familyMemberId ?? null,
+          dto.allergyStatus,
+          dto.assessedAllergies ?? [],
+        );
+      } catch {}
+    }
+
+    if (!isDraft && (created.appointmentId || data.appointmentId) && typeof this.repo.completeConsultationForIssuedPrescription === 'function') {
+      await this.repo.completeConsultationForIssuedPrescription(
+        (created.appointmentId || data.appointmentId)!,
+        doctorId,
+        dto.diagnosis,
+        dto.notes,
+        assessmentPayload,
+      );
     }
 
     if (reminderEnabled && this.reminderService) {
@@ -993,13 +1057,73 @@ export class PrescriptionService {
     // A grant to one medical record cannot authorize whole-subject medication/allergy retrieval.
     await this.verifyDoctorAuthorization(userId, patient.id, upper, resolvedSubject.familyMemberId, true);
     const data = await this.repo.getSubjectScreeningData(patient.id, resolvedSubject.familyMemberId);
-    const result = this.interactionService.checkInteractions(dto, data.allergies, data.currentMedicationNames);
-    const incomplete = data.missingData.length > 0;
+
+    const assessedAllergies = (dto.assessedAllergies || []).map((a) => a.trim()).filter(Boolean);
+    const effectiveAllergies = dto.allergyStatus === 'ASSESSED_PRESENT'
+      ? [...new Set([...(data.allergies || []), ...assessedAllergies])]
+      : (data.allergies || []);
+
+    const assessedMeds = (dto.assessedCurrentMedications || []).map((m) => m.trim()).filter(Boolean);
+    const effectiveMeds = dto.medicationHistoryStatus === 'ASSESSED_PRESENT'
+      ? [...new Set([...(data.currentMedicationNames || []), ...assessedMeds])]
+      : (data.currentMedicationNames || []);
+
+    const result = this.interactionService.checkInteractions(dto, effectiveAllergies, effectiveMeds);
+
+    const allergyResolvedInConsultation =
+      dto.allergyStatus === 'ASSESSED_NONE' ||
+      dto.allergyStatus === 'ASSESSED_PRESENT' ||
+      dto.allergyStatus === 'UNKNOWN';
+    const medResolvedInConsultation =
+      dto.medicationHistoryStatus === 'ASSESSED_NONE' ||
+      dto.medicationHistoryStatus === 'ASSESSED_PRESENT' ||
+      dto.medicationHistoryStatus === 'UNKNOWN';
+
+    const rawMissing: string[] = [...(data.missingData || [])];
+    const filteredMissing = rawMissing.filter((code) => {
+      if (code === 'ALLERGY_HISTORY_NOT_DOCUMENTED' && allergyResolvedInConsultation) return false;
+      if (code === 'MEDICATION_HISTORY_NOT_DOCUMENTED' && (medResolvedInConsultation || !(data as any).hasHistoricalMedications)) return false;
+      return true;
+    });
+
+    const allergyHistoryState = rawMissing.includes('ALLERGY_DATA_UNAVAILABLE')
+      ? 'UNAVAILABLE'
+      : effectiveAllergies.length > 0
+        ? 'ASSESSED_PRESENT'
+        : dto.allergyStatus === 'UNKNOWN'
+          ? 'UNKNOWN'
+          : (dto.allergyStatus === 'ASSESSED_NONE' || (data as any).allergyNegativeConfirmed)
+            ? 'ASSESSED_NEGATIVE'
+            : rawMissing.includes('ALLERGY_HISTORY_NOT_DOCUMENTED')
+              ? 'NO_HISTORICAL_RECORDS'
+              : 'ASSESSED_NEGATIVE';
+
+    const medicationHistoryState = rawMissing.includes('MEDICATION_DATA_UNAVAILABLE')
+      ? 'UNAVAILABLE'
+      : effectiveMeds.length > 0
+        ? 'ASSESSED_PRESENT'
+        : dto.medicationHistoryStatus === 'UNKNOWN'
+          ? 'UNKNOWN'
+          : dto.medicationHistoryStatus === 'ASSESSED_NONE'
+            ? 'ASSESSED_NEGATIVE'
+            : (data as any).hasHistoricalMedications
+              ? 'ASSESSED_PRESENT'
+              : 'NO_HISTORICAL_RECORDS';
+
+    const blockingMissing = filteredMissing.filter(
+      (code) => code !== 'MEDICATION_OWNERSHIP_OR_CONTENT_UNVERIFIED',
+    );
+    const incomplete = filteredMissing.length > 0;
+    const issuable = blockingMissing.length === 0 && result.severity !== 'MAJOR';
+
     return {
       ...result,
       severity: incomplete && !result.hasConflict ? 'UNKNOWN' : result.severity,
       screeningStatus: incomplete ? 'INCOMPLETE' : 'COMPLETE',
-      missingData: data.missingData,
+      missingData: filteredMissing,
+      allergyHistoryState,
+      medicationHistoryState,
+      issuable,
       patientProfileId: patient.id, recipientType: resolvedSubject.recipientType,
       familyMemberId: resolvedSubject.familyMemberId, clinicalSubjectId: verifiedSubjectId,
     };

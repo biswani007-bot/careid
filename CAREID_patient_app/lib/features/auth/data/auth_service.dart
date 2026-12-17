@@ -31,6 +31,136 @@ class AuthService {
   bool get isDemoFlow => _activeDemoFlow;
   void setDemoFlow(bool value) => _activeDemoFlow = value;
 
+  static String maskEmail(String email) {
+    final trimmed = email.trim();
+    final atIndex = trimmed.indexOf('@');
+    if (atIndex <= 1) return trimmed;
+    final local = trimmed.substring(0, atIndex);
+    final domain = trimmed.substring(atIndex);
+    return '${local[0]}***${local.length > 2 ? local[local.length - 1] : ''}$domain';
+  }
+
+  /// Requests a 6-digit email OTP via Brevo for SIGNUP or LOGIN
+  Future<ApiResponse<String>> requestEmailOtp({
+    required String email,
+    required String purpose,
+    String? phone,
+    String role = 'PATIENT',
+  }) async {
+    _activeDemoFlow = false;
+    final cleanEmail = email.trim().toLowerCase();
+    final body = <String, dynamic>{
+      'email': cleanEmail,
+      'purpose': purpose,
+      'role': role,
+      if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+    };
+
+    final response = await _client.post(
+      '/auth/email-otp/request',
+      body: body,
+      retryOn401: false,
+    );
+
+    if (response.isSuccess && response.data is Map) {
+      final map = response.data as Map<String, dynamic>;
+      final inner = map['data'] is Map ? map['data'] as Map<String, dynamic> : map;
+      final challengeId = inner['challengeId']?.toString() ?? map['challengeId']?.toString();
+      if (challengeId != null && challengeId.isNotEmpty) {
+        return ApiResponse.success(response.statusCode, challengeId);
+      }
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to send verification email',
+    );
+  }
+
+  /// Resends a 6-digit email OTP via Brevo
+  Future<ApiResponse<String>> resendEmailOtp({
+    required String challengeId,
+    required String purpose,
+    String? email,
+  }) async {
+    final body = <String, dynamic>{
+      'challengeId': challengeId,
+      'purpose': purpose,
+      if (email != null && email.trim().isNotEmpty) 'email': email.trim().toLowerCase(),
+    };
+    final response = await _client.post(
+      '/auth/email-otp/resend',
+      body: body,
+      retryOn401: false,
+    );
+    if (response.isSuccess && response.data is Map) {
+      final map = response.data as Map<String, dynamic>;
+      final inner = map['data'] is Map ? map['data'] as Map<String, dynamic> : map;
+      final nextId = inner['challengeId']?.toString() ?? map['challengeId']?.toString() ?? challengeId;
+      return ApiResponse.success(response.statusCode, nextId);
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to resend verification email',
+    );
+  }
+
+  /// Verifies a 6-digit email OTP and persists the authenticated session
+  Future<ApiResponse<Map<String, dynamic>>> verifyEmailOtp({
+    required String challengeId,
+    required String otpCode,
+    required String email,
+    required String purpose,
+    String role = 'PATIENT',
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final body = <String, dynamic>{
+      'challengeId': challengeId,
+      'otpCode': otpCode.trim(),
+      'email': cleanEmail,
+      'purpose': purpose,
+      'role': role,
+    };
+
+    final response = await _client.post(
+      '/auth/email-otp/verify',
+      body: body,
+      retryOn401: false,
+    );
+
+    if (response.isSuccess && response.data is Map) {
+      final map = response.data as Map<String, dynamic>;
+      final inner = map['data'] is Map ? map['data'] as Map<String, dynamic> : map;
+      final accessToken = inner['accessToken']?.toString() ?? map['accessToken']?.toString();
+      final refreshToken = inner['refreshToken']?.toString() ?? map['refreshToken']?.toString();
+
+      if (accessToken != null && refreshToken != null) {
+        final userObj = inner['user'] is Map ? inner['user'] as Map<String, dynamic> : null;
+        final userId = userObj?['id']?.toString() ?? inner['userId']?.toString();
+        final phone = userObj?['phone']?.toString() ?? '';
+        final patientObj = inner['patientProfile'] is Map
+            ? inner['patientProfile'] as Map<String, dynamic>
+            : (userObj?['patientProfile'] is Map ? userObj!['patientProfile'] as Map<String, dynamic> : null);
+        final patientId = inner['patientId']?.toString() ?? patientObj?['id']?.toString();
+
+        SessionCleanup.clearAllUserCaches();
+        await SessionManager.instance.setSession(
+          accessToken: accessToken,
+          refreshToken: refreshToken,
+          phone: phone,
+          userId: userId,
+          patientId: patientId,
+        );
+        unawaited(FcmService.instance.registerDeviceToken());
+        return ApiResponse.success(response.statusCode, inner);
+      }
+    }
+
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to verify OTP code',
+    );
+  }
+
   /// Explicitly registers an isolated demo testing account (`demo:<phone>`).
   Future<ApiResponse<Map<String, dynamic>>> registerDemoAccount({
     required String phone,

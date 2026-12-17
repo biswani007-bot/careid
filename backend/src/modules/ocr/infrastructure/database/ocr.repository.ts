@@ -185,11 +185,11 @@ export class PrismaOcrRepository implements IOcrRepository {
     });
   }
 
-  async findFamilyMemberById(familyMemberId: string): Promise<{ id: string; fullName: string; patientProfileId: string; status: string } | null> {
+  async findFamilyMemberById(familyMemberId: string): Promise<{ id: string; fullName: string; patientProfileId: string; status: string; notes?: string | null } | null> {
     if (!familyMemberId) return null;
     return (this.db as any).familyMember.findFirst({
       where: { id: familyMemberId },
-      select: { id: true, fullName: true, patientProfileId: true, status: true },
+      select: { id: true, fullName: true, patientProfileId: true, status: true, notes: true },
     });
   }
 

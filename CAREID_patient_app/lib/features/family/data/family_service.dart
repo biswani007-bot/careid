@@ -196,6 +196,40 @@ class FamilyService {
     return await _client.post('/family/members', body: body);
   }
 
+  /// Uploads a supporting PDF/image document for a family member, triggering
+  /// OCR extraction and multi-factor identity matching.
+  Future<ApiResponse<Map<String, dynamic>>> uploadSupportingDocument(
+    String memberId, {
+    required List<int> fileBytes,
+    required String filename,
+    String? mimeType,
+  }) async {
+    final lower = filename.toLowerCase();
+    final cleanMime = mimeType ??
+        (lower.endsWith('.pdf')
+            ? 'application/pdf'
+            : (lower.endsWith('.png')
+                ? 'image/png'
+                : (lower.endsWith('.webp') ? 'image/webp' : 'image/jpeg')));
+    final response = await _client.uploadMultipart(
+      '/ocr/family-members/${Uri.encodeComponent(memberId)}/supporting-document',
+      fileBytes: fileBytes,
+      fileField: 'file',
+      filename: filename,
+      mimeType: cleanMime,
+    );
+    if (response.isSuccess && response.data is Map) {
+      return ApiResponse.success(
+        response.statusCode,
+        Map<String, dynamic>.from(response.data as Map),
+      );
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Supporting document upload failed',
+    );
+  }
+
   /// Grants a consent category to a family member via POST /family/consents
   Future<ApiResponse<dynamic>> grantConsent({
     required String familyMemberId,

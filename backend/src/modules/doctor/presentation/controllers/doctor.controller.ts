@@ -257,6 +257,40 @@ export class DoctorController {
     return this.doctorService.getFamilyMemberClinicalProfile(req.user.userId, familyMemberId, req.ip);
   }
 
+  @Get('clinical-subjects/family/:familyMemberId/medical-records')
+  @Roles('DOCTOR')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get authorized family-member medical records and supporting documents' })
+  async getFamilyMemberMedicalRecords(
+    @Req() req: any,
+    @Param('familyMemberId') familyMemberId: string,
+    @Query() query: DoctorPatientRecordsQueryDto,
+  ) {
+    return this.doctorService.getFamilyMemberMedicalRecords(req.user.userId, familyMemberId, query, req.ip);
+  }
+
+  @Get('clinical-subjects/family/:familyMemberId/vitals')
+  @Roles('DOCTOR')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get authorized family-member vital signs' })
+  async getFamilyMemberVitals(
+    @Req() req: any,
+    @Param('familyMemberId') familyMemberId: string,
+  ) {
+    return this.doctorService.getFamilyMemberVitals(req.user.userId, familyMemberId, req.ip);
+  }
+
+  @Get('clinical-subjects/family/:familyMemberId/prescriptions')
+  @Roles('DOCTOR')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get authorized family-member prescriptions' })
+  async getFamilyMemberPrescriptions(
+    @Req() req: any,
+    @Param('familyMemberId') familyMemberId: string,
+  ) {
+    return this.doctorService.getFamilyMemberPrescriptions(req.user.userId, familyMemberId, req.ip);
+  }
+
   @Get('patients/:patientProfileId/medical-records/timeline')
   @Roles('DOCTOR')
   @HttpCode(HttpStatus.OK)

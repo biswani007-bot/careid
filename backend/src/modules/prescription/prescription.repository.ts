@@ -6,7 +6,24 @@ const prescriptionInclude = {
   refills: { orderBy: { refillNumber: 'asc' as const } },
   reminderSchedule: true,
   familyMember: true,
-  encounter: { select: { medicalRecord: { select: { patientProfileId: true, familyMemberId: true, isDeleted: true } } } },
+  encounter: {
+    select: {
+      medicalRecord: {
+        select: {
+          patientProfileId: true,
+          familyMemberId: true,
+          isDeleted: true,
+          chiefComplaint: true,
+          clinicalNotes: true,
+          treatmentPlan: true,
+          followUpInstructions: true,
+          diagnoses: {
+            select: { description: true, type: true },
+          },
+        },
+      },
+    },
+  },
   patientProfile: {
     select: {
       id: true,
@@ -279,7 +296,8 @@ export class PrescriptionRepository {
     const values = [...(profile?.knownAllergies ?? []), ...diagnoses.map(d => d.description)]
       .map(value => value.trim()).filter(value => value && !/^(unknown|not documented|not available|n\/a)$/i.test(value));
     const allergies = values.filter(value => !/^(none|nkda|nka|no known (drug )?allerg(?:y|ies))\.?$/i.test(value));
-    return { allergies: [...new Set(allergies)], documented: values.length > 0, unavailable };
+    const hasNegativeConfirmation = values.some(value => /^(none|nkda|nka|no known (drug )?allerg(?:y|ies))\.?$/i.test(value));
+    return { allergies: [...new Set(allergies)], documented: values.length > 0, hasNegativeConfirmation, unavailable };
   }
 
   private async getSubjectCurrentMedications(patientProfileId: string, familyMemberId: string | null) {
@@ -308,7 +326,7 @@ export class PrescriptionRepository {
       if (!row.items.length || row.items.some(item => !item.drugName.trim())) ambiguous = true;
       names.push(...row.items.map(item => item.drugName.trim()).filter(Boolean));
     }
-    return { names: [...new Set(names)], ambiguous, documented: names.length > 0 };
+    return { names: [...new Set(names)], ambiguous, documented: names.length > 0, hasHistoricalRecords: rows.length > 0 };
   }
 
   async getSubjectScreeningData(patientProfileId: string, familyMemberId: string | null) {
@@ -321,14 +339,60 @@ export class PrescriptionRepository {
     if (allergy.status === 'fulfilled' && !allergy.value.documented) missingData.push('ALLERGY_HISTORY_NOT_DOCUMENTED');
     if (medication.status === 'rejected') missingData.push('MEDICATION_DATA_UNAVAILABLE');
     else {
-      if (!medication.value.documented) missingData.push('MEDICATION_HISTORY_NOT_DOCUMENTED');
+      // Absence of prior CareID prescriptions for a first-time patient is NO_HISTORICAL_RECORDS,
+      // not an incomplete/blocking clinical error.
       if (medication.value.ambiguous) missingData.push('MEDICATION_OWNERSHIP_OR_CONTENT_UNVERIFIED');
     }
     return {
       allergies: allergy.status === 'fulfilled' ? allergy.value.allergies : [],
       currentMedicationNames: medication.status === 'fulfilled' ? medication.value.names : [],
+      allergyDocumented: allergy.status === 'fulfilled' ? allergy.value.documented : false,
+      allergyNegativeConfirmed: allergy.status === 'fulfilled' ? allergy.value.hasNegativeConfirmation : false,
+      hasHistoricalMedications: medication.status === 'fulfilled' ? medication.value.hasHistoricalRecords : false,
       missingData,
     };
+  }
+
+  async persistConsultationAllergyAssessment(
+    patientProfileId: string,
+    familyMemberId: string | null,
+    allergyStatus?: 'ASSESSED_NONE' | 'ASSESSED_PRESENT' | 'UNKNOWN',
+    assessedAllergies: string[] = [],
+  ): Promise<void> {
+    if (!allergyStatus || allergyStatus === 'UNKNOWN') return; // Never fabricate NKDA for unknown history
+    if (familyMemberId !== null) return; // Never mutate guardian profile for dependent
+
+    const cleanAllergies = assessedAllergies.map((a) => a.trim()).filter(Boolean);
+    const existing = await this.db.patientProfile.findUnique({
+      where: { id: patientProfileId },
+      select: { knownAllergies: true },
+    });
+    if (!existing) return;
+
+    if (allergyStatus === 'ASSESSED_NONE') {
+      if (!existing.knownAllergies || existing.knownAllergies.length === 0) {
+        await this.db.patientProfile.update({
+          where: { id: patientProfileId },
+          data: { knownAllergies: ['No Known Allergies'] },
+        });
+      }
+      return;
+    }
+
+    if (allergyStatus === 'ASSESSED_PRESENT' && cleanAllergies.length > 0) {
+      const merged = [
+        ...new Set([
+          ...(existing.knownAllergies || []).filter(
+            (v) => !/^(none|nkda|nka|no known (drug )?allerg(?:y|ies))\.?$/i.test(v.trim()),
+          ),
+          ...cleanAllergies,
+        ]),
+      ];
+      await this.db.patientProfile.update({
+        where: { id: patientProfileId },
+        data: { knownAllergies: merged },
+      });
+    }
   }
 
   async findSyntheticRetirementCandidate(id: string) {
@@ -445,6 +509,116 @@ export class PrescriptionRepository {
         beforeState,
         afterState,
       };
+    });
+  }
+
+  /**
+   * Completes the linked consultation appointment, persists the clinical assessment
+   * onto the encounter's MedicalRecord & ClinicalDiagnosis, and finalizes any DRAFT record
+   * when an active prescription is issued directly during a clinical visit.
+   */
+  async completeConsultationForIssuedPrescription(
+    appointmentId: string,
+    doctorId: string,
+    diagnosis?: string,
+    notes?: string,
+    assessment?: {
+      chiefComplaint?: string;
+      symptoms?: string;
+      additionalDiagnosis?: string;
+      clinicalFindings?: string;
+      medicalAdvice?: string;
+      followUpInstructions?: string;
+      clinicalRemarks?: string;
+    },
+  ): Promise<void> {
+    if (!appointmentId || !doctorId) return;
+    await this.db.$transaction(async (tx) => {
+      const apt = await tx.appointment.findFirst({
+        where: {
+          id: appointmentId,
+          doctorProfileId: doctorId,
+          isDeleted: false,
+        },
+        select: { id: true, status: true },
+      });
+      if (!apt) return;
+
+      if (
+        apt.status === 'IN_PROGRESS' ||
+        apt.status === 'CONFIRMED' ||
+        apt.status === 'SCHEDULED' ||
+        apt.status === 'RESCHEDULED'
+      ) {
+        await tx.appointment.update({
+          where: { id: appointmentId },
+          data: { status: 'COMPLETED' },
+        });
+      }
+
+      const encounter = await tx.medicalEncounter.findUnique({
+        where: { appointmentId },
+        include: { medicalRecord: { include: { diagnoses: true } } },
+      });
+      if (encounter?.medicalRecord && !encounter.medicalRecord.isDeleted) {
+        const mr = encounter.medicalRecord;
+        const notesParts = [
+          assessment?.symptoms?.trim() ? `Symptoms: ${assessment.symptoms.trim()}` : null,
+          assessment?.clinicalFindings?.trim() ? `Clinical Findings: ${assessment.clinicalFindings.trim()}` : null,
+          assessment?.clinicalRemarks?.trim() ? `Remarks: ${assessment.clinicalRemarks.trim()}` : null,
+        ].filter(Boolean);
+        const combinedClinicalNotes = notesParts.length > 0
+          ? notesParts.join('\n')
+          : (mr.clinicalNotes?.trim() || [diagnosis?.trim(), notes?.trim()].filter(Boolean).join(' — ') || 'Clinical prescription issued.');
+
+        await tx.medicalRecord.update({
+          where: { id: mr.id },
+          data: {
+            status: 'FINAL',
+            ...(assessment?.chiefComplaint?.trim() ? { chiefComplaint: assessment.chiefComplaint.trim() } : {}),
+            clinicalNotes: combinedClinicalNotes,
+            ...(assessment?.medicalAdvice?.trim() ? { treatmentPlan: assessment.medicalAdvice.trim() } : {}),
+            ...(assessment?.followUpInstructions?.trim() ? { followUpInstructions: assessment.followUpInstructions.trim() } : {}),
+          },
+        });
+
+        if (diagnosis?.trim()) {
+          const existingPrimary = (mr.diagnoses || []).find((d: any) => d.type === 'PRIMARY');
+          if (existingPrimary) {
+            await tx.clinicalDiagnosis.update({
+              where: { id: existingPrimary.id },
+              data: { description: diagnosis.trim() },
+            });
+          } else {
+            await tx.clinicalDiagnosis.create({
+              data: {
+                medicalRecordId: mr.id,
+                description: diagnosis.trim(),
+                type: 'PRIMARY',
+                status: 'ACTIVE',
+              },
+            });
+          }
+        }
+        if (assessment?.additionalDiagnosis?.trim()) {
+          const existingSecondary = (mr.diagnoses || []).find((d: any) => d.type === 'SECONDARY');
+          if (existingSecondary) {
+            await tx.clinicalDiagnosis.update({
+              where: { id: existingSecondary.id },
+              data: { description: assessment.additionalDiagnosis.trim() },
+            });
+          } else {
+            await tx.clinicalDiagnosis.create({
+              data: {
+                medicalRecordId: mr.id,
+                description: assessment.additionalDiagnosis.trim(),
+                type: 'SECONDARY',
+                status: 'ACTIVE',
+              },
+            });
+          }
+        }
+      }
     });
   }
 }

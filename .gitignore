@@ -51,6 +51,17 @@ Thumbs.db
 
 # Backups
 _git_backups/
+*.sql
+*.dump
+*.bak
+
+# Local uploads, verification temp captures, releases, scratch
+backend/data/
+verified-attachments/
+release/
+scratch/
+audit_reports/nav_*.png
+audit_reports/nav_*.xml
 
 **/.git_sub/
 

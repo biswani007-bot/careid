@@ -76,22 +76,12 @@ class _LoginPageState extends State<LoginPage> {
     }
 
     final rawInput = _mobileController.text.trim();
-    String code = _selectedCountryCode;
-    String mobile = rawInput;
-    if (rawInput.startsWith('+')) {
-      code = '';
-      mobile = rawInput;
-    }
-    final phoneResult = CountryCodeHelper.normalizeAndValidate(
-      countryCode: code,
-      rawMobile: mobile,
-    );
-    if (!phoneResult.isValid) {
+    if (rawInput.isEmpty || !RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(rawInput)) {
       setState(() => _hasError = true);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            phoneResult.errorMessage ?? context.tr('enter_valid_mobile'),
+            'Please enter a valid registered email address.',
             style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFFBA1A1A),
@@ -100,7 +90,7 @@ class _LoginPageState extends State<LoginPage> {
       );
       return;
     }
-    final fullPhone = phoneResult.normalizedE164;
+    final email = rawInput.toLowerCase();
 
     setState(() {
       _hasError = false;
@@ -108,8 +98,9 @@ class _LoginPageState extends State<LoginPage> {
     });
 
     try {
-      final response = await AuthService.instance.requestOtp(
-        fullPhone,
+      final response = await AuthService.instance.requestEmailOtp(
+        email: email,
+        purpose: 'LOGIN',
         role: 'PATIENT',
       );
 
@@ -118,10 +109,13 @@ class _LoginPageState extends State<LoginPage> {
       if (response.isSuccess && response.data != null) {
         final challengeId = response.data!;
         SessionManager.instance.setChallengeId(challengeId);
-        SessionManager.instance.setPhone(fullPhone);
         Navigator.of(context).pushNamed(
           AppRoutes.loginOtp,
-          arguments: fullPhone,
+          arguments: {
+            'email': email,
+            'purpose': 'LOGIN',
+            'challengeId': challengeId,
+          },
         );
       } else {
         if (response.statusCode == 429) {
@@ -463,12 +457,12 @@ class _LoginPageState extends State<LoginPage> {
 
               const SizedBox(height: 28),
 
-              // Form: Mobile Number Input Group
+              // Form: Email Address Input Group
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    context.tr('phone_number'),
+                    'Email Address',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
@@ -492,59 +486,27 @@ class _LoginPageState extends State<LoginPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Row(
                       children: [
-                        // Country Code Prefix (+1)
-                        GestureDetector(
-                          onTap: () async {
-                            final code = await CountryCodeHelper.showCountryPicker(
-                              context,
-                              currentCode: _selectedCountryCode,
-                            );
-                            if (code != null && mounted) {
-                              setState(() => _selectedCountryCode = code);
-                            }
-                          },
-                          behavior: HitTestBehavior.opaque,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                _selectedCountryCode,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w400,
-                                  color: const Color(0xFF181C23),
-                                  letterSpacing: 0.5,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              SvgPicture.asset(
-                                'assets/icons/dropdown_chevron_country.svg',
-                                width: 6,
-                                height: 3,
-                              ),
-                            ],
-                          ),
+                        const Icon(
+                          Icons.email_outlined,
+                          size: 20,
+                          color: Color(0xFF5B14B8),
                         ),
-
                         const SizedBox(width: 12),
 
                         // Text Field
                         Expanded(
                           child: TextField(
+                            key: const Key('login_email_field'),
                             controller: _mobileController,
-                            keyboardType: TextInputType.phone,
-                            inputFormatters: [
-                              FilteringTextInputFormatter.digitsOnly,
-                              LengthLimitingTextInputFormatter(_selectedCountryCode == '+1' ? 10 : 15),
-                            ],
+                            keyboardType: TextInputType.emailAddress,
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 16,
                               fontWeight: FontWeight.w500,
                               color: const Color(0xFF181C23),
-                              letterSpacing: 0.5,
+                              letterSpacing: 0.2,
                             ),
                             decoration: InputDecoration(
-                              hintText: '(555) 000-0000',
+                              hintText: 'you@example.com',
                               hintStyle: GoogleFonts.plusJakartaSans(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w400,

@@ -1592,6 +1592,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
             String? docUrl;
             String? mime;
             String? origName;
+            String? ocrStatus;
             int? fSize;
             if (hasDoc && attachments.first is Map) {
               final att = attachments.first as Map;
@@ -1612,6 +1613,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
               origName =
                   att['originalName']?.toString() ??
                   att['fileName']?.toString();
+              ocrStatus = att['ocrStatus']?.toString();
               if (att['fileSize'] is int) fSize = att['fileSize'] as int;
             }
 
@@ -1675,13 +1677,45 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '$facility • $date',
+                            origName != null && origName.isNotEmpty
+                                ? '$origName • $category • $date'
+                                : '$facility • $date',
                             style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
                               fontSize: 12,
                               color: Color(0xFF7A7583),
                             ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                           ),
+                          if (ocrStatus != null && ocrStatus.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: ocrStatus.toUpperCase() == 'COMPLETED'
+                                    ? const Color(0xFFD1FAE5)
+                                    : const Color(0xFFFEF3C7),
+                                borderRadius: BorderRadius.circular(9999),
+                              ),
+                              child: Text(
+                                ocrStatus.toUpperCase() == 'COMPLETED'
+                                    ? 'OCR: Approved'
+                                    : 'OCR: Under Review',
+                                style: TextStyle(
+                                  fontFamily: 'Plus Jakarta Sans',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: ocrStatus.toUpperCase() == 'COMPLETED'
+                                      ? const Color(0xFF065F46)
+                                      : const Color(0xFF92400E),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),

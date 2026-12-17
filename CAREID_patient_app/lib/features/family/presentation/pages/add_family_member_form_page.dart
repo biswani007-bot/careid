@@ -241,7 +241,13 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
       return;
     }
 
+    final args = ModalRoute.of(context)?.settings.arguments;
+    final int originTabIndex = (args is Map && args['originTabIndex'] is int)
+        ? args['originTabIndex'] as int
+        : 2;
+
     final data = {
+      'originTabIndex': originTabIndex,
       'name': name,
       'dob': _dobController.text.trim(),
       'ssn': _ssnController.text.trim(),
@@ -265,6 +271,11 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
 
   @override
   Widget build(BuildContext context) {
+    final args = ModalRoute.of(context)?.settings.arguments;
+    final int originTabIndex = (args is Map && args['originTabIndex'] is int)
+        ? args['originTabIndex'] as int
+        : 2;
+
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
       appBar: _buildTopAppBar(context),
@@ -301,7 +312,7 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
           ],
         ),
       ),
-      bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 2),
+      bottomNavigationBar: CareIDBottomNavBar(currentIndex: originTabIndex),
     );
   }
 
@@ -402,14 +413,19 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Personal Details',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF28006D),
+            Expanded(
+              child: Text(
+                'Personal Details',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF28006D),
+                ),
               ),
             ),
+            const SizedBox(width: 8),
             Text(
               'Step 1 of 3',
               style: GoogleFonts.plusJakartaSans(

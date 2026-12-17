@@ -302,8 +302,10 @@ class _CreateAccountPageState extends State<CreateAccountPage> {
 
     setState(() => _isSubmitting = true);
 
-    final response = await AuthService.instance.requestOtp(
-      fullPhone,
+    final response = await AuthService.instance.requestEmailOtp(
+      email: email,
+      purpose: 'SIGNUP',
+      phone: fullPhone,
       role: 'PATIENT',
     );
 

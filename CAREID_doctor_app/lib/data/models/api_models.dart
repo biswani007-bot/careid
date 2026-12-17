@@ -1788,6 +1788,9 @@ class DrugInteractionCheckResponse {
   final String? recipientType;
   final String? familyMemberId;
   final String? clinicalSubjectId;
+  final String? allergyHistoryState;
+  final String? medicationHistoryState;
+  final bool? issuable;
   final List<DrugInteractionResultModel> interactions;
   final List<AllergyAlertModel> allergyAlerts;
   final List<DuplicateTherapyAlertModel> duplicateTherapyAlerts;
@@ -1801,6 +1804,9 @@ class DrugInteractionCheckResponse {
     this.recipientType,
     this.familyMemberId,
     this.clinicalSubjectId,
+    this.allergyHistoryState,
+    this.medicationHistoryState,
+    this.issuable,
     this.interactions = const [],
     this.allergyAlerts = const [],
     this.duplicateTherapyAlerts = const [],
@@ -1809,7 +1815,7 @@ class DrugInteractionCheckResponse {
   int get totalAlertsCount =>
       interactions.length + allergyAlerts.length + duplicateTherapyAlerts.length;
 
-  bool get isComplete => screeningStatus == 'COMPLETE' && missingData.isEmpty;
+  bool get isComplete => (issuable == true) || (screeningStatus == 'COMPLETE' && missingData.isEmpty);
 
   bool matchesSubject(String bookingId, String type, String? memberId) =>
       bookingId.isNotEmpty && patientProfileId == bookingId && recipientType == type &&
@@ -1850,6 +1856,9 @@ class DrugInteractionCheckResponse {
       recipientType: json['recipientType']?.toString(),
       familyMemberId: json['familyMemberId']?.toString(),
       clinicalSubjectId: json['clinicalSubjectId']?.toString(),
+      allergyHistoryState: json['allergyHistoryState']?.toString(),
+      medicationHistoryState: json['medicationHistoryState']?.toString(),
+      issuable: json['issuable'] is bool ? json['issuable'] as bool : null,
       interactions: interactions,
       allergyAlerts: allergies,
       duplicateTherapyAlerts: duplicates,

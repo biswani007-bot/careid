@@ -37,9 +37,13 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
   final List<TextEditingController> _controllers = List.generate(6, (_) => TextEditingController());
   final List<FocusNode> _focusNodes = List.generate(6, (_) => FocusNode());
 
-  // Timer & Resend State
-  int _secondsRemaining = 58;
+  // Timer & Resend State (60s cooldown)
+  int _secondsRemaining = 60;
   Timer? _timer;
+  String? _email;
+  String _purpose = 'LOGIN';
+  String? _challengeIdArg;
+  bool _argsParsed = false;
 
   // Refined State Flags
   bool _showSuccessOverlay = false;
@@ -65,9 +69,25 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
     super.dispose();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_argsParsed) {
+      _argsParsed = true;
+      final args = ModalRoute.of(context)?.settings.arguments;
+      if (args is Map) {
+        _email = args['email']?.toString();
+        _purpose = args['purpose']?.toString() ?? 'LOGIN';
+        _challengeIdArg = args['challengeId']?.toString();
+      } else if (args is String && args.contains('@')) {
+        _email = args;
+      }
+    }
+  }
+
   void _startCountdown() {
     _timer?.cancel();
-    setState(() => _secondsRemaining = 58);
+    setState(() => _secondsRemaining = 60);
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (_secondsRemaining > 0) {
         setState(() => _secondsRemaining--);
@@ -103,15 +123,23 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
     });
 
     final phone = widget.phoneNumber ?? SessionManager.instance.phone;
-    final challengeId = SessionManager.instance.lastChallengeId ?? '00000000-0000-0000-0000-000000000000';
+    final challengeId = _challengeIdArg ?? SessionManager.instance.lastChallengeId ?? '00000000-0000-0000-0000-000000000000';
 
-    final response = await AuthService.instance.verifyOtp(
-      challengeId: challengeId,
-      otpCode: code,
-      phone: phone,
-      role: 'PATIENT',
-      isDemo: AuthService.instance.isDemoFlow,
-    );
+    final response = (_email != null && _email!.isNotEmpty)
+        ? await AuthService.instance.verifyEmailOtp(
+            challengeId: challengeId,
+            otpCode: code,
+            email: _email!,
+            purpose: _purpose,
+            role: 'PATIENT',
+          )
+        : await AuthService.instance.verifyOtp(
+            challengeId: challengeId,
+            otpCode: code,
+            phone: phone,
+            role: 'PATIENT',
+            isDemo: AuthService.instance.isDemoFlow,
+          );
 
     if (!mounted) return;
     setState(() => _isVerifying = false);
@@ -158,16 +186,27 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
   void _onResendCode() async {
     if (_secondsRemaining > 0) return;
     final phone = widget.phoneNumber ?? SessionManager.instance.phone;
-    final response = await AuthService.instance.requestOtp(phone, role: 'PATIENT');
+    final challengeId = _challengeIdArg ?? SessionManager.instance.lastChallengeId ?? '';
+    final response = (_email != null && _email!.isNotEmpty)
+        ? await AuthService.instance.resendEmailOtp(
+            challengeId: challengeId,
+            purpose: _purpose,
+            email: _email,
+          )
+        : await AuthService.instance.requestOtp(phone, role: 'PATIENT');
     if (!mounted) return;
 
     if (response.isSuccess && response.data != null) {
       _startCountdown();
+      _challengeIdArg = response.data!;
       SessionManager.instance.setChallengeId(response.data!);
+      final dest = (_email != null && _email!.isNotEmpty)
+          ? AuthService.maskEmail(_email!)
+          : phone;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '${context.tr('new_code_sent_to')} $phone',
+            '${context.tr('new_code_sent_to')} $dest',
             style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           backgroundColor: const Color(0xFF00696B),
@@ -344,7 +383,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
 
         // Headline: "Verify Account"
         Text(
-          context.tr('verify_phone'),
+          (_email != null && _email!.isNotEmpty) ? 'Verify Email' : context.tr('verify_phone'),
           textAlign: TextAlign.center,
           style: GoogleFonts.plusJakartaSans(
             fontSize: 28,
@@ -360,9 +399,11 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: Text(
-            widget.phoneNumber != null
-                ? '${context.tr('enter_code')}\n${widget.phoneNumber}.'
-                : '${context.tr('enter_code')}${context.tr('your_mobile')}',
+            (_email != null && _email!.isNotEmpty)
+                ? 'Enter the 6-digit code sent to\n${AuthService.maskEmail(_email!)}.\nCode expires in 5 minutes.'
+                : (widget.phoneNumber != null
+                    ? '${context.tr('enter_code')}\n${widget.phoneNumber}.'
+                    : '${context.tr('enter_code')}${context.tr('your_mobile')}'),
             textAlign: TextAlign.center,
             style: GoogleFonts.inter(
               fontSize: 16,

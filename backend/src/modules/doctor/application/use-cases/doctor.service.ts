@@ -1592,24 +1592,32 @@ export class DoctorService {
         reason: add.reason || undefined,
         createdAt: toSafeIso(add.createdAt),
       })),
-      attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a: any) => ({
-        id: a.id,
-        medicalRecordId: a.medicalRecordId || undefined,
-        patientProfileId: a.patientProfileId,
-        fileName: a.fileName,
-        originalName: a.originalName,
-        fileSize: a.fileSize !== null && a.fileSize !== undefined ? Number(a.fileSize) : 0,
-        mimeType: a.mimeType,
-        category: a.category,
-        storageKey: '', // Suppressed for security credentials isolation
-        storageUrl: a.storageUrl,
-        checksum: a.checksum || undefined,
-        version: a.version || 1,
-        isDeleted: Boolean(a.isDeleted),
-        virusScanStatus: a.virusScanStatus,
-        createdAt: toSafeIso(a.createdAt),
-        updatedAt: toSafeIso(a.updatedAt),
-      })),
+      attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a: any) => {
+        const latestOcr = Array.isArray(a.ocrJobs) && a.ocrJobs.length > 0 ? a.ocrJobs[0] : null;
+        return {
+          id: a.id,
+          medicalRecordId: a.medicalRecordId || undefined,
+          patientProfileId: a.patientProfileId,
+          fileName: a.fileName,
+          originalName: a.originalName,
+          fileSize: a.fileSize !== null && a.fileSize !== undefined ? Number(a.fileSize) : 0,
+          mimeType: a.mimeType,
+          category: a.category,
+          storageKey: '', // Suppressed for security credentials isolation
+          storageUrl: a.storageUrl || (a.fileName ? `/api/v1/attachments/file/${a.fileName}` : undefined),
+          checksum: a.checksum || undefined,
+          version: a.version || 1,
+          isDeleted: Boolean(a.isDeleted),
+          virusScanStatus: a.virusScanStatus,
+          ...(latestOcr ? {
+            ocrStatus: latestOcr.status,
+            ocrConfidence: latestOcr.overallConfidence ?? undefined,
+            ocrDocumentType: latestOcr.documentType ?? undefined,
+          } : {}),
+          createdAt: toSafeIso(a.createdAt),
+          updatedAt: toSafeIso(a.updatedAt),
+        };
+      }),
       createdAt: toSafeIso(r.createdAt),
       updatedAt: toSafeIso(r.updatedAt),
     };
@@ -2121,6 +2129,121 @@ export class DoctorService {
         visionRecords: visionRecords || [],
       },
     };
+  }
+
+  private async verifyFamilyMemberClinicalReadAccess(
+    userId: string,
+    familyMemberId: string,
+    ipAddress?: string,
+  ) {
+    const doctor = await this.repository.findProfileByUserId(userId);
+    if (!doctor) {
+      throw new NotFoundException('Doctor profile not found');
+    }
+    const db = (this.repository as any).db;
+    const fm = await db.familyMember.findUnique({
+      where: { id: familyMemberId },
+      select: { id: true, patientProfileId: true, fullName: true, relationship: true, status: true, archivedAt: true },
+    });
+    if (!fm || fm.status === 'ARCHIVED' || fm.archivedAt) {
+      throw new NotFoundException('Family member not found or archived');
+    }
+    const accessService = this.doctorAccessService || new DoctorPatientAccessService(this.repository, db, this.scopeService);
+    await accessService.verifyAccess(userId, fm.patientProfileId, ['DOCTOR'], {
+      ipAddress,
+      familyMemberId: fm.id,
+      requireFullAccess: false,
+    });
+    if (this.scopeService) {
+      await this.scopeService.verifySubjectConsentForClinician(
+        userId,
+        fm.patientProfileId,
+        ['DOCTOR'],
+        fm.id,
+      );
+    }
+    return { doctor, db, fm };
+  }
+
+  async getFamilyMemberMedicalRecords(
+    userId: string,
+    familyMemberId: string,
+    query: any = {},
+    ipAddress?: string,
+  ) {
+    const { db, fm } = await this.verifyFamilyMemberClinicalReadAccess(userId, familyMemberId, ipAddress);
+    const page = Math.max(1, Number(query?.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query?.limit) || 20));
+    const where: any = {
+      patientProfileId: fm.patientProfileId,
+      familyMemberId: fm.id,
+      isDeleted: false,
+    };
+    const [rows, total] = await Promise.all([
+      db.medicalRecord.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          encounters: true,
+          diagnoses: true,
+          attachments: {
+            where: { isDeleted: false, patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
+          },
+        },
+      }),
+      db.medicalRecord.count({ where }),
+    ]);
+
+    const attIds = (rows || []).flatMap((r: any) => (r.attachments || []).map((a: any) => a.id)).filter(Boolean);
+    const ocrByAttId = new Map<string, any>();
+    if (attIds.length > 0 && db.oCRJob?.findMany) {
+      const jobs = await db.oCRJob.findMany({
+        where: { medicalAttachmentId: { in: attIds }, isDeleted: false },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, medicalAttachmentId: true, status: true, overallConfidence: true, documentType: true, completedAt: true },
+      });
+      for (const j of jobs || []) {
+        if (j.medicalAttachmentId && !ocrByAttId.has(j.medicalAttachmentId)) {
+          ocrByAttId.set(j.medicalAttachmentId, j);
+        }
+      }
+    }
+    for (const r of rows || []) {
+      for (const a of r.attachments || []) {
+        const job = ocrByAttId.get(a.id);
+        if (job) a.ocrJobs = [job];
+      }
+    }
+    return {
+      data: (rows || []).map((r: any) => this.mapMedicalRecord(r)),
+      meta: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },
+    };
+  }
+
+  async getFamilyMemberVitals(userId: string, familyMemberId: string, ipAddress?: string) {
+    const { db, fm } = await this.verifyFamilyMemberClinicalReadAccess(userId, familyMemberId, ipAddress);
+    const rows = db.vitalSign?.findMany
+      ? await db.vitalSign.findMany({
+          where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
+          orderBy: { recordedAt: 'desc' },
+          take: 50,
+        })
+      : [];
+    return { data: rows };
+  }
+
+  async getFamilyMemberPrescriptions(userId: string, familyMemberId: string, ipAddress?: string) {
+    const { db, fm } = await this.verifyFamilyMemberClinicalReadAccess(userId, familyMemberId, ipAddress);
+    const rows = db.prescription?.findMany
+      ? await db.prescription.findMany({
+          where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
+          orderBy: { prescribedAt: 'desc' },
+          include: { items: true, refills: true, doctorProfile: { select: { id: true, fullName: true } } },
+        })
+      : [];
+    return { data: rows };
   }
 
   async getPatientLegacyUnscopedSummary(

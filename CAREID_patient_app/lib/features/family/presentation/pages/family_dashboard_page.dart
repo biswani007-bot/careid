@@ -322,101 +322,6 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
             ],
           ),
         ),
-
-        const SizedBox(height: 16),
-
-        // Card 2: Pending Consent Requests
-        Container(
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: const Color(0xFF3F1D8B),
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.1),
-                blurRadius: 15,
-                offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Icon(
-                    Icons.security_update_warning_rounded,
-                    color: Color(0xFFAB8EFD),
-                    size: 28,
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFBA1A1A),
-                      borderRadius: BorderRadius.circular(9999),
-                    ),
-                    child: Text(
-                      'Action Required',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              Text(
-                (_invitations.where((i) => (i['status']?.toString().toUpperCase() ?? '') == 'PENDING').length +
-                        _consents.where((c) => (c['status']?.toString().toUpperCase() ?? '') == 'PENDING' || c['isPending'] == true).length)
-                    .toString()
-                    .padLeft(2, '0'),
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFFAB8EFD),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Pending Consent Requests',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w500,
-                  color: const Color(0xFFAB8EFD),
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: const Color(0xFF28006D),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 0,
-                  ),
-                  onPressed: () {
-                    Navigator.of(context).pushNamed(AppRoutes.familyConsentRequests);
-                  },
-                  child: Text(
-                    'Review Requests',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
       ],
     );
   }
@@ -547,12 +452,16 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Recent Updates',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF0B1C30),
+            Flexible(
+              child: Text(
+                'Recent Updates',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF0B1C30),
+                ),
               ),
             ),
             TextButton(

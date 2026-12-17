@@ -402,7 +402,8 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
           'clinicalSubjectId': result.clinicalSubjectId,
           'familyMemberId': result.familyMemberId,
           'patient': subjectPatient,
-          'diagnosis': _liveApt?.reasonForVisit ?? _liveApt?.reason ?? '',
+          'reasonForVisit': _liveApt?.reasonForVisit ?? _liveApt?.reason ?? '',
+          'consultationDate': _liveApt?.appointmentDate,
           'facilityName': _liveApt?.facility?['name']?.toString(),
         },
       );

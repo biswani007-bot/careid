@@ -131,6 +131,63 @@ export class CreatePrescriptionDto {
   @IsString()
   notes?: string;
 
+  @ApiPropertyOptional({ description: 'Chief complaint recorded during consultation' })
+  @IsOptional()
+  @IsString()
+  chiefComplaint?: string;
+
+  @ApiPropertyOptional({ description: 'Patient symptoms recorded during consultation' })
+  @IsOptional()
+  @IsString()
+  symptoms?: string;
+
+  @ApiPropertyOptional({ description: 'Optional additional/secondary clinical diagnosis' })
+  @IsOptional()
+  @IsString()
+  additionalDiagnosis?: string;
+
+  @ApiPropertyOptional({ description: 'Clinical findings / examination notes' })
+  @IsOptional()
+  @IsString()
+  clinicalFindings?: string;
+
+  @ApiPropertyOptional({ description: 'General medical advice (hydration, rest, lifestyle)' })
+  @IsOptional()
+  @IsString()
+  medicalAdvice?: string;
+
+  @ApiPropertyOptional({ description: 'Follow-up instructions for patient' })
+  @IsOptional()
+  @IsString()
+  followUpInstructions?: string;
+
+  @ApiPropertyOptional({ description: 'Additional clinical remarks' })
+  @IsOptional()
+  @IsString()
+  clinicalRemarks?: string;
+
+  @ApiPropertyOptional({ enum: ['ASSESSED_NONE', 'ASSESSED_PRESENT', 'UNKNOWN'], description: 'Consultation allergy assessment state' })
+  @IsOptional()
+  @IsIn(['ASSESSED_NONE', 'ASSESSED_PRESENT', 'UNKNOWN'])
+  allergyStatus?: 'ASSESSED_NONE' | 'ASSESSED_PRESENT' | 'UNKNOWN';
+
+  @ApiPropertyOptional({ type: [String], description: 'Allergies documented during current consultation' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  assessedAllergies?: string[];
+
+  @ApiPropertyOptional({ enum: ['ASSESSED_NONE', 'ASSESSED_PRESENT', 'UNKNOWN'], description: 'Consultation medication history state' })
+  @IsOptional()
+  @IsIn(['ASSESSED_NONE', 'ASSESSED_PRESENT', 'UNKNOWN'])
+  medicationHistoryStatus?: 'ASSESSED_NONE' | 'ASSESSED_PRESENT' | 'UNKNOWN';
+
+  @ApiPropertyOptional({ type: [String], description: 'Current medications documented during current consultation' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  assessedCurrentMedications?: string[];
+
   @ApiPropertyOptional({ description: 'Prescription lifecycle status (DRAFT or ACTIVE)', default: 'ACTIVE' })
   @IsOptional()
   @IsIn(['DRAFT', 'ACTIVE'])
@@ -243,6 +300,28 @@ export class CheckDrugInteractionRequestDto {
   @IsOptional() @IsUUID() appointmentId?: string;
   @IsOptional() @IsUUID() encounterId?: string;
 
+  @ApiPropertyOptional({ enum: ['ASSESSED_NONE', 'ASSESSED_PRESENT', 'UNKNOWN'] })
+  @IsOptional()
+  @IsIn(['ASSESSED_NONE', 'ASSESSED_PRESENT', 'UNKNOWN'])
+  allergyStatus?: 'ASSESSED_NONE' | 'ASSESSED_PRESENT' | 'UNKNOWN';
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  assessedAllergies?: string[];
+
+  @ApiPropertyOptional({ enum: ['ASSESSED_NONE', 'ASSESSED_PRESENT', 'UNKNOWN'] })
+  @IsOptional()
+  @IsIn(['ASSESSED_NONE', 'ASSESSED_PRESENT', 'UNKNOWN'])
+  medicationHistoryStatus?: 'ASSESSED_NONE' | 'ASSESSED_PRESENT' | 'UNKNOWN';
+
+  @ApiPropertyOptional({ type: [String] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  assessedCurrentMedications?: string[];
+
   @ApiProperty({ type: [ScreeningMedicationDto], description: 'List of proposed medications to screen' })
   @IsArray()
   @ArrayMinSize(1)
@@ -311,6 +390,15 @@ export class CheckDrugInteractionResponseDto {
 
   @ApiProperty({ type: [String] })
   missingData!: string[];
+
+  @ApiPropertyOptional({ enum: ['NO_HISTORICAL_RECORDS', 'NOT_ASSESSED', 'ASSESSED_NEGATIVE', 'ASSESSED_PRESENT', 'UNKNOWN', 'UNAVAILABLE'] })
+  allergyHistoryState?: string;
+
+  @ApiPropertyOptional({ enum: ['NO_HISTORICAL_RECORDS', 'NOT_ASSESSED', 'ASSESSED_NEGATIVE', 'ASSESSED_PRESENT', 'UNKNOWN', 'UNAVAILABLE'] })
+  medicationHistoryState?: string;
+
+  @ApiPropertyOptional({ description: 'Backend-authoritative prescription issuance eligibility' })
+  issuable?: boolean;
 
   @ApiPropertyOptional() patientProfileId?: string;
   @ApiPropertyOptional() recipientType?: 'SELF' | 'FAMILY_MEMBER';
@@ -408,6 +496,27 @@ export class PrescriptionResponseDto {
 
   @ApiPropertyOptional()
   doctorName?: string;
+
+  @ApiPropertyOptional()
+  chiefComplaint?: string;
+
+  @ApiPropertyOptional()
+  symptoms?: string;
+
+  @ApiPropertyOptional()
+  additionalDiagnosis?: string;
+
+  @ApiPropertyOptional()
+  clinicalFindings?: string;
+
+  @ApiPropertyOptional()
+  medicalAdvice?: string;
+
+  @ApiPropertyOptional()
+  followUpInstructions?: string;
+
+  @ApiPropertyOptional()
+  clinicalRemarks?: string;
 
   @ApiPropertyOptional()
   title?: string;

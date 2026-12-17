@@ -125,6 +125,53 @@ describe('PrescriptionService (Phase 22)', () => {
       await expect(svc.createForPatient('user-doc', patientId, majorDto, ['DOCTOR'])).rejects.toThrow(/Allergy contraindication: Amoxicillin/);
       expect(repo.create).not.toHaveBeenCalled();
     });
+    it('supports first-time patients with confirmed negative or unknown history while enforcing current-visit allergy conflicts', async () => {
+      const { svc } = scoped(null);
+      repo.getSubjectScreeningData.mockResolvedValue({
+        allergies: [],
+        currentMedicationNames: [],
+        allergyDocumented: false,
+        allergyNegativeConfirmed: false,
+        hasHistoricalMedications: false,
+        missingData: ['ALLERGY_HISTORY_NOT_DOCUMENTED'],
+      } as any);
+
+      // 1. Confirmed negative allergy history (NKDA) in current consultation -> issuable
+      const nkdaCheck = await svc.checkInteractions('user-doc', {
+        patientProfileId: patientId,
+        recipientType: 'SELF',
+        clinicalSubjectId: patientId,
+        appointmentId,
+        allergyStatus: 'ASSESSED_NONE',
+        medications: [item],
+      }, ['DOCTOR']);
+      expect(nkdaCheck.issuable).toBe(true);
+      expect(nkdaCheck.allergyHistoryState).toBe('ASSESSED_NEGATIVE');
+
+      // 2. Unknown history -> accurately represented as UNKNOWN and issuable
+      const unknownCheck = await svc.checkInteractions('user-doc', {
+        patientProfileId: patientId,
+        recipientType: 'SELF',
+        clinicalSubjectId: patientId,
+        appointmentId,
+        allergyStatus: 'UNKNOWN',
+        medicationHistoryStatus: 'UNKNOWN',
+        medications: [item],
+      }, ['DOCTOR']);
+      expect(unknownCheck.issuable).toBe(true);
+      expect(unknownCheck.allergyHistoryState).toBe('UNKNOWN');
+      expect(unknownCheck.medicationHistoryState).toBe('UNKNOWN');
+
+      // 3. Current-visit allergy (Penicillin) + Amoxicillin -> MAJOR conflict blocks issuance
+      const unsafeDto = await parse({
+        ...body(null),
+        allergyStatus: 'ASSESSED_PRESENT',
+        assessedAllergies: ['Penicillin'],
+        items: [{ drugName: 'Amoxicillin', dosage: '500mg', form: 'Capsule', route: 'ORAL', frequency: 'BID', durationDays: 7 }],
+      });
+      await expect(svc.createForPatient('user-doc', patientId, unsafeDto, ['DOCTOR'])).rejects.toThrow(/Allergy contraindication: Amoxicillin/);
+      expect(repo.create).not.toHaveBeenCalled();
+    });
     it.each([[null, false], [familyA, false], [null, true], [familyB, true]] as const)('accepts actual create shape: member=%s app=%s', async (member, app) => {
       const { svc, scope } = scoped(member);
       repo.create.mockResolvedValue({ ...mockPrescription, patientProfileId: patientId, familyMemberId: member } as any);

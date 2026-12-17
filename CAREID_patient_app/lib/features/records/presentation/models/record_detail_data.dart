@@ -600,7 +600,18 @@ class RecordDetailData {
       if (item['durationDays'] != null) '${item['durationDays']} days',
       item['route'], item['instructions'],
     ].where((value) => value != null && value.toString().trim().isNotEmpty).join(' • ')).where((line) => line.isNotEmpty);
+    final clinicalExtras = <String>[
+      if (json['chiefComplaint'] != null && json['chiefComplaint'].toString().trim().isNotEmpty)
+        'Chief Complaint: ${json['chiefComplaint']}',
+      if (json['symptoms'] != null && json['symptoms'].toString().trim().isNotEmpty)
+        'Symptoms: ${json['symptoms']}',
+      if (json['clinicalFindings'] != null && json['clinicalFindings'].toString().trim().isNotEmpty)
+        'Clinical Findings: ${json['clinicalFindings']}',
+      if (json['additionalDiagnosis'] != null && json['additionalDiagnosis'].toString().trim().isNotEmpty)
+        'Additional Diagnosis: ${json['additionalDiagnosis']}',
+    ];
     final recordedNotes = [
+      ...clinicalExtras,
       ...medicationLines,
       if (json['notes'] != null && json['notes'].toString().trim().isNotEmpty) json['notes'].toString(),
     ].join('\n');
@@ -655,6 +666,8 @@ class RecordDetailData {
         ),
       ],
       doctorObservations: recordedNotes.isNotEmpty ? recordedNotes : 'Not recorded',
+      treatmentPlan: json['medicalAdvice']?.toString() ?? json['treatmentPlan']?.toString(),
+      followUpInstructions: json['followUpInstructions']?.toString(),
       observationsDate: serviceDate,
       verificationId: 'ID: #RX-$shortId',
       id: rawId,

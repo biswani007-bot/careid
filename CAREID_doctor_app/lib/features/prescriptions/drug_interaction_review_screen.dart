@@ -58,11 +58,22 @@ class _DrugInteractionReviewScreenState
   String _clinicalSubjectId = '';
   String? _familyMemberId;
   Patient? _patient;
+  String _chiefComplaint = '';
+  String _symptoms = '';
   String _diagnosis = '';
+  String _additionalDiagnosis = '';
+  String _clinicalFindings = '';
+  String _medicalAdvice = '';
+  String _followUpInstructions = '';
   String _notes = '';
+  String _consultationDate = DateTime.now().toIso8601String().split('T').first;
   String? _facilityName;
   String _idempotencyKey = '';
-  bool _canSaveDraftAndReturn = false;
+  String? _allergyStatus;
+  List<String> _assessedAllergies = const [];
+  String? _medicationHistoryStatus;
+  List<String> _assessedCurrentMedications = const [];
+  final TextEditingController _inlineAllergyController = TextEditingController();
 
   @override
   void didChangeDependencies() {
@@ -114,11 +125,28 @@ class _DrugInteractionReviewScreenState
               _patient?.resolvedSubjectId ??
               '')
           .toString();
+      _chiefComplaint = (rawArgs['chiefComplaint'] ?? '').toString();
+      _symptoms = (rawArgs['symptoms'] ?? '').toString();
       _diagnosis = (rawArgs['diagnosis'] ?? '').toString();
+      _additionalDiagnosis = (rawArgs['additionalDiagnosis'] ?? '').toString();
+      _clinicalFindings = (rawArgs['clinicalFindings'] ?? '').toString();
+      _medicalAdvice = (rawArgs['medicalAdvice'] ?? '').toString();
+      _followUpInstructions = (rawArgs['followUpInstructions'] ?? '').toString();
       _notes = (rawArgs['notes'] ?? '').toString();
+      final rawDate = rawArgs['consultationDate']?.toString();
+      if (rawDate != null && rawDate.isNotEmpty) {
+        _consultationDate = rawDate.split('T').first;
+      }
       _facilityName = rawArgs['facilityName']?.toString();
       _idempotencyKey = rawArgs['idempotencyKey']?.toString() ?? '';
-      _canSaveDraftAndReturn = rawArgs['canSaveDraftAndReturn'] == true;
+      _allergyStatus = rawArgs['allergyStatus']?.toString();
+      if (rawArgs['assessedAllergies'] is List) {
+        _assessedAllergies = (rawArgs['assessedAllergies'] as List).map((e) => e.toString()).toList();
+      }
+      _medicationHistoryStatus = rawArgs['medicationHistoryStatus']?.toString();
+      if (rawArgs['assessedCurrentMedications'] is List) {
+        _assessedCurrentMedications = (rawArgs['assessedCurrentMedications'] as List).map((e) => e.toString()).toList();
+      }
     }
 
     if (_idempotencyKey.isEmpty) {
@@ -157,6 +185,10 @@ class _DrugInteractionReviewScreenState
         clinicalSubjectId: _clinicalSubjectId.isNotEmpty ? _clinicalSubjectId : (_familyMemberId ?? _bookingAccountId),
         appointmentId: _appointmentId,
         encounterId: _encounterId,
+        allergyStatus: _allergyStatus,
+        assessedAllergies: _assessedAllergies,
+        medicationHistoryStatus: _medicationHistoryStatus,
+        assessedCurrentMedications: _assessedCurrentMedications,
         medications: _items.map((e) => e.toApiItem()).toList(),
       );
       if (!mounted) return;
@@ -178,7 +210,8 @@ class _DrugInteractionReviewScreenState
        _clinicalSubjectType == 'FAMILY_MEMBER' && _familyMemberId != null && _familyMemberId!.isNotEmpty && _familyMemberId != _bookingAccountId && _clinicalSubjectId == _familyMemberId);
 
   bool get _screeningReady => _hasExactSubject && !_isChecking && _checkError == null &&
-      _result?.isComplete == true &&
+      _result != null &&
+      (_result!.issuable ?? (_result!.isComplete && _result!.severity != 'MAJOR')) &&
       _result!.matchesSubject(_bookingAccountId, _clinicalSubjectType, _familyMemberId);
 
   Future<void> _submitPrescription() async {
@@ -222,8 +255,18 @@ class _DrugInteractionReviewScreenState
         'title': _diagnosis.isNotEmpty
             ? 'Rx: $_diagnosis'
             : 'Clinical Prescription',
+        if (_chiefComplaint.isNotEmpty) 'chiefComplaint': _chiefComplaint,
+        if (_symptoms.isNotEmpty) 'symptoms': _symptoms,
         if (_diagnosis.isNotEmpty) 'diagnosis': _diagnosis,
+        if (_additionalDiagnosis.isNotEmpty) 'additionalDiagnosis': _additionalDiagnosis,
+        if (_clinicalFindings.isNotEmpty) 'clinicalFindings': _clinicalFindings,
+        if (_medicalAdvice.isNotEmpty) 'medicalAdvice': _medicalAdvice,
+        if (_followUpInstructions.isNotEmpty) 'followUpInstructions': _followUpInstructions,
         if (_notes.isNotEmpty) 'notes': _notes,
+        if (_allergyStatus != null && _allergyStatus!.isNotEmpty) 'allergyStatus': _allergyStatus,
+        if (_assessedAllergies.isNotEmpty) 'assessedAllergies': _assessedAllergies,
+        if (_medicationHistoryStatus != null && _medicationHistoryStatus!.isNotEmpty) 'medicationHistoryStatus': _medicationHistoryStatus,
+        if (_assessedCurrentMedications.isNotEmpty) 'assessedCurrentMedications': _assessedCurrentMedications,
         if (_facilityName != null && _facilityName!.isNotEmpty)
           'facilityName': _facilityName,
         'status': 'ACTIVE',
@@ -240,6 +283,16 @@ class _DrugInteractionReviewScreenState
       }
 
       if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            (_appointmentId != null && _appointmentId!.isNotEmpty)
+                ? 'Prescription issued & consultation completed.'
+                : 'Prescription issued successfully.',
+          ),
+          backgroundColor: const Color(0xFF006971),
+        ),
+      );
       Navigator.pushReplacementNamed(
         context,
         AppRoutes.prescriptionPreview,
@@ -273,7 +326,14 @@ class _DrugInteractionReviewScreenState
     final result = _result;
     final hasConflict = result?.hasConflict ?? false;
 
+    final doctorName = (ModalRoute.of(context)?.settings.arguments is Map
+            ? (ModalRoute.of(context)!.settings.arguments as Map)['doctorName']?.toString()
+            : null) ??
+        'Attending Physician';
+
     return Scaffold(
+      resizeToAvoidBottomInset: true,
+      bottomNavigationBar: _buildBottomActionsArea(context, hasConflict: hasConflict),
       body: Container(
         width: double.infinity,
         height: double.infinity,
@@ -285,148 +345,418 @@ class _DrugInteractionReviewScreenState
             colors: [Color(0xFFFFF7ED), Color(0xFFF5F3FF), Color(0xFFF5F3FF)],
           ),
         ),
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: SingleChildScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.only(
-                  left: 24,
-                  right: 24,
-                  top: 96,
-                  bottom: 128,
-                ),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 800),
-                    child: _isChecking
-                        ? const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 64),
-                            child: Column(
-                              children: [
-                                CircularProgressIndicator(),
-                                SizedBox(height: 16),
-                                Text('Checking drug interactions and allergies...'),
-                              ],
+        child: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              _buildTopAppBar(context),
+              Expanded(
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 800),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildPrescriptionSummaryCard(doctorName),
+                          const SizedBox(height: 16),
+                          _buildMedicationsReviewCard(),
+                          const SizedBox(height: 16),
+                          if (_submitError != null) ...[
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(14),
+                              margin: const EdgeInsets.only(bottom: 16),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFDAD6),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: const Color(0xFFBA1A1A),
+                                ),
+                              ),
+                              child: Text(
+                                _submitError!,
+                                style: const TextStyle(
+                                  color: Color(0xFF93000A),
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                             ),
-                          )
-                        : Column(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              if (_submitError != null) ...[
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.all(14),
-                                  margin: const EdgeInsets.only(bottom: 16),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFFDAD6),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: const Color(0xFFBA1A1A),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    _submitError!,
-                                    style: const TextStyle(
-                                      color: Color(0xFF93000A),
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
+                          ],
+                          if (_isChecking)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 32),
+                              child: Column(
+                                children: [
+                                  CircularProgressIndicator(),
+                                  SizedBox(height: 12),
+                                  Text('Validating clinical safety & allergies...'),
+                                ],
+                              ),
+                            )
+                          else if (_checkError != null) ...[
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(
+                                  color: const Color(0xFFBA1A1A),
                                 ),
-                              ],
-                              if (_checkError != null) ...[
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                      color: const Color(0xFFBA1A1A),
-                                    ),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      Text(
-                                        'Safety check failed: $_checkError',
-                                        textAlign: TextAlign.center,
-                                      ),
-                                      const SizedBox(height: 12),
-                                      ElevatedButton(
-                                        onPressed: _runInteractionCheck,
-                                        child: const Text('Retry Check'),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ] else if (result == null && _items.isEmpty) ...[
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 48),
-                                  child: Text(
-                                    'No prescription items provided for interaction review.',
+                              ),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    'Safety validation error: $_checkError',
                                     textAlign: TextAlign.center,
                                   ),
-                                ),
-                              ] else if (result == null) ...[
-                                const Text('Safety screening unavailable. Please retry. You may still save an unissued draft.'),
-                              ] else ...[
-                                if (!result.isComplete) ...[
-                                  const Text('Safety screening incomplete — allergy or medication history could not be verified. Issuance is blocked; an unissued draft can still be saved.'),
-                                  for (final message in result.missingData.map(screeningMissingDataMessage).toSet())
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 8),
-                                      child: Text(message),
-                                    ),
-                                  TextButton(onPressed: _runInteractionCheck, child: const Text('Retry Safety Check')),
+                                  const SizedBox(height: 12),
+                                  ElevatedButton(
+                                    onPressed: _runInteractionCheck,
+                                    child: const Text('Retry Validation'),
+                                  ),
                                 ],
-                                if (result.isComplete && !hasConflict) _buildNoConflictCard(),
-                                if (hasConflict) ...[
-                                _buildAlertHeaderSection(result),
-                                const SizedBox(height: 16),
-                                ...result.interactions.map(
-                                  (i) => Padding(
-                                    padding: const EdgeInsets.only(bottom: 16),
-                                    child: _buildInteractionDetailsCard(i),
-                                  ),
+                              ),
+                            ),
+                          ] else if (result == null && _items.isEmpty) ...[
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 32),
+                              child: Text(
+                                'No prescription items provided for review.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ] else if (result != null) ...[
+                            _buildClinicalHistoryStatusCard(result),
+                            const SizedBox(height: 16),
+                            if (result.isComplete && !hasConflict) _buildNoConflictCard(),
+                            if (hasConflict) ...[
+                              _buildAlertHeaderSection(result),
+                              const SizedBox(height: 16),
+                              ...result.interactions.map(
+                                (i) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 16),
+                                  child: _buildInteractionDetailsCard(i),
                                 ),
-                                ...result.duplicateTherapyAlerts.map(
-                                  (d) => Padding(
-                                    padding: const EdgeInsets.only(bottom: 16),
-                                    child: _buildDuplicateWarningCard(d),
-                                  ),
+                              ),
+                              ...result.duplicateTherapyAlerts.map(
+                                (d) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 16),
+                                  child: _buildDuplicateWarningCard(d),
                                 ),
-                                ...result.allergyAlerts.map(
-                                  (a) => Padding(
-                                    padding: const EdgeInsets.only(bottom: 16),
-                                    child: _buildAllergyConflictCard(a),
-                                  ),
+                              ),
+                              ...result.allergyAlerts.map(
+                                (a) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 16),
+                                  child: _buildAllergyConflictCard(a),
                                 ),
-                                ],
-                              ],
+                              ),
                             ],
-                          ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: _buildTopAppBar(context),
-            ),
-
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: _buildBottomActionsArea(context, hasConflict: hasConflict),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  Widget _buildPrescriptionSummaryCard(String doctorName) {
+    final patientName = _patient?.name.isNotEmpty == true ? _patient!.name : 'Patient';
+    final careId = (_patient?.careId.isNotEmpty == true)
+        ? _patient!.careId
+        : (_clinicalSubjectId.isNotEmpty ? _clinicalSubjectId : _bookingAccountId);
+    final apptRef = (_appointmentId != null && _appointmentId!.isNotEmpty)
+        ? 'APT-${_appointmentId!.substring(0, math.min(8, _appointmentId!.length)).toUpperCase()}'
+        : 'Direct Prescription';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE1E3E4)),
+        boxShadow: const [
+          BoxShadow(color: Color(0x0D000000), offset: Offset(0, 2), blurRadius: 4),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Prescription Review',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF191C1D),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _summaryRow('Patient', '$patientName ($careId)'),
+          if (_chiefComplaint.isNotEmpty)
+            _summaryRow('Chief Complaint', _chiefComplaint),
+          if (_symptoms.isNotEmpty)
+            _summaryRow('Symptoms', _symptoms),
+          _summaryRow('Primary Diagnosis', _diagnosis.isNotEmpty ? _diagnosis : 'Not specified'),
+          if (_additionalDiagnosis.isNotEmpty)
+            _summaryRow('Additional Diagnosis', _additionalDiagnosis),
+          if (_clinicalFindings.isNotEmpty)
+            _summaryRow('Clinical Findings', _clinicalFindings),
+          _summaryRow(
+            'Known Allergies',
+            (_patient?.allergies.isNotEmpty == true)
+                ? _patient!.allergies.join(', ')
+                : 'No known allergies recorded',
+          ),
+          if (_medicalAdvice.isNotEmpty)
+            _summaryRow('Medical Advice', _medicalAdvice),
+          if (_followUpInstructions.isNotEmpty)
+            _summaryRow('Follow-up', _followUpInstructions),
+          _summaryRow('Prescribing Doctor', doctorName),
+          _summaryRow('Consultation Date', _consultationDate),
+          _summaryRow(
+            'Consultation Ref',
+            _facilityName?.isNotEmpty == true ? '$apptRef • $_facilityName' : apptRef,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 132,
+            child: Text(
+              label,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: const Color(0xFF494552),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF191C1D),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMedicationsReviewCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE1E3E4)),
+        boxShadow: const [
+          BoxShadow(color: Color(0x0D000000), offset: Offset(0, 2), blurRadius: 4),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Prescribed Medications (${_items.length})',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 16,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF191C1D),
+            ),
+          ),
+          const SizedBox(height: 12),
+          ..._items.map(
+            (item) => Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8F9FA),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE1E3E4)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${item.medicineName} • ${item.dosage}',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF28006D),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${item.frequency} • ${item.duration}${item.route.isNotEmpty ? ' • ${item.route}' : ''}',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      color: const Color(0xFF494552),
+                    ),
+                  ),
+                  if (item.instructions.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Instructions: ${item.instructions}',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        color: const Color(0xFF191C1D),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _historyStateLabel(String? state, {required String kind}) {
+    switch (state) {
+      case 'ASSESSED_PRESENT':
+        return kind == 'allergy'
+            ? 'Documented allergies on file'
+            : 'Active medications on file';
+      case 'ASSESSED_NEGATIVE':
+        return kind == 'allergy'
+            ? 'Confirmed: No Known Allergies (NKDA)'
+            : 'Confirmed: No current medications';
+      case 'UNKNOWN':
+        return 'Unknown (proceeding with clinical caution)';
+      case 'NO_HISTORICAL_RECORDS':
+        return 'First-time patient — no prior records on file';
+      case 'UNAVAILABLE':
+        return 'Temporarily unavailable';
+      default:
+        return kind == 'allergy'
+            ? ((_patient?.allergies.isNotEmpty == true)
+                ? 'Documented allergies on file'
+                : 'No prior allergy records')
+            : 'No prior medication records';
+    }
+  }
+
+  Widget _buildClinicalHistoryStatusCard(DrugInteractionCheckResponse result) {
+    final needsAllergyAssessment = result.missingData.contains('ALLERGY_HISTORY_NOT_DOCUMENTED') ||
+        result.allergyHistoryState == 'NO_HISTORICAL_RECORDS';
+    final isUnknown = result.allergyHistoryState == 'UNKNOWN' ||
+        result.medicationHistoryState == 'UNKNOWN';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: needsAllergyAssessment
+            ? const Color(0xFFFFF8E1)
+            : (isUnknown ? const Color(0xFFF3F4F5) : const Color(0xFFF0FDF4)),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: needsAllergyAssessment
+              ? const Color(0xFFF59E0B)
+              : (isUnknown ? const Color(0xFFCBC4D4) : const Color(0xFF86EFAC)),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Clinical History Status',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF191C1D),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Allergy History: ${_historyStateLabel(result.allergyHistoryState, kind: 'allergy')}',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              color: const Color(0xFF494552),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Current Medications: ${_historyStateLabel(result.medicationHistoryState, kind: 'medication')}',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              color: const Color(0xFF494552),
+            ),
+          ),
+          if (needsAllergyAssessment) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Confirm allergy status for this visit to enable issuance:',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF92400E),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(
+                  key: const Key('review_confirm_nkda_chip'),
+                  label: const Text('No Known Allergies (NKDA)'),
+                  selected: _allergyStatus == 'ASSESSED_NONE',
+                  onSelected: (_) {
+                    setState(() {
+                      _allergyStatus = 'ASSESSED_NONE';
+                      _assessedAllergies = const [];
+                    });
+                    _runInteractionCheck();
+                  },
+                ),
+                ChoiceChip(
+                  key: const Key('review_confirm_unknown_allergy_chip'),
+                  label: const Text('History Unknown'),
+                  selected: _allergyStatus == 'UNKNOWN',
+                  onSelected: (_) {
+                    setState(() {
+                      _allergyStatus = 'UNKNOWN';
+                      _assessedAllergies = const [];
+                    });
+                    _runInteractionCheck();
+                  },
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _inlineAllergyController.dispose();
+    super.dispose();
   }
 
   Widget _buildNoConflictCard() {
@@ -519,7 +849,7 @@ class _DrugInteractionReviewScreenState
             Expanded(
               child: Center(
                 child: Text(
-                  'Interaction Review',
+                  'Prescription Review',
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 20,
@@ -1046,9 +1376,13 @@ class _DrugInteractionReviewScreenState
     BuildContext context, {
     required bool hasConflict,
   }) {
+    final primaryLabel = (_appointmentId != null && _appointmentId!.isNotEmpty)
+        ? 'Issue Prescription & Complete Consultation'
+        : 'Issue Prescription';
+
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xE6F8F9FA),
+        color: const Color(0xFFF8F9FA).withValues(alpha: 0.96),
         border: const Border(
           top: BorderSide(color: Color(0xFFCBC4D4), width: 1),
         ),
@@ -1060,108 +1394,84 @@ class _DrugInteractionReviewScreenState
           ),
         ],
       ),
-      padding: const EdgeInsets.fromLTRB(24, 17, 24, 16),
       child: SafeArea(
         top: false,
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          if (_canSaveDraftAndReturn)
-            TextButton.icon(
-              key: const Key('interaction_review_save_draft_return'),
-              onPressed: _isSubmitting ? null : () => Navigator.pop(context, 'saveDraftAndReturn'),
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('Save Draft & Return to Consultation'),
-            ),
-          Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Flexible(
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(9999),
-                child: InkWell(
-                  key: const Key('interaction_review_submit_button'),
-                  borderRadius: BorderRadius.circular(9999),
-                  onTap: _isSubmitting || !_screeningReady ? null : _submitPrescription,
-                  child: Container(
-                    height: 60,
-                    alignment: Alignment.center,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: _isSubmitting
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Text(
-                            !_screeningReady ? 'Screening\nincomplete' : (hasConflict ? 'Ignore &\nProceed' : 'Confirm &\nSubmit'),
-                            textAlign: TextAlign.center,
-                            overflow: TextOverflow.ellipsis,
-                            maxLines: 2,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w500,
-                              color: const Color(0xFF28006D),
-                              letterSpacing: 0.1,
-                              height: 20 / 14,
-                            ),
-                          ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          child: Row(
+            children: [
+              OutlinedButton(
+                key: const Key('interaction_review_edit_button'),
+                onPressed: _isSubmitting ? null : () => Navigator.pop(context),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(76, 52),
+                  side: const BorderSide(color: Color(0xFF7A7583)),
+                  shape: const StadiumBorder(),
+                ),
+                child: Text(
+                  'Edit',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: const Color(0xFF28006D),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 16),
-
-            Flexible(
-              child: Container(
-                width: 167.33,
-                height: 60,
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
-                ),
-                borderRadius: BorderRadius.circular(9999),
-              ),
-              child: Material(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(9999),
-                child: InkWell(
-                  key: const Key('interaction_review_edit_button'),
-                  borderRadius: BorderRadius.circular(9999),
-                  onTap: () => Navigator.pop(context),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      CustomPaint(
-                        size: const Size(13.5, 13.5),
-                        painter: _EditPencilPainter(),
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          'Edit\nPrescription',
-                          textAlign: TextAlign.center,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: Colors.white,
-                            letterSpacing: 0.1,
-                            height: 20 / 14,
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 52,
+                  child: Material(
+                    color: Colors.transparent,
+                    borderRadius: BorderRadius.circular(9999),
+                    child: InkWell(
+                      key: const Key('interaction_review_submit_button'),
+                      borderRadius: BorderRadius.circular(9999),
+                      onTap: _isSubmitting || !_screeningReady ? null : _submitPrescription,
+                      child: Ink(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: _screeningReady
+                                ? const [Color(0xFFA44CFF), Color(0xFF5B14B8)]
+                                : const [Color(0xFFBDBDBD), Color(0xFF9E9E9E)],
                           ),
+                          borderRadius: BorderRadius.circular(9999),
+                        ),
+                        child: Center(
+                          child: _isSubmitting
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  child: Text(
+                                    primaryLabel,
+                                    textAlign: TextAlign.center,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
                         ),
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            ),
-          ],
+            ],
           ),
-        ]),
+        ),
       ),
     );
   }

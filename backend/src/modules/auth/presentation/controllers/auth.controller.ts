@@ -5,6 +5,7 @@ import { AuthGuard } from '@nestjs/passport';
 import { AuthService } from '../../application/use-cases/auth.service';
 import { RequestOtpDto, RequestOtpResponseDto } from '../dto/request-otp.dto';
 import { VerifyOtpDto, VerifyOtpResponseDto } from '../dto/verify-otp.dto';
+import { RequestEmailOtpDto, RequestEmailOtpResponseDto, VerifyEmailOtpDto, ResendEmailOtpDto } from '../dto/email-otp.dto';
 import { DemoRegisterDto, DemoRegisterResponseDto } from '../dto/demo-register.dto';
 import { ResendOtpDto, ResendOtpResponseDto } from '../dto/resend-otp.dto';
 import { RefreshTokenDto, RefreshTokenResponseDto } from '../dto/refresh-token.dto';
@@ -56,6 +57,34 @@ export class AuthController {
   async registerDemo(@Req() req: any, @Body() dto: DemoRegisterDto): Promise<DemoRegisterResponseDto> {
     const ipAddress = req.ip || '';
     return this.authService.registerDemoAccount(dto, String(ipAddress));
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('email-otp/request')
+  @ApiOperation({ summary: 'Request Email OTP via Brevo' })
+  @SwaggerResponse({ status: 200, description: 'Email OTP challenge generated', type: RequestEmailOtpResponseDto })
+  async requestEmailOtp(@Req() req: any, @Body() dto: RequestEmailOtpDto): Promise<RequestEmailOtpResponseDto> {
+    const ipAddress = req.ip || '';
+    return this.authService.requestEmailOtp(dto, String(ipAddress));
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('email-otp/verify')
+  @ApiOperation({ summary: 'Verify Email OTP & issue JWT pair' })
+  @SwaggerResponse({ status: 200, description: 'Email OTP verified, JWT pair issued', type: VerifyOtpResponseDto })
+  async verifyEmailOtp(@Req() req: any, @Body() dto: VerifyEmailOtpDto): Promise<VerifyOtpResponseDto> {
+    const ipAddress = req.ip || '';
+    const userAgent = req.headers['user-agent'] || '';
+    return this.authService.verifyEmailOtp(dto, String(ipAddress), String(userAgent));
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('email-otp/resend')
+  @ApiOperation({ summary: 'Resend Email OTP via Brevo' })
+  @SwaggerResponse({ status: 200, description: 'Email OTP resent', type: RequestEmailOtpResponseDto })
+  async resendEmailOtp(@Req() req: any, @Body() dto: ResendEmailOtpDto): Promise<RequestEmailOtpResponseDto> {
+    const ipAddress = req.ip || '';
+    return this.authService.resendEmailOtp(dto, String(ipAddress));
   }
 
   @HttpCode(HttpStatus.OK)
