@@ -159,6 +159,8 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
               bookingAccountId: bookingId,
               guardianName: p['guardianName']?.toString(),
               relationship: p['relationship']?.toString(),
+              accountVerificationStatus: p['accountVerificationStatus']?.toString() ??
+                  p['verificationStatus']?.toString(),
             );
           }).toList();
           setState(() {
@@ -1016,54 +1018,49 @@ class _PatientDirectoryScreenState extends State<PatientDirectoryScreen> {
                                   ),
                                 ),
                               )
-                            else if (patient.queueStatus == 'waiting')
-                              Flexible(
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFE1E3E4),
-                                    borderRadius: BorderRadius.circular(9999),
-                                  ),
-                                  child: const Text(
-                                    'Pending Verification',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontFamily: 'Plus Jakarta Sans',
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.normal,
-                                      color: Color(0xFF494552),
-                                      height: 1.5,
-                                    ),
-                                  ),
-                                ),
-                              )
                             else
                               Flexible(
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF76F1FF),
-                                    borderRadius: BorderRadius.circular(9999),
-                                  ),
-                                  child: const Text(
-                                    'Active Insurance',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontFamily: 'Plus Jakarta Sans',
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.normal,
-                                      color: Color(0xFF006D76),
-                                      height: 1.5,
-                                    ),
-                                  ),
+                                child: Builder(
+                                  builder: (_) {
+                                    final badge = patient.verificationDisplay;
+                                    return Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Color(badge.bgColorHex),
+                                        borderRadius: BorderRadius.circular(9999),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (badge.showVerifiedIcon) ...[
+                                            Icon(
+                                              Icons.verified,
+                                              size: 16,
+                                              color: Color(badge.fgColorHex),
+                                            ),
+                                            const SizedBox(width: 4),
+                                          ],
+                                          Flexible(
+                                            child: Text(
+                                              badge.label,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontFamily: 'Plus Jakarta Sans',
+                                                fontSize: 15,
+                                                fontWeight: FontWeight.w500,
+                                                color: Color(badge.fgColorHex),
+                                                height: 1.4,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
 

@@ -1084,7 +1084,7 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
               ),
               const SizedBox(height: 6),
               Text(
-                'Generate a portable JSON/PDF export of all your stored medical history and vault records.',
+                'Download a readable PDF containing your personal information, medical history, and available health records.',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 14,
                   height: 1.4,
@@ -1101,7 +1101,7 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                       child: CircularProgressIndicator(color: Color(0xFF28006D)),
                     ),
                   );
-                  final exportResult = await PatientExportService.instance.generatePatientDataExportZip();
+                  final exportResult = await PatientExportService.instance.downloadPatientDataExportPdf();
                   if (!context.mounted) return;
                   Navigator.of(context).pop(); // Close loading
 
@@ -1109,7 +1109,7 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(
-                          'Export generated: ${exportResult.fileName}',
+                          'PDF saved: ${exportResult.fileName}',
                           style: GoogleFonts.plusJakartaSans(fontSize: 13),
                         ),
                         backgroundColor: const Color(0xFF006D76),
@@ -1120,8 +1120,8 @@ class _SecurityPrivacyControlsPageState extends State<SecurityPrivacyControlsPag
                           onPressed: () {
                             SharePlus.instance.share(
                               ShareParams(
-                                files: [XFile(exportResult.filePath!, mimeType: 'application/zip')],
-                                subject: 'CareID Patient Medical Vault Export',
+                                files: [XFile(exportResult.filePath!, mimeType: 'application/pdf')],
+                                subject: 'CareID Personal Health Data Export',
                               ),
                             );
                           },

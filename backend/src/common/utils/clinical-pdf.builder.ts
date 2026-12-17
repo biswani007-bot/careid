@@ -93,7 +93,11 @@ export class ClinicalPdfBuilder {
   /**
    * Generates a valid multi-page standard PDF 1.4 binary buffer from structured sections.
    */
-  public static buildPdf(title: string, sections: { heading?: string; lines: PdfTextLine[] }[]): Buffer {
+  public static buildPdf(
+    title: string,
+    sections: { heading?: string; lines: PdfTextLine[] }[],
+    options?: { subtitle?: string; footerPrefix?: string },
+  ): Buffer {
     const pageStreams: string[] = [];
     let contentStream = 'BT\n';
     let y = 785;
@@ -107,17 +111,23 @@ export class ClinicalPdfBuilder {
       contentStream += `-50 -${y} Td\n`;
       y -= isContinuation ? 18 : 24;
 
+      const subtitleText =
+        options?.subtitle ||
+        `CareID Health Network - Generated: ${new Date().toUTCString()} - Confidential Medical Record`;
       contentStream += '/F1 8 Tf\n';
       contentStream += `50 ${y} Td\n`;
-      contentStream += `(${this.escapePdfText(`CareID Health Network - Generated: ${new Date().toUTCString()} - Confidential Medical Record`)}) Tj\n`;
+      contentStream += `(${this.escapePdfText(subtitleText)}) Tj\n`;
       contentStream += `-50 -${y} Td\n`;
       y -= 20;
     };
 
     const finishPage = (pageNum: number) => {
+      const footerPrefix =
+        options?.footerPrefix ||
+        'CareID Digital Clinical System - Confidential Medical Record';
       contentStream += '/F1 8 Tf\n';
       contentStream += '50 38 Td\n';
-      contentStream += `(${this.escapePdfText(`CareID Digital Clinical System - ISO 27799 / HIPAA Compliant - Page ${pageNum}`)}) Tj\n`;
+      contentStream += `(${this.escapePdfText(`${footerPrefix} - Page ${pageNum}`)}) Tj\n`;
       contentStream += '-50 -38 Td\n';
       contentStream += 'ET\n';
       pageStreams.push(contentStream);

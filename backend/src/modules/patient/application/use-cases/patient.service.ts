@@ -26,6 +26,12 @@ import {
   EmergencyContactResponseDto,
 } from '../../presentation/dto/emergency-contact.dto';
 import { B2StorageService } from '@modules/storage/infrastructure/b2-storage.service';
+import { ClinicalPdfBuilder, PdfTextLine } from '@common/utils/clinical-pdf.builder';
+import {
+  classifyClinicalRecordForExport,
+  formatExportDateHuman,
+  formatStructuredClinicalDetails,
+} from '@common/utils/patient-export-formatter';
 import { DoctorPatientAccessService } from '@modules/doctor/application/services/doctor-patient-access.service';
 import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
@@ -1301,5 +1307,470 @@ export class PatientService {
 
   async deleteAccount(userId: string): Promise<{ success: boolean; message: string }> {
     return this.patientRepository.deletePatientAccount(userId);
+  }
+
+  private formatHumanCategory(raw?: string | null): string {
+    const upper = String(raw || '').trim().toUpperCase();
+    switch (upper) {
+      case 'GENERAL_MEDICAL':
+      case 'MEDICAL':
+      case 'MEDICAL_REPORT':
+        return 'General Medical';
+      case 'LAB_REPORT':
+      case 'LAB_RESULT':
+      case 'LABORATORY':
+        return 'Lab Report';
+      case 'PRESCRIPTION':
+        return 'Prescription';
+      case 'IMMUNIZATION':
+      case 'VACCINATION_RECORD':
+        return 'Immunization';
+      case 'CLINICAL_REPORT':
+        return 'Clinical Report';
+      case 'CLINICAL_NOTE':
+      case 'PROGRESS_NOTE':
+        return 'Clinical Note';
+      case 'DENTAL':
+        return 'Dental';
+      case 'VISION':
+        return 'Vision';
+      case 'PET':
+        return 'Pet Health Record';
+      default:
+        if (!upper) return 'Not recorded';
+        return upper
+          .split('_')
+          .filter(Boolean)
+          .map((w) => w[0] + w.slice(1).toLowerCase())
+          .join(' ');
+    }
+  }
+
+  private sanitizeOcrTextForExport(raw?: string | null): string | null {
+    if (!raw || typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      return null;
+    }
+    const cleanLines = trimmed
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => {
+        if (!l) return false;
+        if ((l.startsWith('{') && l.endsWith('}')) || (l.startsWith('[') && l.endsWith(']'))) return false;
+        if (/^"[a-zA-Z0-9_]+"\s*:/.test(l)) return false;
+        if (l.startsWith('[OCR-VERIFIED:')) return false;
+        return true;
+      });
+    return cleanLines.length > 0 ? cleanLines.join(' | ') : null;
+  }
+
+  private formatListItems(items: any, formatter?: (item: any) => string): string[] {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    const out: string[] = [];
+    for (const item of items) {
+      if (typeof item === 'string' && item.trim()) {
+        out.push(item.trim());
+      } else if (item && typeof item === 'object') {
+        if (formatter) {
+          const formatted = formatter(item).trim();
+          if (formatted) out.push(formatted);
+        } else {
+          const label = item.name || item.title || item.condition || item.procedure || item.medication || item.label;
+          if (label) out.push(String(label).trim());
+        }
+      }
+    }
+    return out;
+  }
+
+  async exportPatientPersonalData(
+    userId: string,
+    format: 'pdf' | 'json' = 'pdf',
+  ): Promise<{ buffer?: Buffer; jsonPayload?: Record<string, any>; fileName: string }> {
+    const profile = await this.patientRepository.findProfileByUserId(userId);
+    if (!profile) {
+      throw new NotFoundException('Patient profile not found');
+    }
+
+    const full = this.mapToFullProfile(profile);
+    const prisma = (this.patientRepository as any).db;
+    const todayStr = new Date().toISOString().split('T')[0];
+
+    const [
+      humanRecords,
+      petRecords,
+      prescriptions,
+      insurancePolicies,
+      familyConsents,
+      consentRecords,
+    ] = await Promise.all([
+      prisma?.medicalRecord?.findMany
+        ? prisma.medicalRecord.findMany({
+            where: { patientProfileId: profile.id, isDeleted: false, familyMemberId: null, petId: null },
+            include: {
+              encounters: { orderBy: { encounterDate: 'desc' } },
+              attachments: { where: { isDeleted: false } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 100,
+          })
+        : [],
+      prisma?.medicalRecord?.findMany
+        ? prisma.medicalRecord.findMany({
+            where: { patientProfileId: profile.id, isDeleted: false, petId: { not: null } },
+            include: {
+              pet: true,
+              encounters: { orderBy: { encounterDate: 'desc' } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 50,
+          })
+        : [],
+      prisma?.prescription?.findMany
+        ? prisma.prescription.findMany({
+            where: { patientProfileId: profile.id },
+            include: {
+              items: true,
+              doctorProfile: { include: { user: true } },
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 50,
+          })
+        : [],
+      prisma?.insurancePolicy?.findMany
+        ? prisma.insurancePolicy.findMany({
+            where: { patientProfileId: profile.id },
+            orderBy: { createdAt: 'desc' },
+          })
+        : [],
+      prisma?.familyConsent?.findMany
+        ? prisma.familyConsent.findMany({
+            where: { patientProfileId: profile.id },
+            orderBy: { createdAt: 'desc' },
+          })
+        : [],
+      prisma?.consentRecord?.findMany
+        ? prisma.consentRecord.findMany({
+            where: { patientProfileId: profile.id },
+            include: { familyMember: true },
+            orderBy: { createdAt: 'desc' },
+          })
+        : [],
+    ]);
+
+    const attIds: string[] = (humanRecords || [])
+      .flatMap((r: any) => (Array.isArray(r.attachments) ? r.attachments : []))
+      .map((a: any) => a?.id)
+      .filter((id: any): id is string => typeof id === 'string' && id.length > 0);
+
+    const ocrTextByAttachment = new Map<string, string>();
+    if (attIds.length > 0 && prisma?.oCRJob?.findMany) {
+      const jobs = await prisma.oCRJob.findMany({
+        where: { medicalAttachmentId: { in: attIds }, isDeleted: false },
+        include: { pages: { orderBy: { pageNumber: 'asc' } } },
+        orderBy: { createdAt: 'desc' },
+      });
+      for (const j of jobs) {
+        if (!j.medicalAttachmentId || ocrTextByAttachment.has(j.medicalAttachmentId)) continue;
+        const combined = Array.isArray(j.pages)
+          ? j.pages.map((p: any) => p.rawText || '').filter(Boolean).join('\n')
+          : '';
+        const sanitized = this.sanitizeOcrTextForExport(combined);
+        if (sanitized) {
+          ocrTextByAttachment.set(j.medicalAttachmentId, sanitized);
+        }
+      }
+    }
+
+    const fullName = [full.firstName, full.lastName].filter(Boolean).join(' ').trim() || 'Not recorded';
+    const careId = full.patientNumber || 'Not recorded';
+    const addr = full.currentAddress
+      ? [
+          full.currentAddress.line1,
+          full.currentAddress.line2,
+          full.currentAddress.city,
+          full.currentAddress.state,
+          full.currentAddress.postalCode,
+          full.currentAddress.country,
+        ]
+          .filter(Boolean)
+          .join(', ')
+      : (profile.address || '');
+
+    const conditionsList = this.formatListItems(full.chronicConditions);
+    const allergiesList = this.formatListItems(full.knownAllergies);
+    const medicationsList = this.formatListItems(full.currentMedications, (m) =>
+      [m.name || m.medication, m.dosage || m.strength, m.frequency].filter(Boolean).join(' - '),
+    );
+    const surgeriesList = this.formatListItems(full.previousSurgeries, (s) =>
+      [s.procedure || s.name || s.title, s.year || s.date].filter(Boolean).join(' (') + (s.year || s.date ? ')' : ''),
+    );
+    const familyHistoryList = this.formatListItems(full.familyHealthHistory, (fh) =>
+      [fh.relationship, fh.condition || fh.notes].filter(Boolean).join(': '),
+    );
+
+    const seenRecordKeys = new Set<string>();
+    const mappedRecords: any[] = [];
+    for (const r of humanRecords || []) {
+      const cls = classifyClinicalRecordForExport(r);
+      if (cls.isVeterinary || cls.isInsurance) continue;
+
+      const enc = Array.isArray(r.encounters) && r.encounters.length > 0 ? r.encounters[0] : null;
+      const serviceDateRaw = enc?.encounterDate
+        ? new Date(enc.encounterDate).toISOString().split('T')[0]
+        : (r.createdAt ? new Date(r.createdAt).toISOString().split('T')[0] : null);
+      const serviceDate = formatExportDateHuman(serviceDateRaw);
+      const provider = [enc?.providerName, enc?.facilityName].filter(Boolean).join(' - ') || 'Not recorded';
+
+      const attIdsForRec = (r.attachments || []).map((a: any) => a?.id).filter(Boolean);
+      const dedupKey = attIdsForRec.length > 0
+        ? `att:${attIdsForRec[0]}`
+        : `rec:${String(r.title || '').trim().toLowerCase()}|${serviceDateRaw || ''}|${provider.toLowerCase()}|${String(r.sourceType || '').toLowerCase()}`;
+      if (seenRecordKeys.has(dedupKey)) continue;
+      seenRecordKeys.add(dedupKey);
+
+      const structured = formatStructuredClinicalDetails(r.clinicalNotes, r.chiefComplaint);
+      let ocrText: string | null = null;
+      for (const a of r.attachments || []) {
+        if (a?.id && ocrTextByAttachment.has(a.id)) {
+          ocrText = ocrTextByAttachment.get(a.id)!;
+          break;
+        }
+      }
+      mappedRecords.push({
+        title: r.title || 'Medical Record',
+        category: this.formatHumanCategory(enc?.encounterType || r.sourceType),
+        serviceDate,
+        provider,
+        diagnosis: structured.diagnosis || null,
+        clinicalLines: structured.clinicalLines,
+        medications: structured.medications,
+        labs: structured.labs,
+        ocrText: ocrText || null,
+      });
+    }
+
+    const mappedPrescriptions = (prescriptions || []).map((rx: any) => {
+      const itemsText = Array.isArray(rx.items) && rx.items.length > 0
+        ? rx.items
+            .map((it: any) =>
+              [it.drugName, it.dosage, it.frequency, it.duration].filter(Boolean).join(' '),
+            )
+            .join('; ')
+        : (rx.title || 'Not recorded');
+      const docName =
+        rx.doctorProfile?.user
+          ? `Dr. ${[rx.doctorProfile.user.firstName, rx.doctorProfile.user.lastName].filter(Boolean).join(' ').trim()}`
+          : 'Not recorded';
+      const rxDate = formatExportDateHuman(
+        rx.prescribedAt || rx.createdAt || null,
+      );
+      return {
+        medications: itemsText,
+        provider: docName === 'Dr. ' ? 'Not recorded' : docName,
+        date: rxDate,
+        status: rx.status || 'Not recorded',
+      };
+    });
+
+    const activeOrNonArchived = (insurancePolicies || []).filter(
+      (p: any) => !['ARCHIVED', 'CANCELLED'].includes(String(p.status || '').toUpperCase()),
+    );
+    const policyPool = activeOrNonArchived.length > 0 ? activeOrNonArchived : (insurancePolicies || []);
+    const seenPolicies = new Set<string>();
+    const mappedInsurance: any[] = [];
+    for (const p of policyPool) {
+      const pKey = `${String(p.providerName || '').trim().toLowerCase()}|${String(p.policyNumber || '').trim().toLowerCase()}`;
+      if (seenPolicies.has(pKey)) continue;
+      seenPolicies.add(pKey);
+      mappedInsurance.push({
+        providerName: p.providerName || 'Not recorded',
+        policyNumber: p.policyNumber || 'Not recorded',
+        groupNumber: p.groupNumber || 'Not recorded',
+        insuranceType: p.insuranceType || 'Not recorded',
+        verificationStatus: p.verificationStatus || p.status || 'Not recorded',
+        expiryDate: formatExportDateHuman(p.validUntil),
+      });
+    }
+
+    const mappedConsents = [
+      ...(consentRecords || []).map((c: any) => ({
+        subject: c.familyMember?.fullName || 'Authorized Family Member',
+        scope: this.formatHumanCategory(c.category),
+        status: c.isActive ? 'Active' : 'Revoked',
+        date: c.grantedAt ? new Date(c.grantedAt).toISOString().split('T')[0] : 'Not recorded',
+      })),
+      ...(familyConsents || []).map((fc: any) => ({
+        subject: fc.inviteeName || fc.relationship || 'Family Contact',
+        scope: fc.relationship || 'Family Sharing',
+        status: fc.status || 'PENDING',
+        date: fc.createdAt ? new Date(fc.createdAt).toISOString().split('T')[0] : 'Not recorded',
+      })),
+    ];
+
+    if (format === 'json') {
+      await this.patientRepository.createProfileAuditLog(
+        profile.id,
+        'DATA_EXPORTED_JSON',
+        undefined,
+        undefined,
+        undefined,
+        userId,
+      );
+      return {
+        fileName: `CareID_Health_Data_Export_${todayStr}.json`,
+        jsonPayload: {
+          exportedAt: new Date().toISOString(),
+          patientInformation: {
+            fullName,
+            careId,
+            dateOfBirth: full.dateOfBirth || 'Not recorded',
+            phone: full.phone || 'Not recorded',
+            email: full.email || 'Not recorded',
+            address: addr || 'Not recorded',
+          },
+          medicalInformation: {
+            conditions: conditionsList,
+            allergies: allergiesList,
+            currentMedications: medicationsList,
+            previousSurgeries: surgeriesList,
+            familyHealthHistory: familyHistoryList,
+          },
+          medicalRecords: mappedRecords,
+          prescriptions: mappedPrescriptions,
+          insuranceInformation: mappedInsurance,
+          consentAndPrivacy: {
+            profileVisibility: full.profileVisibility,
+            sharingPermissions: mappedConsents,
+          },
+        },
+      };
+    }
+
+    const sections: { heading?: string; lines: PdfTextLine[] }[] = [
+      {
+        heading: '1. Patient Information',
+        lines: [
+          { text: `Full Name: ${fullName}`, bold: true, size: 10 },
+          { text: `Care ID: ${careId}`, bold: true, size: 10 },
+          { text: `Date of Birth: ${full.dateOfBirth || 'Not recorded'}` },
+          { text: `Gender: ${full.gender || 'Not recorded'}   |   Blood Group: ${full.bloodGroup || 'Not recorded'}` },
+          { text: `Phone: ${full.phone || 'Not recorded'}   |   Email: ${full.email || 'Not recorded'}` },
+          { text: `Address: ${addr || 'Not recorded'}` },
+        ],
+      },
+      {
+        heading: '2. Medical Information',
+        lines: [
+          { text: `Medical Conditions: ${conditionsList.length > 0 ? conditionsList.join(', ') : 'Not recorded'}` },
+          { text: `Allergies: ${allergiesList.length > 0 ? allergiesList.join(', ') : 'Not recorded'}` },
+          { text: `Current Medications: ${medicationsList.length > 0 ? medicationsList.join('; ') : 'Not recorded'}` },
+          { text: `Previous Surgeries: ${surgeriesList.length > 0 ? surgeriesList.join('; ') : 'Not recorded'}` },
+          { text: `Family Health History: ${familyHistoryList.length > 0 ? familyHistoryList.join('; ') : 'Not recorded'}` },
+          {
+            text: `Height: ${full.heightCm != null ? `${full.heightCm} cm` : 'Not recorded'}   |   Weight: ${full.weightKg != null ? `${full.weightKg} kg` : 'Not recorded'}`,
+          },
+        ],
+      },
+      {
+        heading: `3. Medical Records (${mappedRecords.length})`,
+        lines:
+          mappedRecords.length === 0
+            ? [{ text: 'Not recorded' }]
+            : mappedRecords.flatMap((rec: any, idx: number): PdfTextLine[] => [
+                { text: `${idx + 1}. ${rec.title}`, bold: true, size: 10 },
+                { text: `Category: ${rec.category}   |   Document Date: ${rec.serviceDate}`, indent: 12 },
+                { text: `Healthcare Provider: ${rec.provider}`, indent: 12 },
+                ...(rec.diagnosis ? [{ text: `Diagnosis: ${rec.diagnosis}`, indent: 12 }] : []),
+                ...rec.clinicalLines.map((cl: string) => ({ text: cl, indent: 12 })),
+                ...rec.medications.flatMap((medLines: string[], mIdx: number): PdfTextLine[] => [
+                  { text: `Medication Details${rec.medications.length > 1 ? ` (${mIdx + 1})` : ''}:`, bold: true, size: 9, indent: 12 },
+                  ...medLines.map((ml) => ({ text: ml, indent: 20 })),
+                ]),
+                ...rec.labs.flatMap((labLines: string[], lIdx: number): PdfTextLine[] => [
+                  { text: `Laboratory Result${rec.labs.length > 1 ? ` (${lIdx + 1})` : ''}:`, bold: true, size: 9, indent: 12 },
+                  ...labLines.map((ll) => ({ text: ll, indent: 20 })),
+                ]),
+                ...(rec.ocrText
+                  ? [
+                      { text: 'Extracted Document Text:', bold: true, size: 9, indent: 12 },
+                      { text: rec.ocrText, indent: 20 },
+                    ]
+                  : []),
+                { text: ' ', size: 5 },
+              ]),
+      },
+      {
+        heading: `4. Prescriptions (${mappedPrescriptions.length})`,
+        lines:
+          mappedPrescriptions.length === 0
+            ? [{ text: 'Not recorded' }]
+            : mappedPrescriptions.flatMap((rx: any, idx: number): PdfTextLine[] => [
+                { text: `${idx + 1}. ${rx.medications}`, bold: true, size: 10 },
+                { text: `Prescribing Provider: ${rx.provider}   |   Date: ${rx.date}   |   Status: ${rx.status}`, indent: 12 },
+              ]),
+      },
+      {
+        heading: `5. Insurance Information (${mappedInsurance.length})`,
+        lines:
+          mappedInsurance.length === 0
+            ? [{ text: 'Not recorded' }]
+            : mappedInsurance.flatMap((ins: any, idx: number): PdfTextLine[] => [
+                { text: `${idx + 1}. ${ins.providerName} (${ins.insuranceType})`, bold: true, size: 10 },
+                {
+                  text: `Policy Number: ${ins.policyNumber}   |   Group: ${ins.groupNumber}   |   Status: ${ins.verificationStatus}   |   Valid Until: ${ins.expiryDate}`,
+                  indent: 12,
+                },
+              ]),
+      },
+      {
+        heading: '6. Consent and Privacy',
+        lines: [
+          { text: `Profile Visibility: ${full.profileVisibility === 'CARE_TEAM' ? 'Care Team' : 'Private'}` },
+          {
+            text: `Notifications: Email (${full.emailNotifications ? 'Enabled' : 'Disabled'}), SMS (${full.smsNotifications ? 'Enabled' : 'Disabled'}), Push (${full.pushNotifications ? 'Enabled' : 'Disabled'})`,
+          },
+          ...(mappedConsents.length === 0
+            ? [{ text: 'Authorized Sharing Permissions: Not recorded' }]
+            : mappedConsents.map((c: any) => ({
+                text: `Sharing Permission: ${c.subject} - Scope: ${c.scope} - Status: ${c.status} (Date: ${c.date})`,
+                indent: 10,
+              }))),
+        ],
+      },
+    ];
+
+    if (Array.isArray(petRecords) && petRecords.length > 0) {
+      sections.push({
+        heading: `7. Pet Health Records - Separately Identified (${petRecords.length})`,
+        lines: petRecords.map((pr: any, idx: number) => {
+          const enc = Array.isArray(pr.encounters) && pr.encounters.length > 0 ? pr.encounters[0] : null;
+          const pDate = enc?.encounterDate ? new Date(enc.encounterDate).toISOString().split('T')[0] : 'Not recorded';
+          return {
+            text: `${idx + 1}. Pet: ${pr.pet?.name || 'Pet'} - ${pr.title || 'Veterinary Record'} (${pDate})`,
+          };
+        }),
+      });
+    }
+
+    const pdfBuffer = ClinicalPdfBuilder.buildPdf('CareID - Personal Health Data Export', sections, {
+      footerPrefix: 'CareID Personal Health Data Export - Confidential Medical Record',
+    });
+
+    await this.patientRepository.createProfileAuditLog(
+      profile.id,
+      'DATA_EXPORTED_PDF',
+      undefined,
+      undefined,
+      undefined,
+      userId,
+    );
+
+    return {
+      buffer: pdfBuffer,
+      fileName: `CareID_Health_Data_Export_${todayStr}.pdf`,
+    };
   }
 }

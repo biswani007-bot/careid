@@ -353,6 +353,32 @@ export class PatientController {
     return this.patientService.deleteEmergencyContact(req.user.userId, id);
   }
 
+  @Get('me/export')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Export authenticated patient personal health data as a formatted PDF (default) or JSON' })
+  @SwaggerResponse({ status: 200, description: 'PDF or JSON personal health data export' })
+  async exportMyData(
+    @Req() req: any,
+    @Res() res: any,
+    @Query('format') format?: string,
+  ): Promise<void> {
+    const requestedFormat = String(format || 'pdf').trim().toLowerCase() === 'json' ? 'json' : 'pdf';
+    const result = await this.patientService.exportPatientPersonalData(req.user.userId, requestedFormat);
+
+    if (requestedFormat === 'json') {
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.status(200).json(result.jsonPayload);
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.status(200).send(result.buffer);
+  }
+
   @Get('me/nearby-hospitals')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Find nearby hospitals via Google Places API (server-side key)' })

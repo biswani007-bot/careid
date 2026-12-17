@@ -1857,6 +1857,7 @@ export class DoctorService {
         phone: p.user?.phone ?? null,
         email: p.user?.email ?? null,
         status: p.status || 'ACTIVE',
+        accountVerificationStatus: p.user?.accountVerificationStatus ?? null,
         photoUrl: p.photoUrl ?? null,
         authSource: p.authSource || 'AUTHORIZED',
         createdAt: createdIso,
@@ -1882,7 +1883,7 @@ export class DoctorService {
         },
         include: {
           familyMember: true,
-          patientProfile: { include: { user: { select: { email: true, phone: true } } } },
+          patientProfile: { include: { user: { select: { email: true, phone: true, accountVerificationStatus: true } } } },
         },
         orderBy: { createdAt: 'desc' },
       });
@@ -2231,6 +2232,7 @@ export class DoctorService {
         } : null;
       })(),
       status: fullPatient.status || 'ACTIVE',
+      accountVerificationStatus: fullPatient.user?.accountVerificationStatus ?? null,
       authSource,
       createdAt: new Date(fullPatient.createdAt).toISOString(),
       updatedAt: new Date(fullPatient.updatedAt).toISOString(),

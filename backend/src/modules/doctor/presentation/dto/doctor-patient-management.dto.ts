@@ -90,6 +90,9 @@ export class DoctorPatientSummaryDto {
   @ApiProperty({ example: 'ACTIVE' })
   status!: string;
 
+  @ApiPropertyOptional({ example: 'VERIFIED', nullable: true })
+  accountVerificationStatus?: string | null;
+
   @ApiProperty({ example: 'https://cdn.careid.com/photos/profile.jpg', nullable: true })
   photoUrl!: string | null;
 

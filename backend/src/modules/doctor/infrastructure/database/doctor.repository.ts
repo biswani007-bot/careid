@@ -1655,7 +1655,7 @@ export class DoctorRepository implements IDoctorRepository {
         take: safeLimit,
         include: {
           user: {
-            select: { id: true, phone: true, email: true, status: true },
+            select: { id: true, phone: true, email: true, status: true, accountVerificationStatus: true },
           },
           emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
         },
@@ -1679,7 +1679,7 @@ export class DoctorRepository implements IDoctorRepository {
       },
       include: {
         user: {
-          select: { id: true, phone: true, email: true, status: true, createdAt: true },
+          select: { id: true, phone: true, email: true, status: true, accountVerificationStatus: true, createdAt: true },
         },
         emergencyContacts: { orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }], take: 1 },
       },

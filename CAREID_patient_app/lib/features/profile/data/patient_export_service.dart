@@ -31,6 +31,60 @@ class PatientExportService {
   PatientExportService._();
   static final PatientExportService instance = PatientExportService._();
 
+  /// Downloads the authenticated patient's personal health data export as a
+  /// formatted PDF from the backend (`GET /patients/me/export`) and saves it
+  /// locally as `CareID_Health_Data_Export_YYYY-MM-DD.pdf`.
+  Future<PatientExportResult> downloadPatientDataExportPdf({
+    Future<Directory> Function()? directoryProvider,
+  }) async {
+    try {
+      final response = await ApiClient.instance.downloadBytes(
+        '/patients/me/export',
+        headers: const {'Accept': 'application/pdf'},
+        timeout: const Duration(seconds: 45),
+      );
+      if (!response.isSuccess || response.data == null || response.data!.isEmpty) {
+        return PatientExportResult(
+          isSuccess: false,
+          errorMessage: response.errorMessage ?? 'Unable to download health data PDF.',
+        );
+      }
+      final bytes = Uint8List.fromList(response.data!);
+      final isPdf =
+          bytes.length >= 4 &&
+          bytes[0] == 0x25 &&
+          bytes[1] == 0x50 &&
+          bytes[2] == 0x44 &&
+          bytes[3] == 0x46;
+      if (!isPdf) {
+        return const PatientExportResult(
+          isSuccess: false,
+          errorMessage: 'Export response was not a valid PDF document.',
+        );
+      }
+
+      final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+      final outFileName = 'CareID_Health_Data_Export_$dateStr.pdf';
+      final docsDir = directoryProvider != null
+          ? await directoryProvider()
+          : await getApplicationDocumentsDirectory();
+      final outFile = File('${docsDir.path}${Platform.pathSeparator}$outFileName');
+      await outFile.writeAsBytes(bytes, flush: true);
+
+      return PatientExportResult(
+        isSuccess: true,
+        filePath: outFile.path,
+        fileName: outFileName,
+        fileSizeBytes: bytes.length,
+      );
+    } catch (e) {
+      return PatientExportResult(
+        isSuccess: false,
+        errorMessage: 'Export failed: $e',
+      );
+    }
+  }
+
   /// Generates a comprehensive, patient-authorized data export ZIP package
   /// containing manifest.json, profile.json, insurance.json, health_records.json,
   /// and original attached documents.

@@ -1029,11 +1029,46 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      // Verified badge (Node 10:1681)
-                      const Icon(
-                        Icons.verified,
-                        size: 20,
-                        color: Color(0xFF006971),
+                      Builder(
+                        builder: (_) {
+                          final rawStatus =
+                              _patientDetail?['accountVerificationStatus']
+                                      ?.toString() ??
+                                  patient.accountVerificationStatus;
+                          final badge = resolvePatientVerificationBadge(rawStatus);
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Color(badge.bgColorHex),
+                              borderRadius: BorderRadius.circular(9999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (badge.showVerifiedIcon) ...[
+                                  Icon(
+                                    Icons.verified,
+                                    size: 16,
+                                    color: Color(badge.fgColorHex),
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                Text(
+                                  badge.label,
+                                  style: TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(badge.fgColorHex),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),

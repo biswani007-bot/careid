@@ -19,6 +19,7 @@ class Patient {
   final String? guardianName;
   final String? relationship;
   final double? weightKg;
+  final String? accountVerificationStatus;
 
   const Patient({
     required this.id,
@@ -41,11 +42,15 @@ class Patient {
     this.guardianName,
     this.relationship,
     this.weightKg,
+    this.accountVerificationStatus,
   });
 
   bool get isFamilyMember =>
       clinicalSubjectType.toUpperCase() == 'FAMILY_MEMBER' ||
       (familyMemberId != null && familyMemberId!.isNotEmpty);
+
+  PatientVerificationDisplay get verificationDisplay =>
+      resolvePatientVerificationBadge(accountVerificationStatus);
 
   String get resolvedBookingAccountId =>
       (bookingAccountId != null && bookingAccountId!.isNotEmpty)
@@ -265,4 +270,52 @@ class ClinicalAlert {
     required this.severity,
     this.isRead = false,
   });
+}
+
+class PatientVerificationDisplay {
+  final String label;
+  final bool showVerifiedIcon;
+  final int bgColorHex;
+  final int fgColorHex;
+
+  const PatientVerificationDisplay({
+    required this.label,
+    required this.showVerifiedIcon,
+    required this.bgColorHex,
+    required this.fgColorHex,
+  });
+}
+
+PatientVerificationDisplay resolvePatientVerificationBadge(String? rawStatus) {
+  final upper = (rawStatus ?? '').trim().toUpperCase();
+  if (upper == 'VERIFIED') {
+    return const PatientVerificationDisplay(
+      label: 'Verified',
+      showVerifiedIcon: true,
+      bgColorHex: 0xFFE6F4F1,
+      fgColorHex: 0xFF006971,
+    );
+  }
+  if (upper == 'PENDING') {
+    return const PatientVerificationDisplay(
+      label: 'Pending Verification',
+      showVerifiedIcon: false,
+      bgColorHex: 0xFFE1E3E4,
+      fgColorHex: 0xFF494552,
+    );
+  }
+  if (upper == 'REJECTED') {
+    return const PatientVerificationDisplay(
+      label: 'Verification Rejected',
+      showVerifiedIcon: false,
+      bgColorHex: 0xFFFFDAD6,
+      fgColorHex: 0xFF93000A,
+    );
+  }
+  return const PatientVerificationDisplay(
+    label: 'Verification Unavailable',
+    showVerifiedIcon: false,
+    bgColorHex: 0xFFE1E3E4,
+    fgColorHex: 0xFF494552,
+  );
 }
