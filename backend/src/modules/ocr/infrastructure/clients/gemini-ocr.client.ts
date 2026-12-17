@@ -58,6 +58,7 @@ export interface GeminiOcrHealthRecordResult {
   clinicalNotes?: string;
   personalNotes?: string;
   summaryText?: string;
+  rawText?: string;
   additionalFields?: Array<{ label: string; value: string }>;
   extractedFields?: Record<string, string>;
   confidence: number;
@@ -317,6 +318,7 @@ CRITICAL SAFETY & MEDICAL INTEGRITY INSTRUCTIONS:
   "clinicalNotes": string or null,
   "personalNotes": string or null,
   "summaryText": string or null,
+  "rawText": "Verbatim readable plain-text OCR transcript of the entire document preserving headings, paragraphs, line breaks, and reading order (NOT JSON)" or null,
   "additionalFields": [
     { "label": string, "value": string }
   ],
@@ -370,6 +372,10 @@ CRITICAL SAFETY & MEDICAL INTEGRITY INSTRUCTIONS:
       clinicalNotes: parsed.clinicalNotes || parsed.summaryText || parsed.personalNotes || undefined,
       personalNotes: parsed.personalNotes || undefined,
       summaryText: parsed.summaryText || parsed.clinicalNotes || undefined,
+      rawText:
+        typeof parsed.rawText === 'string' && parsed.rawText.trim()
+          ? parsed.rawText.trim()
+          : (parsed.summaryText || parsed.clinicalNotes || undefined),
       additionalFields: additionalFields.length > 0 ? additionalFields : undefined,
       extractedFields: Object.keys(extractedFields).length > 0 ? extractedFields : undefined,
       confidence: 0,

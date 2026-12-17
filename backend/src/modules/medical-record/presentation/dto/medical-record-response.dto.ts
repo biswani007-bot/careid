@@ -68,6 +68,9 @@ export class MedicalRecordResponseDto {
   @ApiProperty({ type: [Object], required: false }) vitalSigns?: any[];
   @ApiProperty({ type: [Object], required: false }) procedures?: any[];
   @ApiProperty({ type: [MedicalAttachmentResponseDto], required: false }) attachments?: MedicalAttachmentResponseDto[];
+  @ApiProperty({ nullable: true, required: false }) ocrJobId?: string;
+  @ApiProperty({ nullable: true, required: false }) ocrStatus?: string;
+  @ApiProperty({ nullable: true, required: false }) ocrText?: string;
   @ApiProperty({ type: [MedicalRecordAddendumResponseDto], required: false }) addenda?: MedicalRecordAddendumResponseDto[];
   @ApiProperty({ example: false, required: false }) isFavorite?: boolean;
   @ApiProperty() createdAt!: string;

@@ -310,7 +310,63 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
 
     try {
       dynamic response;
-      if (fileBytes != null && fileBytes.isNotEmpty) {
+      final ocrJobId = _data['ocrJobId']?.toString().trim();
+      if (ocrJobId != null && ocrJobId.isNotEmpty) {
+        // Re-evaluate subject & idempotently publish/update the single canonical
+        // record linked to this OCR job and its original attachment.
+        final reevalRes = await ApiClient.instance.post(
+          '/ocr/jobs/${Uri.encodeComponent(ocrJobId)}/reevaluate-subject',
+          body: {
+            'confirmSave': true,
+            'recipientType': _selectedDestination,
+            'category': _resolvedCategory,
+            'subCategory': recordType,
+            'title': title,
+            if (_data['documentDate'] != null &&
+                _data['documentDate'].toString().trim().isNotEmpty)
+              'serviceDate': _data['documentDate'].toString().trim(),
+            if (doctor.trim().isNotEmpty) 'providerName': doctor.trim(),
+            if (facility.trim().isNotEmpty) 'facilityName': facility.trim(),
+            if (notes.trim().isNotEmpty) 'clinicalNotes': notes.trim(),
+            if (petId != null) 'petId': petId,
+            if (familyMemberId != null) 'familyMemberId': familyMemberId,
+          },
+        );
+        String? canonicalRecordId = _data['medicalRecordId']?.toString().trim();
+        if (reevalRes.isSuccess && reevalRes.data is Map) {
+          final jobMap = Map<String, dynamic>.from(reevalRes.data as Map);
+          final inner = jobMap['data'] is Map
+              ? Map<String, dynamic>.from(jobMap['data'] as Map)
+              : jobMap;
+          final att = inner['attachment'] is Map
+              ? Map<String, dynamic>.from(inner['attachment'] as Map)
+              : null;
+          final resolvedFromJob =
+              inner['publishedMedicalRecordId']?.toString().trim() ??
+              inner['publishedRecordId']?.toString().trim() ??
+              inner['medicalRecordId']?.toString().trim() ??
+              att?['medicalRecordId']?.toString().trim();
+          if (resolvedFromJob != null && resolvedFromJob.isNotEmpty) {
+            canonicalRecordId = resolvedFromJob;
+          }
+        }
+        if (canonicalRecordId != null && canonicalRecordId.isNotEmpty) {
+          response = await HealthRecordsService.instance.updateRecord(
+            canonicalRecordId,
+            {
+              'title': title,
+              'category': _resolvedCategory,
+              'subCategory': recordType,
+              'chiefComplaint': _data['documentedDiagnosis']?.toString() ?? '',
+              'clinicalNotes': notes,
+              if (familyMemberId != null) 'familyMemberId': familyMemberId,
+              if (petId != null) 'petId': petId,
+            },
+          );
+        } else {
+          response = reevalRes;
+        }
+      } else if (fileBytes != null && fileBytes.isNotEmpty) {
         response = await HealthRecordsService.instance.uploadRecordDirect(
           title: title,
           fileBytes: fileBytes,
@@ -336,7 +392,7 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
           treatmentPlan: '',
           attendingDoctor: doctor,
           facilityName: facility,
-          date: _data['documentDate']?.toString() ?? DateTime.now().toIso8601String(),
+          date: _data['documentDate']?.toString(),
           familyMemberId: familyMemberId,
           petId: petId,
         );
@@ -345,21 +401,6 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
       if (!mounted) return;
 
       if (response.isSuccess) {
-        final ocrJobId = _data['ocrJobId']?.toString().trim();
-        if (ocrJobId != null && ocrJobId.isNotEmpty) {
-          try {
-            await ApiClient.instance.post(
-              '/ocr/jobs/${Uri.encodeComponent(ocrJobId)}/reevaluate-subject',
-              body: {
-                'recipientType': _selectedDestination,
-                if (petId != null) 'petId': petId,
-                if (familyMemberId != null) 'familyMemberId': familyMemberId,
-              },
-            );
-          } catch (_) {
-            // Do not fail record filing if OCR re-evaluation call hiccups
-          }
-        }
         AppDataSyncManager.instance.notifyRecordsUpdated();
         Navigator.of(context).pushNamedAndRemoveUntil(
           AppRoutes.recordSavedSuccess,

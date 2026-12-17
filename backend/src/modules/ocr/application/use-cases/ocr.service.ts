@@ -1084,6 +1084,14 @@ export class OCRJobService {
     recipientType: string;
     petId?: string;
     familyMemberId?: string;
+    confirmSave?: boolean;
+    category?: string;
+    subCategory?: string;
+    title?: string;
+    serviceDate?: string;
+    providerName?: string;
+    facilityName?: string;
+    clinicalNotes?: string;
   }): Promise<OCRJobResponseDto> {
     const job = await this.ocrRepository.findJobById(params.ocrJobId);
     if (!job) {
@@ -1206,7 +1214,21 @@ export class OCRJobService {
       });
     }
 
-    if (shouldAutoApprove) {
+    if (params.confirmSave && typeof (this.ocrRepository as any).confirmPatientOcrRecordTransaction === 'function') {
+      await (this.ocrRepository as any).confirmPatientOcrRecordTransaction(job.id, params.userId, {
+        category: params.category,
+        subCategory: params.subCategory,
+        title: params.title,
+        serviceDate: params.serviceDate,
+        providerName: params.providerName,
+        facilityName: params.facilityName,
+        clinicalNotes: params.clinicalNotes,
+        familyMemberId: resolvedFamilyMemberId,
+        petId: resolvedPetId,
+        markApproved: shouldAutoApprove,
+        approvalNotes: approvalReason || undefined,
+      });
+    } else if (shouldAutoApprove) {
       await this.ocrRepository.submitVerificationTransaction(job.id, 'SYSTEM_AUTO_APPROVAL', {
         reviewStatus: 'APPROVED',
         reviewNotes: approvalReason!,

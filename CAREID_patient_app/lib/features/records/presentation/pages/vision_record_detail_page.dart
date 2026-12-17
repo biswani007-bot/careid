@@ -122,11 +122,6 @@ class _VisionRecordDetailPageState extends State<VisionRecordDetailPage> {
 
                   const SizedBox(height: 16),
 
-                  // Patient Notes Card: Doctor's Observations (Figma node 20:25589)
-                  _buildDoctorObservationsCard(),
-
-                  const SizedBox(height: 16),
-
                   // Security & Verified Verification Strip (Figma node 20:25414)
                   _buildSecurityStrip(),
                 ],

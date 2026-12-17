@@ -242,7 +242,20 @@ export class OCRController {
   async reevaluateSubjectIdentity(
     @Req() req: any,
     @Param('jobId') jobId: string,
-    @Body() body: { recipientType?: string; petId?: string; familyMemberId?: string },
+    @Body()
+    body: {
+      recipientType?: string;
+      petId?: string;
+      familyMemberId?: string;
+      confirmSave?: boolean;
+      category?: string;
+      subCategory?: string;
+      title?: string;
+      serviceDate?: string;
+      providerName?: string;
+      facilityName?: string;
+      clinicalNotes?: string;
+    },
   ): Promise<OCRJobResponseDto> {
     const userId = req.user?.id || req.user?.userId;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
@@ -253,6 +266,14 @@ export class OCRController {
       recipientType: body?.recipientType || 'SELF',
       petId: body?.petId,
       familyMemberId: body?.familyMemberId,
+      confirmSave: body?.confirmSave === true,
+      category: body?.category,
+      subCategory: body?.subCategory,
+      title: body?.title,
+      serviceDate: body?.serviceDate,
+      providerName: body?.providerName,
+      facilityName: body?.facilityName,
+      clinicalNotes: body?.clinicalNotes,
     });
   }
 
@@ -365,6 +386,12 @@ export class OCRController {
       });
     }
 
+    const rawText =
+      (result.rawText && result.rawText.trim()) ||
+      (result.summaryText && result.summaryText.trim()) ||
+      (result.clinicalNotes && result.clinicalNotes.trim()) ||
+      undefined;
+
     const job = await this.ocrJobService.registerAiOcrJob({
       userId: req?.user?.userId || req?.user?.id,
       targetProfileId: body?.targetProfileId || body?.patientProfileId,
@@ -375,6 +402,7 @@ export class OCRController {
       documentType: 'HEALTH_RECORD',
       fields,
       overallConfidence: result.confidence ?? 0,
+      rawText,
       filename: file.originalname,
       fileBuffer: file.buffer,
       mimeType: actualMime,

@@ -197,6 +197,38 @@ export class DirectReportService {
       throw new ConflictException('File integrity verification failed');
     }
 
+    let resolvedRecordDate = new Date();
+    if ((dto as any).serviceDate) {
+      const rawDate = String((dto as any).serviceDate).trim();
+      const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(rawDate);
+      if (isoMatch) {
+        resolvedRecordDate = new Date(
+          Date.UTC(
+            Number(isoMatch[1]),
+            Number(isoMatch[2]) - 1,
+            Number(isoMatch[3]),
+            12,
+            0,
+            0,
+          ),
+        );
+      } else {
+        const parsed = new Date(rawDate);
+        if (!Number.isNaN(parsed.getTime())) {
+          resolvedRecordDate = new Date(
+            Date.UTC(
+              parsed.getUTCFullYear(),
+              parsed.getUTCMonth(),
+              parsed.getUTCDate(),
+              12,
+              0,
+              0,
+            ),
+          );
+        }
+      }
+    }
+
     const readyRecord = await this.db.$transaction(async (tx: any) => {
       const medicalRecord = await tx.medicalRecord.create({
         data: {
@@ -208,7 +240,7 @@ export class DirectReportService {
           status: 'DRAFT',
           verificationStatus: 'UNVERIFIED',
           sourceType: 'Uploaded by Patient',
-          recordDate: new Date(),
+          recordDate: resolvedRecordDate,
         },
       });
 

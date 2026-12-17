@@ -870,4 +870,36 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
       details: isFav ? 'Record marked as favorite' : 'Record removed from favorites',
     });
   }
+
+  async findOcrMetadataForAttachmentIds(
+    attachmentIds: string[],
+  ): Promise<Map<string, { ocrJobId: string; ocrStatus: string; ocrText: string | null }>> {
+    const map = new Map<string, { ocrJobId: string; ocrStatus: string; ocrText: string | null }>();
+    if (!attachmentIds || attachmentIds.length === 0) return map;
+    const jobs = await this.db.oCRJob.findMany({
+      where: {
+        medicalAttachmentId: { in: attachmentIds },
+        isDeleted: false,
+      },
+      include: {
+        pages: { orderBy: { pageNumber: 'asc' } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    for (const j of jobs) {
+      if (!j.medicalAttachmentId || map.has(j.medicalAttachmentId)) continue;
+      const pagesText = Array.isArray(j.pages)
+        ? j.pages
+            .map((p: any) => (typeof p.rawText === 'string' ? p.rawText.trim() : ''))
+            .filter(Boolean)
+            .join('\n\n')
+        : '';
+      map.set(j.medicalAttachmentId, {
+        ocrJobId: j.id,
+        ocrStatus: String(j.status || 'COMPLETED'),
+        ocrText: pagesText || null,
+      });
+    }
+    return map;
+  }
 }

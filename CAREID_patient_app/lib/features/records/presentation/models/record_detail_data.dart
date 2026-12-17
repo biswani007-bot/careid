@@ -101,6 +101,8 @@ class RecordDetailData {
   final String? ocrUploadStatus;
   final String? ocrReviewNotes;
   final String? ocrJobId;
+  final String? ocrText;
+  final String? uploadedAt;
   final bool isOcrPendingItem;
   final DateTime? sortTimestamp;
   final bool isVerified;
@@ -167,6 +169,8 @@ class RecordDetailData {
     this.ocrUploadStatus,
     this.ocrReviewNotes,
     this.ocrJobId,
+    this.ocrText,
+    this.uploadedAt,
     this.isOcrPendingItem = false,
     this.sortTimestamp,
     this.isVerified = false,
@@ -353,8 +357,9 @@ class RecordDetailData {
       category = 'Medical';
     }
 
-    final recordType = json['recordType']?.toString() ??
+    final rawRecordType = json['recordType']?.toString() ??
         (subCat.isNotEmpty ? subCat : 'Clinical Record');
+    final recordType = humanReadableCategoryLabel(rawRecordType);
 
     final encounters = json['encounters'] is List ? json['encounters'] as List : const [];
     final firstEncounter = encounters.isNotEmpty && encounters.first is Map
@@ -456,23 +461,12 @@ class RecordDetailData {
       }
     }
 
-    if (attachments.isEmpty) {
-      attachments.add(
-        const RecordAttachment(
-          name: 'Clinical_Record_Summary.pdf',
-          meta: 'Encrypted Patient Document',
-          isPdf: true,
-        ),
-      );
-    }
-
-    String previewImg = '';
-    if (attachments.isNotEmpty) {
-      final firstAtt = attachments.first;
-      if (!firstAtt.isPdf && (firstAtt.fileUrl != null && firstAtt.fileUrl!.isNotEmpty)) {
-        previewImg = firstAtt.fileUrl!;
-      }
-    }
+    final previewImg = (!attachments.isEmpty &&
+            !attachments.first.isPdf &&
+            attachments.first.fileUrl != null &&
+            attachments.first.fileUrl!.isNotEmpty)
+        ? attachments.first.fileUrl!
+        : '';
 
     final initials = isPatientUploaded
         ? 'PU'
@@ -543,7 +537,9 @@ class RecordDetailData {
       providerClinic: clinic,
       providerSuite: clinic,
       previewImage: previewImg,
-      previewTag: attachments.first.isPdf ? 'PDF Report' : 'Image Scan',
+      previewTag: attachments.isNotEmpty
+          ? (attachments.first.isPdf ? 'PDF Document' : 'Image Scan')
+          : 'Document',
       previewBadge: verificationBadge,
       previewExportTag: backendVerified ? 'CLINICIAN VERIFIED RECORD' : 'PATIENT UPLOADED RECORD',
       previewCode: shortId,
@@ -554,6 +550,10 @@ class RecordDetailData {
       id: rawId,
       isVerified: backendVerified,
       verificationBadgeLabel: verificationBadge,
+      ocrJobId: json['ocrJobId']?.toString(),
+      ocrUploadStatus: json['ocrStatus']?.toString(),
+      ocrText: sanitizeOcrDisplayText(json['ocrText']?.toString()),
+      uploadedAt: json['createdAt']?.toString().split('T').first,
       sourceType: sourceTypeStr,
       treatmentPlan: json['treatmentPlan']?.toString(),
       followUpInstructions: json['followUpInstructions']?.toString(),
@@ -892,6 +892,76 @@ class RecordDetailData {
       familyMemberId: job['familyMemberId']?.toString(),
     );
   }
+}
+
+String humanReadableCategoryLabel(String raw) {
+  final upper = raw.trim().toUpperCase();
+  switch (upper) {
+    case 'GENERAL_MEDICAL':
+    case 'MEDICAL':
+    case 'MEDICAL_REPORT':
+      return 'General Medical';
+    case 'LAB_REPORT':
+    case 'LAB_RESULT':
+    case 'LABORATORY':
+      return 'Lab Report';
+    case 'PRESCRIPTION':
+      return 'Prescription';
+    case 'IMMUNIZATION':
+    case 'VACCINATION_RECORD':
+      return 'Immunization';
+    case 'CLINICAL_REPORT':
+      return 'Clinical Report';
+    case 'CLINICAL_NOTE':
+    case 'PROGRESS_NOTE':
+    case 'SOAP':
+      return 'Clinical Note';
+    case 'DENTAL':
+      return 'Dental';
+    case 'VISION':
+      return 'Vision';
+    case 'IMAGING':
+    case 'IMAGING_RECORD':
+    case 'RADIOLOGY':
+      return 'Imaging';
+    default:
+      if (!raw.contains('_') && raw != upper) return raw.trim();
+      return raw
+          .trim()
+          .split('_')
+          .where((w) => w.isNotEmpty)
+          .map((w) => w[0].toUpperCase() + w.substring(1).toLowerCase())
+          .join(' ');
+  }
+}
+
+String? sanitizeOcrDisplayText(String? raw) {
+  if (raw == null) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  // Reject pure JSON objects or JSON arrays
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+      (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    return null;
+  }
+  final cleanedLines = <String>[];
+  for (final line in trimmed.split('\n')) {
+    final l = line.trimRight();
+    final t = l.trim();
+    if (t.isEmpty) {
+      cleanedLines.add('');
+      continue;
+    }
+    if ((t.startsWith('{') && t.endsWith('}')) ||
+        (t.startsWith('[') && t.endsWith(']')) ||
+        RegExp(r'^"[a-zA-Z0-9_]+"\s*:').hasMatch(t) ||
+        t.startsWith('[OCR-VERIFIED:')) {
+      continue;
+    }
+    cleanedLines.add(l);
+  }
+  final result = cleanedLines.join('\n').trim();
+  return result.isEmpty ? null : result;
 }
 
 

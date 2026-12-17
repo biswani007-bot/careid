@@ -504,6 +504,9 @@ export class MedicalRecordService {
         createdAt: add.createdAt instanceof Date ? add.createdAt.toISOString() : new Date(add.createdAt).toISOString(),
       })),
       attachments: r.attachments?.map((a: any) => this.mapAttachment(a)) || [],
+      ocrJobId: r._ocrMeta?.ocrJobId || undefined,
+      ocrStatus: r._ocrMeta?.ocrStatus || undefined,
+      ocrText: r._ocrMeta?.ocrText || undefined,
       isFavorite: isFav,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
@@ -676,6 +679,7 @@ export class MedicalRecordService {
       ? records.filter((r) => r.petId === resolvedSubject.petId)
       : records.filter((r) => !this.isVeterinaryClinicalRecord(r));
     const favIds = (typeof this.repository.getFavoriteRecordIds === 'function' ? await this.repository.getFavoriteRecordIds(profileId, userId) : []) || [];
+    await this.attachOcrMetadata(scopedRawRecords);
     let mapped = scopedRawRecords.map((r) => this.mapRecord(r, favIds.includes(r.id)));
 
     if (onlyFavorites) {
@@ -906,7 +910,29 @@ export class MedicalRecordService {
       await this.scopeService.verifyFamilyMemberCategoryAccess(record.familyMemberId, consentCat);
     }
     const favIds = (typeof this.repository.getFavoriteRecordIds === 'function' ? await this.repository.getFavoriteRecordIds(profileId, userId) : []) || [];
+    await this.attachOcrMetadata([record]);
     return this.mapRecord(record, favIds.includes(record.id));
+  }
+
+  private async attachOcrMetadata(records: any[]): Promise<void> {
+    if (typeof (this.repository as any).findOcrMetadataForAttachmentIds !== 'function') return;
+    const attachmentIds = records
+      .flatMap((r) => (Array.isArray(r?.attachments) ? r.attachments : []))
+      .map((a: any) => a?.id)
+      .filter((id: any): id is string => typeof id === 'string' && id.length > 0);
+    if (attachmentIds.length === 0) return;
+    const ocrMap: Map<string, { ocrJobId: string; ocrStatus: string; ocrText: string | null }> =
+      await (this.repository as any).findOcrMetadataForAttachmentIds(attachmentIds);
+    for (const r of records) {
+      const atts = Array.isArray(r?.attachments) ? r.attachments : [];
+      for (const a of atts) {
+        const meta = a?.id ? ocrMap.get(a.id) : undefined;
+        if (meta) {
+          r._ocrMeta = meta;
+          break;
+        }
+      }
+    }
   }
 
   async updateRecord(

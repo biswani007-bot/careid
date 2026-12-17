@@ -177,9 +177,16 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
 
   Future<void> _downloadPdf() async {
     try {
+      final firstAtt = _data.attachments.isNotEmpty ? _data.attachments.first : null;
+      if (firstAtt != null &&
+          ((firstAtt.id != null && firstAtt.id!.isNotEmpty) ||
+              (firstAtt.fileUrl != null && firstAtt.fileUrl!.isNotEmpty) ||
+              (firstAtt.filename != null && firstAtt.filename!.isNotEmpty))) {
+        await _downloadAttachment(firstAtt);
+        return;
+      }
       _showActionFeedback('Generating PDF document...');
       Uint8List? pdfBytes;
-      final firstAtt = _data.attachments.isNotEmpty ? _data.attachments.first : null;
       if (firstAtt != null && firstAtt.isPdf) {
         final raw = await _resolveDocumentBytes();
         if (raw != null && raw.isNotEmpty) pdfBytes = Uint8List.fromList(raw);
@@ -265,7 +272,10 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
     try {
       _showActionFeedback('Downloading ${att.name}...');
       final pathOrName = att.fileUrl ?? att.filename ?? att.name;
-      final res = await HealthRecordsService.instance.downloadAttachmentBytes(pathOrName);
+      final res = await HealthRecordsService.instance.downloadAttachmentBytes(
+        pathOrName,
+        attachmentId: att.id,
+      );
       if (res.isSuccess && res.data != null && res.data!.isNotEmpty) {
         final dir = await getApplicationDocumentsDirectory();
         final targetFile = File('${dir.path}/${att.name}');
@@ -355,8 +365,8 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
 
                   const SizedBox(height: 16),
 
-                  // Patient Notes Card: Doctor's Observations (Figma node 20:25833)
-                  _buildDoctorObservationsCard(),
+                  // Extracted Document Text Section (below Attachments)
+                  _buildExtractedOcrTextSection(),
                 ],
               ),
             ),
@@ -565,6 +575,7 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
       return AuthenticatedAttachmentPreview(
         fileUrl: firstAtt.fileUrl,
         filename: firstAtt.filename,
+        attachmentId: firstAtt.id,
         recordId: _data.id.isNotEmpty ? _data.id : null,
         mimeType: firstAtt.mimeType,
         isPdf: firstAtt.isPdf,
@@ -1240,13 +1251,24 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
 
           const SizedBox(height: 14),
 
-          _buildDetailRow('Record Type', _data.recordType),
+          _buildDetailRow('Record Type', humanReadableCategoryLabel(_data.recordType)),
           const Divider(height: 18, color: Color(0xFFF2F5FF)),
           _buildDetailRow('Service Date', _data.serviceDate),
+          if (_data.uploadedAt != null && _data.uploadedAt!.isNotEmpty) ...[
+            const Divider(height: 18, color: Color(0xFFF2F5FF)),
+            _buildDetailRow('Upload Date', _data.uploadedAt!),
+          ],
           const Divider(height: 18, color: Color(0xFFF2F5FF)),
           _buildDetailRow('Patient Name', patientDisplayName),
           const Divider(height: 18, color: Color(0xFFF2F5FF)),
-          _buildDetailRow('Patient Care ID', _data.patientId),
+          _buildDetailRow(
+            'Patient Care ID',
+            (_data.patientId == 'Not recorded' &&
+                    _data.recipientType != 'FAMILY_MEMBER' &&
+                    DemoPatientProfileStore.instance.patientId.isNotEmpty)
+                ? DemoPatientProfileStore.instance.patientId
+                : _data.patientId,
+          ),
 
           const SizedBox(height: 12),
 
@@ -1443,6 +1465,88 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
               ),
             );
           }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExtractedOcrTextSection() {
+    final displayText = sanitizeOcrDisplayText(_data.ocrText);
+    return Container(
+      key: const Key('extracted_document_text_card'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0xFFE7ECF6),
+          width: 1,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D000000),
+            blurRadius: 1,
+            offset: Offset(0, 1),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.article_outlined,
+                color: Color(0xFF28006D),
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  'Extracted Document Text',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFF0B1C30),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (displayText == null)
+            Text(
+              'OCR text is not available for this document.',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 14,
+                fontWeight: FontWeight.w400,
+                color: const Color(0xFF7A7583),
+                height: 1.5,
+              ),
+            )
+          else
+            Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(maxHeight: 360),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8F9FF),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE7ECF6)),
+              ),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  displayText,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w400,
+                    color: const Color(0xFF1D1B20),
+                    height: 1.55,
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

@@ -17,6 +17,7 @@ import 'package:care_id_patient_app/features/records/data/health_records_service
 import 'package:care_id_patient_app/features/records/data/records_sync_tracker.dart';
 
 import '../models/record_detail_data.dart';
+import '../widgets/records_filter_modal.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 
 /// Page 29: Vision Records - Timeline & Vault
@@ -69,17 +70,21 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
         });
   }).toList();
 
+  RecordsFilterOptions _filterOptions = const RecordsFilterOptions();
+
   List<RecordDetailData> get _filteredRecords {
     final selectedCat = _categories[_selectedCategoryIndex];
     final q = _searchController.text.trim().toLowerCase();
-    return _domainRecords.where((rec) {
+    final filtered = _domainRecords.where((rec) {
       if (!rec.matchesSubcategoryFilter(selectedCat)) return false;
+      if (!matchesRecordsStatusFilter(rec, _filterOptions)) return false;
       if (q.isEmpty) return true;
       return rec.title.toLowerCase().contains(q) ||
           rec.providerName.toLowerCase().contains(q) ||
           rec.providerClinic.toLowerCase().contains(q) ||
           rec.primaryDiagnosis.toLowerCase().contains(q);
     }).toList();
+    return applyRecordsSort(filtered, _filterOptions);
   }
 
   final TextEditingController _searchController = TextEditingController();
@@ -423,6 +428,7 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
       body: Stack(
+        fit: StackFit.expand,
         children: [
           // Scrollable Content
           SafeArea(
@@ -658,7 +664,13 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
             bottom: 24,
             child: GestureDetector(
               key: const Key('vision_records_fab'),
-              onTap: _showNewRecordModal,
+              onTap: () async {
+                await Navigator.of(context).pushNamed(
+                  AppRoutes.uploadMedicalRecord,
+                  arguments: {'category': 'VISION'},
+                );
+                if (mounted) _loadRecords();
+              },
               behavior: HitTestBehavior.opaque,
               child: Container(
                 width: 56,
@@ -724,45 +736,51 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               // Left: Back button + Title
-              Row(
-                children: [
-                  GestureDetector(
-                    key: const Key('vision_records_back_button'),
-                    onTap: () => Navigator.of(context).pop(),
-                    behavior: HitTestBehavior.opaque,
-                    child: Container(
-                      width: 36,
-                      height: 36,
-                      decoration: const BoxDecoration(
-                        color: Colors.transparent,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Center(
-                        child: SvgPicture.asset(
-                          'assets/icons/qr_preview_back.svg',
-                          width: 16,
-                          height: 16,
+              Expanded(
+                child: Row(
+                  children: [
+                    GestureDetector(
+                      key: const Key('vision_records_back_button'),
+                      onTap: () => Navigator.of(context).pop(),
+                      behavior: HitTestBehavior.opaque,
+                      child: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: const BoxDecoration(
+                          color: Colors.transparent,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Center(
+                          child: SvgPicture.asset(
+                            'assets/icons/qr_preview_back.svg',
+                            width: 16,
+                            height: 16,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Vision Records',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF28006D),
-                      letterSpacing: -0.2,
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        'Vision Records',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF28006D),
+                          letterSpacing: -0.2,
+                        ),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Image.asset(
-                    'assets/images/card_id_badge.png',
-                    height: 20,
-                    fit: BoxFit.contain,
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Image.asset(
+                      'assets/images/card_id_badge.png',
+                      height: 20,
+                      fit: BoxFit.contain,
+                    ),
+                  ],
+                ),
               ),
 
               // Right: Bell + Doctor/Profile Avatar
@@ -875,28 +893,30 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'CareID',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white.withValues(alpha: 0.8),
-                          letterSpacing: 0.6,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'CareID',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white.withValues(alpha: 0.8),
+                            letterSpacing: 0.6,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Encrypted CareID Status',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                        const SizedBox(height: 2),
+                        Text(
+                          'Encrypted CareID Status',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   SvgPicture.asset(
                     'assets/icons/record_vault_shield.svg',
@@ -1087,22 +1107,39 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
           ),
         ),
         const SizedBox(width: 12),
-        Container(
-          width: 52,
-          height: 52,
-          decoration: BoxDecoration(
-            color: const Color(0xFFDCE9FF),
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x0D000000),
-                blurRadius: 1,
-                offset: Offset(0, 1),
-              ),
-            ],
+        GestureDetector(
+          key: const Key('vision_records_filter_button'),
+          onTap: () => showRecordsFilterModal(
+            context,
+            current: _filterOptions,
+            onApply: (opts) => setState(() => _filterOptions = opts),
           ),
-          child: const Center(
-            child: Icon(Icons.tune_rounded, color: Color(0xFF28006D), size: 20),
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: _filterOptions.isActive
+                  ? const Color(0xFF28006D)
+                  : const Color(0xFFDCE9FF),
+              borderRadius: BorderRadius.circular(12),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x0D000000),
+                  blurRadius: 1,
+                  offset: Offset(0, 1),
+                ),
+              ],
+            ),
+            child: Center(
+              child: Icon(
+                Icons.tune_rounded,
+                color: _filterOptions.isActive
+                    ? Colors.white
+                    : const Color(0xFF28006D),
+                size: 20,
+              ),
+            ),
           ),
         ),
       ],
@@ -1193,14 +1230,19 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(
-          'Recent History',
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-            color: const Color(0xFF28006D),
+        Flexible(
+          child: Text(
+            'Recent History',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF28006D),
+            ),
           ),
         ),
+        const SizedBox(width: 8),
         GestureDetector(
           onTap: () {
             Navigator.pushNamed(context, AppRoutes.myAppointments);

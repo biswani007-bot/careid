@@ -4,6 +4,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/utils/document_capture_session_manager.dart';
+import '../../../../core/utils/document_picker_helper.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 
 /// Page 6: Add Insurance Info (Figma node 20:33068)
@@ -66,9 +68,45 @@ class _AddInsurancePageState extends State<AddInsurancePage> {
   }
 
   Future<void> _openCameraCapture() async {
+    await DocumentCaptureSessionManager.instance.savePendingSession(
+      category: 'INSURANCE',
+    );
+    final captureResult = await DocumentPickerHelper.instance.captureFromCamera(
+      maxSizeBytes: DocumentPickerHelper.maxInsuranceFileSizeBytes,
+    );
+    if (!mounted) return;
+    if (captureResult.isCancelled) {
+      await DocumentCaptureSessionManager.instance.clearSession();
+      return;
+    }
+    if (captureResult.errorMessage != null) {
+      await DocumentCaptureSessionManager.instance.clearSession();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(captureResult.errorMessage!),
+          backgroundColor: Colors.red.shade700,
+        ),
+      );
+      return;
+    }
+    final doc = captureResult.document;
+    if (doc == null) return;
+
+    await DocumentCaptureSessionManager.instance.savePendingSession(
+      category: 'INSURANCE',
+      imageBytes: doc.bytes,
+    );
+
     final result = await Navigator.of(context).pushNamed(
-      AppRoutes.insuranceCameraCapture,
-      arguments: {'fromOnboarding': true},
+      AppRoutes.capturedDocumentPreview,
+      arguments: {
+        'imageBytes': doc.bytes,
+        'filename': doc.name,
+        'mimeType': doc.mimeType,
+        'category': 'INSURANCE',
+        'isDirectScan': true,
+        'fromOnboarding': true,
+      },
     );
     if (!mounted) return;
     if (result is Map && result['saved'] == true) {
@@ -81,17 +119,11 @@ class _AddInsurancePageState extends State<AddInsurancePage> {
         if (m.isNotEmpty) _memberIdController.text = m;
         if (g.isNotEmpty) _groupNumberController.text = g;
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Insurance card saved (pending verification). Tap Save & Continue to proceed.',
-            style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w500),
-          ),
-          backgroundColor: const Color(0xFF00696B),
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 3),
-        ),
-      );
+      try {
+        await DemoPatientProfileStore.instance.loadFromBackend();
+      } catch (_) {}
+      if (!mounted) return;
+      Navigator.of(context).pushNamed(AppRoutes.privacyConsents);
     }
   }
 

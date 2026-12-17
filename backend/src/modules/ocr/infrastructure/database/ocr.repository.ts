@@ -1249,9 +1249,31 @@ export class PrismaOcrRepository implements IOcrRepository {
           fieldMap.get('clinicoroptometrist') ||
           null;
         const chiefComplaint = fieldMap.get('documenteddiagnosis') || fieldMap.get('procedureortooth') || null;
+        const formatFieldLine = (f: any): string | null => {
+          const name = String(f?.fieldName || '').trim();
+          const val = String(f?.fieldValue || '').trim();
+          if (!name || !val) return null;
+          if (/^medication_\d+$/i.test(name) && val.startsWith('{')) {
+            try {
+              const m = JSON.parse(val);
+              const parts = [m.name, m.strength, m.dose, m.frequency, m.duration]
+                .filter((x) => typeof x === 'string' && x.trim().length > 0);
+              if (parts.length > 0) return `Medication: ${parts.join(' • ')}`;
+            } catch {}
+          }
+          if (/^lab_\d+$/i.test(name) && val.startsWith('{')) {
+            try {
+              const l = JSON.parse(val);
+              const parts = [l.test, l.value, l.unit, l.referenceRange ? `(Ref: ${l.referenceRange})` : null]
+                .filter((x) => typeof x === 'string' && x.trim().length > 0);
+              if (parts.length > 0) return `Lab Test: ${parts.join(' ')}`;
+            } catch {}
+          }
+          return `${name}: ${val}`;
+        };
         const summaryLines = fieldsAfterReview
-          .filter((f: any) => f?.fieldName && f?.fieldValue)
-          .map((f: any) => `${f.fieldName}: ${f.fieldValue}`);
+          .map(formatFieldLine)
+          .filter((line): line is string => Boolean(line));
         const clinicalNotes = [
           fieldMap.get('clinicalnotes') || fieldMap.get('summarytext') || '',
           summaryLines.length > 0 ? `Extracted Fields:\n${summaryLines.join('\n')}` : '',
@@ -1259,6 +1281,46 @@ export class PrismaOcrRepository implements IOcrRepository {
         ]
           .filter(Boolean)
           .join('\n\n');
+
+        const rawDocDate =
+          fieldMap.get('documentdate') ||
+          fieldMap.get('recorddate') ||
+          fieldMap.get('visitdate') ||
+          fieldMap.get('testdate') ||
+          fieldMap.get('date') ||
+          null;
+        let resolvedEncounterDate: Date = attachment.createdAt
+          ? new Date(attachment.createdAt)
+          : new Date();
+        if (rawDocDate) {
+          const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(rawDocDate).trim());
+          if (isoMatch) {
+            resolvedEncounterDate = new Date(
+              Date.UTC(
+                Number(isoMatch[1]),
+                Number(isoMatch[2]) - 1,
+                Number(isoMatch[3]),
+                12,
+                0,
+                0,
+              ),
+            );
+          } else {
+            const parsed = new Date(String(rawDocDate).trim());
+            if (!Number.isNaN(parsed.getTime())) {
+              resolvedEncounterDate = new Date(
+                Date.UTC(
+                  parsed.getUTCFullYear(),
+                  parsed.getUTCMonth(),
+                  parsed.getUTCDate(),
+                  12,
+                  0,
+                  0,
+                ),
+              );
+            }
+          }
+        }
 
         const createdRecord = await tx.medicalRecord.create({
           data: {
@@ -1277,7 +1339,7 @@ export class PrismaOcrRepository implements IOcrRepository {
                 providerName,
                 facilityName,
                 encounterType,
-                encounterDate: new Date(),
+                encounterDate: resolvedEncounterDate,
               },
             },
           },
@@ -1393,6 +1455,223 @@ export class PrismaOcrRepository implements IOcrRepository {
       orderBy: { createdAt: 'desc' },
       take: limit,
     })) as unknown as OCRAuditLogEntity[];
+  }
+
+  async confirmPatientOcrRecordTransaction(
+    jobId: string,
+    userId: string,
+    options: {
+      category?: string;
+      subCategory?: string;
+      title?: string;
+      serviceDate?: string;
+      providerName?: string;
+      facilityName?: string;
+      clinicalNotes?: string;
+      familyMemberId?: string | null;
+      petId?: string | null;
+      markApproved?: boolean;
+      approvalNotes?: string;
+    },
+  ): Promise<{ medicalRecordId: string | null; created: boolean }> {
+    return await this.db.$transaction(async (tx) => {
+      const job = await tx.oCRJob.findUnique({
+        where: { id: jobId },
+        include: { extractedFields: true },
+      });
+      if (!job) {
+        throw new Error(`OCR Job ${jobId} not found`);
+      }
+
+      const attachment = job.medicalAttachmentId && typeof tx.medicalAttachment?.findUnique === 'function'
+        ? await tx.medicalAttachment.findUnique({ where: { id: job.medicalAttachmentId } })
+        : null;
+
+      if (!attachment) {
+        return { medicalRecordId: null, created: false };
+      }
+
+      const docTypeUpper = String(job.documentType || '').toUpperCase();
+      const attCatUpper = String(attachment.category || '').toUpperCase();
+      if (docTypeUpper.includes('INSURANCE') || attCatUpper === 'INSURANCE_DOCUMENT') {
+        return { medicalRecordId: null, created: false };
+      }
+
+      const fields = job.extractedFields || [];
+      const fieldMap = new Map<string, string>();
+      for (const f of fields) {
+        if (f?.fieldName && f?.fieldValue) {
+          fieldMap.set(String(f.fieldName).toLowerCase(), String(f.fieldValue));
+        }
+      }
+
+      const rawCat = String(options.subCategory || options.category || '').trim().toUpperCase();
+      const extractedDocType = String(fieldMap.get('documenttype') || '').toUpperCase();
+      const rawTitle = (options.title && options.title.trim()) ||
+        fieldMap.get('title') ||
+        attachment.originalName ||
+        `${docTypeUpper} Scan`;
+
+      let encounterType = 'GENERAL_MEDICAL';
+      if (rawCat.includes('DENT') || docTypeUpper === 'DENTAL' || extractedDocType.includes('DENTAL')) {
+        encounterType = 'DENTAL';
+      } else if (rawCat.includes('VIS') || rawCat.includes('OPT') || docTypeUpper === 'VISION' || extractedDocType.includes('VISION')) {
+        encounterType = 'VISION';
+      } else if (rawCat.includes('LAB') || docTypeUpper === 'LAB_REPORT' || extractedDocType.includes('LAB')) {
+        encounterType = 'LAB_REPORT';
+      } else if (rawCat.includes('IMMUN') || rawCat.includes('VACCIN') || docTypeUpper === 'VACCINATION_RECORD') {
+        encounterType = 'IMMUNIZATION';
+      } else if (rawCat.includes('PRESCRIP') || docTypeUpper === 'PRESCRIPTION' || extractedDocType.includes('PRESCRIP')) {
+        encounterType = 'PRESCRIPTION';
+      } else if (rawCat === 'PET' || rawCat.startsWith('PET_')) {
+        encounterType = 'PET';
+      }
+
+      const providerName =
+        (options.providerName && options.providerName.trim()) ||
+        fieldMap.get('prescribingdoctor') ||
+        fieldMap.get('dentistname') ||
+        fieldMap.get('doctorname') ||
+        null;
+      const facilityName =
+        (options.facilityName && options.facilityName.trim()) ||
+        fieldMap.get('providerorfacility') ||
+        fieldMap.get('clinicname') ||
+        fieldMap.get('clinicoroptometrist') ||
+        null;
+      const chiefComplaint = fieldMap.get('documenteddiagnosis') || fieldMap.get('procedureortooth') || null;
+
+      const rawDocDate =
+        (options.serviceDate && options.serviceDate.trim()) ||
+        fieldMap.get('documentdate') ||
+        fieldMap.get('recorddate') ||
+        fieldMap.get('visitdate') ||
+        fieldMap.get('testdate') ||
+        fieldMap.get('date') ||
+        null;
+
+      let resolvedEncounterDate: Date = attachment.createdAt
+        ? new Date(attachment.createdAt)
+        : new Date();
+      if (rawDocDate) {
+        const isoMatch = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(rawDocDate).trim());
+        if (isoMatch) {
+          resolvedEncounterDate = new Date(
+            Date.UTC(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]), 12, 0, 0),
+          );
+        } else {
+          const parsed = new Date(String(rawDocDate).trim());
+          if (!Number.isNaN(parsed.getTime())) {
+            resolvedEncounterDate = new Date(
+              Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate(), 12, 0, 0),
+            );
+          }
+        }
+      }
+
+      const clinicalNotes =
+        (options.clinicalNotes && options.clinicalNotes.trim()) ||
+        fieldMap.get('clinicalnotes') ||
+        fieldMap.get('summarytext') ||
+        '';
+
+      let medicalRecordId: string | null = attachment.medicalRecordId || null;
+      let created = false;
+
+      if (medicalRecordId) {
+        await tx.medicalRecord.update({
+          where: { id: medicalRecordId },
+          data: {
+            title: rawTitle,
+            ...(clinicalNotes ? { clinicalNotes } : {}),
+            ...(options.familyMemberId !== undefined ? { familyMemberId: options.familyMemberId } : {}),
+            ...(options.petId !== undefined ? { petId: options.petId } : {}),
+          },
+        });
+        const existingEnc = await tx.medicalEncounter.findFirst({
+          where: { medicalRecordId },
+          orderBy: { createdAt: 'asc' },
+        });
+        if (existingEnc) {
+          await tx.medicalEncounter.update({
+            where: { id: existingEnc.id },
+            data: {
+              encounterType,
+              ...(providerName ? { providerName } : {}),
+              ...(facilityName ? { facilityName } : {}),
+              ...(options.serviceDate ? { encounterDate: resolvedEncounterDate } : {}),
+            },
+          });
+        }
+      } else {
+        const createdRecord = await tx.medicalRecord.create({
+          data: {
+            patientProfileId: attachment.patientProfileId,
+            familyMemberId: options.familyMemberId ?? attachment.familyMemberId ?? null,
+            petId: options.petId ?? null,
+            sourceType: 'Uploaded via OCR',
+            isVerified: false,
+            title: rawTitle,
+            chiefComplaint,
+            clinicalNotes: clinicalNotes || null,
+            status: 'FINAL',
+            createdById: job.submittedBy || userId,
+            encounters: {
+              create: {
+                providerName,
+                facilityName,
+                encounterType,
+                encounterDate: resolvedEncounterDate,
+              },
+            },
+          },
+        });
+        medicalRecordId = createdRecord.id;
+        created = true;
+
+        await tx.medicalAttachment.update({
+          where: { id: attachment.id },
+          data: {
+            medicalRecordId: createdRecord.id,
+            ...(options.familyMemberId !== undefined ? { familyMemberId: options.familyMemberId } : {}),
+          },
+        });
+      }
+
+      await tx.oCRJob.update({
+        where: { id: jobId },
+        data: {
+          status: 'COMPLETED',
+          completedAt: job.completedAt || new Date(),
+        },
+      });
+
+      const existingVer = await tx.oCRVerification.findFirst({
+        where: { ocrJobId: jobId },
+      });
+      if (!existingVer) {
+        await tx.oCRVerification.create({
+          data: {
+            ocrJobId: jobId,
+            reviewedBy: options.markApproved ? 'SYSTEM_AUTO_APPROVAL' : userId,
+            reviewStatus: options.markApproved ? 'APPROVED' : 'PATIENT_CONFIRMED',
+            reviewNotes: options.approvalNotes || 'Patient confirmed category and clinical owner.',
+            completedAt: new Date(),
+          },
+        });
+      }
+
+      await tx.oCRAuditLog.create({
+        data: {
+          ocrJobId: jobId,
+          action: created ? 'PATIENT_RECORD_PUBLISHED' : 'PATIENT_RECORD_UPDATED',
+          performedBy: userId,
+          details: `Idempotent OCR confirmation for job ${jobId} -> MedicalRecord ${medicalRecordId} (${encounterType})`,
+        },
+      });
+
+      return { medicalRecordId, created };
+    });
   }
 
   // ─── Dashboard Stats ─────────────────────────────────────────────────────

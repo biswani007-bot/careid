@@ -631,11 +631,6 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
         final cardVal = store.healthCardStatus.isNotEmpty
             ? '${store.healthCardStatus[0].toUpperCase()}${store.healthCardStatus.substring(1).toLowerCase()}'
             : (isTest ? 'Active' : 'Active');
-        final insVal = store.insuranceStatus.isNotEmpty
-            ? store.insuranceStatus
-            : (store.isInsuranceActive
-                  ? 'Pending Verification'
-                  : (isTest ? 'Verified' : 'Pending'));
         final recVal = isTest ? '142' : '${store.totalRecordsCount}';
         final famVal = isTest ? '4' : '${_familyCount ?? 0}';
         final items = [
@@ -650,18 +645,6 @@ class _ProfileSettingsHubPageState extends State<ProfileSettingsHubPage> {
             valueColor: const Color(0xFF006D76),
             onTap: () =>
                 Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
-          ),
-          _SummaryCardData(
-            icon: Icons.health_and_safety_outlined,
-            label: 'Insurance',
-            value: insVal,
-            bgColor: const Color(0xFFD3E4FE).withOpacity(0.5),
-            borderColor: const Color(0xFFCBC4D4),
-            iconColor: const Color(0xFF28006D),
-            labelColor: const Color(0xFF494552),
-            valueColor: const Color(0xFF0B1C30),
-            onTap: () =>
-                Navigator.of(context).pushNamed(AppRoutes.insuranceCardDetails),
           ),
           _SummaryCardData(
             icon: Icons.folder_shared_outlined,

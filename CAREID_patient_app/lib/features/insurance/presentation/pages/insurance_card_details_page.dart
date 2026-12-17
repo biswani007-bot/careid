@@ -355,28 +355,29 @@ class InsuranceCardDetailsPage extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF75F2FE),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  policy.status.isNotEmpty
-                      ? policy.status.toUpperCase()
-                      : 'ACTIVE',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.6,
-                    color: const Color(0xFF006D76),
+              if (policy.status.isNotEmpty &&
+                  policy.status.toUpperCase() != 'DRAFT') ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF75F2FE),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    policy.status.toUpperCase(),
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                      color: const Color(0xFF006D76),
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
           const SizedBox(height: 14),
@@ -451,32 +452,34 @@ class InsuranceCardDetailsPage extends StatelessWidget {
       ),
       child: Column(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                isActive
-                    ? Icons.check_circle_outline
-                    : Icons.pause_circle_outline,
-                color: isActive
-                    ? const Color(0xFF006971)
-                    : const Color(0xFFBA1A1A),
-                size: 24,
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'Policy Status: ${policy.status.toUpperCase()}',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
+          if (policy.status.toUpperCase() != 'DRAFT') ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  isActive
+                      ? Icons.check_circle_outline
+                      : Icons.pause_circle_outline,
                   color: isActive
                       ? const Color(0xFF006971)
                       : const Color(0xFFBA1A1A),
+                  size: 24,
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
+                const SizedBox(width: 8),
+                Text(
+                  'Policy Status: ${policy.status.toUpperCase()}',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: isActive
+                        ? const Color(0xFF006971)
+                        : const Color(0xFFBA1A1A),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -512,7 +515,7 @@ class InsuranceCardDetailsPage extends StatelessWidget {
             isVerified
                 ? 'Insurer verification confirmed by CareID Network.'
                 : (policy.ocrStatusLabel == 'Approved'
-                      ? 'Document OCR has been approved. Policy details are active in your vault.'
+                      ? 'Insurance card details have been reviewed and saved. Coverage verification has not been completed.'
                       : 'Insurance card uploaded. Document OCR status: ${policy.ocrStatusLabel}.'),
             textAlign: TextAlign.center,
             style: GoogleFonts.plusJakartaSans(

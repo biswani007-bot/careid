@@ -97,13 +97,11 @@ class _AuthenticatedAttachmentPreviewState
           });
           return;
         }
-        if (widget.recordId == null || widget.recordId!.trim().isEmpty) {
-          setState(() {
-            _error = res.errorMessage ?? 'Unable to load original attachment.';
-            _loading = false;
-          });
-          return;
-        }
+        setState(() {
+          _error = res.errorMessage ?? 'Unable to load original attachment.';
+          _loading = false;
+        });
+        return;
       }
 
       if (widget.recordId != null && widget.recordId!.trim().isNotEmpty) {
