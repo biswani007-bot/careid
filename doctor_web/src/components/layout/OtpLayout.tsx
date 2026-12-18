@@ -19,25 +19,58 @@ export const OtpLayout: React.FC = () => {
   const { loginWithVerifiedSession } = useAuth();
 
   // Retrieve challenge context from navigation state or sessionStorage
-  const [challenge, setChallenge] = useState(() => {
-    const stateData = location.state as { challengeId?: string; phone?: string; maskedPhone?: string } | null;
+  const [challenge, setChallenge] = useState<{
+    challengeId: string;
+    phone: string;
+    maskedPhone: string;
+    channel?: 'phone' | 'email';
+    email?: string;
+  } | null>(() => {
+    const stateData = location.state as {
+      challengeId?: string;
+      phone?: string;
+      maskedPhone?: string;
+      channel?: 'phone' | 'email';
+      email?: string;
+    } | null;
     if (stateData?.challengeId) {
+      const ch: 'phone' | 'email' =
+        stateData.channel || (stateData.email && !stateData.phone ? 'email' : 'phone');
+      const emailVal = stateData.email?.trim().toLowerCase();
       return {
         challengeId: stateData.challengeId,
         phone: stateData.phone || '',
-        maskedPhone: stateData.maskedPhone || authService.maskPhoneNumber(stateData.phone || ''),
+        maskedPhone:
+          stateData.maskedPhone ||
+          (ch === 'email' && emailVal
+            ? authService.maskEmailAddress(emailVal)
+            : authService.maskPhoneNumber(stateData.phone || '')),
+        channel: ch,
+        email: emailVal,
       };
     }
     const sessionData = authService.getChallengeData();
     if (sessionData?.challengeId) {
+      const ch: 'phone' | 'email' =
+        sessionData.channel || (sessionData.email && !sessionData.phone ? 'email' : 'phone');
       return {
         challengeId: sessionData.challengeId,
         phone: sessionData.phone,
-        maskedPhone: sessionData.maskedPhone,
+        maskedPhone:
+          sessionData.maskedPhone ||
+          (ch === 'email' && sessionData.email
+            ? authService.maskEmailAddress(sessionData.email)
+            : authService.maskPhoneNumber(sessionData.phone || '')),
+        channel: ch,
+        email: sessionData.email,
       };
     }
     return null;
   });
+
+  const isEmailOtp =
+    challenge?.channel === 'email' ||
+    Boolean(challenge?.email && !challenge?.phone);
 
   const [otpValues, setOtpValues] = useState<string[]>(['', '', '', '', '', '']);
   const [countdown, setCountdown] = useState<number>(30);
@@ -105,9 +138,15 @@ export const OtpLayout: React.FC = () => {
     if (countdown > 0 || isResending) return;
 
     const activeChallengeId = challenge?.challengeId;
+    const sessionChallenge = authService.getChallengeData();
+    const activeChannel: 'phone' | 'email' =
+      challenge?.channel ||
+      sessionChallenge?.channel ||
+      (challenge?.email || sessionChallenge?.email ? 'email' : 'phone');
+    const activeEmail = (challenge?.email || sessionChallenge?.email || '').trim().toLowerCase();
     const phone =
       challenge?.phone ||
-      authService.getChallengeData()?.phone ||
+      sessionChallenge?.phone ||
       authService.getSavedUserPhone();
 
     setIsResending(true);
@@ -117,13 +156,23 @@ export const OtpLayout: React.FC = () => {
     try {
       if (activeChallengeId) {
         try {
-          const result = await authService.resendPhoneOtp(activeChallengeId);
+          const result =
+            activeChannel === 'email'
+              ? await authService.resendDoctorEmailOtp(activeChallengeId, activeEmail)
+              : await authService.resendPhoneOtp(activeChallengeId);
           // Update challenge if a new challengeId was issued
           if (result.challengeId && result.challengeId !== activeChallengeId) {
+            const masked =
+              challenge?.maskedPhone ||
+              (activeChannel === 'email'
+                ? authService.maskEmailAddress(activeEmail)
+                : authService.maskPhoneNumber(phone || ''));
             const updatedChallenge = {
               challengeId: result.challengeId,
               phone: phone || '',
-              maskedPhone: challenge?.maskedPhone || authService.maskPhoneNumber(phone || ''),
+              maskedPhone: masked,
+              channel: activeChannel,
+              email: activeEmail || undefined,
             };
             setChallenge(updatedChallenge);
             authService.saveChallengeData({
@@ -131,21 +180,82 @@ export const OtpLayout: React.FC = () => {
               phone: updatedChallenge.phone,
               maskedPhone: updatedChallenge.maskedPhone,
               requestedAt: Date.now(),
+              channel: activeChannel,
+              email: activeEmail || undefined,
             });
           }
 
           setCountdown(30);
-          setSuccessMessage('A new verification code has been dispatched to your mobile number.');
+          setSuccessMessage(
+            activeChannel === 'email'
+              ? 'A new verification code has been dispatched to your email address.'
+              : 'A new verification code has been dispatched to your mobile number.'
+          );
           setOtpValues(['', '', '', '', '', '']);
           inputRefs.current[0]?.focus();
           return;
         } catch (resendErr) {
+          if (activeChannel === 'email' && activeEmail) {
+            const freshEmailResult = await authService.requestDoctorEmailOtp(activeEmail);
+            const masked = authService.maskEmailAddress(activeEmail);
+            const updatedChallenge = {
+              challengeId: freshEmailResult.challengeId,
+              phone: '',
+              maskedPhone: masked,
+              channel: 'email' as const,
+              email: activeEmail,
+            };
+            setChallenge(updatedChallenge);
+            authService.saveChallengeData({
+              challengeId: freshEmailResult.challengeId,
+              phone: '',
+              maskedPhone: masked,
+              requestedAt: Date.now(),
+              channel: 'email',
+              email: activeEmail,
+            });
+            setCountdown(30);
+            setSuccessMessage('A new verification code has been dispatched to your email address.');
+            setOtpValues(['', '', '', '', '', '']);
+            inputRefs.current[0]?.focus();
+            return;
+          }
           if (phone) {
             console.log('[OtpLayout] Existing challenge cannot be resent, requesting fresh challenge for:', phone);
           } else {
             throw resendErr;
           }
         }
+      }
+
+      if (activeChannel === 'email') {
+        if (!activeEmail) {
+          setErrorMessage('No email address found. Please return to login and enter your registered email.');
+          return;
+        }
+        const freshEmailResult = await authService.requestDoctorEmailOtp(activeEmail);
+        const masked = authService.maskEmailAddress(activeEmail);
+        const updatedChallenge = {
+          challengeId: freshEmailResult.challengeId,
+          phone: '',
+          maskedPhone: masked,
+          channel: 'email' as const,
+          email: activeEmail,
+        };
+        setChallenge(updatedChallenge);
+        authService.saveChallengeData({
+          challengeId: freshEmailResult.challengeId,
+          phone: '',
+          maskedPhone: masked,
+          requestedAt: Date.now(),
+          channel: 'email',
+          email: activeEmail,
+        });
+        setCountdown(30);
+        setSuccessMessage('A new verification code has been dispatched to your email address.');
+        setOtpValues(['', '', '', '', '', '']);
+        inputRefs.current[0]?.focus();
+        return;
       }
 
       if (!phone) {
@@ -197,17 +307,27 @@ export const OtpLayout: React.FC = () => {
       return;
     }
 
-    const activeChallengeId = challenge?.challengeId || authService.getChallengeData()?.challengeId;
+    const sessionChallenge = authService.getChallengeData();
+    const activeChallengeId = challenge?.challengeId || sessionChallenge?.challengeId;
     if (!activeChallengeId) {
       setErrorMessage('Session expired or invalid. Please start sign-in again.');
       return;
     }
 
+    const activeChannel: 'phone' | 'email' =
+      challenge?.channel ||
+      sessionChallenge?.channel ||
+      (challenge?.email || sessionChallenge?.email ? 'email' : 'phone');
+    const activeEmail = (challenge?.email || sessionChallenge?.email || '').trim().toLowerCase();
+
     isSubmittingRef.current = true;
     setIsVerifying(true);
 
     try {
-      const tokens = await authService.verifyPhoneOtp(activeChallengeId, otpCode);
+      const tokens =
+        activeChannel === 'email'
+          ? await authService.verifyDoctorEmailOtp(activeChallengeId, activeEmail, otpCode)
+          : await authService.verifyPhoneOtp(activeChallengeId, otpCode);
       
       // Store tokens for immediate authenticated profile calls and persistence
       authService.saveTokens(tokens);
@@ -335,7 +455,9 @@ export const OtpLayout: React.FC = () => {
                   Verify Your Identity
                 </h1>
                 <p className="mt-1.5 sm:mt-2 text-xs sm:text-sm text-[#494552] leading-5 max-w-[340px] mx-auto">
-                  Enter the 6-digit verification code sent to your registered mobile number:
+                  {isEmailOtp
+                    ? 'Enter the 6-digit verification code sent to your registered email address:'
+                    : 'Enter the 6-digit verification code sent to your registered mobile number:'}
                 </p>
                 {challenge?.maskedPhone ? (
                   <p className="mt-1 sm:mt-1.5 text-sm sm:text-base font-bold text-[#191c1d] tracking-wide leading-6 font-mono">
@@ -343,7 +465,7 @@ export const OtpLayout: React.FC = () => {
                   </p>
                 ) : (
                   <p className="mt-1 sm:mt-1.5 text-xs sm:text-sm font-medium text-[#7a7583]">
-                    No registered mobile number linked
+                    {isEmailOtp ? 'No registered email address linked' : 'No registered mobile number linked'}
                   </p>
                 )}
               </div>
@@ -477,7 +599,7 @@ export const OtpLayout: React.FC = () => {
                       to="/auth/login"
                       className="text-xs text-[#7a7583] hover:text-[#5b14b8] transition-colors"
                     >
-                      Change mobile number
+                      {isEmailOtp ? 'Change email address' : 'Change mobile number'}
                     </Link>
                   </div>
                 </div>
