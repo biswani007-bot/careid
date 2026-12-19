@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../appointments/data/appointments_repository.dart';
 import '../../../appointments/domain/models/appointment_models.dart';
 import '../../../qr/data/qr_service.dart';
@@ -17,6 +21,22 @@ class PetProfilePage extends StatefulWidget {
   final Future<List<PatientAppointment>> Function(String petId)?
       loadPetAppointments;
   final Future<QrMeData?> Function(String petId)? loadPetQr;
+  final Future<ApiResponse<dynamic>> Function(String petId)? deletePetOverride;
+  final Future<({Uint8List bytes, String filename, String? mimeType})?> Function(
+    bool fromCamera,
+  )? testPhotoPicker;
+  final Future<ApiResponse<Map<String, dynamic>>> Function(
+    String petId,
+    List<int> fileBytes,
+    String filename,
+    String? mimeType,
+  )? uploadPetPhotoOverride;
+  final Future<ApiResponse<Map<String, dynamic>>> Function(String petId)?
+      deletePetPhotoOverride;
+  final Future<ApiResponse<dynamic>> Function(
+    String petId,
+    Map<String, dynamic> fields,
+  )? updatePetOverride;
 
   const PetProfilePage({
     super.key,
@@ -25,6 +45,11 @@ class PetProfilePage extends StatefulWidget {
     this.loadPetRecords,
     this.loadPetAppointments,
     this.loadPetQr,
+    this.deletePetOverride,
+    this.testPhotoPicker,
+    this.uploadPetPhotoOverride,
+    this.deletePetPhotoOverride,
+    this.updatePetOverride,
   });
 
   @override
@@ -40,6 +65,8 @@ class _PetProfilePageState extends State<PetProfilePage>
   List<Map<String, dynamic>> _uploadedRecords = const [];
   List<PatientAppointment> _appointments = const [];
   bool _isLoading = true;
+  bool _isDeleting = false;
+  bool _hasChanges = false;
   String? _errorMessage;
 
   String get _petId => (_pet['id'] ?? '').toString();
@@ -195,7 +222,14 @@ class _PetProfilePageState extends State<PetProfilePage>
         ? (owner['fullName'] ?? owner['name'] ?? '').toString().trim()
         : (_pet['ownerName'] ?? '').toString().trim();
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) {
+          Navigator.of(context).pop(_hasChanges);
+        }
+      },
+      child: Scaffold(
       body: Container(
         decoration: const BoxDecoration(
           gradient: LinearGradient(
@@ -270,11 +304,143 @@ class _PetProfilePageState extends State<PetProfilePage>
                   ),
                 ),
               ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: OutlinedButton.icon(
+                    key: const Key('pet_profile_delete_button'),
+                    onPressed: _isDeleting ? null : _confirmAndDeletePet,
+                    icon: _isDeleting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Color(0xFFBA1A1A),
+                            ),
+                          )
+                        : const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: Color(0xFFBA1A1A),
+                          ),
+                    label: Text(
+                      _isDeleting ? 'Deleting...' : 'Delete Pet',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFFBA1A1A),
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: Color(0xFFBA1A1A)),
+                      backgroundColor: Colors.white.withValues(alpha: 0.9),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
       ),
+      ),
     );
+  }
+
+  Future<void> _confirmAndDeletePet() async {
+    if (_isDeleting || _petId.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          'Delete Pet?',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFF28006D),
+          ),
+        ),
+        content: Text(
+          'Are you sure you want to delete this pet profile?\n\nThis action will remove the pet from your registered companions.',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 14,
+            color: const Color(0xFF494552),
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('delete_pet_cancel_button'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(
+              'Cancel',
+              style: GoogleFonts.plusJakartaSans(
+                fontWeight: FontWeight.w600,
+                color: const Color(0xFF6B7280),
+              ),
+            ),
+          ),
+          ElevatedButton(
+            key: const Key('delete_pet_confirm_button'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFBA1A1A),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: Text(
+              'Delete Pet',
+              style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isDeleting = true);
+    final res = widget.deletePetOverride != null
+        ? await widget.deletePetOverride!(_petId)
+        : await PetService.instance.deletePet(_petId);
+    if (!mounted) return;
+    setState(() => _isDeleting = false);
+
+    if (res.isSuccess) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Pet profile removed from registered companions.',
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          backgroundColor: const Color(0xFF006971),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      Navigator.of(context).pop(true);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res.errorMessage ?? 'Failed to delete pet. Please try again.',
+            style: GoogleFonts.plusJakartaSans(fontSize: 13),
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Widget _buildAppBar(BuildContext context, String petName) {
@@ -298,7 +464,7 @@ class _PetProfilePageState extends State<PetProfilePage>
               Icons.arrow_back_rounded,
               color: Color(0xFF28006D),
             ),
-            onPressed: () => Navigator.maybePop(context),
+            onPressed: () => Navigator.of(context).pop(_hasChanges),
           ),
           Expanded(
             child: Text(
@@ -378,10 +544,21 @@ class _PetProfilePageState extends State<PetProfilePage>
                   color: const Color(0xFFF3E8FF),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: const Icon(
-                  Icons.pets_rounded,
-                  color: Color(0xFF28006D),
-                  size: 28,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: CareIDAvatarImage(
+                    avatarUrl: _pet['photoUrl']?.toString(),
+                    width: 52,
+                    height: 52,
+                    fit: BoxFit.cover,
+                    placeholder: const Center(
+                      child: Icon(
+                        Icons.pets_rounded,
+                        color: Color(0xFF28006D),
+                        size: 28,
+                      ),
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(width: 14),
@@ -919,6 +1096,64 @@ class _PetProfilePageState extends State<PetProfilePage>
     );
     bool saving = false;
     String? errText;
+    Uint8List? selectedPhotoBytes;
+    String? selectedPhotoName;
+    String? selectedPhotoMime;
+    bool removeExistingPhoto = false;
+    final existingPhotoUrl = _pet['photoUrl']?.toString().trim();
+
+    Future<void> pickDialogPhoto(
+      bool fromCamera,
+      StateSetter setDialogState,
+    ) async {
+      try {
+        Uint8List? bytes;
+        String? filename;
+        String? mime;
+        if (widget.testPhotoPicker != null) {
+          final picked = await widget.testPhotoPicker!(fromCamera);
+          if (picked == null) return;
+          bytes = picked.bytes;
+          filename = picked.filename;
+          mime = picked.mimeType;
+        } else {
+          final picked = await ImagePicker().pickImage(
+            source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+            imageQuality: 88,
+            maxWidth: 1600,
+          );
+          if (picked == null) return;
+          bytes = await picked.readAsBytes();
+          filename = picked.name;
+          mime = picked.mimeType;
+        }
+
+        if (bytes.length > PetService.maxPhotoBytes) {
+          setDialogState(() {
+            errText = 'Pet photo must be 5 MiB or smaller.';
+          });
+          return;
+        }
+        final resolvedMime = PetService.normalizePhotoMime(mime, filename);
+        if (resolvedMime == null) {
+          setDialogState(() {
+            errText = 'Please select a JPG, PNG, or WebP image.';
+          });
+          return;
+        }
+        setDialogState(() {
+          selectedPhotoBytes = bytes;
+          selectedPhotoName = filename;
+          selectedPhotoMime = resolvedMime;
+          removeExistingPhoto = false;
+          errText = null;
+        });
+      } catch (e) {
+        setDialogState(() {
+          errText = 'Unable to select image: $e';
+        });
+      }
+    }
 
     await showDialog<void>(
       context: context,
@@ -936,6 +1171,109 @@ class _PetProfilePageState extends State<PetProfilePage>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 56,
+                      height: 56,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFFF3E8FF),
+                        shape: BoxShape.circle,
+                      ),
+                      child: ClipOval(
+                        child: selectedPhotoBytes != null
+                            ? Image.memory(
+                                selectedPhotoBytes!,
+                                width: 56,
+                                height: 56,
+                                fit: BoxFit.cover,
+                              )
+                            : (!removeExistingPhoto &&
+                                    existingPhotoUrl != null &&
+                                    existingPhotoUrl.isNotEmpty)
+                                ? CareIDAvatarImage(
+                                    avatarUrl: existingPhotoUrl,
+                                    width: 56,
+                                    height: 56,
+                                    fit: BoxFit.cover,
+                                    placeholder: const Center(
+                                      child: Icon(
+                                        Icons.pets_rounded,
+                                        color: Color(0xFF28006D),
+                                        size: 26,
+                                      ),
+                                    ),
+                                  )
+                                : const Center(
+                                    child: Icon(
+                                      Icons.pets_rounded,
+                                      color: Color(0xFF28006D),
+                                      size: 26,
+                                    ),
+                                  ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          OutlinedButton.icon(
+                            key: const Key('edit_pet_photo_gallery_button'),
+                            onPressed: saving
+                                ? null
+                                : () => pickDialogPhoto(false, setDialogState),
+                            icon: const Icon(Icons.photo_library_outlined, size: 16),
+                            label: const Text('Gallery'),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            key: const Key('edit_pet_photo_camera_button'),
+                            onPressed: saving
+                                ? null
+                                : () => pickDialogPhoto(true, setDialogState),
+                            icon: const Icon(Icons.camera_alt_outlined, size: 16),
+                            label: const Text('Camera'),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
+                          if (selectedPhotoBytes != null ||
+                              (!removeExistingPhoto &&
+                                  existingPhotoUrl != null &&
+                                  existingPhotoUrl.isNotEmpty))
+                            TextButton(
+                              key: const Key('edit_pet_photo_remove_button'),
+                              onPressed: saving
+                                  ? null
+                                  : () => setDialogState(() {
+                                        selectedPhotoBytes = null;
+                                        selectedPhotoName = null;
+                                        selectedPhotoMime = null;
+                                        removeExistingPhoto = true;
+                                      }),
+                              child: const Text(
+                                'Remove',
+                                style: TextStyle(color: Color(0xFFBA1A1A)),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(labelText: 'Pet Name'),
@@ -1008,23 +1346,79 @@ class _PetProfilePageState extends State<PetProfilePage>
                         saving = true;
                         errText = null;
                       });
-                      final res = await PetService.instance.updatePet(
-                        petId: _petId,
-                        name: trimmedName,
-                        species: trimmedSpecies,
-                        breed: breedCtrl.text.trim(),
-                        gender: genderCtrl.text.trim().isNotEmpty ? genderCtrl.text.trim() : null,
-                        dob: dobCtrl.text.trim(),
-                        weight: parsedWeight,
-                        microchipId: chipCtrl.text.trim(),
-                      );
+                      final res = widget.updatePetOverride != null
+                          ? await widget.updatePetOverride!(_petId, {
+                              'name': trimmedName,
+                              'species': trimmedSpecies,
+                              'breed': breedCtrl.text.trim(),
+                              'gender': genderCtrl.text.trim().isNotEmpty
+                                  ? genderCtrl.text.trim()
+                                  : null,
+                              'dob': dobCtrl.text.trim(),
+                              'weight': parsedWeight,
+                              'microchipId': chipCtrl.text.trim(),
+                            })
+                          : await PetService.instance.updatePet(
+                              petId: _petId,
+                              name: trimmedName,
+                              species: trimmedSpecies,
+                              breed: breedCtrl.text.trim(),
+                              gender: genderCtrl.text.trim().isNotEmpty
+                                  ? genderCtrl.text.trim()
+                                  : null,
+                              dob: dobCtrl.text.trim(),
+                              weight: parsedWeight,
+                              microchipId: chipCtrl.text.trim(),
+                            );
                       if (!mounted) return;
                       if (res.isSuccess) {
+                        String? photoErr;
+                        if (selectedPhotoBytes != null) {
+                          final photoRes = widget.uploadPetPhotoOverride != null
+                              ? await widget.uploadPetPhotoOverride!(
+                                  _petId,
+                                  selectedPhotoBytes!,
+                                  selectedPhotoName ?? 'pet_photo.jpg',
+                                  selectedPhotoMime,
+                                )
+                              : await PetService.instance.uploadPetPhoto(
+                                  _petId,
+                                  fileBytes: selectedPhotoBytes!,
+                                  filename: selectedPhotoName ?? 'pet_photo.jpg',
+                                  mimeType: selectedPhotoMime,
+                                );
+                          if (!photoRes.isSuccess) {
+                            photoErr = photoRes.errorMessage ??
+                                'Pet photo update failed.';
+                          } else if (photoRes.data?['photoUrl'] != null) {
+                            _pet['photoUrl'] = photoRes.data!['photoUrl'];
+                          }
+                        } else if (removeExistingPhoto &&
+                            existingPhotoUrl != null &&
+                            existingPhotoUrl.isNotEmpty) {
+                          final delRes = widget.deletePetPhotoOverride != null
+                              ? await widget.deletePetPhotoOverride!(_petId)
+                              : await PetService.instance.deletePetPhoto(_petId);
+                          if (!delRes.isSuccess) {
+                            photoErr = delRes.errorMessage ??
+                                'Pet photo removal failed.';
+                          } else {
+                            _pet['photoUrl'] = null;
+                          }
+                        }
+                        if (!mounted) return;
+                        _hasChanges = true;
                         if (ctx.mounted) Navigator.of(ctx).pop();
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Pet details updated.'),
-                            backgroundColor: Color(0xFF006971),
+                          SnackBar(
+                            content: Text(
+                              photoErr == null
+                                  ? 'Pet details updated.'
+                                  : 'Pet details updated, but $photoErr',
+                            ),
+                            backgroundColor: photoErr == null
+                                ? const Color(0xFF006971)
+                                : const Color(0xFFB45309),
                           ),
                         );
                         await _loadData();

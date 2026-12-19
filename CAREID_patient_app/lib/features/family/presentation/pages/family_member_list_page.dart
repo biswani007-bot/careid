@@ -13,7 +13,14 @@ import '../widgets/family_member_avatar.dart';
 /// Page 39: Family Member List (Figma node 20:21825)
 /// Exact implementation matching Figma node 20:21825
 class FamilyMemberListPage extends StatefulWidget {
-  const FamilyMemberListPage({super.key});
+  final List<Map<String, dynamic>>? testMembers;
+  final String? testLoadError;
+
+  const FamilyMemberListPage({
+    super.key,
+    this.testMembers,
+    this.testLoadError,
+  });
 
   @override
   State<FamilyMemberListPage> createState() => _FamilyMemberListPageState();
@@ -27,12 +34,33 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
   final List<String> _filters = ['All', 'Parents', 'Children', 'Spouse', 'Siblings'];
 
   final List<Map<String, dynamic>> _members = [];
+  bool _isLoading = false;
+  String? _loadError;
+  int? _totalActiveMembersCount;
+
+  int _originTabIndex(BuildContext context) {
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map && args['originTabIndex'] is int) {
+      final idx = args['originTabIndex'] as int;
+      if (idx >= 0 && idx <= 3) return idx;
+    }
+    return 1;
+  }
 
   @override
   void initState() {
     super.initState();
-    _syncFamilyMembers();
-    AppDataSyncManager.instance.familyTick.addListener(_onFamilyTick);
+    if (widget.testMembers != null || widget.testLoadError != null) {
+      _loadError = widget.testLoadError;
+      if (widget.testMembers != null) {
+        final normalized = _normalizeActiveMembers(widget.testMembers!);
+        _members.addAll(normalized);
+        _totalActiveMembersCount = normalized.length;
+      }
+    } else {
+      _syncFamilyMembers();
+      AppDataSyncManager.instance.familyTick.addListener(_onFamilyTick);
+    }
   }
 
   void _onFamilyTick() {
@@ -48,64 +76,114 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
     super.dispose();
   }
 
-  void _syncFamilyMembers() async {
-    try {
-      final res = await FamilyService.instance.getMembers();
-      final List<Map<String, dynamic>> loaded = [];
-      if (res.isSuccess && res.data != null) {
-        for (final member in res.data!) {
-          final name = member['fullName']?.toString() ?? member['name']?.toString() ?? 'Family Member';
-          final relation = member['relationship']?.toString() ?? 'Relative';
-          final relLower = relation.toLowerCase();
-          String category = 'Spouse';
-          if (relLower.contains('father') || relLower.contains('mother') || relLower.contains('parent')) {
-            category = 'Parents';
-          } else if (relLower.contains('son') || relLower.contains('daughter') || relLower.contains('child')) {
-            category = 'Children';
-          } else if (relLower.contains('sibling') || relLower.contains('brother') || relLower.contains('sister')) {
-            category = 'Siblings';
-          }
-
-          final bool isGuardian = member['isGuardian'] == true;
-          final bool isDependent = member['isDependent'] == true;
-          final String consent = isGuardian ? 'Full Access' : (isDependent ? 'Parental Proxy' : 'View Only');
-          final String verificationStatus =
-              member['verificationStatus']?.toString().trim() ?? '';
-          final String statusDisplay = verificationStatus.isNotEmpty
-              ? verificationStatus
-              : (member['status']?.toString().toUpperCase() == 'ACTIVE'
-                  ? 'Active Profile'
-                  : 'Pending');
-
-          loaded.add({
-            'id': member['id']?.toString(),
-            'familyMemberId': member['id']?.toString(),
-            'fullName': name,
-            'name': name,
-            'relationship': relation,
-            'relation': relation,
-            'relationshipType': member['relationshipType']?.toString(),
-            'isDependent': isDependent,
-            'isGuardian': isGuardian,
-            'status': member['status']?.toString(),
-            'verificationStatus': verificationStatus,
-            'notes': member['notes']?.toString(),
-            'phone': member['phone']?.toString(),
-            'photoUrl': member['photoUrl']?.toString(),
-            'category': category,
-            'verified': member['status'] == 'ACTIVE',
-            'healthCardStatus': member['status'] == 'ACTIVE' ? 'Active' : 'Pending',
-            'healthCardColor': member['status'] == 'ACTIVE' ? const Color(0xFF006971) : const Color(0xFF7A7583),
-            'insurance': statusDisplay,
-            'consentStatus': consent,
-            'consentColor': const Color(0xFF006971),
-            'avatar': (member['photoUrl'] ?? member['profilePhotoUrl'] ?? '').toString(),
-            'isPending': member['status'] != 'ACTIVE',
-          });
-        }
+  List<Map<String, dynamic>> _normalizeActiveMembers(
+    List<Map<String, dynamic>> rawMembers,
+  ) {
+    final List<Map<String, dynamic>> loaded = [];
+    final Set<String> seenIds = {};
+    for (final member in rawMembers) {
+      final id = (member['id'] ?? member['familyMemberId'])?.toString().trim() ?? '';
+      final statusUpper = (member['status'] ?? '').toString().trim().toUpperCase();
+      final relUpper = (member['relationship'] ?? member['relation'] ?? '')
+          .toString()
+          .trim()
+          .toUpperCase();
+      if (member['isSelf'] == true ||
+          relUpper == 'SELF' ||
+          statusUpper == 'REMOVED' ||
+          statusUpper == 'DELETED' ||
+          statusUpper == 'INACTIVE' ||
+          statusUpper == 'REVOKED' ||
+          member['isDeleted'] == true) {
+        continue;
+      }
+      if (id.isNotEmpty && !seenIds.add(id)) {
+        continue;
+      }
+      final name = member['fullName']?.toString() ?? member['name']?.toString() ?? 'Family Member';
+      final relation = member['relationship']?.toString() ?? member['relation']?.toString() ?? 'Relative';
+      final relLower = relation.toLowerCase();
+      String category = 'Spouse';
+      if (relLower.contains('father') || relLower.contains('mother') || relLower.contains('parent')) {
+        category = 'Parents';
+      } else if (relLower.contains('son') || relLower.contains('daughter') || relLower.contains('child')) {
+        category = 'Children';
+      } else if (relLower.contains('sibling') || relLower.contains('brother') || relLower.contains('sister')) {
+        category = 'Siblings';
       }
 
-      // Also load pending invitations
+      final bool isGuardian = member['isGuardian'] == true;
+      final bool isDependent = member['isDependent'] == true;
+      final String consent = isGuardian ? 'Full Access' : (isDependent ? 'Parental Proxy' : 'View Only');
+      final String verificationStatus =
+          member['verificationStatus']?.toString().trim() ?? '';
+      final String statusDisplay = verificationStatus.isNotEmpty
+          ? verificationStatus
+          : (statusUpper == 'ACTIVE' ? 'Active Profile' : 'Pending');
+      final String careIdNumber =
+          (member['careIdNumber'] ??
+                  member['careId'] ??
+                  member['patientNumber'] ??
+                  '')
+              .toString()
+              .trim();
+
+      loaded.add({
+        'id': id.isNotEmpty ? id : member['id']?.toString(),
+        'familyMemberId': id.isNotEmpty ? id : member['id']?.toString(),
+        'fullName': name,
+        'name': name,
+        'relationship': relation,
+        'relation': relation,
+        'relationshipType': member['relationshipType']?.toString(),
+        'careIdNumber': careIdNumber,
+        'isDependent': isDependent,
+        'isGuardian': isGuardian,
+        'status': member['status']?.toString(),
+        'verificationStatus': verificationStatus,
+        'notes': member['notes']?.toString(),
+        'phone': member['phone']?.toString(),
+        'photoUrl': member['photoUrl']?.toString(),
+        'category': category,
+        'verified': statusUpper == 'ACTIVE',
+        'healthCardStatus': statusUpper == 'ACTIVE' ? 'Active' : 'Pending',
+        'healthCardColor': statusUpper == 'ACTIVE' ? const Color(0xFF006971) : const Color(0xFF7A7583),
+        'insurance': statusDisplay,
+        'consentStatus': consent,
+        'consentColor': const Color(0xFF006971),
+        'avatar': (member['photoUrl'] ?? member['profilePhotoUrl'] ?? '').toString(),
+        'isPending': statusUpper != 'ACTIVE' && statusUpper.isNotEmpty,
+      });
+    }
+    return loaded;
+  }
+
+  Future<void> _syncFamilyMembers() async {
+    if (widget.testMembers != null || widget.testLoadError != null) return;
+    if (mounted) {
+      setState(() {
+        if (_members.isEmpty) _isLoading = true;
+        _loadError = null;
+      });
+    }
+    try {
+      final res = await FamilyService.instance.getMembers();
+      if (!res.isSuccess || res.data == null) {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+            _totalActiveMembersCount = null;
+            _loadError = res.errorMessage ?? 'Unable to load family members.';
+          });
+        }
+        return;
+      }
+
+      final activeLoaded = _normalizeActiveMembers(res.data!);
+      final int activeCount = activeLoaded.length;
+      final List<Map<String, dynamic>> loaded = List.from(activeLoaded);
+
+      // Also load pending invitations (excluded from active member count)
       final invRes = await FamilyService.instance.getInvitations();
       if (invRes.isSuccess && invRes.data != null) {
         for (final inv in invRes.data!) {
@@ -127,6 +205,7 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
               'phone': inv['inviteePhone']?.toString(),
               'name': name,
               'relation': '$relation • Invited',
+              'careIdNumber': '',
               'category': category,
               'verified': false,
               'healthCardStatus': 'Pending Invite',
@@ -143,11 +222,22 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
 
       if (mounted) {
         setState(() {
+          _isLoading = false;
+          _loadError = null;
+          _totalActiveMembersCount = activeCount;
           _members.clear();
           _members.addAll(loaded);
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _totalActiveMembersCount = null;
+          _loadError = 'Unable to load family members.';
+        });
+      }
+    }
   }
 
 
@@ -166,9 +256,56 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
     }).toList();
   }
 
+  Future<void> _openAddFamilyMember() async {
+    final origin = _originTabIndex(context);
+    await Navigator.of(context).pushNamed(
+      AppRoutes.addFamilyMemberForm,
+      arguments: {'originTabIndex': origin},
+    );
+    if (mounted) {
+      await _syncFamilyMembers();
+    }
+  }
+
+  Future<void> _openMemberProfile(Map<String, dynamic> member) async {
+    final origin = _originTabIndex(context);
+    if (member['isPending'] == true && member['invitationId'] != null) {
+      await Navigator.of(context).pushNamed(
+        AppRoutes.invitationSent,
+        arguments: {...member, 'originTabIndex': origin},
+      );
+    } else {
+      await Navigator.of(context).pushNamed(
+        AppRoutes.sharedHealthCardDependent,
+        arguments: {
+          'id': member['id'],
+          'familyMemberId': member['familyMemberId'] ?? member['id'],
+          'fullName': member['fullName'] ?? member['name'],
+          'name': member['name'],
+          'relationship': member['relationship'] ?? member['relation'],
+          'relation': member['relation'],
+          'relationshipType': member['relationshipType'],
+          'careIdNumber': member['careIdNumber'],
+          'isDependent': member['isDependent'],
+          'status': member['status'],
+          'verificationStatus': member['verificationStatus'],
+          'notes': member['notes'],
+          'phone': member['phone'],
+          'photoUrl': member['photoUrl'],
+          'avatar': member['avatar'],
+          'originTabIndex': origin,
+        },
+      );
+    }
+    if (mounted) {
+      await _syncFamilyMembers();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final list = _filteredMembers;
+    final originTabIndex = _originTabIndex(context);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
@@ -187,10 +324,103 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
             // Horizontal Filter Chips
             _buildHorizontalFilterChips(),
 
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
 
-            // Member Cards
-            if (list.isEmpty)
+            // Summary Count & + Add Family Member Action
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                if (_loadError == null && _totalActiveMembersCount != null)
+                  Text(
+                    'Total Family Members: $_totalActiveMembersCount',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF28006D),
+                    ),
+                  )
+                else if (_isLoading)
+                  Text(
+                    'Loading family members...',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF494552),
+                    ),
+                  ),
+                ElevatedButton.icon(
+                  key: const Key('add_family_member_button'),
+                  onPressed: _openAddFamilyMember,
+                  icon: const Icon(Icons.add_rounded, size: 18, color: Colors.white),
+                  label: Text(
+                    'Add Family Member',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF006971),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 16),
+
+            // Member Cards / Loading / Error / Empty State
+            if (_isLoading && list.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 48),
+                child: Center(
+                  child: CircularProgressIndicator(color: Color(0xFF28006D)),
+                ),
+              )
+            else if (_loadError != null && list.isEmpty)
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(24),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFFFDAD6)),
+                ),
+                child: Column(
+                  children: [
+                    const Icon(Icons.error_outline_rounded, size: 36, color: Color(0xFFBA1A1A)),
+                    const SizedBox(height: 10),
+                    Text(
+                      _loadError!,
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF0B1C30),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ElevatedButton(
+                      onPressed: _syncFamilyMembers,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF28006D),
+                        foregroundColor: Colors.white,
+                      ),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              )
+            else if (list.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 40),
                 child: Center(
@@ -208,7 +438,8 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        'Tap + to invite family members or link dependents.',
+                        'Tap + Add Family Member to register or link dependents.',
+                        textAlign: TextAlign.center,
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 13,
                           color: const Color(0xFF7A7583),
@@ -233,14 +464,12 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
           ],
         ),
       ),
-      bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 2),
+      bottomNavigationBar: CareIDBottomNavBar(currentIndex: originTabIndex),
       floatingActionButton: FloatingActionButton(
         backgroundColor: const Color(0xFF006971),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         elevation: 4,
-        onPressed: () {
-          Navigator.of(context).pushNamed(AppRoutes.addFamilyMemberForm);
-        },
+        onPressed: _openAddFamilyMember,
         child: const Icon(Icons.person_add_alt_1_rounded, color: Colors.white, size: 24),
       ),
     );
@@ -527,6 +756,17 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                         color: const Color(0xFF494552),
                       ),
                     ),
+                    if ((member['careIdNumber'] ?? '').toString().trim().isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        'CareID: ${member['careIdNumber']}',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF28006D),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -545,62 +785,42 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'Health Card Status',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: const Color(0xFF494552),
+                Flexible(
+                  child: Text(
+                    'Health Card Status',
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      color: const Color(0xFF494552),
+                    ),
                   ),
                 ),
-                Row(
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: member['healthCardColor'] as Color,
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: member['healthCardColor'] as Color,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      member['healthCardStatus'] as String,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: member['healthCardColor'] as Color,
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          member['healthCardStatus'] as String,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: member['healthCardColor'] as Color,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 8),
-
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFF4FF),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'Insurance',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: const Color(0xFF494552),
-                  ),
-                ),
-                Text(
-                  member['insurance'] as String,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF0B1C30),
+                    ],
                   ),
                 ),
               ],
@@ -618,19 +838,26 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  'Consent Status',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    color: const Color(0xFF494552),
+                Flexible(
+                  child: Text(
+                    'Consent Status',
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      color: const Color(0xFF494552),
+                    ),
                   ),
                 ),
-                Text(
-                  member['consentStatus'] as String,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: member['consentColor'] as Color,
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Text(
+                    member['consentStatus'] as String,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: member['consentColor'] as Color,
+                    ),
                   ),
                 ),
               ],
@@ -659,36 +886,7 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                       shadowColor: Colors.transparent,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
-                    onPressed: () {
-                      if (isPending) {
-                        Navigator.of(context).pushNamed(
-                          AppRoutes.invitationSent,
-                          arguments: member,
-                        );
-                      } else {
-                        Navigator.of(context).pushNamed(
-                          AppRoutes.sharedHealthCardDependent,
-                          arguments: {
-                            'id': member['id'],
-                            'familyMemberId':
-                                member['familyMemberId'] ?? member['id'],
-                            'fullName': member['fullName'] ?? member['name'],
-                            'name': member['name'],
-                            'relationship':
-                                member['relationship'] ?? member['relation'],
-                            'relation': member['relation'],
-                            'relationshipType': member['relationshipType'],
-                            'isDependent': member['isDependent'],
-                            'status': member['status'],
-                            'verificationStatus': member['verificationStatus'],
-                            'notes': member['notes'],
-                            'phone': member['phone'],
-                            'photoUrl': member['photoUrl'],
-                            'avatar': member['avatar'],
-                          },
-                        );
-                      }
-                    },
+                    onPressed: () => _openMemberProfile(member),
                     child: Text(
                       isPending ? 'Resend Invite' : 'View Details',
                       style: GoogleFonts.plusJakartaSans(
@@ -713,11 +911,15 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                     tooltip: 'Edit Family Member',
                     padding: EdgeInsets.zero,
                     icon: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF28006D)),
-                    onPressed: () {
-                      Navigator.of(context).pushNamed(
+                    onPressed: () async {
+                      await Navigator.of(context).pushNamed(
                         AppRoutes.editFamilyMember,
-                        arguments: member,
+                        arguments: {
+                          ...member,
+                          'originTabIndex': _originTabIndex(context),
+                        },
                       );
+                      if (mounted) await _syncFamilyMembers();
                     },
                   ),
                 ),
@@ -733,11 +935,15 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                 child: IconButton(
                   padding: EdgeInsets.zero,
                   icon: const Icon(Icons.share_outlined, size: 18, color: Color(0xFF0B1C30)),
-                  onPressed: () {
-                    Navigator.of(context).pushNamed(
+                  onPressed: () async {
+                    await Navigator.of(context).pushNamed(
                       AppRoutes.memberPermissionsSharing,
-                      arguments: member,
+                      arguments: {
+                        ...member,
+                        'originTabIndex': _originTabIndex(context),
+                      },
                     );
+                    if (mounted) await _syncFamilyMembers();
                   },
                 ),
               ),

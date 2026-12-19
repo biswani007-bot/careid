@@ -14,7 +14,9 @@ class DoctorAvatarWidget extends StatefulWidget {
   static String? _cachedDoctorName;
   static String? _cachedToken;
   static bool _hasFetched = false;
+  static Future<void>? _inFlightFetch;
   static bool _listenerRegistered = false;
+  static final ValueNotifier<int> cacheVersion = ValueNotifier<int>(0);
 
   static void _ensureListenerRegistered() {
     if (!_listenerRegistered) {
@@ -23,11 +25,44 @@ class DoctorAvatarWidget extends StatefulWidget {
     }
   }
 
-  static void invalidateCache() {
-    _cachedPhotoUrl = null;
-    _cachedDoctorName = null;
-    _cachedToken = null;
-    _hasFetched = false;
+  /// Updates the shared avatar cache directly from an already-fetched profile.
+  static void syncFromProfile({
+    required String? photoUrl,
+    required String? doctorName,
+    String? authToken,
+  }) {
+    final resolved = PatientAvatarHelper.resolvePhotoUrl(photoUrl);
+    final changed = resolved != _cachedPhotoUrl ||
+        (doctorName != null &&
+            doctorName.trim().isNotEmpty &&
+            doctorName.trim() != _cachedDoctorName) ||
+        (authToken != null && authToken != _cachedToken);
+    _cachedPhotoUrl = resolved;
+    if (doctorName != null && doctorName.trim().isNotEmpty) {
+      _cachedDoctorName = doctorName.trim();
+    }
+    if (authToken != null && authToken.isNotEmpty) {
+      _cachedToken = authToken;
+    }
+    _hasFetched = true;
+    if (changed) {
+      cacheVersion.value++;
+    }
+  }
+
+  static void invalidateCache({String? newPhotoUrl}) {
+    _cachedPhotoUrl = newPhotoUrl != null
+        ? PatientAvatarHelper.resolvePhotoUrl(newPhotoUrl)
+        : null;
+    if (newPhotoUrl == null) {
+      _cachedDoctorName = null;
+      _cachedToken = null;
+      _hasFetched = false;
+      _inFlightFetch = null;
+    } else {
+      _hasFetched = true;
+    }
+    cacheVersion.value++;
   }
 
   @override
@@ -42,23 +77,55 @@ class _DoctorAvatarWidgetState extends State<DoctorAvatarWidget> {
   @override
   void initState() {
     super.initState();
+    _photoUrl = DoctorAvatarWidget._cachedPhotoUrl;
+    _doctorName = DoctorAvatarWidget._cachedDoctorName;
+    _authToken = DoctorAvatarWidget._cachedToken;
+    DoctorAvatarWidget.cacheVersion.addListener(_onCacheChanged);
     _load();
+  }
+
+  @override
+  void dispose() {
+    DoctorAvatarWidget.cacheVersion.removeListener(_onCacheChanged);
+    super.dispose();
+  }
+
+  void _onCacheChanged() {
+    if (mounted) {
+      _load();
+    }
   }
 
   Future<void> _load() async {
     DoctorAvatarWidget._ensureListenerRegistered();
     final token = await SessionService().getAccessToken();
     final sessionName = await SessionService().getDoctorName();
-    if (!DoctorAvatarWidget._hasFetched ||
-        DoctorAvatarWidget._cachedToken != token) {
-      DoctorAvatarWidget._hasFetched = true;
-      DoctorAvatarWidget._cachedToken = token;
-      try {
-        final profile = await DoctorService().getMyProfile();
-        DoctorAvatarWidget._cachedPhotoUrl =
-            PatientAvatarHelper.resolvePhotoUrl(profile.profilePhotoUrl);
-        DoctorAvatarWidget._cachedDoctorName = profile.fullName;
-      } catch (_) {}
+
+    final hasValidToken = token != null && token.isNotEmpty;
+    if (hasValidToken &&
+        (!DoctorAvatarWidget._hasFetched ||
+            DoctorAvatarWidget._cachedToken != token)) {
+      if (DoctorAvatarWidget._cachedToken != token) {
+        DoctorAvatarWidget._cachedPhotoUrl = null;
+        DoctorAvatarWidget._cachedDoctorName = null;
+        DoctorAvatarWidget._hasFetched = false;
+      }
+      DoctorAvatarWidget._inFlightFetch ??= () async {
+        try {
+          final profile = await DoctorService().getMyProfile();
+          DoctorAvatarWidget._cachedPhotoUrl =
+              PatientAvatarHelper.resolvePhotoUrl(profile.profilePhotoUrl);
+          DoctorAvatarWidget._cachedDoctorName = profile.fullName;
+          DoctorAvatarWidget._cachedToken = token;
+          DoctorAvatarWidget._hasFetched = true;
+        } catch (_) {
+          // Leave _hasFetched = false so a subsequent load retries cleanly.
+          DoctorAvatarWidget._hasFetched = false;
+        } finally {
+          DoctorAvatarWidget._inFlightFetch = null;
+        }
+      }();
+      await DoctorAvatarWidget._inFlightFetch;
     }
 
     if (!mounted) return;

@@ -17,6 +17,7 @@ import 'package:care_id_patient_app/features/records/data/health_records_service
 import 'package:care_id_patient_app/features/records/data/records_sync_tracker.dart';
 
 import '../models/record_detail_data.dart';
+import '../widgets/record_delete_helper.dart';
 import '../widgets/records_filter_modal.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 
@@ -89,6 +90,39 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
 
   final TextEditingController _searchController = TextEditingController();
   List<RecordDetailData> _backendRecords = [];
+  final Set<String> _deletingRecordIds = {};
+
+  Future<void> _handleDeleteRecord(RecordDetailData rec) async {
+    final ocrJobId = rec.ocrJobId ?? '';
+    final deleteKey = rec.id.isNotEmpty ? rec.id : ocrJobId;
+    if (deleteKey.isEmpty || _deletingRecordIds.contains(deleteKey)) return;
+    setState(() => _deletingRecordIds.add(deleteKey));
+    final deleted = await confirmAndDeleteRecord(
+      context: context,
+      onConfirmDelete: () =>
+          HealthRecordsService.instance.deleteRecordOrOcrJob(rec),
+    );
+    if (!mounted) return;
+    setState(() {
+      _deletingRecordIds.remove(deleteKey);
+      if (deleted) {
+        _backendRecords.removeWhere(
+          (r) =>
+              (rec.id.isNotEmpty && r.id == rec.id) ||
+              (ocrJobId.isNotEmpty && (r.ocrJobId ?? '') == ocrJobId),
+        );
+        HealthRecordsService.instance.setCachedRecords(
+          _currentCacheKey(),
+          _backendRecords,
+        );
+      }
+    });
+    if (deleted) {
+      DemoPatientProfileStore.instance.loadDashboardFromBackend();
+      AppDataSyncManager.instance.notifyRecordsUpdated();
+      await _loadRecords();
+    }
+  }
   bool _isLoading = false;
   bool _isRefreshing = false;
   bool _isLoadingFuture = false;
@@ -126,28 +160,56 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
 
   List<RecordDetailData> _mergeAndSort(
     List<RecordDetailData> base,
-    List<Map<String, dynamic>>? ocrJobs,
-  ) {
-    final combined = List<RecordDetailData>.from(base);
+    List<Map<String, dynamic>>? ocrJobs, {
+    bool baseLoaded = true,
+  }) {
+    final combined = <RecordDetailData>[];
+    final seenRecordIds = <String>{};
+    final seenOcrJobIds = <String>{};
+    final seenAttachmentIds = <String>{};
+
+    for (final r in base) {
+      if (HealthRecordsService.instance.isRecordDeleted(r.id) ||
+          HealthRecordsService.instance.isOcrJobDeleted(r.ocrJobId)) {
+        continue;
+      }
+      if (r.id.isNotEmpty && !seenRecordIds.add(r.id)) {
+        continue;
+      }
+      final rOcrJobId = r.ocrJobId ?? '';
+      if (rOcrJobId.isNotEmpty && !seenOcrJobIds.add(rOcrJobId)) {
+        continue;
+      }
+      for (final att in r.attachments) {
+        if (att.id != null && att.id!.isNotEmpty) {
+          seenAttachmentIds.add(att.id!);
+        }
+      }
+      combined.add(r);
+    }
+
     if (ocrJobs != null) {
-      final existingRecordIds = combined
-          .map((r) => r.id)
-          .where((id) => id.isNotEmpty)
-          .toSet();
-      final existingAttachmentIds = combined
-          .expand((r) => r.attachments)
-          .map((a) => a.id ?? '')
-          .where((id) => id.isNotEmpty)
-          .toSet();
       for (final job in ocrJobs) {
+        final jobId = job['id']?.toString() ?? '';
         final pubId = job['publishedMedicalRecordId']?.toString() ?? '';
         final attId = job['medicalAttachmentId']?.toString() ?? '';
-        if ((pubId.isNotEmpty && existingRecordIds.contains(pubId)) ||
-            (attId.isNotEmpty && existingAttachmentIds.contains(attId))) {
+        if (jobId.isNotEmpty &&
+            (HealthRecordsService.instance.isOcrJobDeleted(jobId) ||
+                !seenOcrJobIds.add(jobId))) {
+          continue;
+        }
+        if (pubId.isNotEmpty &&
+            (seenRecordIds.contains(pubId) ||
+                HealthRecordsService.instance.isRecordDeleted(pubId) ||
+                baseLoaded)) {
+          continue;
+        }
+        if (attId.isNotEmpty && seenAttachmentIds.contains(attId)) {
           continue;
         }
         final mapped = RecordDetailData.fromOcrJobJson(job);
         if (mapped != null && mapped.category.toUpperCase() == 'VISION') {
+          if (attId.isNotEmpty) seenAttachmentIds.add(attId);
           combined.add(mapped);
         }
       }
@@ -203,6 +265,9 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
         HealthRecordsService.instance.setCachedRecords(
           _currentCacheKey(),
           combined,
+        );
+        DemoPatientProfileStore.instance.updateRecordCounts(
+          vision: combined.length,
         );
         setState(() {
           _backendRecords = combined;
@@ -568,6 +633,12 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                             actionLabel: rec.isOcrPendingItem
                                 ? 'View Scan'
                                 : 'View Details',
+                            onDelete: (rec.id.isNotEmpty || (rec.ocrJobId ?? '').isNotEmpty)
+                                ? () => _handleDeleteRecord(rec)
+                                : null,
+                            isDeleting: _deletingRecordIds.contains(
+                              rec.id.isNotEmpty ? rec.id : (rec.ocrJobId ?? ''),
+                            ),
                             onTap: () {
                               if (rec.isOcrPendingItem &&
                                   rec.id.isEmpty &&
@@ -1271,6 +1342,8 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
     required String doctor,
     String? statusBadgeLabel,
     required String actionLabel,
+    VoidCallback? onDelete,
+    bool isDeleting = false,
     required VoidCallback onTap,
   }) {
     return GestureDetector(
@@ -1438,6 +1511,13 @@ class _VisionRecordsPageState extends State<VisionRecordsPage> {
                                 color: const Color(0xFF7A7583),
                               ),
                             ),
+                            if (onDelete != null) ...[
+                              const SizedBox(width: 6),
+                              RecordCardDeleteButton(
+                                onPressed: onDelete,
+                                isDeleting: isDeleting,
+                              ),
+                            ],
                           ],
                         ),
 

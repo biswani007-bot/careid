@@ -37,6 +37,13 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
   int? _pickedFileSize;
   bool _isUploading = false;
   bool _initializedFromArgs = false;
+  String? _lockedRecipientType;
+  String? _lockedFamilyMemberId;
+  String? _lockedMemberName;
+  String? _lockedRelationship;
+  String? _lockedPhotoUrl;
+  bool _lockOwner = false;
+  bool _returnToFamilySharedRecords = false;
 
   @override
   void didChangeDependencies() {
@@ -95,6 +102,20 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
             cat == 'CLINICAL') {
           _selectedCategoryIndex = 0;
           _selectedSubcategories[0] = 'Lab Report';
+        }
+        final recType = args['recipientType']?.toString().trim().toUpperCase();
+        final fmId = args['familyMemberId']?.toString().trim();
+        if (recType == 'FAMILY_MEMBER' && fmId != null && fmId.isNotEmpty) {
+          _lockedRecipientType = 'FAMILY_MEMBER';
+          _lockedFamilyMemberId = fmId;
+          _lockedMemberName = args['memberName']?.toString().trim();
+          _lockedRelationship = args['relationship']?.toString().trim();
+          _lockedPhotoUrl = args['photoUrl']?.toString().trim();
+          _lockOwner = args['lockOwner'] == true;
+          _returnToFamilySharedRecords = args['returnToFamilySharedRecords'] == true;
+          if (_selectedCategoryIndex == 3) {
+            _selectedCategoryIndex = 0;
+          }
         }
         if (args['subCategory'] is String) {
           final subArg = (args['subCategory'] as String).trim();
@@ -225,6 +246,16 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
             'category': catName,
             'subCategory': subCat,
             if (petCategory != null) 'petCategory': petCategory,
+            if (_lockedRecipientType != null) 'recipientType': _lockedRecipientType,
+            if (_lockedFamilyMemberId != null) 'familyMemberId': _lockedFamilyMemberId,
+            if (_lockedMemberName != null && _lockedMemberName!.isNotEmpty)
+              'memberName': _lockedMemberName,
+            if (_lockedRelationship != null && _lockedRelationship!.isNotEmpty)
+              'relationship': _lockedRelationship,
+            if (_lockedPhotoUrl != null && _lockedPhotoUrl!.isNotEmpty)
+              'photoUrl': _lockedPhotoUrl,
+            if (_lockOwner) 'lockOwner': true,
+            if (_returnToFamilySharedRecords) 'returnToFamilySharedRecords': true,
           },
         );
         return;
@@ -274,6 +305,16 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
           'category': categoryStr,
           if (petCategory != null) 'petCategory': petCategory,
           if (_pickedMimeType != null) 'mimeType': _pickedMimeType,
+          if (_lockedRecipientType != null) 'recipientType': _lockedRecipientType,
+          if (_lockedFamilyMemberId != null) 'familyMemberId': _lockedFamilyMemberId,
+          if (_lockedMemberName != null && _lockedMemberName!.isNotEmpty)
+            'memberName': _lockedMemberName,
+          if (_lockedRelationship != null && _lockedRelationship!.isNotEmpty)
+            'relationship': _lockedRelationship,
+          if (_lockedPhotoUrl != null && _lockedPhotoUrl!.isNotEmpty)
+            'photoUrl': _lockedPhotoUrl,
+          if (_lockOwner) 'lockOwner': true,
+          if (_returnToFamilySharedRecords) 'returnToFamilySharedRecords': true,
         },
       );
   }
@@ -373,12 +414,17 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  ...List.generate(_categories.length, (index) {
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 14),
-                      child: _buildCategoryCard(index),
-                    );
-                  }),
+                  ...List.generate(
+                    _lockedRecipientType == 'FAMILY_MEMBER'
+                        ? _categories.length - 1
+                        : _categories.length,
+                    (index) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: _buildCategoryCard(index),
+                      );
+                    },
+                  ),
 
                   const SizedBox(height: 16),
 
@@ -393,7 +439,12 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
                   const SizedBox(height: 20),
 
                   // Target Vault Preview Card (Figma node 20:21611)
-                  _buildTargetVaultCard(selectedCategory['title'] as String),
+                  _buildTargetVaultCard(
+                    _lockedFamilyMemberId != null &&
+                            (_lockedMemberName?.isNotEmpty ?? false)
+                        ? '${selectedCategory['title']} • $_lockedMemberName'
+                        : selectedCategory['title'] as String,
+                  ),
 
                   const SizedBox(height: 24),
 
@@ -861,6 +912,9 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
   }
 
   Widget _buildDocumentSourceSection() {
+    if (_selectedDocumentSource == 2) {
+      _selectedDocumentSource = 0;
+    }
     final sources = [
       {
         'title': 'Scan Camera',
@@ -870,10 +924,7 @@ class _UploadMedicalRecordPageState extends State<UploadMedicalRecordPage> {
         'title': 'Gallery',
         'icon': Icons.photo_library_outlined,
       },
-      {
-        'title': 'PDF / DICOM',
-        'icon': Icons.picture_as_pdf_outlined,
-      },
+      // PDF / DICOM hidden from UI; underlying handler preserved.
     ];
 
     return Column(

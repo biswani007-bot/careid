@@ -84,7 +84,7 @@ class _AppointmentsOverviewScreenState
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   DateTime _currentDate = DateTime.now();
-  bool _filterBySelectedDate = false;
+  bool _filterBySelectedDate = true;
 
   final List<Map<String, dynamic>> _statusTabs = [
     {'label': 'Upcoming', 'count': 0},
@@ -463,9 +463,14 @@ class _AppointmentsOverviewScreenState
             stops: [0.0, 0.5],
           ),
         ),
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          padding: EdgeInsets.only(bottom: AppResponsive.bottomNavClearance(context)),
+        child: RefreshIndicator(
+          color: const Color(0xFF28006D),
+          onRefresh: _loadLiveAppointments,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
+            padding: EdgeInsets.only(bottom: AppResponsive.bottomNavClearance(context)),
           child: Container(
             color: const Color(0xFFF8F9FA),
             padding: EdgeInsets.symmetric(
@@ -496,6 +501,7 @@ class _AppointmentsOverviewScreenState
               ],
             ),
           ),
+        ),
         ),
       ),
       bottomNavigationBar: AppBottomNav(
@@ -1633,6 +1639,50 @@ class _AppointmentsOverviewScreenState
                     ),
                   ),
                 ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+
+          // Upcoming Dates / Return to Today Control (placed below Sync with Hospital EHR)
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('schedule_upcoming_dates_btn'),
+              onPressed: () {
+                setState(() {
+                  if (_selectedStatusTab == 0 && _filterBySelectedDate) {
+                    _filterBySelectedDate = false;
+                  } else {
+                    _selectedStatusTab = 0;
+                    _currentDate = DateTime.now();
+                    _filterBySelectedDate = true;
+                  }
+                });
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF28006D),
+                side: const BorderSide(color: Color(0xFFD0C4E8)),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9999),
+                ),
+              ),
+              icon: Icon(
+                (_selectedStatusTab == 0 && !_filterBySelectedDate)
+                    ? Icons.today_rounded
+                    : Icons.date_range_rounded,
+                size: 16,
+              ),
+              label: Text(
+                (_selectedStatusTab == 0 && !_filterBySelectedDate)
+                    ? "Back to Today's Appointments"
+                    : 'Upcoming Dates',
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),

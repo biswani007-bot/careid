@@ -1,4 +1,6 @@
-﻿/// Model representing an attachment on a health record.
+﻿import '../utils/ocr_document_formatter.dart';
+
+/// Model representing an attachment on a health record.
 class RecordAttachment {
   final String name;
   final String meta;
@@ -552,7 +554,12 @@ class RecordDetailData {
       verificationBadgeLabel: verificationBadge,
       ocrJobId: json['ocrJobId']?.toString(),
       ocrUploadStatus: json['ocrStatus']?.toString(),
-      ocrText: sanitizeOcrDisplayText(json['ocrText']?.toString()),
+      ocrText: OcrDocumentFormatter.formatForDisplay(
+        rawOcrText: json['ocrText']?.toString(),
+        rawClinicalNotes: json['clinicalNotes']?.toString(),
+        category: category,
+        ocrStatus: json['ocrStatus']?.toString(),
+      ),
       uploadedAt: json['createdAt']?.toString().split('T').first,
       sourceType: sourceTypeStr,
       treatmentPlan: json['treatmentPlan']?.toString(),

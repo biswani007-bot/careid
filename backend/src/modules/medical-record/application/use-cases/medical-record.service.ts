@@ -973,6 +973,17 @@ export class MedicalRecordService {
 
     if (!record) throw new NotFoundException('Medical record not found');
     if (record.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+    if (record.status === 'ARCHIVED') {
+      throw new ForbiddenException('Archived clinical records are retained and cannot be deleted.');
+    }
+    if (
+      record.isVerified === true ||
+      record.sourceType === 'Prescribed by Doctor'
+    ) {
+      throw new ForbiddenException(
+        'Doctor-authored or clinically verified records cannot be deleted.',
+      );
+    }
 
     await this.repository.softDeleteRecord(recordId);
 

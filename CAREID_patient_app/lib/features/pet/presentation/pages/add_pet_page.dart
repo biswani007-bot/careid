@@ -3,12 +3,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../data/pet_service.dart';
 
 class AddPetPage extends StatefulWidget {
-  const AddPetPage({super.key});
+  final Future<({Uint8List bytes, String filename, String? mimeType})?> Function(
+    bool fromCamera,
+  )? testPhotoPicker;
+
+  const AddPetPage({super.key, this.testPhotoPicker});
 
   @override
   State<AddPetPage> createState() => _AddPetPageState();
@@ -26,6 +31,11 @@ class _AddPetPageState extends State<AddPetPage> {
   String _selectedGender = 'MALE';
   bool _isLoadingSpecies = true;
   bool _isSubmitting = false;
+
+  Uint8List? _selectedPhotoBytes;
+  String? _selectedPhotoName;
+  String? _selectedPhotoMime;
+  final ImagePicker _imagePicker = ImagePicker();
 
   final List<Map<String, String>> _genderOptions = [
     {'value': 'MALE', 'label': 'Male'},
@@ -105,6 +115,32 @@ class _AddPetPageState extends State<AddPetPage> {
     );
 
     if (!mounted) return;
+
+    String? photoWarning;
+    if (res.isSuccess && _selectedPhotoBytes != null) {
+      String? createdPetId;
+      dynamic raw = res.data;
+      if (raw is Map) {
+        if (raw['data'] is Map && (raw['data'] as Map)['id'] != null) {
+          createdPetId = (raw['data'] as Map)['id'].toString().trim();
+        } else if (raw['id'] != null) {
+          createdPetId = raw['id'].toString().trim();
+        }
+      }
+      if (createdPetId != null && createdPetId.isNotEmpty) {
+        final photoRes = await PetService.instance.uploadPetPhoto(
+          createdPetId,
+          fileBytes: _selectedPhotoBytes!,
+          filename: _selectedPhotoName ?? 'pet_photo.jpg',
+          mimeType: _selectedPhotoMime,
+        );
+        if (!photoRes.isSuccess) {
+          photoWarning = photoRes.errorMessage ?? 'Pet photo upload could not be completed.';
+        }
+      }
+    }
+
+    if (!mounted) return;
     setState(() => _isSubmitting = false);
 
     if (res.isSuccess) {
@@ -114,12 +150,16 @@ class _AddPetPageState extends State<AddPetPage> {
             children: [
               const Icon(Icons.check_circle_rounded, color: Colors.white, size: 20),
               const SizedBox(width: 10),
-              Text(
-                'Companion animal registered successfully!',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: Colors.white,
+              Expanded(
+                child: Text(
+                  photoWarning == null
+                      ? 'Companion animal registered successfully!'
+                      : 'Companion registered, but photo upload failed ($photoWarning).',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ],
@@ -213,6 +253,95 @@ class _AddPetPageState extends State<AddPetPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          // Optional Pet Profile Photo Picker
+                          Center(
+                            child: Column(
+                              children: [
+                                GestureDetector(
+                                  key: const Key('add_pet_photo_avatar'),
+                                  onTap: _isSubmitting ? null : _showPhotoSourceSheet,
+                                  child: Container(
+                                    width: 88,
+                                    height: 88,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFEFF4FF),
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: const Color(0xFF00696B),
+                                        width: 2,
+                                      ),
+                                    ),
+                                    child: ClipOval(
+                                      child: _selectedPhotoBytes != null
+                                          ? Image.memory(
+                                              _selectedPhotoBytes!,
+                                              width: 84,
+                                              height: 84,
+                                              fit: BoxFit.cover,
+                                            )
+                                          : const Icon(
+                                              Icons.pets_rounded,
+                                              size: 36,
+                                              color: Color(0xFF28006D),
+                                            ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    TextButton.icon(
+                                      key: const Key('add_pet_photo_pick_button'),
+                                      onPressed: _isSubmitting ? null : _showPhotoSourceSheet,
+                                      icon: const Icon(
+                                        Icons.photo_camera_outlined,
+                                        size: 16,
+                                        color: Color(0xFF28006D),
+                                      ),
+                                      label: Text(
+                                        _selectedPhotoBytes == null
+                                            ? 'Add Pet Photo (Optional)'
+                                            : 'Change Photo',
+                                        style: GoogleFonts.plusJakartaSans(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: const Color(0xFF28006D),
+                                        ),
+                                      ),
+                                    ),
+                                    if (_selectedPhotoBytes != null)
+                                      TextButton.icon(
+                                        key: const Key('add_pet_photo_remove_button'),
+                                        onPressed: _isSubmitting
+                                            ? null
+                                            : () => setState(() {
+                                                  _selectedPhotoBytes = null;
+                                                  _selectedPhotoName = null;
+                                                  _selectedPhotoMime = null;
+                                                }),
+                                        icon: const Icon(
+                                          Icons.delete_outline_rounded,
+                                          size: 16,
+                                          color: Color(0xFFBA1A1A),
+                                        ),
+                                        label: Text(
+                                          'Remove',
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: const Color(0xFFBA1A1A),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+
                           // Pet Name Field
                           _buildFieldLabel('Pet Name *'),
                           TextFormField(
@@ -440,6 +569,113 @@ class _AddPetPageState extends State<AddPetPage> {
             child: _buildTopAppBar(),
           ),
         ],
+      ),
+    );
+  }
+
+  Future<void> _pickPhoto({required bool fromCamera}) async {
+    try {
+      Uint8List bytes;
+      String filename;
+      String? mimeType;
+      if (widget.testPhotoPicker != null) {
+        final picked = await widget.testPhotoPicker!(fromCamera);
+        if (picked == null) return;
+        bytes = picked.bytes;
+        filename = picked.filename;
+        mimeType = picked.mimeType;
+      } else {
+        final XFile? file = await _imagePicker.pickImage(
+          source: fromCamera ? ImageSource.camera : ImageSource.gallery,
+          maxWidth: 1400,
+          imageQuality: 88,
+        );
+        if (file == null) return;
+        bytes = await file.readAsBytes();
+        filename = file.name.isNotEmpty ? file.name : 'pet_photo.jpg';
+        mimeType = file.mimeType;
+      }
+      if (!mounted) return;
+      if (bytes.isEmpty) {
+        _showPhotoError('Selected image is empty.');
+        return;
+      }
+      if (bytes.length > PetService.maxPhotoBytes) {
+        _showPhotoError('Pet photo must be 5 MiB or smaller.');
+        return;
+      }
+      final normalizedMime = PetService.normalizePhotoMime(mimeType, filename);
+      if (normalizedMime == null) {
+        _showPhotoError(
+          'Unsupported image format. Please choose a JPG, PNG, or WebP file.',
+        );
+        return;
+      }
+      setState(() {
+        _selectedPhotoBytes = bytes;
+        _selectedPhotoName = filename;
+        _selectedPhotoMime = normalizedMime;
+      });
+    } catch (_) {
+      if (mounted) {
+        _showPhotoError('Unable to access photo. Please try again.');
+      }
+    }
+  }
+
+  void _showPhotoError(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          msg,
+          style: GoogleFonts.plusJakartaSans(fontSize: 13),
+        ),
+        backgroundColor: const Color(0xFFBA1A1A),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  void _showPhotoSourceSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                key: const Key('add_pet_photo_gallery_option'),
+                leading: const Icon(Icons.photo_library_outlined, color: Color(0xFF28006D)),
+                title: Text(
+                  'Choose from Gallery',
+                  style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _pickPhoto(fromCamera: false);
+                },
+              ),
+              ListTile(
+                key: const Key('add_pet_photo_camera_option'),
+                leading: const Icon(Icons.camera_alt_outlined, color: Color(0xFF00696B)),
+                title: Text(
+                  'Take Photo with Camera',
+                  style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600),
+                ),
+                onTap: () {
+                  Navigator.of(ctx).pop();
+                  _pickPhoto(fromCamera: true);
+                },
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

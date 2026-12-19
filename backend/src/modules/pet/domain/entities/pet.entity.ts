@@ -44,6 +44,10 @@ export interface PetRecord {
   weight?: number | null;
   microchipId?: string | null;
   notes?: string | null;
+  photoKey?: string | null;
+  photoUrl?: string | null;
+  isDeleted?: boolean;
+  deletedAt?: Date | null;
   ownerName?: string | null;
   ownerPhone?: string | null;
   ownerEmail?: string | null;

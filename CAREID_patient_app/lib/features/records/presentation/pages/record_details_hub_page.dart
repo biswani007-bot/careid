@@ -260,24 +260,27 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
 
                   const SizedBox(height: 16),
 
-                  // Card 2: Family Health Records (Figma node 20:30556)
+                  // Card 2: Family Management (Figma node 20:30556)
                   _buildRecordHubCard(
                     cardKey: 'family',
-                    title: 'Family Health Records',
+                    title: 'Family Management',
                     description:
                         'Securely access and review synchronized medical, dental, and vision records for authorized family members and dependents under your Care ID account.',
                     bgImage: 'assets/images/family_records_family.png',
                     onContinue: () {
-                      Navigator.of(context).pushNamed(AppRoutes.familyDashboard);
+                      Navigator.of(context).pushNamed(
+                        AppRoutes.familyMemberList,
+                        arguments: const {'originTabIndex': 1},
+                      );
                     },
                   ),
 
                   const SizedBox(height: 16),
 
-                  // Card 3: Pet Records (Figma node 20:30578)
+                  // Card 3: Pet Management (Figma node 20:30578)
                   _buildRecordHubCard(
                     cardKey: 'pets',
-                    title: 'Pet Records',
+                    title: 'Pet Management',
                     description:
                         'Securely access and review synchronized vaccination history, exam notes, and prescriptions for your pet.',
                     bgImage: 'assets/images/family_records_pets.png',
@@ -544,7 +547,7 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
                     ),
                   ),
                 ),
-              ] else if (title == 'Family Health Records') ...[
+              ] else if (title == 'Family Management') ...[
                 // Image 10 (Figma node 20:30557, left: 61, top: 15, size: 225)
                 Positioned(
                   left: 61,

@@ -20,6 +20,7 @@ export interface IOcrRepository {
   createMedicalAttachment(data: any): Promise<any>;
   updateJobStatus(id: string, status: string, overallConfidence?: number, confidenceLevel?: string, processingTimeMs?: number, failureReason?: string): Promise<OCRJobEntity>;
   softDeleteJob(id: string): Promise<void>;
+  softDeleteJobCascade?(id: string): Promise<void>;
 
   // Pages & Fields
   createPage(data: any): Promise<OCRPageEntity>;

@@ -120,10 +120,6 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                                     const SizedBox(height: 32),
                                     _buildRecentActivitySection(activities),
                                   ],
-                                  if (policy != null) ...[
-                                    const SizedBox(height: 24),
-                                    _buildCoverageSummaryCard(context, policy),
-                                  ],
                                 ],
                               ),
                             ),
@@ -523,50 +519,7 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                   // Top row: Status pill + Insurance Type + Trash Icon
                   Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.18),
-                          borderRadius: BorderRadius.circular(9999),
-                          border: Border.all(
-                            color: Colors.white.withOpacity(0.28),
-                            width: 1,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF58D8E4),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              (policy.isVerified &&
-                                      policy.status.toUpperCase() == 'ACTIVE')
-                                  ? 'ACTIVE'
-                                  : (policy.verificationStatus.trim().toUpperCase() == 'PENDING'
-                                      ? 'PENDING VERIFICATION'
-                                      : policy.policyVerificationLabel.toUpperCase()),
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 0.4,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (policy.insuranceType.trim().isNotEmpty) ...[
-                        const SizedBox(width: 8),
+                      if (policy.insuranceType.trim().isNotEmpty)
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 9,
@@ -585,7 +538,6 @@ class _InsuranceDashboardPageState extends State<InsuranceDashboardPage> {
                             ),
                           ),
                         ),
-                      ],
                       const Spacer(),
                       IconButton(
                         icon: const Icon(

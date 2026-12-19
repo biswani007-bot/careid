@@ -19,6 +19,7 @@ import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 import '../models/record_detail_data.dart';
+import '../utils/ocr_document_formatter.dart';
 import '../widgets/authenticated_attachment_preview.dart';
 import '../widgets/structured_clinical_notes_view.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
@@ -1471,7 +1472,24 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
   }
 
   Widget _buildExtractedOcrTextSection() {
-    final displayText = sanitizeOcrDisplayText(_data.ocrText);
+    final structuredFromNotes = OcrDocumentFormatter.parse(
+      rawOcrText: null,
+      rawClinicalNotes: _data.doctorObservations,
+      category: _data.category,
+      ocrStatus: _data.ocrUploadStatus,
+    );
+    final formattedDoc = OcrDocumentFormatter.parse(
+          rawOcrText: _data.ocrText,
+          rawClinicalNotes: null,
+          category: _data.category,
+          ocrStatus: _data.ocrUploadStatus,
+        );
+    final effectiveDoc =
+        (structuredFromNotes != null &&
+                (formattedDoc == null || !formattedDoc.isStructuredFallback))
+            ? structuredFromNotes
+            : formattedDoc;
+
     return Container(
       key: const Key('extracted_document_text_card'),
       width: double.infinity,
@@ -1515,7 +1533,7 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
             ],
           ),
           const SizedBox(height: 12),
-          if (displayText == null)
+          if (effectiveDoc == null)
             Text(
               'OCR text is not available for this document.',
               style: GoogleFonts.plusJakartaSans(
@@ -1536,13 +1554,64 @@ class _DentalRecordDetailPageState extends State<DentalRecordDetailPage> {
                 border: Border.all(color: const Color(0xFFE7ECF6)),
               ),
               child: SingleChildScrollView(
-                child: SelectableText(
-                  displayText,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w400,
-                    color: const Color(0xFF1D1B20),
-                    height: 1.55,
+                child: SelectionArea(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (effectiveDoc.isStructuredFallback) ...[
+                        Text(
+                          'Extracted Document Information',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF5D5768),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                      if (effectiveDoc.documentTitle != null &&
+                          effectiveDoc.documentTitle!.trim().isNotEmpty) ...[
+                        Text(
+                          effectiveDoc.documentTitle!.trim(),
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF0B1C30),
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      for (int i = 0; i < effectiveDoc.sections.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 10),
+                        if (effectiveDoc.sections[i].heading != null &&
+                            effectiveDoc.sections[i].heading!.trim().isNotEmpty) ...[
+                          Text(
+                            effectiveDoc.sections[i].heading!.trim(),
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF28006D),
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                        ],
+                        for (final line in effectiveDoc.sections[i].lines)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 3),
+                            child: Text(
+                              line,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w400,
+                                color: const Color(0xFF1D1B20),
+                                height: 1.5,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ],
                   ),
                 ),
               ),

@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import '../../core/widgets/doctor_avatar_widget.dart';
+import '../../core/widgets/patient_avatar_helper.dart';
+import '../../core/services/session_service.dart';
 import '../../data/models/api_models.dart';
 import '../../data/services/careid_api_services.dart';
 
@@ -34,11 +38,19 @@ class _EditDoctorProfileScreenState extends State<EditDoctorProfileScreen> {
   late final TextEditingController _bioCtrl;
   late String _currency;
   bool _isSaving = false;
+  bool _isUploadingPhoto = false;
+  bool _photoUpdated = false;
+  String? _photoUrl;
+  String? _authToken;
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
+    _photoUrl = PatientAvatarHelper.resolvePhotoUrl(widget.profile.profilePhotoUrl);
+    SessionService().getAccessToken().then((t) {
+      if (mounted) setState(() => _authToken = t);
+    });
     _specialtyCtrl = TextEditingController(
       text: widget.profile.primarySpecialization,
     );
@@ -71,6 +83,53 @@ class _EditDoctorProfileScreenState extends State<EditDoctorProfileScreen> {
     _languagesCtrl.dispose();
     _bioCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickAndUploadPhoto() async {
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        imageQuality: 85,
+      );
+      if (picked == null || !mounted) return;
+      final bytes = await picked.readAsBytes();
+      if (bytes.length > 2 * 1024 * 1024) {
+        if (!mounted) return;
+        setState(() => _errorMessage = 'Profile photo must be 2 MB or smaller.');
+        return;
+      }
+      DoctorService.detectAllowedImageFormat(bytes, picked.name);
+      setState(() {
+        _isUploadingPhoto = true;
+        _errorMessage = null;
+      });
+      final updated = await DoctorService().uploadDoctorPhoto(
+        doctorId: widget.profile.id,
+        fileName: picked.name,
+        bytes: bytes,
+      );
+      DoctorAvatarWidget.invalidateCache(newPhotoUrl: updated.profilePhotoUrl);
+      if (!mounted) return;
+      setState(() {
+        _isUploadingPhoto = false;
+        _photoUpdated = true;
+        _photoUrl = PatientAvatarHelper.resolvePhotoUrl(updated.profilePhotoUrl);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Profile photo updated'),
+          backgroundColor: Color(0xFF006971),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isUploadingPhoto = false;
+        _errorMessage = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
   }
 
   Future<void> _save() async {
@@ -137,7 +196,7 @@ class _EditDoctorProfileScreenState extends State<EditDoctorProfileScreen> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_ios_new_rounded,
               color: Color(0xFF191C1D), size: 20),
-          onPressed: _isSaving ? null : () => Navigator.pop(context, false),
+          onPressed: _isSaving ? null : () => Navigator.pop(context, _photoUpdated),
         ),
         title: const Text(
           'Edit Professional Profile',
@@ -157,6 +216,35 @@ class _EditDoctorProfileScreenState extends State<EditDoctorProfileScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                Center(
+                  child: Column(
+                    children: [
+                      PatientAvatarHelper.buildAvatar(
+                        name: widget.profile.fullName,
+                        photoUrl: _photoUrl,
+                        authToken: _authToken,
+                        radius: 44,
+                        backgroundColor: const Color(0xFFE8DDFF),
+                        textColor: const Color(0xFF28006D),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: _isUploadingPhoto ? null : _pickAndUploadPhoto,
+                        icon: _isUploadingPhoto
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.camera_alt_outlined, size: 18),
+                        label: Text(
+                          _isUploadingPhoto ? 'Uploading...' : 'Change Profile Photo',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
                 if (_errorMessage != null) ...[
                   Container(
                     padding: const EdgeInsets.all(12),

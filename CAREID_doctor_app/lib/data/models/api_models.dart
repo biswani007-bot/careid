@@ -119,11 +119,16 @@ class DoctorProfile {
   final String? registrationNumber;
   final String? licenseNumber;
   final String? providerIdentifier;
+  final String? registrationState;
+  final String? registrationCountry;
+  final String? registrationExpiryDate;
   final String verificationStatus;
+  final String? verificationNotes;
   final String? department;
   final String? clinicalPracticeType;
   final List<String> languagesSpoken;
   final List<Map<String, dynamic>> facilities;
+  final List<Map<String, dynamic>> certifications;
   final String? profilePhotoUrl;
   final String? createdAt;
 
@@ -142,28 +147,45 @@ class DoctorProfile {
     this.registrationNumber,
     this.licenseNumber,
     this.providerIdentifier,
+    this.registrationState,
+    this.registrationCountry,
+    this.registrationExpiryDate,
     required this.verificationStatus,
+    this.verificationNotes,
     this.department,
     this.clinicalPracticeType,
     this.languagesSpoken = const [],
     this.facilities = const [],
+    this.certifications = const [],
     this.profilePhotoUrl,
     this.createdAt,
   });
 
-  String? get primaryFacilityName {
+  Map<String, dynamic>? get primaryFacility {
     for (final f in facilities) {
-      if (f['isPrimary'] == true) {
-        final name = f['facilityName']?.toString().trim();
-        if (name != null && name.isNotEmpty) return name;
+      final isPrimary = f['isPrimary'] == true ||
+          f['assignmentType']?.toString().toUpperCase() == 'PRIMARY';
+      if (isPrimary && f['isActive'] != false) {
+        return f;
       }
     }
     for (final f in facilities) {
-      final name = f['facilityName']?.toString().trim();
-      if (name != null && name.isNotEmpty) return name;
+      if (f['isActive'] != false) return f;
     }
     return null;
   }
+
+  String? get primaryFacilityName {
+    final primary = primaryFacility;
+    if (primary == null) return null;
+    final name = (primary['facilityName'] ?? primary['name'])?.toString().trim();
+    return (name != null && name.isNotEmpty) ? name : null;
+  }
+
+  String? get primaryFacilityId => primaryFacility?['facilityId']?.toString();
+  String? get primaryFacilityAssignmentType =>
+      primaryFacility?['assignmentType']?.toString();
+  bool get hasActiveFacilityAffiliation => primaryFacility != null;
 
   factory DoctorProfile.fromJson(Map<String, dynamic> json) {
     return DoctorProfile(
@@ -184,7 +206,11 @@ class DoctorProfile {
       registrationNumber: json['registrationNumber'],
       licenseNumber: json['licenseNumber'],
       providerIdentifier: json['providerIdentifier'],
+      registrationState: json['registrationState'],
+      registrationCountry: json['registrationCountry'],
+      registrationExpiryDate: json['registrationExpiryDate'],
       verificationStatus: json['verificationStatus'] ?? 'PENDING',
+      verificationNotes: json['verificationNotes'],
       department: json['department'],
       clinicalPracticeType: json['clinicalPracticeType']?.toString(),
       languagesSpoken: (json['languagesSpoken'] as List<dynamic>?)
@@ -192,6 +218,11 @@ class DoctorProfile {
               .toList() ??
           [],
       facilities: (json['facilities'] as List<dynamic>?)
+              ?.whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList() ??
+          [],
+      certifications: (json['certifications'] as List<dynamic>?)
               ?.whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e))
               .toList() ??
@@ -1438,6 +1469,7 @@ class AttachmentModel {
   final String id;
   final String? medicalRecordId;
   final String fileName;
+  final String? originalName;
   final String fileType;
   final int fileSize;
   final String s3Key;
@@ -1448,6 +1480,7 @@ class AttachmentModel {
     required this.id,
     this.medicalRecordId,
     required this.fileName,
+    this.originalName,
     required this.fileType,
     required this.fileSize,
     required this.s3Key,
@@ -1460,10 +1493,11 @@ class AttachmentModel {
       id: json['id']?.toString() ?? '',
       medicalRecordId: json['medicalRecordId']?.toString(),
       fileName: json['fileName']?.toString() ?? 'attachment',
+      originalName: json['originalName']?.toString(),
       fileType: json['fileType']?.toString() ?? json['mimeType']?.toString() ?? 'application/octet-stream',
       fileSize: (json['fileSize'] as num?)?.toInt() ?? 0,
-      s3Key: json['s3Key']?.toString() ?? json['url']?.toString() ?? '',
-      downloadUrl: json['downloadUrl']?.toString() ?? json['url']?.toString(),
+      s3Key: json['s3Key']?.toString() ?? json['storageKey']?.toString() ?? json['url']?.toString() ?? '',
+      downloadUrl: json['downloadUrl']?.toString() ?? json['url']?.toString() ?? json['storageUrl']?.toString(),
       uploadedAt: json['uploadedAt']?.toString() ?? json['createdAt']?.toString(),
     );
   }

@@ -65,6 +65,111 @@ class PetService {
     return _parseListResponse(response);
   }
 
+  static const int maxPhotoBytes = 5 * 1024 * 1024;
+
+  static String? normalizePhotoMime(String? mimeType, String filename) {
+    final mime = mimeType?.trim().toLowerCase() ?? '';
+    if (mime == 'image/jpeg' || mime == 'image/jpg') return 'image/jpeg';
+    if (mime == 'image/png') return 'image/png';
+    if (mime == 'image/webp') return 'image/webp';
+    final lower = filename.trim().toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return null;
+  }
+
+  /// Uploads or replaces a pet's profile photo via PUT /pets/:id/photo
+  Future<ApiResponse<Map<String, dynamic>>> uploadPetPhoto(
+    String petId, {
+    required List<int> fileBytes,
+    required String filename,
+    String? mimeType,
+  }) async {
+    final trimmedId = petId.trim();
+    if (trimmedId.isEmpty) {
+      return ApiResponse.error(400, 'Pet ID is required.');
+    }
+    if (fileBytes.isEmpty) {
+      return ApiResponse.error(400, 'Selected image is empty.');
+    }
+    if (fileBytes.length > maxPhotoBytes) {
+      return ApiResponse.error(413, 'Pet photo must be 5 MiB or smaller.');
+    }
+    final resolvedMime = normalizePhotoMime(mimeType, filename);
+    if (resolvedMime == null) {
+      return ApiResponse.error(
+        400,
+        'Unsupported image format. Please choose a JPG, PNG, or WebP file.',
+      );
+    }
+
+    final response = await _client.uploadMultipart(
+      '/pets/${Uri.encodeComponent(trimmedId)}/photo',
+      method: 'PUT',
+      fileField: 'file',
+      fileBytes: fileBytes,
+      filename: filename,
+      mimeType: resolvedMime,
+    );
+
+    if (response.isSuccess) {
+      dynamic raw = response.data;
+      if (raw is Map && raw['data'] is Map) {
+        raw = raw['data'];
+      }
+      if (raw is Map) {
+        return ApiResponse.success(
+          response.statusCode,
+          Map<String, dynamic>.from(raw),
+        );
+      }
+      return ApiResponse.success(response.statusCode, {
+        'id': trimmedId,
+        'photoUrl': '/api/v1/pets/${Uri.encodeComponent(trimmedId)}/photo',
+      });
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to upload pet photo',
+      null,
+      response.errorData ?? response.data,
+    );
+  }
+
+  /// Removes a pet's profile photo via DELETE /pets/:id/photo
+  Future<ApiResponse<Map<String, dynamic>>> deletePetPhoto(String petId) async {
+    final trimmedId = petId.trim();
+    if (trimmedId.isEmpty) {
+      return ApiResponse.error(400, 'Pet ID is required.');
+    }
+    final response = await _client.delete(
+      '/pets/${Uri.encodeComponent(trimmedId)}/photo',
+    );
+    if (response.isSuccess) {
+      dynamic raw = response.data;
+      if (raw is Map && raw['data'] is Map) {
+        raw = raw['data'];
+      }
+      if (raw is Map) {
+        return ApiResponse.success(
+          response.statusCode,
+          Map<String, dynamic>.from(raw),
+        );
+      }
+      return ApiResponse.success(response.statusCode, {
+        'id': trimmedId,
+        'photoUrl': null,
+      });
+    }
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Failed to remove pet photo',
+      null,
+      response.errorData ?? response.data,
+    );
+  }
+
   Future<ApiResponse<dynamic>> createPet({
     required String name,
     required String species,
@@ -108,6 +213,14 @@ class PetService {
       if (notes != null) 'notes': notes.trim(),
     };
     return await _client.put('/pets/${Uri.encodeComponent(petId)}', body: body);
+  }
+
+  Future<ApiResponse<dynamic>> deletePet(String petId) async {
+    final trimmedId = petId.trim();
+    if (trimmedId.isEmpty) {
+      return ApiResponse.error(400, 'Pet ID is required.');
+    }
+    return await _client.delete('/pets/${Uri.encodeComponent(trimmedId)}');
   }
 
   ApiResponse<List<Map<String, dynamic>>> _parseListResponse(ApiResponse<dynamic> response) {

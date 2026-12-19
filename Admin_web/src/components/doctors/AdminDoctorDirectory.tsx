@@ -37,6 +37,7 @@ import iconKebab from '../../assets/doctors/icon-kebab.svg';
 // Authentic Shared Shell
 import AdminSidebar from '../common/AdminSidebar';
 import AdminProfileAvatar from '../common/AdminProfileAvatar';
+import AuthenticatedDoctorAvatar from './AuthenticatedDoctorAvatar';
 import ActionSuccessSnackbar from '../users/ActionSuccessSnackbar';
 
 // Dialog Components
@@ -912,28 +913,15 @@ export const AdminDoctorDirectory: React.FC<AdminDoctorDirectoryProps> = ({
                           {/* Avatar Column */}
                           <td className="col-avatar">
                             <div className="doctors-avatar-container">
-                              {doc.avatarUrl ? (
-                                <img
-                                  src={doc.avatarUrl}
-                                  alt={doc.name}
-                                  style={isSuspended ? { filter: 'grayscale(1)' } : undefined}
-                                />
-                              ) : (
-                                <span
-                                  className="doctors-avatar-initials"
-                                  style={{
-                                    backgroundColor: doc.avatarBg || '#edeef0',
-                                    color: doc.avatarColor || '#494552',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    width: '100%',
-                                    height: '100%',
-                                  }}
-                                >
-                                  {doc.initials}
-                                </span>
-                              )}
+                              <AuthenticatedDoctorAvatar
+                                src={doc.avatarUrl}
+                                alt={doc.name}
+                                initials={doc.initials || 'DR'}
+                                bg={doc.avatarBg || '#edeef0'}
+                                color={doc.avatarColor || '#494552'}
+                                imgStyle={isSuspended ? { filter: 'grayscale(1)' } : undefined}
+                                initialsClassName="doctors-avatar-initials"
+                              />
                             </div>
                           </td>
 

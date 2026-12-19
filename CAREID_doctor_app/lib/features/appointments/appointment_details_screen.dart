@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../core/constants/api_constants.dart';
+import '../../core/network/api_client.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
 import '../../core/widgets/patient_avatar_helper.dart';
@@ -28,6 +30,7 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
   Map<String, dynamic> _subjectProfile = {};
   List<Map<String, dynamic>> _insuranceCards = [];
   List<Map<String, dynamic>> _vaultRecords = [];
+  String? _loadingVaultPreviewRecordId;
   String? _currentDoctorId;
   List<String> _currentRoles = [];
   String? _statusOverride;
@@ -829,13 +832,17 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
                     : const Color(0xFFBA1A1A),
               ),
               const SizedBox(width: 8),
-              const Text(
-                'Critical Clinical Alerts',
-                style: TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF191C1D),
+              const Expanded(
+                child: Text(
+                  'Critical Clinical Alerts',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF191C1D),
+                  ),
                 ),
               ),
             ],
@@ -1120,25 +1127,52 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
               ..._vaultRecords
                   .take(5)
                   .map(
-                    (r) => ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(
-                        Icons.description_outlined,
-                        color: Color(0xFF28006D),
-                      ),
-                      title: Text(
-                        r['title']?.toString() ?? 'Medical Record',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                    (r) {
+                      final recordId = r['id']?.toString() ?? '';
+                      final isLoadingThis =
+                          recordId.isNotEmpty &&
+                          _loadingVaultPreviewRecordId == recordId;
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(
+                          Icons.description_outlined,
+                          color: Color(0xFF28006D),
                         ),
-                      ),
-                      subtitle: Text(
-                        (r['recordType'] ?? r['category'] ?? '').toString(),
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                    ),
+                        title: Text(
+                          r['title']?.toString() ?? 'Medical Record',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          (r['recordType'] ?? r['category'] ?? '').toString(),
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        trailing: isLoadingThis
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Color(0xFF006971),
+                                ),
+                              )
+                            : IconButton(
+                                key: Key('vault_preview_btn_$recordId'),
+                                icon: const Icon(
+                                  Icons.visibility_outlined,
+                                  color: Color(0xFF006971),
+                                  size: 20,
+                                ),
+                                tooltip: 'Preview original document',
+                                onPressed: _loadingVaultPreviewRecordId != null
+                                    ? null
+                                    : () => _previewVaultRecord(r),
+                              ),
+                      );
+                    },
                   ),
           ],
         ],
@@ -1148,6 +1182,198 @@ class _AppointmentDetailsScreenState extends State<AppointmentDetailsScreen> {
 
   bool _isCompletingConsultation = false;
   bool _isDocumentingConsultation = false;
+
+  String _resolveAttachmentUrl(String rawUrl) {
+    final trimmed = rawUrl.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
+    }
+    var base = ApiConstants.baseUrl;
+    if (base.endsWith('/api/v1') && trimmed.startsWith('/api/v1/')) {
+      base = base.substring(0, base.length - '/api/v1'.length);
+    } else if (base.endsWith('/') && trimmed.startsWith('/')) {
+      base = base.substring(0, base.length - 1);
+    }
+    return trimmed.startsWith('/') ? '$base$trimmed' : '$base/$trimmed';
+  }
+
+  bool _isSupportedPreviewAttachment(AttachmentModel att, String url) {
+    final mime = att.fileType.toLowerCase();
+    final name = (att.originalName ?? att.fileName).toLowerCase();
+    final cleanUrl = url.split('?').first.toLowerCase();
+    return mime.contains('pdf') ||
+        mime.contains('image/') ||
+        mime.contains('jpeg') ||
+        mime.contains('jpg') ||
+        mime.contains('png') ||
+        name.endsWith('.pdf') ||
+        name.endsWith('.jpg') ||
+        name.endsWith('.jpeg') ||
+        name.endsWith('.png') ||
+        cleanUrl.endsWith('.pdf') ||
+        cleanUrl.endsWith('.jpg') ||
+        cleanUrl.endsWith('.jpeg') ||
+        cleanUrl.endsWith('.png');
+  }
+
+  Future<AttachmentModel?> _pickAttachment(List<AttachmentModel> attachments) async {
+    return showModalBottomSheet<AttachmentModel>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Select Original Document',
+                style: TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF191C1D),
+                ),
+              ),
+              const SizedBox(height: 10),
+              ...attachments.map((att) {
+                final displayName =
+                    (att.originalName != null && att.originalName!.trim().isNotEmpty)
+                        ? att.originalName!.trim()
+                        : att.fileName;
+                final isPdf = att.fileType.toLowerCase().contains('pdf') ||
+                    displayName.toLowerCase().endsWith('.pdf');
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    isPdf ? Icons.picture_as_pdf_outlined : Icons.image_outlined,
+                    color: const Color(0xFF28006D),
+                  ),
+                  title: Text(
+                    displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    att.fileType,
+                    style: const TextStyle(fontSize: 12, color: Color(0xFF494552)),
+                  ),
+                  trailing: const Icon(Icons.visibility_outlined, color: Color(0xFF006971)),
+                  onTap: () => Navigator.of(ctx).pop(att),
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showPreviewError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: const Color(0xFFBA1A1A),
+      ),
+    );
+  }
+
+  Future<void> _previewVaultRecord(Map<String, dynamic> recordMap) async {
+    final recordId = recordMap['id']?.toString() ?? '';
+    if (recordId.isEmpty) {
+      _showPreviewError('Original document is unavailable for this record.');
+      return;
+    }
+
+    setState(() => _loadingVaultPreviewRecordId = recordId);
+    try {
+      final attachments = await MedicalRecordService().getRecordAttachmentsStrict(recordId);
+      if (!mounted) return;
+      if (attachments.isEmpty) {
+        setState(() => _loadingVaultPreviewRecordId = null);
+        _showPreviewError('No original document attachment is available for this record.');
+        return;
+      }
+
+      AttachmentModel? selected;
+      if (attachments.length == 1) {
+        selected = attachments.first;
+      } else {
+        setState(() => _loadingVaultPreviewRecordId = null);
+        selected = await _pickAttachment(attachments);
+        if (!mounted || selected == null) return;
+        setState(() => _loadingVaultPreviewRecordId = recordId);
+      }
+
+      final directPath = (selected.downloadUrl != null &&
+              selected.downloadUrl!.trim().startsWith('/api/v1/attachments/file/'))
+          ? selected.downloadUrl!.trim()
+          : (selected.fileName.trim().isNotEmpty
+              ? '/api/v1/attachments/file/${selected.fileName.trim()}'
+              : null);
+      final rawDownloadUrl = directPath ??
+          await AttachmentService().getDownloadUrlStrict(selected.id) ??
+          selected.downloadUrl;
+      if (!mounted) return;
+      if (rawDownloadUrl == null || rawDownloadUrl.trim().isEmpty) {
+        setState(() => _loadingVaultPreviewRecordId = null);
+        _showPreviewError('Original document is unavailable.');
+        return;
+      }
+
+      final resolvedUrl = _resolveAttachmentUrl(rawDownloadUrl);
+      if (!_isSupportedPreviewAttachment(selected, resolvedUrl)) {
+        setState(() => _loadingVaultPreviewRecordId = null);
+        _showPreviewError('Unsupported file format for preview.');
+        return;
+      }
+
+      final eff = _effectiveAppointment();
+      final item = MedicalRecordItem(
+        id: recordId,
+        patientId: _liveApt?.patientProfileId ?? eff.patient.id,
+        title: recordMap['title']?.toString() ?? 'Medical Record',
+        category: (recordMap['recordType'] ?? recordMap['category'] ?? 'Medical').toString(),
+        date: (recordMap['recordedAt']?.toString() ?? '').split('T').first,
+        doctor: eff.patient.name,
+        facility: 'Patient Vault',
+        summary: recordMap['summary']?.toString() ?? '',
+        hasDocument: true,
+        documentUrl: resolvedUrl,
+        mimeType: selected.fileType,
+        patientName: eff.patient.name,
+        originalFileName: selected.originalName ?? selected.fileName,
+        fileSize: selected.fileSize,
+        attachmentId: selected.id,
+      );
+
+      setState(() => _loadingVaultPreviewRecordId = null);
+      await Navigator.of(context).pushNamed(
+        AppRoutes.documentViewer,
+        arguments: item,
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _loadingVaultPreviewRecordId = null);
+      if (e.statusCode == 401 || e.statusCode == 403) {
+        _showPreviewError('Access denied or clinical consent has been revoked.');
+      } else if (e.statusCode == 404) {
+        _showPreviewError('Original document is unavailable.');
+      } else {
+        _showPreviewError('Unable to load original document. Please try again.');
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadingVaultPreviewRecordId = null);
+      _showPreviewError('Network error while loading original document. Please try again.');
+    }
+  }
 
   Future<void> _documentConsultation() async {
     if (_isDocumentingConsultation || !_isAuthorizedDoctor || _liveApt == null || _effectiveStatus != 'IN_PROGRESS') return;

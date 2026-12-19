@@ -217,6 +217,11 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
   }
 
   void _selectDestination(String dest) {
+    final lockedToFamily = _data['lockOwner'] == true &&
+        (_data['familyMemberId']?.toString().trim().isNotEmpty ?? false);
+    if (lockedToFamily && dest != 'FAMILY_MEMBER') {
+      return;
+    }
     setState(() {
       _selectedDestination = dest;
     });
@@ -332,39 +337,42 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
             if (familyMemberId != null) 'familyMemberId': familyMemberId,
           },
         );
-        String? canonicalRecordId = _data['medicalRecordId']?.toString().trim();
-        if (reevalRes.isSuccess && reevalRes.data is Map) {
-          final jobMap = Map<String, dynamic>.from(reevalRes.data as Map);
-          final inner = jobMap['data'] is Map
-              ? Map<String, dynamic>.from(jobMap['data'] as Map)
-              : jobMap;
-          final att = inner['attachment'] is Map
-              ? Map<String, dynamic>.from(inner['attachment'] as Map)
-              : null;
-          final resolvedFromJob =
-              inner['publishedMedicalRecordId']?.toString().trim() ??
-              inner['publishedRecordId']?.toString().trim() ??
-              inner['medicalRecordId']?.toString().trim() ??
-              att?['medicalRecordId']?.toString().trim();
-          if (resolvedFromJob != null && resolvedFromJob.isNotEmpty) {
-            canonicalRecordId = resolvedFromJob;
+        response = reevalRes;
+        final documentedDiagnosis =
+            _data['documentedDiagnosis']?.toString().trim() ?? '';
+        if (reevalRes.isSuccess && documentedDiagnosis.isNotEmpty) {
+          String? canonicalRecordId = _data['medicalRecordId']?.toString().trim();
+          if (reevalRes.data is Map) {
+            final jobMap = Map<String, dynamic>.from(reevalRes.data as Map);
+            final inner = jobMap['data'] is Map
+                ? Map<String, dynamic>.from(jobMap['data'] as Map)
+                : jobMap;
+            final att = inner['attachment'] is Map
+                ? Map<String, dynamic>.from(inner['attachment'] as Map)
+                : null;
+            final resolvedFromJob =
+                inner['publishedMedicalRecordId']?.toString().trim() ??
+                inner['publishedRecordId']?.toString().trim() ??
+                inner['medicalRecordId']?.toString().trim() ??
+                att?['medicalRecordId']?.toString().trim();
+            if (resolvedFromJob != null && resolvedFromJob.isNotEmpty) {
+              canonicalRecordId = resolvedFromJob;
+            }
           }
-        }
-        if (canonicalRecordId != null && canonicalRecordId.isNotEmpty) {
-          response = await HealthRecordsService.instance.updateRecord(
-            canonicalRecordId,
-            {
-              'title': title,
-              'category': _resolvedCategory,
-              'subCategory': recordType,
-              'chiefComplaint': _data['documentedDiagnosis']?.toString() ?? '',
-              'clinicalNotes': notes,
-              if (familyMemberId != null) 'familyMemberId': familyMemberId,
-              if (petId != null) 'petId': petId,
-            },
-          );
-        } else {
-          response = reevalRes;
+          // reevaluate-subject (confirmSave: true) already persists subject ownership
+          // (petId/familyMemberId), title, category, subCategory, clinicalNotes, and attachment.
+          // Only sync chiefComplaint if present, using strictly UpdateMedicalRecordDto fields
+          // (never petId or familyMemberId), and never fail an already-succeeded save.
+          if (canonicalRecordId != null && canonicalRecordId.isNotEmpty) {
+            try {
+              await HealthRecordsService.instance.updateRecord(
+                canonicalRecordId,
+                {'chiefComplaint': documentedDiagnosis},
+              );
+            } catch (_) {
+              // Ignore optional follow-up errors; canonical record is already saved.
+            }
+          }
         }
       } else if (fileBytes != null && fileBytes.isNotEmpty) {
         response = await HealthRecordsService.instance.uploadRecordDirect(
@@ -411,6 +419,11 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
             'recipientType': _selectedDestination,
             if (familyMemberId != null) 'familyMemberId': familyMemberId,
             if (petId != null) 'petId': petId,
+            if (_data['memberName'] != null) 'memberName': _data['memberName'],
+            if (_data['relationship'] != null) 'relationship': _data['relationship'],
+            if (_data['photoUrl'] != null) 'photoUrl': _data['photoUrl'],
+            if (_data['returnToFamilySharedRecords'] == true)
+              'returnToFamilySharedRecords': true,
           },
         );
       } else {

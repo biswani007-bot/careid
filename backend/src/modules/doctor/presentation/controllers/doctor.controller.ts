@@ -1,5 +1,5 @@
 import {
-  Controller, Post, Get, Put, Patch, Delete, Body, Param, Query, UseGuards, Req, Res, StreamableFile, HttpCode, HttpStatus,
+  Controller, Post, Get, Put, Patch, Delete, Body, Param, Query, Headers, UseGuards, Req, Res, StreamableFile, HttpCode, HttpStatus,
   UseInterceptors, UploadedFile,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -78,6 +78,37 @@ export class DoctorPublicMasterDataController {
   async selfRegisterDoctor(@Req() req: any, @Body() dto: RegisterDoctorDto): Promise<DoctorProfileFullResponseDto> {
     const callerUserId = req.user?.id || req.user?.userId;
     return this.doctorService.registerDoctor(callerUserId, dto);
+  }
+
+  @Post('self-register/:id/documents/upload')
+  @UseInterceptors(FileInterceptor('file', {
+    limits: { fileSize: 10 * 1024 * 1024 },
+  }))
+  @HttpCode(HttpStatus.CREATED)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload verification document during pending doctor self-registration' })
+  async uploadSelfRegisterDocument(
+    @Param('id') id: string,
+    @Headers('x-registration-token') regToken: string,
+    @Body('documentType') documentType?: string,
+    @UploadedFile() file?: any,
+  ): Promise<DoctorDocumentResponseDto> {
+    const verified = await this.doctorService.verifyRegistrationUploadToken(id, regToken);
+    return this.doctorService.uploadDocument(verified.userId, ['DOCTOR'], id, documentType, file);
+  }
+
+  @Post('self-register/:id/photo')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024 } }))
+  @HttpCode(HttpStatus.OK)
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload profile photo during pending doctor self-registration' })
+  async uploadSelfRegisterPhoto(
+    @Param('id') id: string,
+    @Headers('x-registration-token') regToken: string,
+    @UploadedFile() file?: any,
+  ): Promise<any> {
+    const verified = await this.doctorService.verifyRegistrationUploadToken(id, regToken);
+    return this.doctorService.uploadDoctorPhoto(id, verified.userId, ['DOCTOR'], file);
   }
 }
 
@@ -583,6 +614,27 @@ export class DoctorController {
     return this.doctorService.updateDoctor(id, dto, req.user);
   }
 
+  @Post(':id/credential-update-request')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Request regulated credential update without overwriting verified credentials' })
+  @ApiParam({ name: 'id', description: 'Doctor Profile ID' })
+  async requestCredentialUpdate(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      registrationNumber?: string;
+      licenseNumber?: string;
+      medicalCouncil?: string;
+      registrationExpiryDate?: string;
+      reason?: string;
+    },
+  ): Promise<any> {
+    const callerUserId = req.user?.id || req.user?.userId;
+    return this.doctorService.requestCredentialUpdate(id, callerUserId, body);
+  }
+
   @Delete(':id')
   @Roles('ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN')
   @HttpCode(HttpStatus.OK)
@@ -699,13 +751,15 @@ export class DoctorController {
     @Res({ passthrough: true }) res: any,
     @Param('id') id: string,
     @Param('docId') docId: string,
+    @Query('download') download?: string,
   ): Promise<StreamableFile> {
     const callerUserId = req.user?.id || req.user?.userId;
     const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
     const result = await this.doctorService.getDocumentFile(callerUserId, roles, id, docId);
+    const disposition = download === '1' || download === 'true' ? 'attachment' : 'inline';
     res.set({
       'Content-Type': result.mimeType,
-      'Content-Disposition': `inline; filename="${result.fileName}"`,
+      'Content-Disposition': `${disposition}; filename="${result.fileName}"`,
     });
     return new StreamableFile(result.buffer);
   }

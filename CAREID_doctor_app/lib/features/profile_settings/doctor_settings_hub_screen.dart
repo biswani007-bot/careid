@@ -53,6 +53,7 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
   String? _liveSpecialty;
   String? _liveReg;
   String? _livePhotoUrl;
+  String? _authToken;
   String? _liveHospital;
   String? _liveYearsExp;
   String? _liveConsultationFee;
@@ -74,6 +75,7 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
 
   Future<void> _loadLiveDoctorProfile() async {
     final session = SessionService();
+    final token = await session.getAccessToken();
     final cachedName = await session.getDoctorName();
     final cachedSpec = await session.getDoctorSpecialization();
     final cachedLic = await session.getDoctorLicense();
@@ -101,6 +103,7 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
             profile.licenseNumber!.isNotEmpty) {
           _liveReg = 'REG: ${profile.licenseNumber}';
         }
+        _authToken = token;
         _livePhotoUrl = profile.profilePhotoUrl;
         _liveHospital = profile.primaryFacilityName;
         _liveYearsExp = profile.yearsOfExperience != null
@@ -307,8 +310,11 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
 
               // 2. Scrollable Body (Node 10:3883)
               Expanded(
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
+                child: RefreshIndicator(
+                  color: const Color(0xFF28006D),
+                  onRefresh: _loadLiveDoctorProfile,
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 24,
                     vertical: 24,
@@ -358,6 +364,7 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
                       const SizedBox(height: 100),
                     ],
                   ),
+                ),
                 ),
               ),
             ],
@@ -485,7 +492,8 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
                   child: ClipOval(
                     child: PatientAvatarHelper.buildAvatar(
                       name: doctorName,
-                      photoUrl: _livePhotoUrl,
+                      photoUrl: PatientAvatarHelper.resolvePhotoUrl(_livePhotoUrl),
+                      authToken: _authToken,
                       radius: 52,
                       backgroundColor: const Color(0xFFE8DDFF),
                       textColor: const Color(0xFF28006D),
@@ -651,7 +659,7 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
                   ),
                 ),
               );
-              if (updated == true && mounted) {
+              if ((updated == true || updated == null) && mounted) {
                 _loadLiveDoctorProfile();
               }
             },
@@ -1135,21 +1143,6 @@ class _DoctorSettingsHubScreenState extends State<DoctorSettingsHubScreen> {
               'Create, edit, and cancel manual appointment slots synced with Doctor Web.',
           onTap: () {
             Navigator.pushNamed(context, AppRoutes.scheduleSlots);
-          },
-        ),
-        const SizedBox(height: 24),
-
-        // Module 1: Account Settings (Node 10:3986)
-        _buildModuleCard(
-          context,
-          icon: Icons.manage_accounts_outlined,
-          title: 'Account Settings',
-          subtitle:
-              'Manage your email, password, connected devices, and primary clinic details.',
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Account Settings active')),
-            );
           },
         ),
         const SizedBox(height: 24),

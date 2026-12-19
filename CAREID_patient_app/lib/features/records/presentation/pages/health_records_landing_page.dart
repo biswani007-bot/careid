@@ -6,6 +6,8 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/session/session_manager.dart';
+import '../../../../core/state/app_data_sync_manager.dart';
 import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
@@ -50,11 +52,36 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
     if (!DemoPatientProfileStore.instance.isTestMode &&
         !HealthRecordsService.isTestMode) {
       DemoPatientProfileStore.instance.loadDashboardFromBackend();
+      _refreshConsistentRecordCounts();
+      AppDataSyncManager.instance.recordsTick.addListener(_onRecordsTick);
     }
+  }
+
+  void _onRecordsTick() {
+    if (mounted) {
+      _refreshConsistentRecordCounts();
+    }
+  }
+
+  Future<void> _refreshConsistentRecordCounts() async {
+    final store = DemoPatientProfileStore.instance;
+    final pid = SessionManager.instance.patientId;
+    final counts = await HealthRecordsService.instance
+        .fetchConsistentSelfRecordCounts(
+          patientProfileId: pid.isNotEmpty ? pid : 'me',
+          patientName: store.fullName.isNotEmpty ? store.fullName : null,
+        );
+    if (!mounted || counts == null) return;
+    store.updateRecordCounts(
+      medical: counts.medical,
+      dental: counts.dental,
+      vision: counts.vision,
+    );
   }
 
   @override
   void dispose() {
+    AppDataSyncManager.instance.recordsTick.removeListener(_onRecordsTick);
     _syncLabelTimer?.cancel();
     _searchController.dispose();
     super.dispose();
@@ -280,8 +307,9 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
                             colorTheme: const Color(0xFF28006D),
                             bgIconColor: const Color(0xFFE8DDFF),
                             icon: Icons.assignment_outlined,
-                            onTap: () {
-                              Navigator.of(context).pushNamed(AppRoutes.medicalRecords);
+                            onTap: () async {
+                              await Navigator.of(context).pushNamed(AppRoutes.medicalRecords);
+                              if (mounted) _refreshConsistentRecordCounts();
                             },
                           ),
 
@@ -296,8 +324,9 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
                             colorTheme: const Color(0xFF00696B),
                             bgIconColor: const Color(0xFF5AF8FB),
                             icon: Icons.medical_services_outlined,
-                            onTap: () {
-                              Navigator.of(context).pushNamed(AppRoutes.dentalRecords);
+                            onTap: () async {
+                              await Navigator.of(context).pushNamed(AppRoutes.dentalRecords);
+                              if (mounted) _refreshConsistentRecordCounts();
                             },
                           ),
 
@@ -312,8 +341,9 @@ class _HealthRecordsLandingPageState extends State<HealthRecordsLandingPage> {
                             colorTheme: const Color(0xFF28006D),
                             bgIconColor: const Color(0xFFDCE9FF),
                             icon: Icons.remove_red_eye_outlined,
-                            onTap: () {
-                              Navigator.of(context).pushNamed(AppRoutes.visionRecords);
+                            onTap: () async {
+                              await Navigator.of(context).pushNamed(AppRoutes.visionRecords);
+                              if (mounted) _refreshConsistentRecordCounts();
                             },
                           ),
                         ],

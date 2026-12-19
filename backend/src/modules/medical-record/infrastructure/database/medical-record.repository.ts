@@ -368,10 +368,40 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
   }
 
   async softDeleteRecord(id: string): Promise<void> {
+    const now = new Date();
+    const attachments =
+      typeof this.db.medicalAttachment?.findMany === 'function'
+        ? await this.db.medicalAttachment.findMany({
+            where: { medicalRecordId: id, isDeleted: false },
+            select: { id: true },
+          })
+        : [];
+    const attachmentIds = attachments.map((a) => a.id).filter(Boolean);
+
     await this.db.medicalRecord.update({
       where: { id },
-      data: { isDeleted: true, deletedAt: new Date() },
+      data: { isDeleted: true, deletedAt: now },
     });
+
+    if (
+      attachmentIds.length > 0 &&
+      typeof this.db.medicalAttachment?.updateMany === 'function'
+    ) {
+      await this.db.medicalAttachment.updateMany({
+        where: { id: { in: attachmentIds }, isDeleted: false },
+        data: { isDeleted: true, deletedAt: now },
+      });
+    }
+
+    if (
+      attachmentIds.length > 0 &&
+      typeof this.db.oCRJob?.updateMany === 'function'
+    ) {
+      await this.db.oCRJob.updateMany({
+        where: { medicalAttachmentId: { in: attachmentIds }, isDeleted: false },
+        data: { isDeleted: true, deletedAt: now },
+      });
+    }
   }
 
   async hardDeleteRecord(id: string): Promise<void> {
@@ -649,10 +679,17 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
   }
 
   async softDeleteAttachment(id: string): Promise<void> {
+    const now = new Date();
     await this.db.medicalAttachment.update({
       where: { id },
-      data: { isDeleted: true, deletedAt: new Date() },
+      data: { isDeleted: true, deletedAt: now },
     });
+    if (typeof this.db.oCRJob?.updateMany === 'function') {
+      await this.db.oCRJob.updateMany({
+        where: { medicalAttachmentId: id, isDeleted: false },
+        data: { isDeleted: true, deletedAt: now },
+      });
+    }
   }
 
   async restoreAttachment(id: string): Promise<MedicalAttachmentEntity> {

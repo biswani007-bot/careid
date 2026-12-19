@@ -128,6 +128,17 @@ class DemoPatientProfileStore extends ChangeNotifier {
   int _medicalRecordsCount = 0;
   int _dentalRecordsCount = 0;
   int _visionRecordsCount = 0;
+  bool _hasResolvedConsistentCounts = false;
+
+  void updateRecordCounts({int? medical, int? dental, int? vision}) {
+    if (medical != null) _medicalRecordsCount = medical;
+    if (dental != null) _dentalRecordsCount = dental;
+    if (vision != null) _visionRecordsCount = vision;
+    _totalRecordsCount =
+        _medicalRecordsCount + _dentalRecordsCount + _visionRecordsCount;
+    _hasResolvedConsistentCounts = true;
+    notifyListeners();
+  }
   int _unreadNotificationsCount = 0;
   String _memberSince = '';
   String _profileVisibility = 'PRIVATE';
@@ -804,16 +815,18 @@ class DemoPatientProfileStore extends ChangeNotifier {
           _currentProfile = _currentProfile.copyWith(isIceActive: false);
         }
 
-        _totalRecordsCount = 0;
-        _medicalRecordsCount = 0;
-        _dentalRecordsCount = 0;
-        _visionRecordsCount = 0;
-        if (dash['recordCounts'] is Map) {
-          final rc = dash['recordCounts'] as Map;
-          _totalRecordsCount = (rc['total'] as num?)?.toInt() ?? 0;
-          _medicalRecordsCount = (rc['medical'] as num?)?.toInt() ?? 0;
-          _dentalRecordsCount = (rc['dental'] as num?)?.toInt() ?? 0;
-          _visionRecordsCount = (rc['vision'] as num?)?.toInt() ?? 0;
+        if (!_hasResolvedConsistentCounts) {
+          _totalRecordsCount = 0;
+          _medicalRecordsCount = 0;
+          _dentalRecordsCount = 0;
+          _visionRecordsCount = 0;
+          if (dash['recordCounts'] is Map) {
+            final rc = dash['recordCounts'] as Map;
+            _totalRecordsCount = (rc['total'] as num?)?.toInt() ?? 0;
+            _medicalRecordsCount = (rc['medical'] as num?)?.toInt() ?? 0;
+            _dentalRecordsCount = (rc['dental'] as num?)?.toInt() ?? 0;
+            _visionRecordsCount = (rc['vision'] as num?)?.toInt() ?? 0;
+          }
         }
 
         _unreadNotificationsCount =

@@ -173,6 +173,7 @@ class MedicalRecordItem {
   final String? patientName;
   final String? originalFileName;
   final int? fileSize;
+  final String? attachmentId;
 
   const MedicalRecordItem({
     required this.id,
@@ -191,6 +192,7 @@ class MedicalRecordItem {
     this.patientName,
     this.originalFileName,
     this.fileSize,
+    this.attachmentId,
   });
 }
 

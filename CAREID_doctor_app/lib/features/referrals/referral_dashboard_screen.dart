@@ -245,8 +245,11 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
 
                   // 2. Main Scrollable Dashboard Content (Figma Node 10:3281)
                   Expanded(
-                    child: SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(),
+                    child: RefreshIndicator(
+                      color: const Color(0xFF28006D),
+                      onRefresh: _loadLiveReferrals,
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.only(bottom: 120),
                       child: Padding(
                         padding: const EdgeInsets.all(24),
@@ -266,6 +269,7 @@ class _ReferralDashboardScreenState extends State<ReferralDashboardScreen> {
                           ],
                         ),
                       ),
+                    ),
                     ),
                   ),
                 ],

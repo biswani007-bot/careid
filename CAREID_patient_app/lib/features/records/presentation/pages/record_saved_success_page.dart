@@ -212,6 +212,26 @@ class RecordSavedSuccessPage extends StatelessWidget {
                   GestureDetector(
                     key: const Key('record_saved_view_all_button'),
                     onTap: () {
+                      final args = ModalRoute.of(context)?.settings.arguments;
+                      if (args is Map &&
+                          args['returnToFamilySharedRecords'] == true &&
+                          (args['familyMemberId']?.toString().trim().isNotEmpty ??
+                              false)) {
+                        Navigator.of(context).pushNamedAndRemoveUntil(
+                          AppRoutes.sharedMedicalRecords,
+                          (route) => route.isFirst,
+                          arguments: {
+                            'familyMemberId': args['familyMemberId'].toString().trim(),
+                            if (args['memberName'] != null)
+                              'memberName': args['memberName'],
+                            if (args['relationship'] != null)
+                              'relationship': args['relationship'],
+                            if (args['photoUrl'] != null) 'photoUrl': args['photoUrl'],
+                            'originTabIndex': 1,
+                          },
+                        );
+                        return;
+                      }
                       Navigator.of(context).pushNamedAndRemoveUntil(
                         AppRoutes.recordDetailsHub,
                         (route) => route.isFirst,

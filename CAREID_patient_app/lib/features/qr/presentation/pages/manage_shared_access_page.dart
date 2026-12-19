@@ -20,7 +20,12 @@ import '../../../security/data/security_consent_service.dart';
 /// - Section: Recent Sessions
 /// - Unified Frosted Bottom Navigation Bar
 class ManageSharedAccessPage extends StatefulWidget {
-  const ManageSharedAccessPage({super.key});
+  final int originTabIndex;
+
+  const ManageSharedAccessPage({
+    super.key,
+    this.originTabIndex = 3,
+  });
 
   @override
   State<ManageSharedAccessPage> createState() => _ManageSharedAccessPageState();
@@ -234,9 +239,19 @@ class _ManageSharedAccessPageState extends State<ManageSharedAccessPage> {
       setModalState(() {
         loading = false;
         if (res.isSuccess && res.data != null) {
-          doctors = res.data!
-              .where((d) => (d['verificationStatus']?.toString().toUpperCase() ?? '') == 'VERIFIED')
-              .toList();
+          final seenIds = <String>{};
+          final uniqueVerified = <Map<String, dynamic>>[];
+          for (final d in res.data!) {
+            if ((d['verificationStatus']?.toString().toUpperCase() ?? '') != 'VERIFIED') {
+              continue;
+            }
+            final id = d['id']?.toString().trim() ?? '';
+            if (id.isNotEmpty && !seenIds.add(id)) {
+              continue;
+            }
+            uniqueVerified.add(d);
+          }
+          doctors = uniqueVerified;
         } else {
           errorMsg = res.errorMessage ?? 'Failed to load verified doctors';
         }
@@ -363,15 +378,38 @@ class _ManageSharedAccessPageState extends State<ManageSharedAccessPage> {
                                             final doc = doctors[i];
                                             final name = doc['fullName']?.toString() ?? 'Doctor';
                                             final spec = doc['primarySpecialization']?.toString() ?? 'General Practice';
+                                            final rawUser = doc['user'];
+                                            final photoUrl = doc['profilePhotoUrl']?.toString() ??
+                                                doc['avatarUrl']?.toString() ??
+                                                doc['profile_photo_url']?.toString() ??
+                                                (rawUser is Map
+                                                    ? (rawUser['avatarUrl'] ?? rawUser['profilePhotoUrl'])?.toString()
+                                                    : null);
                                             return Padding(
                                               padding: const EdgeInsets.symmetric(vertical: 8),
                                               child: Row(
                                                 children: [
-                                                  CircleAvatar(
-                                                    backgroundColor: const Color(0xFFE8DDFF),
-                                                    child: Text(
-                                                      name.isNotEmpty ? name[0].toUpperCase() : 'D',
-                                                      style: const TextStyle(color: Color(0xFF28006D)),
+                                                  Container(
+                                                    width: 40,
+                                                    height: 40,
+                                                    decoration: const BoxDecoration(
+                                                      color: Color(0xFFE8DDFF),
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                    child: ClipOval(
+                                                      child: CareIDAvatarImage(
+                                                        avatarUrl: photoUrl,
+                                                        width: 40,
+                                                        height: 40,
+                                                        fit: BoxFit.cover,
+                                                        placeholder: const Center(
+                                                          child: Icon(
+                                                            Icons.person,
+                                                            size: 22,
+                                                            color: Color(0xFF28006D),
+                                                          ),
+                                                        ),
+                                                      ),
                                                     ),
                                                   ),
                                                   const SizedBox(width: 12),
@@ -523,12 +561,15 @@ class _ManageSharedAccessPageState extends State<ManageSharedAccessPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
+      extendBody: true,
+      resizeToAvoidBottomInset: false,
       body: Stack(
         children: [
           // 1. Scrollable Main Content
-          SafeArea(
-            bottom: false,
-            child: SingleChildScrollView(
+          Positioned.fill(
+            child: SafeArea(
+              bottom: false,
+              child: SingleChildScrollView(
               physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.only(top: 72, bottom: 120),
               child: Center(
@@ -592,6 +633,7 @@ class _ManageSharedAccessPageState extends State<ManageSharedAccessPage> {
               ),
             ),
           ),
+          ),
 
           // 2. Fixed Top App Bar
           Positioned(
@@ -600,15 +642,11 @@ class _ManageSharedAccessPageState extends State<ManageSharedAccessPage> {
             right: 0,
             child: _buildTopAppBar(),
           ),
-
-          // 3. Persistent Unified Bottom Navigation Bar
-          const Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: CareIDBottomNavBar(currentIndex: 1),
-          ),
         ],
+      ),
+      // 3. Persistent Unified Bottom Navigation Bar anchored to physical screen bottom
+      bottomNavigationBar: CareIDBottomNavBar(
+        currentIndex: widget.originTabIndex,
       ),
     );
   }

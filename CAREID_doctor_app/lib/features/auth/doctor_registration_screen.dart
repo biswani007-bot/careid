@@ -57,7 +57,12 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
   List<Map<String, dynamic>> _specialties = [];
   List<Map<String, dynamic>> _facilities = [];
 
-  final Map<String, String> _uploadedDocs = {};
+  final Map<String, ({String name, Uint8List bytes})> _selectedDocs = {};
+  final Map<String, String> _docUploadState = {};
+  final Map<String, String> _docUploadErrors = {};
+  String? _registeredDoctorId;
+  String? _registrationUploadToken;
+  bool _photoUploaded = false;
   static const MethodChannel _filePickerChannel = MethodChannel(
     'com.careid.doctor/file_picker',
   );
@@ -155,11 +160,54 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
         'pickCredentialDocument',
       );
       if (picked == null || !mounted) return;
+      final fileName = picked['name']?.toString() ?? 'Selected file';
+      final rawBytes = picked['bytes'];
+      if (rawBytes is! Uint8List || rawBytes.isEmpty) {
+        _showSnack('Selected file could not be read.', isError: true);
+        return;
+      }
+      if (rawBytes.length > 10 * 1024 * 1024) {
+        _showSnack('File exceeds 10 MB limit.', isError: true);
+        return;
+      }
       setState(() {
-        _uploadedDocs[key] = picked['name']?.toString() ?? 'Selected file';
+        _selectedDocs[key] = (name: fileName, bytes: rawBytes);
+        _docUploadState[key] = 'selected';
+        _docUploadErrors.remove(key);
       });
     } catch (e) {
       _showSnack('Could not pick file: $e', isError: true);
+    }
+  }
+
+  Future<bool> _uploadSingleRegistrationDoc(String key) async {
+    final doc = _selectedDocs[key];
+    final doctorId = _registeredDoctorId;
+    final token = _registrationUploadToken;
+    if (doc == null || doctorId == null || token == null) return true;
+
+    setState(() {
+      _docUploadState[key] = 'uploading';
+      _docUploadErrors.remove(key);
+    });
+    try {
+      await DoctorService().uploadRegistrationDocument(
+        doctorId: doctorId,
+        registrationUploadToken: token,
+        documentType: key,
+        fileName: doc.name,
+        bytes: doc.bytes,
+      );
+      if (!mounted) return true;
+      setState(() => _docUploadState[key] = 'uploaded');
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+      setState(() {
+        _docUploadState[key] = 'failed';
+        _docUploadErrors[key] = e.toString().replaceFirst('Exception: ', '');
+      });
+      return false;
     }
   }
 
@@ -172,38 +220,79 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
 
     setState(() => _submitting = true);
     try {
-      final fullName =
-          'Dr. ${_firstNameCtrl.text.trim()} ${_lastNameCtrl.text.trim()}'.trim();
-      final body = <String, dynamic>{
-        'fullName': fullName,
-        'firstName': _firstNameCtrl.text.trim(),
-        'lastName': _lastNameCtrl.text.trim(),
-        'gender': _gender,
-        'dateOfBirth': _dobCtrl.text.trim(),
-        'registrationNumber': _licenseCtrl.text.trim(),
-        'licenseNumber': _licenseCtrl.text.trim(),
-        'medicalCouncil': _issuingBodyCtrl.text.trim(),
-        'licenseExpiryDate': _licenseExpiryCtrl.text.trim(),
-        'yearsOfExperience': int.tryParse(_experienceCtrl.text.trim()) ?? 0,
-        if (_practiceType != null) 'clinicalPracticeType': _practiceType,
-        if (_primarySpecialty != null) 'primarySpecialization': _primarySpecialty,
-        if (_additionalSpecialty != null)
-          'additionalSpecializations': [_additionalSpecialty],
-        if (_subSpecialtyCtrl.text.trim().isNotEmpty)
-          'subSpecialty': _subSpecialtyCtrl.text.trim(),
-        if (_primaryFacilityId != null) 'primaryFacilityId': _primaryFacilityId,
-        'department': _departmentCtrl.text.trim(),
-        'officeNumber': _officeNumberCtrl.text.trim(),
-        'email': _emailCtrl.text.trim(),
-        'phone': _selectedCountry.formatE164(_phoneCtrl.text),
-      };
+      if (_registeredDoctorId == null || _registrationUploadToken == null) {
+        final fullName =
+            'Dr. ${_firstNameCtrl.text.trim()} ${_lastNameCtrl.text.trim()}'.trim();
+        final body = <String, dynamic>{
+          'fullName': fullName,
+          'firstName': _firstNameCtrl.text.trim(),
+          'lastName': _lastNameCtrl.text.trim(),
+          'gender': _gender,
+          'dateOfBirth': _dobCtrl.text.trim(),
+          'registrationNumber': _licenseCtrl.text.trim(),
+          'licenseNumber': _licenseCtrl.text.trim(),
+          'medicalCouncil': _issuingBodyCtrl.text.trim(),
+          'licenseExpiryDate': _licenseExpiryCtrl.text.trim(),
+          'yearsOfExperience': int.tryParse(_experienceCtrl.text.trim()) ?? 0,
+          if (_practiceType != null) 'clinicalPracticeType': _practiceType,
+          if (_primarySpecialty != null) 'primarySpecialization': _primarySpecialty,
+          if (_additionalSpecialty != null)
+            'additionalSpecializations': [_additionalSpecialty],
+          if (_subSpecialtyCtrl.text.trim().isNotEmpty)
+            'subSpecialty': _subSpecialtyCtrl.text.trim(),
+          if (_primaryFacilityId != null) 'primaryFacilityId': _primaryFacilityId,
+          'department': _departmentCtrl.text.trim(),
+          'officeNumber': _officeNumberCtrl.text.trim(),
+          'email': _emailCtrl.text.trim(),
+          'phone': _selectedCountry.formatE164(_phoneCtrl.text),
+        };
 
-      await ApiClient().post(
-        '/doctors/self-register',
-        body: body,
-        requiresAuth: false,
-      );
+        final regRes = await ApiClient().post<Map<String, dynamic>>(
+          '/doctors/self-register',
+          body: body,
+          requiresAuth: false,
+          fromJsonT: (json) => Map<String, dynamic>.from(json as Map),
+        );
+        final regData = regRes.data ?? {};
+        _registeredDoctorId = regData['id']?.toString();
+        _registrationUploadToken = regData['registrationUploadToken']?.toString();
+      }
+
+      if (_profilePhotoFile != null &&
+          !_photoUploaded &&
+          _registeredDoctorId != null &&
+          _registrationUploadToken != null) {
+        try {
+          final bytes = await _profilePhotoFile!.readAsBytes();
+          final fileName = _profilePhotoFile!.path.split(Platform.pathSeparator).last;
+          await DoctorService().uploadRegistrationPhoto(
+            doctorId: _registeredDoctorId!,
+            registrationUploadToken: _registrationUploadToken!,
+            fileName: fileName,
+            bytes: bytes,
+          );
+          _photoUploaded = true;
+        } catch (e) {
+          _showSnack('Profile registered, but photo upload failed: $e', isError: true);
+        }
+      }
+
+      bool allDocsOk = true;
+      for (final key in _selectedDocs.keys.toList()) {
+        if (_docUploadState[key] == 'uploaded') continue;
+        final ok = await _uploadSingleRegistrationDoc(key);
+        if (!ok) allDocsOk = false;
+      }
+
       if (!mounted) return;
+      if (!allDocsOk) {
+        _showSnack(
+          'Profile created, but one or more documents failed to upload. Tap Retry or Submit again.',
+          isError: true,
+        );
+        return;
+      }
+
       Navigator.pushAndRemoveUntil(
         context,
         MaterialPageRoute(
@@ -641,13 +730,67 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
   }
 
   Widget _docPickerRow(String label, String key) {
-    final pickedName = _uploadedDocs[key];
+    final doc = _selectedDocs[key];
+    final state = _docUploadState[key];
+    final err = _docUploadErrors[key];
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: OutlinedButton.icon(
-        onPressed: () => _pickDocument(key),
-        icon: const Icon(Icons.upload_file_rounded),
-        label: Text(pickedName != null ? '$label: $pickedName' : label),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OutlinedButton.icon(
+            onPressed: state == 'uploading' ? null : () => _pickDocument(key),
+            icon: Icon(
+              state == 'uploaded'
+                  ? Icons.check_circle_outline
+                  : state == 'failed'
+                  ? Icons.error_outline
+                  : Icons.upload_file_rounded,
+              color: state == 'uploaded'
+                  ? const Color(0xFF006971)
+                  : state == 'failed'
+                  ? const Color(0xFFBA1A1A)
+                  : null,
+            ),
+            label: Text(
+              doc != null ? '$label: ${doc.name}' : label,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (state == 'uploading')
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: LinearProgressIndicator(minHeight: 2),
+            ),
+          if (state == 'uploaded')
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text(
+                'Uploaded (Pending Admin Verification)',
+                style: TextStyle(fontSize: 12, color: Color(0xFF006971)),
+              ),
+            ),
+          if (state == 'failed')
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      err ?? 'Upload failed',
+                      style: const TextStyle(fontSize: 12, color: Color(0xFFBA1A1A)),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _registeredDoctorId != null
+                        ? () => _uploadSingleRegistrationDoc(key)
+                        : null,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
+        ],
       ),
     );
   }

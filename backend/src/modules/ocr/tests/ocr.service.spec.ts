@@ -1,6 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { OCRJobService } from '../application/use-cases/ocr.service';
-import { NotFoundException, ConflictException } from '@nestjs/common';
+import { NotFoundException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { Logger } from 'nestjs-pino';
 import { OcrWorkerClient } from '../infrastructure/clients/ocr-worker.client';
 
@@ -13,6 +13,7 @@ const mockRepo = {
   findAttachmentById: jest.fn(),
   updateJobStatus: jest.fn(),
   softDeleteJob: jest.fn(),
+  softDeleteJobCascade: jest.fn(),
   createPage: jest.fn(),
   createExtractedField: jest.fn(),
   findExtractedFieldsByJobId: jest.fn(),
@@ -191,6 +192,54 @@ describe('OCRJobService (Phase 22)', () => {
       const res = await service.getDashboardStats();
       expect(res.totalJobs).toBe(150);
       expect(res.averageConfidence).toBe(0.92);
+    });
+  });
+
+  describe('OCR Job Soft Delete', () => {
+    it('should soft-delete an eligible pending OCR job via cascade', async () => {
+      mockRepo.findJobById.mockResolvedValue({
+        id: 'job-pending-1',
+        medicalAttachmentId: 'att-1',
+        submittedBy: mockUserId,
+        status: 'REVIEW_REQUIRED',
+      });
+      mockRepo.findAttachmentById.mockResolvedValue({
+        id: 'att-1',
+        medicalRecord: null,
+      });
+
+      const res = await service.softDeleteJob('job-pending-1', {
+        userId: mockUserId,
+        roles: ['PATIENT'],
+      });
+
+      expect(res.message).toContain('soft-deleted');
+      expect(mockRepo.softDeleteJobCascade).toHaveBeenCalledWith('job-pending-1');
+    });
+
+    it('should reject deleting an OCR job linked to a clinically verified record', async () => {
+      mockRepo.findJobById.mockResolvedValue({
+        id: 'job-verified-1',
+        medicalAttachmentId: 'att-2',
+        submittedBy: mockUserId,
+        status: 'COMPLETED',
+      });
+      mockRepo.findAttachmentById.mockResolvedValue({
+        id: 'att-2',
+        medicalRecord: {
+          id: 'rec-verified-1',
+          isDeleted: false,
+          isVerified: true,
+          status: 'FINAL',
+        },
+      });
+
+      await expect(
+        service.softDeleteJob('job-verified-1', {
+          userId: mockUserId,
+          roles: ['PATIENT'],
+        }),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });

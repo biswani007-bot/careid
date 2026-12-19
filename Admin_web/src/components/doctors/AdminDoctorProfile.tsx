@@ -25,6 +25,7 @@ import SuspendDoctorDialog from './SuspendDoctorDialog';
 import ResetDoctorPasswordDialog from './ResetDoctorPasswordDialog';
 import EditDoctorProfileDialog from './EditDoctorProfileDialog';
 import ViewDoctorDocDialog from './ViewDoctorDocDialog';
+import AuthenticatedDoctorAvatar from './AuthenticatedDoctorAvatar';
 
 // Authentic Assets from Figma Node 20:3002
 import iconVerifiedBadge from '../../assets/doctors/badge-verified.svg';
@@ -78,7 +79,7 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isSuspendOpen, setIsSuspendOpen] = useState(false);
   const [isResetOpen, setIsResetOpen] = useState(false);
-  const [viewingDocTitle, setViewingDocTitle] = useState<string | null>(null);
+  const [viewingDoc, setViewingDoc] = useState<any | null>(null);
 
   // Toast State
   const [snackbarMessage, setSnackbarMessage] = useState<string | null>(null);
@@ -389,25 +390,17 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
                   <div className="doctor-profile-card main-profile" data-node-id="20:3022">
                     {/* Avatar with Verified Badge */}
                     <div className="doctor-profile-avatar-wrapper" data-node-id="20:3048">
-                      {doctor.avatarUrl ? (
-                        <img
-                          src={doctor.avatarUrl}
-                          alt={doctor.name}
-                          className="doctor-profile-avatar-img"
-                          style={isSuspended ? { filter: 'grayscale(1)' } : undefined}
-                          data-node-id="20:3049"
-                        />
-                      ) : (
-                        <div
-                          className="doctor-profile-avatar-initials"
-                          style={{
-                            backgroundColor: doctor.avatarBg || '#edeef0',
-                            color: doctor.avatarColor || '#28006d',
-                          }}
-                        >
-                          {doctor.initials || 'DJ'}
-                        </div>
-                      )}
+                      <AuthenticatedDoctorAvatar
+                        src={doctor.avatarUrl}
+                        alt={doctor.name}
+                        initials={doctor.initials || 'DJ'}
+                        bg={doctor.avatarBg || '#edeef0'}
+                        color={doctor.avatarColor || '#28006d'}
+                        imgClassName="doctor-profile-avatar-img"
+                        imgStyle={isSuspended ? { filter: 'grayscale(1)' } : undefined}
+                        initialsClassName="doctor-profile-avatar-initials"
+                        dataNodeId="20:3049"
+                      />
 
                       {/* Green Verified Check Badge on Avatar */}
                       {isVerified && (
@@ -764,84 +757,48 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
                       {/* Documents List */}
                       <div className="doctor-profile-docs-list" data-node-id="20:3165">
                         {attachedDocs && attachedDocs.length > 0 ? (
-                          attachedDocs.map((doc: any, idx: number) => (
-                            <div key={doc.id || idx} className="doctor-profile-doc-item">
-                              <div className="doctor-profile-doc-left">
-                                <div className="doctor-profile-doc-icon">
-                                  <img src={iconMedLicense} alt="" />
+                          attachedDocs.map((doc: any, idx: number) => {
+                            const docTitle = doc.documentType
+                              ? doc.documentType.replace(/_/g, ' ')
+                              : 'Credential Document';
+                            return (
+                              <div key={doc.id || idx} className="doctor-profile-doc-item">
+                                <div className="doctor-profile-doc-left">
+                                  <div className="doctor-profile-doc-icon">
+                                    <img
+                                      src={
+                                        doc.documentType === 'GOVERNMENT_ID'
+                                          ? iconIdentityDoc
+                                          : doc.documentType === 'AFFILIATION_LETTER'
+                                          ? iconAffiliationDoc
+                                          : iconMedLicense
+                                      }
+                                      alt=""
+                                    />
+                                  </div>
+                                  <div className="flex flex-col min-w-0">
+                                    <span className="doctor-profile-doc-name">{docTitle}</span>
+                                    {doc.fileName && (
+                                      <span className="text-[11px] text-[#494552] truncate">
+                                        {doc.fileName}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
-                                <span className="doctor-profile-doc-name">
-                                  {doc.documentType ? doc.documentType.replace(/_/g, ' ') : 'Credential Document'}
-                                </span>
+                                <button
+                                  type="button"
+                                  className="doctor-profile-doc-view-btn"
+                                  onClick={() => setViewingDoc(doc)}
+                                >
+                                  {t('doctors.profile.documentVerification.view', 'View')}
+                                </button>
                               </div>
-                              <button
-                                type="button"
-                                className="doctor-profile-doc-view-btn"
-                                onClick={() => setViewingDocTitle(doc.documentType ? doc.documentType.replace(/_/g, ' ') : 'Credential Document')}
-                              >
-                                {t('doctors.profile.documentVerification.view', 'View')}
-                              </button>
-                            </div>
-                          ))
+                            );
+                          })
                         ) : (
-                          <>
-                            <div className="doctor-profile-doc-item" data-node-id="20:3166">
-                              <div className="doctor-profile-doc-left" data-node-id="20:3167">
-                                <div className="doctor-profile-doc-icon" data-node-id="20:3168">
-                                  <img src={iconMedLicense} alt="" />
-                                </div>
-                                <span className="doctor-profile-doc-name" data-node-id="20:3171">
-                                  {t('doctors.profile.documentVerification.medicalLicense', 'Medical License')}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                className="doctor-profile-doc-view-btn"
-                                onClick={() => setViewingDocTitle(t('doctors.profile.documentVerification.medicalLicense', 'Medical License'))}
-                                data-node-id="20:3172"
-                              >
-                                {t('doctors.profile.documentVerification.view', 'View')}
-                              </button>
-                            </div>
-
-                            <div className="doctor-profile-doc-item" data-node-id="20:3174">
-                              <div className="doctor-profile-doc-left" data-node-id="20:3175">
-                                <div className="doctor-profile-doc-icon" data-node-id="20:3176">
-                                  <img src={iconIdentityDoc} alt="" />
-                                </div>
-                                <span className="doctor-profile-doc-name" data-node-id="20:3179">
-                                  {t('doctors.profile.documentVerification.identityDoc', 'Identity Doc')}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                className="doctor-profile-doc-view-btn"
-                                onClick={() => setViewingDocTitle(t('doctors.profile.documentVerification.identityDoc', 'Identity Doc'))}
-                                data-node-id="20:3180"
-                              >
-                                {t('doctors.profile.documentVerification.view', 'View')}
-                              </button>
-                            </div>
-
-                            <div className="doctor-profile-doc-item" data-node-id="20:3182">
-                              <div className="doctor-profile-doc-left" data-node-id="20:3183">
-                                <div className="doctor-profile-doc-icon" data-node-id="20:3184">
-                                  <img src={iconAffiliationDoc} alt="" />
-                                </div>
-                                <span className="doctor-profile-doc-name" data-node-id="20:3187">
-                                  {t('doctors.profile.documentVerification.affiliationLetter', 'Affiliation Letter')}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                className="doctor-profile-doc-view-btn"
-                                onClick={() => setViewingDocTitle(t('doctors.profile.documentVerification.affiliationLetter', 'Affiliation Letter'))}
-                                data-node-id="20:3188"
-                              >
-                                {t('doctors.profile.documentVerification.view', 'View')}
-                              </button>
-                            </div>
-                          </>
+                          <div className="py-4 px-3 rounded-xl bg-[#f8f9fb] border border-[#e1e2e4] text-xs text-[#494552] text-center">
+                            {t('doctors.profile.documentVerification.empty', 'No documents uploaded yet.')}
+                          </div>
                         )}
                       </div>
 
@@ -926,10 +883,11 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
           />
 
           <ViewDoctorDocDialog
-            isOpen={!!viewingDocTitle}
-            docTitle={viewingDocTitle || ''}
+            isOpen={!!viewingDoc}
+            doctorId={doctor.id}
+            doc={viewingDoc}
             doctorName={doctor.name}
-            onClose={() => setViewingDocTitle(null)}
+            onClose={() => setViewingDoc(null)}
           />
         </>
       )}

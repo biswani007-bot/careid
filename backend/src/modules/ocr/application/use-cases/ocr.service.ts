@@ -161,6 +161,45 @@ export class OCRJobService {
     return this.mapJob(job);
   }
 
+  async softDeleteJob(id: string, caller?: any): Promise<{ message: string }> {
+    const job = await this.validateJobAccess(id, caller);
+
+    const attachment =
+      job.medicalAttachmentId &&
+      typeof this.ocrRepository.findAttachmentById === 'function'
+        ? await this.ocrRepository.findAttachmentById(job.medicalAttachmentId)
+        : null;
+
+    if (attachment?.medicalRecord && !attachment.medicalRecord.isDeleted) {
+      const rec = attachment.medicalRecord;
+      if (rec.status === 'ARCHIVED') {
+        throw new ForbiddenException(
+          'Archived clinical records are retained and cannot be deleted.',
+        );
+      }
+      if (rec.isVerified === true || rec.sourceType === 'Prescribed by Doctor') {
+        throw new ForbiddenException(
+          'Doctor-authored or clinically verified records cannot be deleted.',
+        );
+      }
+    }
+
+    if (typeof this.ocrRepository.softDeleteJobCascade === 'function') {
+      await this.ocrRepository.softDeleteJobCascade(id);
+    } else {
+      await this.ocrRepository.softDeleteJob(id);
+    }
+
+    await this.ocrRepository.createAuditLog({
+      ocrJobId: id,
+      action: 'OCR_JOB_DELETED',
+      performedBy: caller?.userId || caller?.id || 'SYSTEM',
+      details: `Soft-deleted OCR job ${id}`,
+    });
+
+    return { message: 'OCR job soft-deleted successfully' };
+  }
+
   async getJobText(id: string, caller?: any): Promise<{ text: string }> {
     await this.validateJobAccess(id, caller);
     const pages = await this.ocrRepository.findPagesByJobId(id);

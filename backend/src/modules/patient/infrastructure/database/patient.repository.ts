@@ -325,6 +325,7 @@ export class PatientRepository implements IPatientRepository {
           patientProfileId: profileId,
           isDeleted: false,
           familyMemberId,
+          petId: null,
         },
         include: { encounters: true },
       }),

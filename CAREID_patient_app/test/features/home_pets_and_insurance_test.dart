@@ -111,4 +111,59 @@ void main() {
     expect(find.text('12 / 2028'), findsOneWidget);
     expect(find.text('No Insurance Added Yet'), findsNothing);
   });
+
+  testWidgets('InsuranceDashboardPage hides PENDING VERIFICATION badge while preserving Health, OCR, and delete icon', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    MockInsuranceRepository.instance.updatePrimaryPolicy(
+      const InsurancePolicy(
+        id: 'pol-pending-1',
+        providerName: 'Apollo Munich Health',
+        memberName: 'Priya Nair',
+        policyNumber: 'POL-556677',
+        groupNumber: 'GRP-1',
+        payerId: 'PAYER-1',
+        rxBin: '',
+        rxPcn: '',
+        rxGroup: '',
+        planType: 'Health',
+        insuranceType: 'Health',
+        effectiveDate: 'Jan 01, 2026',
+        expiryDate: '12 / 2027',
+        deductibleAnnual: '\$0',
+        totalBenefitsUsed: 0,
+        totalBenefitsMax: 5000,
+        inpatientCoveragePercent: 80,
+        prescriptionCoveragePercent: 80,
+        isVerified: false,
+        verificationStatus: 'PENDING',
+        ocrStatus: 'APPROVED',
+        status: 'Pending',
+        emergencyPhone: '',
+      ),
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: InsuranceDashboardPage(),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.text('PENDING VERIFICATION'), findsNothing);
+    expect(find.text('Health'), findsOneWidget);
+    expect(find.text('Apollo Munich Health'), findsOneWidget);
+    expect(find.text('Priya Nair'), findsOneWidget);
+    expect(find.text('POL-556677'), findsOneWidget);
+    expect(find.text('12 / 2027'), findsOneWidget);
+    expect(find.text('Document OCR: Approved'), findsOneWidget);
+    expect(find.byIcon(Icons.delete_outline), findsOneWidget);
+    expect(find.text('Coverage Summary'), findsNothing);
+    expect(find.text('Explore Network Providers'), findsNothing);
+    expect(find.text('Quick Actions'), findsOneWidget);
+  });
 }

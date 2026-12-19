@@ -679,8 +679,12 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
 
                     // Scrollable Cards List
                     Expanded(
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.fromLTRB(
+                      child: RefreshIndicator(
+                        color: const Color(0xFF28006D),
+                        onRefresh: () => _loadPatientData(patient),
+                        child: SingleChildScrollView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: EdgeInsets.fromLTRB(
                           horizontalPad,
                           16,
                           horizontalPad,
@@ -722,6 +726,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                             ),
                           ),
                         ),
+                      ),
                       ),
                     ),
                   ],
@@ -3508,44 +3513,45 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                     ],
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isActive
-                        ? const Color(0xFF76F1FF)
-                        : const Color(0xFFEDEEEF),
-                    borderRadius: BorderRadius.circular(9999),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.check_circle_outline_rounded,
-                        size: 13,
-                        color: isActive
-                            ? const Color(0xFF006D76)
-                            : const Color(0xFF494552),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        status,
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 0.5,
-                          height: 16 / 12,
+                if (status.trim().toUpperCase() != 'DRAFT')
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isActive
+                          ? const Color(0xFF76F1FF)
+                          : const Color(0xFFEDEEEF),
+                      borderRadius: BorderRadius.circular(9999),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.check_circle_outline_rounded,
+                          size: 13,
                           color: isActive
                               ? const Color(0xFF006D76)
                               : const Color(0xFF494552),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 4),
+                        Text(
+                          status,
+                          style: TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            letterSpacing: 0.5,
+                            height: 16 / 12,
+                            color: isActive
+                                ? const Color(0xFF006D76)
+                                : const Color(0xFF494552),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
               ],
             ),
             Builder(

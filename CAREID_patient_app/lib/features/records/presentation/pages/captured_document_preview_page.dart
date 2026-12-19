@@ -37,6 +37,13 @@ class _CapturedDocumentPreviewPageState extends State<CapturedDocumentPreviewPag
   String? _petCategory;
   bool _fromOnboarding = false;
   bool _isLoading = true;
+  String? _recipientType;
+  String? _familyMemberId;
+  String? _memberName;
+  String? _relationship;
+  String? _photoUrl;
+  bool _lockOwner = false;
+  bool _returnToFamilySharedRecords = false;
 
   @override
   void initState() {
@@ -65,6 +72,13 @@ class _CapturedDocumentPreviewPageState extends State<CapturedDocumentPreviewPag
         _subcategory = args['subcategory'] as String? ?? args['subCategory'] as String?;
         _petCategory = args['petCategory'] as String?;
         _fromOnboarding = args['fromOnboarding'] == true;
+        _recipientType = args['recipientType']?.toString();
+        _familyMemberId = args['familyMemberId']?.toString();
+        _memberName = args['memberName']?.toString();
+        _relationship = args['relationship']?.toString();
+        _photoUrl = args['photoUrl']?.toString();
+        _lockOwner = args['lockOwner'] == true;
+        _returnToFamilySharedRecords = args['returnToFamilySharedRecords'] == true;
       }
     }
 
@@ -141,6 +155,13 @@ class _CapturedDocumentPreviewPageState extends State<CapturedDocumentPreviewPag
           'category': _category,
           'subCategory': _subcategory,
           if (_petCategory != null && _petCategory!.trim().isNotEmpty) 'petCategory': _petCategory,
+          if (_recipientType != null && _recipientType!.trim().isNotEmpty) 'recipientType': _recipientType,
+          if (_familyMemberId != null && _familyMemberId!.trim().isNotEmpty) 'familyMemberId': _familyMemberId,
+          if (_memberName != null && _memberName!.trim().isNotEmpty) 'memberName': _memberName,
+          if (_relationship != null && _relationship!.trim().isNotEmpty) 'relationship': _relationship,
+          if (_photoUrl != null && _photoUrl!.trim().isNotEmpty) 'photoUrl': _photoUrl,
+          if (_lockOwner) 'lockOwner': true,
+          if (_returnToFamilySharedRecords) 'returnToFamilySharedRecords': true,
           'isDirectScan': true,
         },
       );

@@ -312,8 +312,11 @@ class _DoctorNotificationCenterScreenState
 
                   // 2. Main Scrollable Content
                   Expanded(
-                    child: SingleChildScrollView(
-                      physics: const AlwaysScrollableScrollPhysics(),
+                    child: RefreshIndicator(
+                      color: const Color(0xFF28006D),
+                      onRefresh: _fetchLiveNotifications,
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
                       padding: const EdgeInsets.fromLTRB(24, 24, 24, 130),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -365,6 +368,7 @@ class _DoctorNotificationCenterScreenState
                           ],
                         ],
                       ),
+                    ),
                     ),
                   ),
                 ],

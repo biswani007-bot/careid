@@ -114,9 +114,18 @@ class ApiConstants {
   static const String doctorsStatistics = '/doctors/statistics';
 
   static String doctorById(String id) => '/doctors/$id';
+  static String doctorPhoto(String id) => '/doctors/$id/photo';
   static String doctorSlots(String id) => '/doctors/$id/slots';
   static String doctorDocuments(String id) => '/doctors/$id/documents';
   static String doctorDocumentUpload(String id) => '/doctors/$id/documents/upload';
+  static String doctorDocumentFile(String id, String docId, {bool download = false}) =>
+      '/doctors/$id/documents/$docId/file${download ? '?download=1' : ''}';
+  static String doctorCredentialUpdateRequest(String id) =>
+      '/doctors/$id/credential-update-request';
+  static String selfRegisterDocumentUpload(String id) =>
+      '/doctors/self-register/$id/documents/upload';
+  static String selfRegisterPhoto(String id) =>
+      '/doctors/self-register/$id/photo';
   static String doctorHistory(String id) => '/doctors/$id/history';
 
   // Doctor - Patient Clinical Records & Encounters

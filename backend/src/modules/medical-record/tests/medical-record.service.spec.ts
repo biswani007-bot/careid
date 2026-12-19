@@ -1022,4 +1022,92 @@ describe('MedicalRecordService', () => {
       expect(mockRepo.createRecord).not.toHaveBeenCalled();
     });
   });
+
+  describe('softDeleteRecord', () => {
+    it('should soft-delete an authorized patient-uploaded record and write audit log', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findRecordById.mockResolvedValue({
+        id: mockRecordId,
+        patientProfileId: mockProfileId,
+        createdById: mockUserId,
+        status: 'DRAFT',
+        isVerified: false,
+        sourceType: 'Uploaded by Patient',
+      });
+      mockRepo.softDeleteRecord.mockResolvedValue({ id: mockRecordId, isDeleted: true });
+      mockRepo.createAuditLog.mockResolvedValue({});
+
+      const result = await service.softDeleteRecord(mockUserId, mockRecordId);
+
+      expect(result).toEqual({ message: 'Medical record soft-deleted successfully' });
+      expect(mockRepo.softDeleteRecord).toHaveBeenCalledWith(mockRecordId);
+      expect(mockRepo.createAuditLog).toHaveBeenCalledWith({
+        medicalRecordId: mockRecordId,
+        action: 'SOFT_DELETED',
+        performedBy: mockUserId,
+      });
+    });
+
+    it('should reject deletion when record does not exist', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findRecordById.mockResolvedValue(null);
+
+      await expect(service.softDeleteRecord(mockUserId, 'missing-id')).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockRepo.softDeleteRecord).not.toHaveBeenCalled();
+    });
+
+    it('should reject cross-patient deletion', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findRecordById.mockResolvedValue({
+        id: mockRecordId,
+        patientProfileId: 'other-profile-id',
+        createdById: 'other-user-id',
+        status: 'DRAFT',
+        isVerified: false,
+        sourceType: 'Uploaded by Patient',
+      });
+
+      await expect(service.softDeleteRecord(mockUserId, mockRecordId)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockRepo.softDeleteRecord).not.toHaveBeenCalled();
+    });
+
+    it('should reject deletion of doctor-authored or clinically verified records', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findRecordById.mockResolvedValue({
+        id: mockRecordId,
+        patientProfileId: mockProfileId,
+        createdById: 'doctor-user-1',
+        doctorId: 'doctor-profile-1',
+        status: 'FINALIZED',
+        isVerified: true,
+        sourceType: 'Prescribed by Doctor',
+      });
+
+      await expect(service.softDeleteRecord(mockUserId, mockRecordId)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockRepo.softDeleteRecord).not.toHaveBeenCalled();
+    });
+
+    it('should reject deletion of archived clinical records', async () => {
+      mockRepo.findProfileByUserId.mockResolvedValue({ id: mockProfileId });
+      mockRepo.findRecordById.mockResolvedValue({
+        id: mockRecordId,
+        patientProfileId: mockProfileId,
+        createdById: mockUserId,
+        status: 'ARCHIVED',
+        isVerified: false,
+        sourceType: 'Uploaded by Patient',
+      });
+
+      await expect(service.softDeleteRecord(mockUserId, mockRecordId)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(mockRepo.softDeleteRecord).not.toHaveBeenCalled();
+    });
+  });
 });

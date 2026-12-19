@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import '../../../../core/network/api_client.dart';
 import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/session/session_manager.dart';
@@ -18,6 +17,7 @@ import 'package:care_id_patient_app/features/records/data/health_records_service
 import 'package:care_id_patient_app/features/records/data/records_sync_tracker.dart';
 
 import '../models/record_detail_data.dart';
+import '../widgets/record_delete_helper.dart';
 import '../widgets/records_filter_modal.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 
@@ -36,7 +36,9 @@ import '../../../../core/state/app_data_sync_manager.dart';
 /// - Floating Action Button (+ FAB in #006971)
 /// - Docked unified CareID Bottom Navigation Bar
 class MedicalRecordsPage extends StatefulWidget {
-  const MedicalRecordsPage({super.key});
+  final List<RecordDetailData>? testRecords;
+
+  const MedicalRecordsPage({super.key, this.testRecords});
 
   @override
   State<MedicalRecordsPage> createState() => _MedicalRecordsPageState();
@@ -58,6 +60,40 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
   bool _isLoadingFuture = false;
   String? _loadError;
   String? _partialLoadWarning;
+  final Set<String> _deletingRecordIds = {};
+
+  Future<void> _handleDeleteRecord(RecordDetailData rec) async {
+    final ocrJobId = rec.ocrJobId ?? '';
+    final deleteKey = rec.id.isNotEmpty ? rec.id : ocrJobId;
+    if (deleteKey.isEmpty || _deletingRecordIds.contains(deleteKey)) return;
+    setState(() => _deletingRecordIds.add(deleteKey));
+    final deleted = await confirmAndDeleteRecord(
+      context: context,
+      onConfirmDelete: () =>
+          HealthRecordsService.instance.deleteRecordOrOcrJob(rec),
+    );
+    if (!mounted) return;
+    setState(() {
+      _deletingRecordIds.remove(deleteKey);
+      if (deleted) {
+        _backendRecords.removeWhere(
+          (r) =>
+              (rec.id.isNotEmpty && r.id == rec.id) ||
+              (ocrJobId.isNotEmpty && (r.ocrJobId ?? '') == ocrJobId),
+        );
+        HealthRecordsService.instance.setCachedMedicalRecords(
+          _currentSubjectKey(),
+          _backendRecords,
+        );
+      }
+    });
+    if (deleted) {
+      DemoPatientProfileStore.instance.loadFromBackend();
+      DemoPatientProfileStore.instance.loadDashboardFromBackend();
+      AppDataSyncManager.instance.notifyRecordsUpdated();
+      await _loadRecords();
+    }
+  }
 
   String _currentSubjectKey() {
     final uid = SessionManager.instance.userId;
@@ -69,13 +105,17 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
   @override
   void initState() {
     super.initState();
-    final cached = HealthRecordsService.instance.getCachedMedicalRecords(
-      _currentSubjectKey(),
-    );
-    if (cached != null) {
-      _backendRecords = List<RecordDetailData>.from(cached);
-    } else if (!HealthRecordsService.isTestMode) {
-      _isLoading = true;
+    if (widget.testRecords != null) {
+      _backendRecords = List<RecordDetailData>.from(widget.testRecords!);
+    } else {
+      final cached = HealthRecordsService.instance.getCachedMedicalRecords(
+        _currentSubjectKey(),
+      );
+      if (cached != null) {
+        _backendRecords = List<RecordDetailData>.from(cached);
+      } else if (!HealthRecordsService.isTestMode) {
+        _isLoading = true;
+      }
     }
     RecordsSyncTracker.instance.loadPersistedSync(RecordsSyncTracker.datasetMedical);
     _loadRecords();
@@ -93,37 +133,15 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
     required List<RecordDetailData> baseRecords,
     required List<Map<String, dynamic>>? ocrJobs,
     String? patientName,
+    bool baseRecordsLoaded = true,
   }) {
-    final combined = List<RecordDetailData>.from(baseRecords);
-    if (ocrJobs != null) {
-      final existingRecordIds = combined
-          .map((r) => r.id)
-          .where((id) => id.isNotEmpty)
-          .toSet();
-      final existingAttachmentIds = combined
-          .expand((r) => r.attachments)
-          .map((a) => a.id ?? '')
-          .where((id) => id.isNotEmpty)
-          .toSet();
-      for (final job in ocrJobs) {
-        final pubId = job['publishedMedicalRecordId']?.toString() ?? '';
-        final attId = job['medicalAttachmentId']?.toString() ?? '';
-        if ((pubId.isNotEmpty && existingRecordIds.contains(pubId)) ||
-            (attId.isNotEmpty && existingAttachmentIds.contains(attId))) {
-          continue;
-        }
-        final mapped = RecordDetailData.fromOcrJobJson(
-          job,
-          patientName: patientName,
-        );
-        if (mapped == null) continue;
-        final catUpper = mapped.category.toUpperCase();
-        if (catUpper == 'DENTAL' || catUpper == 'VISION' || catUpper == 'PET') {
-          continue;
-        }
-        combined.add(mapped);
-      }
-    }
+    final combined = HealthRecordsService.mergeAndDeduplicateRecords(
+      baseRecords: baseRecords,
+      ocrJobs: ocrJobs,
+      patientName: patientName,
+      baseRecordsLoaded: baseRecordsLoaded,
+      excludeOcrCategoriesUpper: const {'DENTAL', 'VISION', 'PET'},
+    );
     combined.sort((a, b) {
       final da =
           a.sortTimestamp ??
@@ -184,6 +202,7 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
         baseRecords: primaryBase,
         ocrJobs: uploadsRes.isSuccess ? uploadsRes.data : null,
         patientName: patientName,
+        baseRecordsLoaded: recRes.isSuccess,
       );
 
       if (recRes.isSuccess) {
@@ -214,6 +233,7 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
         baseRecords: fullBase,
         ocrJobs: uploadsRes.isSuccess ? uploadsRes.data : null,
         patientName: patientName,
+        baseRecordsLoaded: recRes.isSuccess,
       );
 
       final failedSources = <String>[
@@ -226,6 +246,9 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
         HealthRecordsService.instance.setCachedMedicalRecords(
           _currentSubjectKey(),
           fullCombined,
+        );
+        DemoPatientProfileStore.instance.updateRecordCounts(
+          medical: fullCombined.length,
         );
       }
 
@@ -322,99 +345,13 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
     Navigator.of(context).pushNamed(AppRoutes.recordDetail, arguments: data);
   }
 
-  void _showNewRecordModal() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Add Medical Record',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF28006D),
-                ),
-              ),
-              const SizedBox(height: 16),
-              ListTile(
-                leading: const Icon(
-                  Icons.picture_as_pdf_rounded,
-                  color: Color(0xFF28006D),
-                ),
-                title: Text(
-                  'Import Lab Report PDF',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                subtitle: Text(
-                  'Select PDF document from storage',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    color: Colors.grey.shade600,
-                  ),
-                ),
-                onTap: () async {
-                  Navigator.pop(context);
-                  final res = await DocumentPickerHelper.instance.pickDocument(
-                    allowedExtensions: ['pdf'],
-                  );
-                  if (!mounted) return;
-                  if (res.isCancelled) return;
-                  if (res.errorMessage != null) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(res.errorMessage!),
-                        backgroundColor: Colors.red.shade700,
-                      ),
-                    );
-                    return;
-                  }
-                  if (res.document != null) {
-                    Navigator.of(context).pushNamed(
-                      AppRoutes.uploadMedicalRecord,
-                      arguments: {
-                        'fileBytes': res.document!.bytes,
-                        'filename': res.document!.name,
-                        'mimeType': res.document!.mimeType,
-                        'category': 'GENERAL_MEDICAL',
-                        'subCategory': 'Lab Report',
-                        'title': res.document!.name,
-                      },
-                    );
-                  }
-                },
-              ),
-              ListTile(
-                leading: const Icon(
-                  Icons.document_scanner_rounded,
-                  color: Color(0xFF00696B),
-                ),
-                title: Text(
-                  'Scan / Upload Health Record',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                onTap: () {
-                  Navigator.pop(context);
-                  Navigator.of(context)
-                      .pushNamed(AppRoutes.uploadMedicalRecord);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+  void _openUploadMedicalRecord() {
+    Navigator.of(context).pushNamed(
+      AppRoutes.uploadMedicalRecord,
+      arguments: const {
+        'category': 'GENERAL_MEDICAL',
+        'recipientType': 'SELF',
+      },
     );
   }
 
@@ -543,15 +480,14 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                         ),
                       )
                     // Live Backend Records
-                    else if (!HealthRecordsService.isTestMode &&
+                    else if ((widget.testRecords != null ||
+                            !HealthRecordsService.isTestMode) &&
                         _filteredRecords.isNotEmpty) ...[
                       ..._filteredRecords.map(
                         (rec) => Padding(
                           padding: const EdgeInsets.only(bottom: 14),
                           child: _buildRecordArticle(
-                            tag: rec.isAmbiguousOwnership
-                                ? 'OWNERSHIP UNVERIFIED'
-                                : rec.category.toUpperCase(),
+                            tag: rec.category.toUpperCase(),
                             tagBgColor:
                                 rec.category.toLowerCase().contains('prescrip')
                                 ? const Color(0xFFE8DDFF)
@@ -570,6 +506,12 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                             actionLabel: rec.isOcrPendingItem
                                 ? 'View Scan'
                                 : 'View Details',
+                            onDelete: (rec.id.isNotEmpty || (rec.ocrJobId ?? '').isNotEmpty)
+                                ? () => _handleDeleteRecord(rec)
+                                : null,
+                            isDeleting: _deletingRecordIds.contains(
+                              rec.id.isNotEmpty ? rec.id : (rec.ocrJobId ?? ''),
+                            ),
                             onTap: () => _navigateToRecordDetails(rec),
                           ),
                         ),
@@ -621,7 +563,7 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
             bottom: 24,
             child: GestureDetector(
               key: const Key('medical_records_fab'),
-              onTap: _showNewRecordModal,
+              onTap: _openUploadMedicalRecord,
               behavior: HitTestBehavior.opaque,
               child: Container(
                 width: 56,
@@ -1228,6 +1170,8 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
     required String doctor,
     String? statusBadgeLabel,
     required String actionLabel,
+    VoidCallback? onDelete,
+    bool isDeleting = false,
     required VoidCallback onTap,
   }) {
     return GestureDetector(
@@ -1305,84 +1249,6 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                                       ),
                                     ),
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          (statusBadgeLabel == null ||
-                                              statusBadgeLabel ==
-                                                  'Clinician Verified' ||
-                                              statusBadgeLabel == 'Finalized' ||
-                                              statusBadgeLabel ==
-                                                  'Active Prescription')
-                                          ? const Color(0xFF56F5F8)
-                                          : (statusBadgeLabel == 'Rejected'
-                                                ? const Color(0xFFFCE8E6)
-                                                : statusBadgeLabel ==
-                                                      'Needs Correction'
-                                                ? const Color(0xFFFFF4E5)
-                                                : statusBadgeLabel == 'Approved'
-                                                ? const Color(0xFFE6F4EA)
-                                                : statusBadgeLabel ==
-                                                      'Patient Uploaded'
-                                                ? const Color(0xFFF1F5F9)
-                                                : const Color(0xFFEDE7F6)),
-                                      borderRadius: BorderRadius.circular(9999),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (statusBadgeLabel == null ||
-                                            statusBadgeLabel ==
-                                                'Clinician Verified' ||
-                                            statusBadgeLabel == 'Finalized' ||
-                                            statusBadgeLabel ==
-                                                'Active Prescription') ...[
-                                          SvgPicture.asset(
-                                            'assets/icons/record_verified_shield.svg',
-                                            width: 11,
-                                            height: 11,
-                                          ),
-                                          const SizedBox(width: 4),
-                                        ],
-                                        Text(
-                                          statusBadgeLabel ??
-                                              'Clinician Verified',
-                                          style: GoogleFonts.plusJakartaSans(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w600,
-                                            color:
-                                                (statusBadgeLabel == null ||
-                                                    statusBadgeLabel ==
-                                                        'Clinician Verified' ||
-                                                    statusBadgeLabel ==
-                                                        'Finalized' ||
-                                                    statusBadgeLabel ==
-                                                        'Active Prescription')
-                                                ? const Color(0xFF006E70)
-                                                : (statusBadgeLabel ==
-                                                          'Rejected'
-                                                      ? const Color(0xFFBA1A1A)
-                                                      : statusBadgeLabel ==
-                                                            'Needs Correction'
-                                                      ? const Color(0xFFB45309)
-                                                      : statusBadgeLabel ==
-                                                            'Approved'
-                                                      ? const Color(0xFF0F6D3F)
-                                                      : statusBadgeLabel ==
-                                                            'Patient Uploaded'
-                                                      ? const Color(0xFF475569)
-                                                      : const Color(
-                                                          0xFF4F319C,
-                                                        )),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
                                 ],
                               ),
                             ),
@@ -1395,6 +1261,13 @@ class _MedicalRecordsPageState extends State<MedicalRecordsPage> {
                                 color: const Color(0xFF7A7583),
                               ),
                             ),
+                            if (onDelete != null) ...[
+                              const SizedBox(width: 6),
+                              RecordCardDeleteButton(
+                                onPressed: onDelete,
+                                isDeleting: isDeleting,
+                              ),
+                            ],
                           ],
                         ),
 

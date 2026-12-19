@@ -687,7 +687,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
             <FileText size={18} />
           </span>
           <span className="sidebar-nav-label">
-            CMS Content
+            Website Content
           </span>
         </button>
 

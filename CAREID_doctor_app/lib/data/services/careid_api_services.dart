@@ -441,6 +441,190 @@ class DoctorService {
     return DoctorDocumentItem.fromJson(data);
   }
 
+  /// Validates image magic bytes for JPG, JPEG, and PNG uploads.
+  static ({String mimeType, String ext}) detectAllowedImageFormat(
+    Uint8List bytes,
+    String fileName,
+  ) {
+    final lower = fileName.trim().toLowerCase();
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return (
+        mimeType: 'image/jpeg',
+        ext: lower.endsWith('.jpeg') ? 'jpeg' : 'jpg',
+      );
+    }
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes[4] == 0x0D &&
+        bytes[5] == 0x0A &&
+        bytes[6] == 0x1A &&
+        bytes[7] == 0x0A) {
+      return (mimeType: 'image/png', ext: 'png');
+    }
+    throw Exception('Only JPG, JPEG and PNG image files are supported.');
+  }
+
+  /// Upload a verification document during pending doctor self-registration.
+  /// POST /api/v1/doctors/self-register/:id/documents/upload
+  Future<DoctorDocumentItem> uploadRegistrationDocument({
+    required String doctorId,
+    required String registrationUploadToken,
+    required String documentType,
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    final uri = Uri.parse(
+      '${ApiConstants.baseUrl}/doctors/self-register/$doctorId/documents/upload',
+    );
+    final request = http.MultipartRequest('POST', uri)
+      ..headers['x-registration-token'] = registrationUploadToken
+      ..fields['documentType'] = documentType
+      ..files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: fileName,
+        ),
+      );
+    final streamed = await request.send();
+    final respBody = await streamed.stream.bytesToString();
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      String errMsg = 'Upload failed (HTTP ${streamed.statusCode})';
+      try {
+        final decoded = jsonDecode(respBody);
+        if (decoded is Map<String, dynamic> && decoded['message'] != null) {
+          errMsg = decoded['message'].toString();
+        }
+      } catch (_) {}
+      throw Exception(errMsg);
+    }
+    final decoded = jsonDecode(respBody);
+    final data = (decoded is Map<String, dynamic> && decoded['data'] is Map<String, dynamic>)
+        ? decoded['data'] as Map<String, dynamic>
+        : (decoded is Map<String, dynamic> ? decoded : <String, dynamic>{});
+    return DoctorDocumentItem.fromJson(data);
+  }
+
+  /// Upload profile photo during pending doctor self-registration.
+  /// POST /api/v1/doctors/self-register/:id/photo
+  Future<DoctorProfile> uploadRegistrationPhoto({
+    required String doctorId,
+    required String registrationUploadToken,
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    final fmt = detectAllowedImageFormat(bytes, fileName);
+    final safeName = fileName.trim().isNotEmpty ? fileName.trim() : 'photo.${fmt.ext}';
+    final uri = Uri.parse(
+      '${ApiConstants.baseUrl}/doctors/self-register/$doctorId/photo',
+    );
+    final request = http.MultipartRequest('POST', uri)
+      ..headers['x-registration-token'] = registrationUploadToken
+      ..files.add(
+        http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: safeName,
+        ),
+      );
+    final streamed = await request.send();
+    final respBody = await streamed.stream.bytesToString();
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      String errMsg = 'Photo upload failed (HTTP ${streamed.statusCode})';
+      try {
+        final decoded = jsonDecode(respBody);
+        if (decoded is Map<String, dynamic> && decoded['message'] != null) {
+          errMsg = decoded['message'].toString();
+        }
+      } catch (_) {}
+      throw Exception(errMsg);
+    }
+    final decoded = jsonDecode(respBody);
+    final data = (decoded is Map<String, dynamic> && decoded['data'] is Map<String, dynamic>)
+        ? decoded['data'] as Map<String, dynamic>
+        : (decoded is Map<String, dynamic> ? decoded : <String, dynamic>{});
+    return DoctorProfile.fromJson(data);
+  }
+
+  /// Upload authenticated doctor profile photo (JPG, JPEG, PNG).
+  /// POST /api/v1/doctors/:id/photo
+  Future<DoctorProfile> uploadDoctorPhoto({
+    required String doctorId,
+    required String fileName,
+    required Uint8List bytes,
+  }) async {
+    final fmt = detectAllowedImageFormat(bytes, fileName);
+    final safeName = fileName.trim().isNotEmpty ? fileName.trim() : 'photo.${fmt.ext}';
+    final token = await _session.getAccessToken();
+    final uri = Uri.parse('${ApiConstants.baseUrl}/doctors/$doctorId/photo');
+    final request = http.MultipartRequest('POST', uri);
+    if (token != null && token.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'file',
+        bytes,
+        filename: safeName,
+      ),
+    );
+    final streamed = await request.send();
+    final respBody = await streamed.stream.bytesToString();
+    if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+      String errMsg = 'Photo upload failed (HTTP ${streamed.statusCode})';
+      try {
+        final decoded = jsonDecode(respBody);
+        if (decoded is Map<String, dynamic> && decoded['message'] != null) {
+          errMsg = decoded['message'].toString();
+        }
+      } catch (_) {}
+      throw Exception(errMsg);
+    }
+    final decoded = jsonDecode(respBody);
+    final data = (decoded is Map<String, dynamic> && decoded['data'] is Map<String, dynamic>)
+        ? decoded['data'] as Map<String, dynamic>
+        : (decoded is Map<String, dynamic> ? decoded : <String, dynamic>{});
+    return DoctorProfile.fromJson(data);
+  }
+
+  /// Fetch authenticated doctor credential document bytes for preview or download.
+  /// GET /api/v1/doctors/:id/documents/:docId/file
+  Future<({Uint8List bytes, String mimeType})> fetchDocumentFileBytes({
+    required String doctorId,
+    required String docId,
+    bool download = false,
+  }) async {
+    final token = await _session.getAccessToken();
+    final query = download ? '?download=1' : '';
+    final uri = Uri.parse(
+      '${ApiConstants.baseUrl}/doctors/$doctorId/documents/$docId/file$query',
+    );
+    final response = await http
+        .get(
+          uri,
+          headers: {
+            if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+          },
+        )
+        .timeout(const Duration(seconds: 30));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception('Failed to load credential document (HTTP ${response.statusCode})');
+    }
+    final contentType = response.headers['content-type']?.split(';').first.trim();
+    return (
+      bytes: response.bodyBytes,
+      mimeType: (contentType != null && contentType.isNotEmpty)
+          ? contentType
+          : 'application/octet-stream',
+    );
+  }
+
   Future<List<Map<String, dynamic>>> getMyPatients({
     int page = 1,
     int limit = 20,
@@ -752,7 +936,9 @@ class DoctorService {
         return [];
       },
     );
-    return response.data ?? [];
+    return (response.data ?? [])
+        .where((r) => r['isDeleted'] != true)
+        .toList();
   }
 
   /// Fetch all pages of patient medical records (up to [maxPages]) so
@@ -2488,6 +2674,15 @@ class MedicalRecordService {
   /// Get attachments for a medical record
   /// GET /api/v1/medical-records/:id/attachments
   Future<List<AttachmentModel>> getRecordAttachments(String recordId) async {
+    try {
+      return await getRecordAttachmentsStrict(recordId);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Strict attachment listing that preserves authorization/availability errors
+  Future<List<AttachmentModel>> getRecordAttachmentsStrict(String recordId) async {
     final response = await _client.get<List<AttachmentModel>>(
       ApiConstants.medicalRecordAttachments(recordId),
       fromJsonT: (json) {
@@ -2502,6 +2697,14 @@ class MedicalRecordService {
         return [];
       },
     );
+    if (!response.success) {
+      throw ApiException(
+        statusCode: response.statusCode,
+        message: response.message.isNotEmpty
+            ? response.message
+            : 'Unable to load record attachments',
+      );
+    }
     return response.data ?? [];
   }
 }
@@ -2526,10 +2729,27 @@ class AttachmentService {
   /// Get secure download/signed URL
   /// GET /api/v1/attachments/:id/download-url
   Future<String?> getDownloadUrl(String id) async {
+    try {
+      return await getDownloadUrlStrict(id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Strict secure download URL lookup that preserves 403/404 errors
+  Future<String?> getDownloadUrlStrict(String id) async {
     final response = await _client.get<Map<String, dynamic>>(
       ApiConstants.attachmentDownloadUrl(id),
       fromJsonT: (json) => json is Map<String, dynamic> ? json : {},
     );
+    if (!response.success) {
+      throw ApiException(
+        statusCode: response.statusCode,
+        message: response.message.isNotEmpty
+            ? response.message
+            : 'Unable to access attachment',
+      );
+    }
     final data = response.data;
     if (data != null && data.containsKey('downloadUrl')) {
       return data['downloadUrl']?.toString();

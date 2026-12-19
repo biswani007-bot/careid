@@ -1,22 +1,43 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { X, FileText, CheckCircle2, Download } from 'lucide-react';
+import { X, FileText, Download, AlertCircle, Loader2 } from 'lucide-react';
+import { getApiBaseUrl, getStoredAccessToken } from '../../services/apiClient';
 import '../patients/PatientActionDialogs.css';
+
+export interface DoctorDocumentItem {
+  id: string;
+  documentType?: string;
+  verificationStatus?: string;
+  fileName?: string;
+  mimeType?: string;
+  fileSize?: number;
+  createdAt?: string;
+}
 
 export interface ViewDoctorDocDialogProps {
   isOpen: boolean;
-  docTitle: string;
+  doctorId: string;
+  doc: DoctorDocumentItem | null;
   doctorName: string;
   onClose: () => void;
 }
 
 export const ViewDoctorDocDialog: React.FC<ViewDoctorDocDialogProps> = ({
   isOpen,
-  docTitle,
+  doctorId,
+  doc,
   doctorName,
   onClose,
 }) => {
   const { t } = useTranslation();
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [resolvedMime, setResolvedMime] = useState<string>('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const docTitle = doc?.documentType
+    ? doc.documentType.replace(/_/g, ' ')
+    : 'Credential Document';
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -32,7 +53,61 @@ export const ViewDoctorDocDialog: React.FC<ViewDoctorDocDialogProps> = ({
     };
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    let active = true;
+    let currentObjectUrl: string | null = null;
+
+    const loadDocument = async () => {
+      if (!isOpen || !doctorId || !doc?.id) return;
+      setLoading(true);
+      setError(null);
+      setBlobUrl(null);
+      try {
+        const token = getStoredAccessToken();
+        const url = `${getApiBaseUrl()}/api/v1/doctors/${encodeURIComponent(doctorId)}/documents/${encodeURIComponent(doc.id)}/file`;
+        const res = await fetch(url, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!res.ok) {
+          throw new Error(
+            res.status === 404
+              ? 'Document file is missing from storage.'
+              : `Unable to load document (HTTP ${res.status}).`,
+          );
+        }
+        const blob = await res.blob();
+        if (!active) return;
+        currentObjectUrl = URL.createObjectURL(blob);
+        setBlobUrl(currentObjectUrl);
+        setResolvedMime(blob.type || doc.mimeType || '');
+      } catch (err: any) {
+        if (!active) return;
+        setError(err?.message || 'Failed to load credential document.');
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+
+    loadDocument();
+    return () => {
+      active = false;
+      if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
+    };
+  }, [isOpen, doctorId, doc?.id, doc?.mimeType]);
+
+  if (!isOpen || !doc) return null;
+
+  const handleDownload = async () => {
+    if (!blobUrl) return;
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = doc.fileName || `${docTitle.toLowerCase().replace(/\s+/g, '_')}`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const isPdf = resolvedMime.toLowerCase().includes('pdf') || (doc.fileName || '').toLowerCase().endsWith('.pdf');
 
   return (
     <div
@@ -46,7 +121,7 @@ export const ViewDoctorDocDialog: React.FC<ViewDoctorDocDialogProps> = ({
         aria-modal="true"
         aria-labelledby="view-doc-title"
         onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: '520px', width: '100%' }}
+        style={{ maxWidth: '640px', width: '100%' }}
       >
         <div className="flex items-center justify-between pb-3 border-b border-[#e1e2e4]">
           <div className="flex items-center gap-2">
@@ -57,7 +132,9 @@ export const ViewDoctorDocDialog: React.FC<ViewDoctorDocDialogProps> = ({
               <h3 id="view-doc-title" className="text-base font-bold text-[#191c1e] font-['Plus_Jakarta_Sans']">
                 {docTitle}
               </h3>
-              <p className="text-xs text-[#494552]">{doctorName}</p>
+              <p className="text-xs text-[#494552]">
+                {doctorName}{doc.fileName ? ` • ${doc.fileName}` : ''}{doc.verificationStatus ? ` • ${doc.verificationStatus}` : ''}
+              </p>
             </div>
           </div>
           <button
@@ -70,19 +147,32 @@ export const ViewDoctorDocDialog: React.FC<ViewDoctorDocDialogProps> = ({
           </button>
         </div>
 
-        <div className="my-6 p-6 bg-[#f8f9fb] border border-[#e1e2e4] rounded-xl flex flex-col items-center justify-center text-center">
-          <div className="size-16 rounded-full bg-[#006a60]/10 flex items-center justify-center text-[#006a60] mb-3">
-            <CheckCircle2 size={32} />
-          </div>
-          <h4 className="text-sm font-semibold text-[#191c1e] mb-1">
-            Verified Electronic Record
-          </h4>
-          <p className="text-xs text-[#494552] max-w-xs">
-            Document verified by CareID Admin verification system and cryptographically certified.
-          </p>
-          <div className="mt-4 px-3 py-1.5 bg-white border border-[#e1e2e4] rounded-lg text-xs font-mono text-[#494552]">
-            SHA-256: 8f4a1c...e3d94b
-          </div>
+        <div className="my-4 p-4 bg-[#f8f9fb] border border-[#e1e2e4] rounded-xl flex flex-col items-center justify-center min-h-[240px]">
+          {loading ? (
+            <div className="flex flex-col items-center gap-2 text-xs text-[#494552]">
+              <Loader2 size={24} className="animate-spin text-[#28006d]" />
+              <span>Loading authorized document...</span>
+            </div>
+          ) : error ? (
+            <div className="flex flex-col items-center gap-2 text-center text-xs text-[#ba1a1a]">
+              <AlertCircle size={28} />
+              <span className="font-semibold">{error}</span>
+            </div>
+          ) : blobUrl ? (
+            isPdf ? (
+              <iframe
+                src={blobUrl}
+                title={docTitle}
+                className="w-full h-[380px] rounded-lg border border-[#e1e2e4] bg-white"
+              />
+            ) : (
+              <img
+                src={blobUrl}
+                alt={docTitle}
+                className="max-h-[380px] w-auto mx-auto rounded-lg object-contain"
+              />
+            )
+          ) : null}
         </div>
 
         <div className="flex justify-end gap-3 pt-3 border-t border-[#e1e2e4]">
@@ -95,8 +185,9 @@ export const ViewDoctorDocDialog: React.FC<ViewDoctorDocDialogProps> = ({
           </button>
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#28006d] rounded-full hover:bg-[#200057] transition-colors"
-            onClick={onClose}
+            disabled={!blobUrl || loading || Boolean(error)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-[#28006d] rounded-full hover:bg-[#200057] transition-colors disabled:opacity-50"
+            onClick={handleDownload}
           >
             <Download size={13} />
             <span>Download</span>

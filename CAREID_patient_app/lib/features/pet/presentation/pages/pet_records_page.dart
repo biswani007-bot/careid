@@ -5,6 +5,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../data/pet_service.dart';
 import '../../../appointments/data/appointments_repository.dart';
@@ -40,12 +41,15 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
     });
   }
 
-  void _openPetProfile(Map<String, dynamic> pet) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
+  Future<void> _openPetProfile(Map<String, dynamic> pet) async {
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
         builder: (_) => PetProfilePage(initialPet: pet),
       ),
     );
+    if (result == true && mounted) {
+      await _loadPets();
+    }
   }
 
   void _showPetDetailsDialog(Map<String, dynamic> pet) {
@@ -698,7 +702,21 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
                   color: Color(0xFFEFF4FF),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(Icons.pets_rounded, size: 24, color: Color(0xFF28006D)),
+                child: ClipOval(
+                  child: CareIDAvatarImage(
+                    avatarUrl: pet['photoUrl']?.toString(),
+                    width: 48,
+                    height: 48,
+                    fit: BoxFit.cover,
+                    placeholder: const Center(
+                      child: Icon(
+                        Icons.pets_rounded,
+                        size: 24,
+                        color: Color(0xFF28006D),
+                      ),
+                    ),
+                  ),
+                ),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -929,7 +947,7 @@ class _PetRecordsPageState extends State<PetRecordsPage> {
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    'Pet Records',
+                    'Pet Management',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 20,
                       fontWeight: FontWeight.w700,

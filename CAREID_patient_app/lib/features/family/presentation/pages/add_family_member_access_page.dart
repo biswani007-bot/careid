@@ -114,7 +114,7 @@ class _AddFamilyMemberAccessPageState extends State<AddFamilyMemberAccessPage> {
     final String memberName = (passedData['name'] as String?)?.split(' ').first ?? 'Maya';
     final int originTabIndex = passedData['originTabIndex'] is int
         ? passedData['originTabIndex'] as int
-        : 2;
+        : 1;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),

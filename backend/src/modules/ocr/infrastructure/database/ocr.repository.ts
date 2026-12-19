@@ -15,6 +15,38 @@ import {
 export class PrismaOcrRepository implements IOcrRepository {
   constructor(private readonly db: DatabaseService) {}
 
+  private async filterJobsWithDeletedTargets<T extends { medicalAttachmentId?: string | null }>(
+    jobs: T[],
+  ): Promise<T[]> {
+    if (!jobs || jobs.length === 0 || typeof this.db.medicalAttachment?.findMany !== 'function') {
+      return jobs;
+    }
+    const attachmentIds = Array.from(
+      new Set(
+        jobs
+          .map((j) => j.medicalAttachmentId)
+          .filter((id): id is string => Boolean(id && id !== '00000000-0000-0000-0000-000000000000')),
+      ),
+    );
+    if (attachmentIds.length === 0) return jobs;
+
+    const attachments = await this.db.medicalAttachment.findMany({
+      where: { id: { in: attachmentIds } },
+      select: {
+        id: true,
+        isDeleted: true,
+        medicalRecord: { select: { isDeleted: true } },
+      },
+    });
+    const deadAttachmentIds = new Set(
+      attachments
+        .filter((a: any) => a.isDeleted === true || a.medicalRecord?.isDeleted === true)
+        .map((a: any) => a.id),
+    );
+    if (deadAttachmentIds.size === 0) return jobs;
+    return jobs.filter((j) => !j.medicalAttachmentId || !deadAttachmentIds.has(j.medicalAttachmentId));
+  }
+
   private async attachAttachmentMetadata<T extends { medicalAttachmentId?: string; submittedBy?: string | null }>(jobs: T[]): Promise<T[]> {
     if (!jobs || jobs.length === 0 || typeof this.db.medicalAttachment?.findMany !== 'function') {
       return jobs;
@@ -33,6 +65,12 @@ export class PrismaOcrRepository implements IOcrRepository {
             virusScanStatus: true,
             storageUrl: true,
             medicalRecordId: true,
+            medicalRecord: {
+              select: {
+                id: true,
+                isDeleted: true,
+              },
+            },
             patientProfileId: true,
             familyMemberId: true,
             patientProfile: {
@@ -46,7 +84,12 @@ export class PrismaOcrRepository implements IOcrRepository {
           },
         })
       : [];
-    const byId = new Map(attachments.map((a) => [a.id, a]));
+    const byId = new Map(
+      attachments.map((a: any) => [
+        a.id,
+        a.medicalRecord?.isDeleted ? { ...a, medicalRecordId: null } : a,
+      ]),
+    );
 
     const submitterUserIds = Array.from(
       new Set(
@@ -338,17 +381,41 @@ export class PrismaOcrRepository implements IOcrRepository {
       const patient = await this.findPatientProfileByUserId(userId);
       const attachments = patient
         ? await this.db.medicalAttachment.findMany({
-            where: { patientProfileId: patient.id, isDeleted: false },
+            where: {
+              patientProfileId: patient.id,
+              isDeleted: false,
+              OR: [
+                { medicalRecordId: null },
+                { medicalRecord: { isDeleted: false } },
+              ],
+            },
             select: { id: true },
           })
         : [];
       const attachmentIds = attachments.map((a) => a.id);
+
+      const deadAttachments = patient
+        ? await this.db.medicalAttachment.findMany({
+            where: {
+              patientProfileId: patient.id,
+              OR: [
+                { isDeleted: true },
+                { medicalRecord: { isDeleted: true } },
+              ],
+            },
+            select: { id: true },
+          })
+        : [];
+      const deadAttachmentIds = deadAttachments.map((a) => a.id);
 
       const jobs = await this.db.oCRJob.findMany({
         where: {
           isDeleted: false,
           ...(normalizedStatus ? { status: normalizedStatus as any } : {}),
           ...(normalizedDocType ? { documentType: normalizedDocType as any } : {}),
+          ...(deadAttachmentIds.length > 0
+            ? { medicalAttachmentId: { notIn: deadAttachmentIds } }
+            : {}),
           OR: [
             { submittedBy: userId },
             ...(attachmentIds.length > 0 ? [{ medicalAttachmentId: { in: attachmentIds } }] : []),
@@ -359,7 +426,8 @@ export class PrismaOcrRepository implements IOcrRepository {
         take: safeLimit,
         skip,
       });
-      return (await this.attachAttachmentMetadata(jobs)) as unknown as OCRJobEntity[];
+      const activeJobs = await this.filterJobsWithDeletedTargets(jobs);
+      return (await this.attachAttachmentMetadata(activeJobs)) as unknown as OCRJobEntity[];
     }
 
     if (upperRoles.includes('DOCTOR')) {
@@ -486,6 +554,46 @@ export class PrismaOcrRepository implements IOcrRepository {
       where: { id },
       data: { isDeleted: true, deletedAt: new Date() },
     });
+  }
+
+  async softDeleteJobCascade(id: string): Promise<void> {
+    const now = new Date();
+    const job = await this.db.oCRJob.findFirst({
+      where: { id, isDeleted: false },
+      select: { id: true, medicalAttachmentId: true },
+    });
+    if (!job) return;
+
+    await this.db.oCRJob.update({
+      where: { id },
+      data: { isDeleted: true, deletedAt: now },
+    });
+
+    if (
+      job.medicalAttachmentId &&
+      job.medicalAttachmentId !== '00000000-0000-0000-0000-000000000000' &&
+      typeof this.db.medicalAttachment?.findFirst === 'function'
+    ) {
+      const attachment = await this.db.medicalAttachment.findFirst({
+        where: { id: job.medicalAttachmentId },
+        select: { id: true, medicalRecordId: true, isDeleted: true },
+      });
+      if (attachment && !attachment.isDeleted) {
+        await this.db.medicalAttachment.update({
+          where: { id: attachment.id },
+          data: { isDeleted: true, deletedAt: now },
+        });
+      }
+      if (
+        attachment?.medicalRecordId &&
+        typeof this.db.medicalRecord?.updateMany === 'function'
+      ) {
+        await this.db.medicalRecord.updateMany({
+          where: { id: attachment.medicalRecordId, isDeleted: false },
+          data: { isDeleted: true, deletedAt: now },
+        });
+      }
+    }
   }
 
   // ─── Pages & Fields ───────────────────────────────────────────────────────

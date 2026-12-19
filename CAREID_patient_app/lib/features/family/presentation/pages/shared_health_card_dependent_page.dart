@@ -54,6 +54,17 @@ class _SharedHealthCardDependentPageState
   String? _qrError;
   String? _memberError;
 
+  int _originTabIndex(BuildContext context) {
+    final raw = _member['originTabIndex'];
+    if (raw is int && raw >= 0 && raw <= 3) return raw;
+    final args = ModalRoute.of(context)?.settings.arguments;
+    if (args is Map && args['originTabIndex'] is int) {
+      final idx = args['originTabIndex'] as int;
+      if (idx >= 0 && idx <= 3) return idx;
+    }
+    return 1;
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -625,11 +636,6 @@ class _SharedHealthCardDependentPageState
 
                   const SizedBox(height: 16),
 
-                  // Verification & Guardian Indicator Card
-                  _buildStatusIndicator(),
-
-                  const SizedBox(height: 16),
-
                   // Google Wallet Dependent Pass Button
                   _buildGoogleWalletButton(),
 
@@ -647,7 +653,9 @@ class _SharedHealthCardDependentPageState
                 ],
               ),
             ),
-      bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 2),
+      bottomNavigationBar: CareIDBottomNavBar(
+        currentIndex: _originTabIndex(context),
+      ),
     );
   }
 
@@ -1494,7 +1502,10 @@ class _SharedHealthCardDependentPageState
             'familyMemberId': _familyMemberId,
             'id': _familyMemberId,
             'memberName': _resolvedMemberName,
+            'relationship': _resolvedRelationship,
+            'photoUrl': _member['photoUrl'] ?? _member['avatar'],
             'recipientType': 'FAMILY_MEMBER',
+            'originTabIndex': _originTabIndex(context),
           },
         );
       },

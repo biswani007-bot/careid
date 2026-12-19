@@ -125,15 +125,27 @@ export class DoctorService {
         documentType: doc.documentType,
         medicalAttachmentId: doc.medicalAttachmentId || undefined,
         verificationStatus: doc.verificationStatus,
+        fileName: doc.medicalAttachment?.originalName || doc.fileName || undefined,
+        mimeType: doc.medicalAttachment?.mimeType || doc.mimeType || undefined,
+        fileSize: doc.medicalAttachment?.fileSize || doc.fileSize || undefined,
+        fileUrl: doc.medicalAttachment?.storageUrl || doc.fileUrl || `/api/v1/doctors/${d.id}/documents/${doc.id}/file`,
         createdAt: doc.createdAt.toISOString(),
       })) || [],
       facilities: Array.isArray(d.facilities)
-        ? d.facilities.map((f: any) => ({
-            id: f.id,
-            facilityId: f.facilityId,
-            facilityName: f.facility?.name || f.facilityName || undefined,
-            isPrimary: Boolean(f.isPrimary),
-          }))
+        ? d.facilities
+            .filter((f: any) => f.isActive !== false)
+            .map((f: any) => ({
+              id: f.id,
+              facilityId: f.facilityId,
+              facilityName: f.facility?.name || f.facilityName || undefined,
+              name: f.facility?.name || f.facilityName || undefined,
+              facilityType: f.facility?.facilityType || undefined,
+              assignmentType: f.assignmentType || (f.isPrimary ? 'PRIMARY' : 'VISITING'),
+              departmentId: f.departmentId || undefined,
+              departmentName: f.department?.name || undefined,
+              isActive: f.isActive !== false,
+              isPrimary: f.assignmentType === 'PRIMARY' || Boolean(f.isPrimary),
+            }))
         : undefined,
       createdAt: d.createdAt.toISOString(),
       updatedAt: d.updatedAt.toISOString(),
@@ -202,40 +214,114 @@ export class DoctorService {
       lastName: _lastName,
       email: _email,
       phone: _phone,
-      licenseExpiryDate: _licenseExpiryDate,
+      licenseExpiryDate,
       additionalSpecializations,
       subSpecialty: _subSpecialty,
-      primaryFacilityId: _primaryFacilityId,
+      primaryFacilityId,
       officeNumber: _officeNumber,
       ...doctorDto
     } = dto;
 
     const created = await this.repository.createDoctor({
       ...doctorDto,
+      registrationExpiryDate:
+        (doctorDto as any).registrationExpiryDate || licenseExpiryDate || undefined,
       secondarySpecializations:
         additionalSpecializations ?? doctorDto.secondarySpecializations,
       userId: resolvedUserId,
     });
 
+    if (primaryFacilityId && typeof (this.repository as any).assignPrimaryFacility === 'function') {
+      try {
+        await (this.repository as any).assignPrimaryFacility(created.id, primaryFacilityId);
+      } catch (err) {
+        this.logger.warn({ msg: 'Primary facility assignment skipped during self-register', err });
+      }
+    }
+
+    const hydrated = (await this.repository.findDoctorById(created.id)) || created;
+
     // Request QR identity token generation from Enterprise QR Subsystem
     try {
       const qr = await this.qrService.generateQr(resolvedUserId, {
-        entityId: created.id,
+        entityId: hydrated.id,
         entityType: QrEntityType.DOCTOR_ID,
       });
-      (created as any).qrToken = qr.token;
+      (hydrated as any).qrToken = qr.token;
     } catch (err) {
       this.logger.warn({ msg: 'QR generation skipped for doctor profile', err });
     }
 
     await this.repository.createAuditLog({
-      doctorProfileId: created.id,
+      doctorProfileId: hydrated.id,
       action: 'REGISTERED',
-      performedBy: userId,
-      details: `Master Doctor profile created with provider ID ${created.providerIdentifier}`,
+      performedBy: resolvedUserId,
+      details: `Master Doctor profile created with provider ID ${hydrated.providerIdentifier}`,
     });
 
-    return this.mapDoctor(created);
+    const mapped = this.mapDoctor(hydrated) as any;
+    mapped.registrationUploadToken = this.signRegistrationUploadToken(hydrated.id, resolvedUserId);
+    return mapped;
+  }
+
+  private getRegistrationTokenSecret(): string {
+    return process.env.JWT_SECRET || 'careid-doctor-registration-upload-secret';
+  }
+
+  private signRegistrationUploadToken(doctorId: string, userId: string): string {
+    const payload = Buffer.from(
+      JSON.stringify({
+        doctorId,
+        userId,
+        purpose: 'DOCTOR_REGISTRATION_UPLOAD',
+        exp: Date.now() + 30 * 60 * 1000,
+      }),
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', this.getRegistrationTokenSecret())
+      .update(payload)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  async verifyRegistrationUploadToken(
+    doctorId: string,
+    token: string,
+  ): Promise<{ doctorId: string; userId: string }> {
+    if (!token || !token.includes('.')) {
+      throw new ForbiddenException('Valid registration upload token is required');
+    }
+    const [payloadB64, sig] = token.split('.', 2);
+    const expectedSig = crypto
+      .createHmac('sha256', this.getRegistrationTokenSecret())
+      .update(payloadB64)
+      .digest('base64url');
+    if (
+      sig.length !== expectedSig.length ||
+      !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))
+    ) {
+      throw new ForbiddenException('Invalid registration upload token');
+    }
+    let parsed: any;
+    try {
+      parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+    } catch {
+      throw new ForbiddenException('Malformed registration upload token');
+    }
+    if (
+      parsed?.purpose !== 'DOCTOR_REGISTRATION_UPLOAD' ||
+      parsed?.doctorId !== doctorId ||
+      !parsed?.userId ||
+      typeof parsed?.exp !== 'number' ||
+      Date.now() > parsed.exp
+    ) {
+      throw new ForbiddenException('Registration upload token expired or mismatched');
+    }
+    const doctor = await this.repository.findDoctorById(doctorId);
+    if (!doctor || doctor.userId !== parsed.userId || doctor.verificationStatus !== 'PENDING') {
+      throw new ForbiddenException('Registration upload token is only valid for pending registration');
+    }
+    return { doctorId: parsed.doctorId, userId: parsed.userId };
   }
 
   async getDoctors(
@@ -404,6 +490,70 @@ export class DoctorService {
     });
 
     return this.mapDoctor(updated);
+  }
+
+  async requestCredentialUpdate(
+    id: string,
+    callerUserId: string,
+    payload: {
+      registrationNumber?: string;
+      licenseNumber?: string;
+      medicalCouncil?: string;
+      registrationExpiryDate?: string;
+      reason?: string;
+    },
+  ): Promise<{ success: boolean; status: string; message: string; doctor: DoctorProfileFullResponseDto }> {
+    const doctor = await this.repository.findDoctorById(id);
+    if (!doctor) throw new NotFoundException('Doctor profile not found');
+    if (doctor.userId !== callerUserId) {
+      throw new ForbiddenException('You can only request credential updates for your own profile');
+    }
+
+    const changes: string[] = [];
+    if (payload.registrationNumber?.trim()) {
+      changes.push(`registrationNumber: "${payload.registrationNumber.trim()}"`);
+    }
+    if (payload.licenseNumber?.trim()) {
+      changes.push(`licenseNumber: "${payload.licenseNumber.trim()}"`);
+    }
+    if (payload.medicalCouncil?.trim()) {
+      changes.push(`medicalCouncil: "${payload.medicalCouncil.trim()}"`);
+    }
+    if (payload.registrationExpiryDate?.trim()) {
+      changes.push(`registrationExpiryDate: "${payload.registrationExpiryDate.trim()}"`);
+    }
+    if (changes.length === 0) {
+      throw new BadRequestException('At least one credential field change must be provided');
+    }
+
+    const summary = `[PENDING CREDENTIAL UPDATE] Proposed: ${changes.join(', ')}${payload.reason?.trim() ? ` | Reason: ${payload.reason.trim()}` : ''}`;
+
+    // Preserve verified registrationNumber/licenseNumber/medicalCouncil until admin approval
+    const updated = await this.repository.updateDoctor(id, {
+      verificationNotes: summary,
+    });
+
+    await this.repository.createHistory(id, {
+      action: 'CREDENTIAL_UPDATE_REQUESTED',
+      previousStatus: doctor.verificationStatus,
+      newStatus: 'PENDING_REVIEW',
+      reason: summary,
+      performedBy: callerUserId,
+    });
+
+    await this.repository.createAuditLog({
+      doctorProfileId: id,
+      action: 'CREDENTIAL_UPDATE_REQUESTED',
+      performedBy: callerUserId,
+      details: summary,
+    });
+
+    return {
+      success: true,
+      status: 'PENDING_REVIEW',
+      message: 'Credential update request submitted for administrative verification. Existing verified credentials remain active until approved.',
+      doctor: this.mapDoctor(updated),
+    };
   }
 
   async softDeleteDoctor(id: string): Promise<{ message: string }> {
@@ -727,6 +877,7 @@ export class DoctorService {
       'DEGREE_CERTIFICATE',
       'GOVERNMENT_ID',
       'BOARD_CERTIFICATE',
+      'AFFILIATION_LETTER',
     ];
     const documentType = (documentTypeInput || 'MEDICAL_LICENSE').trim().toUpperCase();
     if (!allowedDocTypes.includes(documentType)) {
@@ -798,27 +949,43 @@ export class DoctorService {
     }
 
     const uploadDir = path.join(process.cwd(), 'data', 'uploads', 'doctor-documents', id);
-    if (!fs.existsSync(uploadDir)) {
-      throw new NotFoundException('Document file not found');
-    }
-    const matched = fs.readdirSync(uploadDir).find((f) => f.startsWith(`${docId}_`));
-    if (!matched) {
-      throw new NotFoundException('Document file not found');
-    }
-    const fullPath = path.join(uploadDir, matched);
-    const fileName = matched.substring(docId.length + 1);
-    const lower = fileName.toLowerCase();
-    const mimeType = lower.endsWith('.pdf')
-      ? 'application/pdf'
-      : lower.endsWith('.png')
-        ? 'image/png'
-        : 'image/jpeg';
+    if (fs.existsSync(uploadDir)) {
+      const matched = fs.readdirSync(uploadDir).find((f) => f.startsWith(`${docId}_`));
+      if (matched) {
+        const fullPath = path.join(uploadDir, matched);
+        const fileName = matched.substring(docId.length + 1);
+        const lower = fileName.toLowerCase();
+        const mimeType = lower.endsWith('.pdf')
+          ? 'application/pdf'
+          : lower.endsWith('.png')
+            ? 'image/png'
+            : 'image/jpeg';
 
-    return {
-      buffer: fs.readFileSync(fullPath),
-      fileName,
-      mimeType,
-    };
+        return {
+          buffer: fs.readFileSync(fullPath),
+          fileName,
+          mimeType,
+        };
+      }
+    }
+
+    const docs = await this.repository.findDocumentsByDoctorId(id);
+    const doc = docs.find((d) => d.id === docId) as any;
+    if (doc?.medicalAttachment?.storageKey) {
+      const safeDataRoot = path.resolve(process.cwd(), 'data');
+      const candidatePath = path.resolve(process.cwd(), doc.medicalAttachment.storageKey);
+      if (candidatePath.startsWith(safeDataRoot) && fs.existsSync(candidatePath)) {
+        const fileName = doc.medicalAttachment.originalName || path.basename(candidatePath);
+        const mimeType = doc.medicalAttachment.mimeType || 'application/octet-stream';
+        return {
+          buffer: fs.readFileSync(candidatePath),
+          fileName,
+          mimeType,
+        };
+      }
+    }
+
+    throw new NotFoundException('Document file not found');
   }
 
   async generateQr(userId: string, id: string): Promise<{ doctorId: string; qrToken: string }> {
@@ -3851,13 +4018,19 @@ export class DoctorService {
     }
 
     const mime = (file.mimetype || '').toLowerCase();
-    if (!['image/jpeg', 'image/png'].includes(mime)) {
-      throw new BadRequestException('Only JPG and PNG image files are supported');
+    const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'application/octet-stream', ''];
+    if (!allowedMimes.includes(mime)) {
+      throw new BadRequestException('Only JPG, JPEG and PNG image files are supported.');
     }
 
-    const detectedExt = validateImageBuffer(file.buffer);
+    let detectedExt: string;
+    try {
+      detectedExt = validateImageBuffer(file.buffer);
+    } catch {
+      throw new BadRequestException('Only JPG, JPEG and PNG image files are supported.');
+    }
     if (!['jpg', 'jpeg', 'png'].includes(detectedExt.toLowerCase())) {
-      throw new BadRequestException('Invalid image buffer: must be a genuine JPEG or PNG image');
+      throw new BadRequestException('Only JPG, JPEG and PNG image files are supported.');
     }
 
     const safeExt = detectedExt.toLowerCase() === 'png' ? 'png' : 'jpg';
@@ -3876,6 +4049,18 @@ export class DoctorService {
     const updated = await this.repository.updateDoctor(doctor.id, {
       profilePhotoUrl: photoUrl,
     });
+
+    const prisma = (this.repository as any).db;
+    if (prisma?.user?.update && doctor.userId) {
+      try {
+        await prisma.user.update({
+          where: { id: doctor.userId },
+          data: { avatarUrl: photoUrl },
+        });
+      } catch (err) {
+        this.logger.warn({ msg: 'Failed to sync users.avatarUrl on doctor photo upload', err });
+      }
+    }
 
     await this.repository.createAuditLog({
       doctorProfileId: doctor.id,

@@ -120,6 +120,19 @@ export class OCRController {
     return this.ocrJobService.getJobById(effectiveId, caller);
   }
 
+  @Delete('jobs/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Soft delete an OCR job / upload' })
+  @ApiParam({ name: 'id', description: 'OCR Job ID' })
+  @SwaggerResponse({ status: 200, description: 'OCR job soft-deleted' })
+  async softDeleteJob(
+    @Req() req: any,
+    @Param('id') id: string,
+  ): Promise<{ message: string }> {
+    const caller = req?.user || (req?.roles ? req : undefined);
+    return this.ocrJobService.softDeleteJob(id, caller);
+  }
+
   // ─── OCR Results ─────────────────────────────────────────────────────────
 
   @Get('jobs/:id/text')

@@ -206,6 +206,7 @@ export class PetService {
       weight: p.weight !== null ? p.weight : undefined,
       microchipId: p.microchipId || undefined,
       notes: p.notes || undefined,
+      photoUrl: p.photoUrl ?? null,
       ownerName: p.ownerName || undefined,
       ownerPhone: p.ownerPhone || undefined,
       ownerEmail: p.ownerEmail || undefined,

@@ -400,7 +400,12 @@ class _MemberPermissionsSharingPageState
           ],
         ),
       ),
-      bottomNavigationBar: const CareIDBottomNavBar(currentIndex: 2),
+      bottomNavigationBar: CareIDBottomNavBar(
+        currentIndex: (ModalRoute.of(context)?.settings.arguments is Map &&
+                (ModalRoute.of(context)?.settings.arguments as Map)['originTabIndex'] is int)
+            ? (ModalRoute.of(context)?.settings.arguments as Map)['originTabIndex'] as int
+            : 1,
+      ),
     );
   }
 

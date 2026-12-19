@@ -75,6 +75,10 @@ export class PetRepository implements IPetRepository {
       weight: p.weight ?? null,
       microchipId: p.microchipId ?? null,
       notes: p.notes ?? null,
+      photoKey: p.photoKey ?? null,
+      photoUrl: p.photoKey
+        ? `/api/v1/pets/${encodeURIComponent(p.id)}/photo?v=${encodeURIComponent(p.photoKey)}`
+        : null,
       ownerName,
       ownerPhone,
       ownerEmail,
@@ -221,7 +225,7 @@ export class PetRepository implements IPetRepository {
 
     if (this.db) {
       try {
-        const where: any = {};
+        const where: any = { isDeleted: false };
         if (filters.ownerUserId) where.ownerUserId = filters.ownerUserId;
         if (filters.species) where.species = { equals: filters.species, mode: 'insensitive' };
         if (filters.search) {
@@ -266,7 +270,7 @@ export class PetRepository implements IPetRepository {
       throw new Error('DatabaseService unavailable: Querying pets failed in production environment');
     }
 
-    let items = Array.from(this.pets.values());
+    let items = Array.from(this.pets.values()).filter((p) => !p.isDeleted);
 
     if (filters.ownerUserId) {
       items = items.filter((p) => p.ownerUserId === filters.ownerUserId);
@@ -385,6 +389,7 @@ export class PetRepository implements IPetRepository {
     if (!this.db || !ids.length) return { data: [], total: 0, page, limit };
     const where: Prisma.PetWhereInput = {
       id: { in: ids },
+      isDeleted: false,
       ownerUserId: filters.ownerUserId,
       species: filters.species ? { equals: filters.species, mode: 'insensitive' } : undefined,
       OR: filters.search ? [
@@ -421,7 +426,7 @@ export class PetRepository implements IPetRepository {
             owner: { include: { patientProfile: true } },
           },
         });
-        if (pet) return this.mapPrismaPet(pet);
+        if (pet && !pet.isDeleted) return this.mapPrismaPet(pet);
         return null;
       } catch (err: any) {
         if (this.isStrictDatabasePersistence()) {
@@ -437,7 +442,8 @@ export class PetRepository implements IPetRepository {
     }
 
     const pet = this.pets.get(id);
-    return pet || null;
+    if (!pet || pet.isDeleted) return null;
+    return pet;
   }
 
   async updatePet(id: string, updates: Partial<PetRecord>): Promise<PetRecord | null> {
@@ -495,7 +501,21 @@ export class PetRepository implements IPetRepository {
   async deletePet(id: string): Promise<boolean> {
     if (this.db) {
       try {
-        await (this.db as any).pet.delete({ where: { id } });
+        const now = new Date();
+        await (this.db as any).$transaction(async (tx: any) => {
+          // Soft-delete / archive pet so linked medical records, attachments,
+          // vaccinations, clinical records, and appointments are never cascade-deleted.
+          await tx.pet.updateMany({
+            where: { id, isDeleted: false },
+            data: { isDeleted: true, deletedAt: now },
+          });
+          if (tx.qrCode?.updateMany) {
+            await tx.qrCode.updateMany({
+              where: { petId: id, status: 'ACTIVE' },
+              data: { status: 'REVOKED' },
+            });
+          }
+        });
         this.pets.delete(id);
         return true;
       } catch (err: any) {
@@ -511,11 +531,13 @@ export class PetRepository implements IPetRepository {
       throw new Error('DatabaseService unavailable: Pet deletion failed in production environment');
     }
 
-    const deleted = this.pets.delete(id);
-    if (deleted) {
-      this.persist();
+    const pet = this.pets.get(id);
+    if (!pet || pet.isDeleted) {
+      return false;
     }
-    return deleted;
+    this.pets.set(id, { ...pet, isDeleted: true, deletedAt: new Date() });
+    this.persist();
+    return true;
   }
 
   async addVaccination(petId: string, data: Omit<PetVaccination, 'id' | 'createdAt'>): Promise<PetVaccination | null> {

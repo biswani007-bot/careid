@@ -84,6 +84,7 @@ export interface VeterinaryAppointmentItem {
 export interface PetRecord {
   id: string;
   ownerUserId: string;
+  ownerName?: string | null;
   name: string;
   species: string;
   breed?: string | null;

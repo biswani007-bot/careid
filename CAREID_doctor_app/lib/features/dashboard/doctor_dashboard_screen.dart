@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_responsive.dart';
 import '../../core/utils/appointment_metrics.dart';
@@ -13,17 +14,43 @@ import '../../data/models/api_models.dart';
 import '../../data/models/clinical_models.dart';
 
 class DoctorDashboardScreen extends StatefulWidget {
-  const DoctorDashboardScreen({super.key});
+  final DateTime Function()? clock;
+
+  const DoctorDashboardScreen({super.key, this.clock});
+
+  static String resolveGreeting(DateTime localTime) {
+    final hour = localTime.hour;
+    if (hour >= 5 && hour < 12) return 'Good Morning';
+    if (hour >= 12 && hour < 17) return 'Good Afternoon';
+    if (hour >= 17 && hour < 21) return 'Good Evening';
+    return 'Good Night';
+  }
+
+  /// Formats a doctor's name with the `Dr.` prefix exactly once.
+  static String formatDoctorDisplayName(String rawName) {
+    var trimmed = rawName.trim();
+    while (RegExp(r'^dr\.?\s+', caseSensitive: false).hasMatch(trimmed)) {
+      trimmed = trimmed.replaceFirst(
+        RegExp(r'^dr\.?\s+', caseSensitive: false),
+        '',
+      ).trim();
+    }
+    if (trimmed.isEmpty) return 'Dr. Doctor';
+    return 'Dr. $trimmed';
+  }
 
   @override
   State<DoctorDashboardScreen> createState() => _DoctorDashboardScreenState();
 }
 
-class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
+class _DoctorDashboardScreenState extends State<DoctorDashboardScreen>
+    with WidgetsBindingObserver {
   int _selectedQueueTab = 0; // 0: Waiting, 1: In Progress, 2: Done
   String _doctorName = '';
   String _doctorTitle = '';
   String _doctorHospital = '';
+  late String _greeting;
+  Timer? _greetingTimer;
   int _unreadNotifications = 0;
   int _referralsCount = 0;
   int _todayPatientsCount = 0;
@@ -40,6 +67,13 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _greeting = DoctorDashboardScreen.resolveGreeting(
+      (widget.clock ?? DateTime.now)().toLocal(),
+    );
+    _greetingTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      _refreshGreeting();
+    });
     SystemChrome.setSystemUIOverlayStyle(
       SystemUiOverlayStyle.dark.copyWith(
         statusBarColor: Colors.transparent,
@@ -47,6 +81,29 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
       ),
     );
     _loadLiveDashboardData();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _greetingTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshGreeting();
+    }
+  }
+
+  void _refreshGreeting() {
+    final next = DoctorDashboardScreen.resolveGreeting(
+      (widget.clock ?? DateTime.now)().toLocal(),
+    );
+    if (next != _greeting && mounted) {
+      setState(() => _greeting = next);
+    }
   }
 
   bool _isLoadingDashboard = false;
@@ -430,6 +487,16 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                   final fullName = '$fn $ln'.trim().isNotEmpty
                       ? '$fn $ln'.trim()
                       : 'Patient';
+                  final rawPhoto = (raw['photoUrl'] ??
+                          raw['avatarUrl'] ??
+                          raw['profilePhotoUrl'])
+                      ?.toString()
+                      .trim();
+                  final resolvedPhotoUrl = (rawPhoto != null &&
+                          rawPhoto.isNotEmpty &&
+                          rawPhoto.toLowerCase() != 'null')
+                      ? rawPhoto
+                      : null;
                   resolvedMap[id] = Patient(
                     id: id,
                     name: fullName,
@@ -441,6 +508,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                     queueStatus: 'done',
                     scheduledTime: 'Recent',
                     primaryComplaint: 'Clinical Visit',
+                    avatarUrl: resolvedPhotoUrl,
                   );
                 }
               } catch (_) {}
@@ -461,6 +529,11 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                 ? profileRes!.fullName.substring(4)
                 : profileRes!.fullName;
             _doctorTitle = profileRes!.primarySpecialization;
+            DoctorAvatarWidget.syncFromProfile(
+              photoUrl: profileRes!.profilePhotoUrl,
+              doctorName: profileRes!.fullName,
+              authToken: SessionService().cachedAccessToken,
+            );
           }
           if (outgoingRes != null || incomingRes != null) {
             _referralsCount = uniqueRefIds.length;
@@ -530,8 +603,12 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
         ),
         child: SafeArea(
           bottom: false,
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(
+          child: RefreshIndicator(
+            color: const Color(0xFF28006D),
+            onRefresh: _loadLiveDashboardData,
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
               AppResponsive.horizontalPadding(context),
               0,
               AppResponsive.horizontalPadding(context),
@@ -613,6 +690,7 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
               ],
             ),
           ),
+        ),
         ),
       ),
       bottomNavigationBar: _buildBottomNavShell(context),
@@ -777,7 +855,8 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
 
   // --- Section 1: Top Greeting (Figma Node 10:360) ---
   Widget _buildGreetingSection() {
-    final doctorDisplayName = _doctorName.isNotEmpty ? _doctorName : 'Doctor';
+    final formattedDoctorName =
+        DoctorDashboardScreen.formatDoctorDisplayName(_doctorName);
     final doctorTitleDisplay = _doctorTitle.isNotEmpty
         ? _doctorTitle
         : (_isVeterinarian ? 'Veterinary Practitioner' : 'Clinical Practitioner');
@@ -795,15 +874,35 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
               end: Alignment.bottomCenter,
               colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
             ).createShader(bounds),
-            child: Text(
-              'Good Morning, Dr.\n$doctorDisplayName',
-              style: TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: heroSize,
-                fontWeight: FontWeight.w600,
-                height: 1.25,
-                color: Colors.white,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _greeting,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: heroSize,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  formattedDoctorName,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: heroSize,
+                    fontWeight: FontWeight.w600,
+                    height: 1.22,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 6),
@@ -1150,164 +1249,270 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        // Button 3: Patient Messages (Clinical Two-Way Chat)
-        Container(
-          constraints: const BoxConstraints(minHeight: 62),
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(9999),
-            border: Border.all(color: const Color(0xFF0066CC), width: 1.5),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x0D000000),
-                blurRadius: 10,
-                offset: Offset(0, 4),
+        if (_isVeterinarian)
+          _buildOutlinedActionPill(
+            icon: Icons.chat_bubble_outline_rounded,
+            title: 'Pet Owner Messages',
+            subtitle: 'Open two-way clinical chat',
+            accentColor: const Color(0xFF0066CC),
+            actionHPad: actionHPad,
+            isCompact: isCompact,
+            onTap: () => Navigator.pushNamed(context, AppRoutes.patientMessages),
+          )
+        else
+          _buildActionGrid(context, isCompact: isCompact),
+      ],
+    );
+  }
+
+  Widget _buildActionGrid(
+    BuildContext context, {
+    required bool isCompact,
+  }) {
+    const gap = 12.0;
+    final cardMinHeight = isCompact ? 124.0 : 128.0;
+
+    return Column(
+      key: const Key('doctor_dashboard_action_grid'),
+      children: [
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _buildActionGridCard(
+                  key: const Key('dashboard_action_patient_messages'),
+                  icon: Icons.chat_bubble_outline_rounded,
+                  title: 'Patient Messages',
+                  gradientColors: const [Color(0xFF2B8AFF), Color(0xFF0056B3)],
+                  minHeight: cardMinHeight,
+                  isCompact: isCompact,
+                  onTap: () =>
+                      Navigator.pushNamed(context, AppRoutes.patientMessages),
+                ),
+              ),
+              const SizedBox(width: gap),
+              Expanded(
+                child: _buildActionGridCard(
+                  key: const Key('dashboard_action_create_offer'),
+                  icon: Icons.add_circle_outline_rounded,
+                  title: 'Create Treatment Offer',
+                  gradientColors: const [Color(0xFFA44CFF), Color(0xFF5B14B8)],
+                  minHeight: cardMinHeight,
+                  isCompact: isCompact,
+                  onTap: () => Navigator.pushNamed(
+                    context,
+                    AppRoutes.treatmentOfferCreate,
+                  ),
+                ),
               ),
             ],
           ),
-          child: Material(
-            color: Colors.transparent,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(9999),
-              onTap: () => Navigator.pushNamed(context, AppRoutes.patientMessages),
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: actionHPad, vertical: 10),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.chat_bubble_outline_rounded,
-                      color: Color(0xFF0066CC),
-                      size: 22,
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _isVeterinarian
-                                ? 'Pet Owner Messages'
-                                : 'Patient Messages',
-                            style: TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: isCompact ? 16.0 : 17.0,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFF0F172A),
-                            ),
-                          ),
-                          const Text(
-                            'Open two-way clinical chat',
-                            style: TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 13,
-                              fontWeight: FontWeight.w400,
-                              color: Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Icon(
-                      Icons.chevron_right_rounded,
-                      color: Color(0xFF0066CC),
-                      size: 22,
-                    ),
-                  ],
+        ),
+        const SizedBox(height: gap),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _buildActionGridCard(
+                  key: const Key('dashboard_action_treatment_offers'),
+                  icon: Icons.assignment_outlined,
+                  title: 'Treatment Offers',
+                  gradientColors: const [Color(0xFF0D8F98), Color(0xFF005A61)],
+                  minHeight: cardMinHeight,
+                  isCompact: isCompact,
+                  onTap: () => Navigator.pushNamed(
+                    context,
+                    AppRoutes.treatmentOffers,
+                  ),
                 ),
               ),
+              const SizedBox(width: gap),
+              Expanded(
+                child: _buildActionGridCard(
+                  key: const Key('dashboard_action_accepted_offers'),
+                  icon: Icons.verified_outlined,
+                  title: 'Accepted Treatment Offers Queue',
+                  gradientColors: const [Color(0xFF10B981), Color(0xFF047857)],
+                  minHeight: cardMinHeight,
+                  isCompact: isCompact,
+                  onTap: () => Navigator.pushNamed(
+                    context,
+                    AppRoutes.acceptedTreatmentOffers,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActionGridCard({
+    Key? key,
+    required IconData icon,
+    required String title,
+    required List<Color> gradientColors,
+    required double minHeight,
+    required bool isCompact,
+    required VoidCallback onTap,
+  }) {
+    return Container(
+      key: key,
+      constraints: BoxConstraints(minHeight: minHeight),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: gradientColors,
+        ),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1A000000),
+            blurRadius: 15,
+            offset: Offset(0, 10),
+          ),
+          BoxShadow(
+            color: Color(0x1A000000),
+            blurRadius: 6,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          splashColor: Colors.white.withValues(alpha: 0.18),
+          highlightColor: Colors.white.withValues(alpha: 0.08),
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: isCompact ? 10 : 12,
+              vertical: 14,
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(
+                    icon,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: isCompact ? 13.5 : 14.0,
+                    fontWeight: FontWeight.w600,
+                    height: 1.25,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-        if (!_isVeterinarian) ...[
-          const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final stackButtons = constraints.maxWidth < 440 ||
-                  AppResponsive.isHighTextScale(context);
-              final createBtn = OutlinedButton.icon(
-                onPressed: () => Navigator.pushNamed(
-                  context,
-                  AppRoutes.treatmentOfferCreate,
-                ),
-                icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
-                label: const Text(
-                  'Create Treatment Offer',
-                  textAlign: TextAlign.center,
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF5B14B8),
-                  backgroundColor: Colors.white,
-                  side: const BorderSide(color: Color(0xFF5B14B8), width: 1.2),
-                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9999),
-                  ),
-                ),
-              );
-              final listBtn = OutlinedButton.icon(
-                onPressed: () => Navigator.pushNamed(
-                  context,
-                  AppRoutes.treatmentOffers,
-                ),
-                icon: const Icon(Icons.assignment_outlined, size: 18),
-                label: const Text(
-                  'Treatment Offers',
-                  textAlign: TextAlign.center,
-                ),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF006971),
-                  backgroundColor: Colors.white,
-                  side: const BorderSide(color: Color(0xFF006971), width: 1.2),
-                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(9999),
-                  ),
-                ),
-              );
-              if (stackButtons) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    createBtn,
-                    const SizedBox(height: 10),
-                    listBtn,
-                  ],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: createBtn),
-                  const SizedBox(width: 10),
-                  Expanded(child: listBtn),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () => Navigator.pushNamed(
-                context,
-                AppRoutes.acceptedTreatmentOffers,
-              ),
-              icon: const Icon(Icons.verified_outlined, size: 18),
-              label: const Text('Accepted Treatment Offers Queue'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: const Color(0xFF10B981),
-                backgroundColor: Colors.white,
-                side: const BorderSide(color: Color(0xFF10B981), width: 1.2),
-                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(9999),
-                ),
-              ),
-            ),
+      ),
+    );
+  }
+
+  Widget _buildOutlinedActionPill({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required Color accentColor,
+    required double actionHPad,
+    required bool isCompact,
+    required VoidCallback onTap,
+  }) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 62),
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(9999),
+        border: Border.all(color: accentColor, width: 1.5),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D000000),
+            blurRadius: 10,
+            offset: Offset(0, 4),
           ),
         ],
-      ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(9999),
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: actionHPad, vertical: 10),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  color: accentColor,
+                  size: 22,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: isCompact ? 15.5 : 16.5,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF0F172A),
+                        ),
+                      ),
+                      if (subtitle != null && subtitle.isNotEmpty)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 13,
+                            fontWeight: FontWeight.w400,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: accentColor,
+                  size: 22,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1910,20 +2115,14 @@ class _DoctorDashboardScreenState extends State<DoctorDashboardScreen> {
                           ),
                           color: bg,
                         ),
-                        child: Center(
-                          child: Text(
-                            name
-                                .replaceAll('.', '')
-                                .split(' ')
-                                .map((e) => e.isNotEmpty ? e[0] : '')
-                                .take(2)
-                                .join(),
-                            style: TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: textColor,
-                            ),
+                        child: ClipOval(
+                          child: PatientAvatarHelper.buildAvatar(
+                            name: name,
+                            photoUrl: patient.avatarUrl,
+                            radius: 30,
+                            backgroundColor: bg,
+                            textColor: textColor,
+                            fontSize: 16,
                           ),
                         ),
                       ),

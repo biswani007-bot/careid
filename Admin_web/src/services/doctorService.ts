@@ -259,7 +259,7 @@ export function mapBackendDoctorToItem(d: BackendDoctor, userData?: any): Doctor
   const initials = `${nameParts[0]?.[0] || 'D'}${nameParts[1]?.[0] || ''}`.toUpperCase();
 
   // Match avatar if known doctor asset or if profile photo provided
-  let avatarUrl: string | undefined = d.profilePhotoUrl || undefined;
+  let avatarUrl: string | undefined = d.profilePhotoUrl || (d as any).avatarUrl || undefined;
   if (avatarUrl && avatarUrl.startsWith('/')) {
     avatarUrl = `${getApiBaseUrl()}${avatarUrl}`;
   }

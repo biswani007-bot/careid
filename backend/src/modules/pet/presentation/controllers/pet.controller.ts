@@ -1,10 +1,13 @@
 import {
   Controller, Get, Post, Put, Patch, Delete, Body, Param, Query, UseGuards, Req, HttpCode, HttpStatus, ForbiddenException,
+  UseInterceptors, UploadedFile, Header, StreamableFile,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { RolesGuard } from '@modules/auth/infrastructure/guards/roles.guard';
 import { PetService } from '../../application/use-cases/pet.service';
+import { PetPhotoService, PET_PHOTO_LIMIT } from '../../application/use-cases/pet-photo.service';
 import {
   CreatePetDto, UpdatePetDto, AddPetVaccinationDto, PetResponseDto, PetVaccinationResponseDto,
 } from '../dto/pet.dto';
@@ -15,7 +18,44 @@ import { CreateSpeciesDto, PetSpeciesResponseDto } from '../dto/species.dto';
 @UseGuards(AuthGuard('jwt'), RolesGuard)
 @ApiBearerAuth('JWT-Auth')
 export class PetController {
-  constructor(private readonly petService: PetService) {}
+  constructor(
+    private readonly petService: PetService,
+    private readonly petPhotoService: PetPhotoService,
+  ) {}
+
+  @Put(':id/photo')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: PET_PHOTO_LIMIT, files: 1 } }),
+  )
+  @ApiOperation({ summary: 'Upload or replace pet profile photo' })
+  async uploadPetPhoto(
+    @Req() req: any,
+    @Param('id') id: string,
+    @UploadedFile() file: any,
+  ) {
+    const userId = req.user?.id || req.user?.userId;
+    return this.petPhotoService.upload(userId, id, file);
+  }
+
+  @Get(':id/photo')
+  @Header('Cache-Control', 'private, no-store')
+  @Header('X-Content-Type-Options', 'nosniff')
+  @ApiOperation({ summary: 'Retrieve pet profile photo' })
+  async getPetPhoto(@Req() req: any, @Param('id') id: string) {
+    const userId = req.user?.id || req.user?.userId;
+    const photo = await this.petPhotoService.retrieve(userId, id);
+    return new StreamableFile(photo.bytes, {
+      type: photo.mime,
+      length: photo.bytes.length,
+    });
+  }
+
+  @Delete(':id/photo')
+  @ApiOperation({ summary: 'Remove pet profile photo' })
+  async removePetPhoto(@Req() req: any, @Param('id') id: string) {
+    const userId = req.user?.id || req.user?.userId;
+    return this.petPhotoService.remove(userId, id);
+  }
 
   @Post()
   @HttpCode(HttpStatus.CREATED)

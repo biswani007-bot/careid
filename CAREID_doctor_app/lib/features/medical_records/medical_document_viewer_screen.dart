@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:printing/printing.dart';
+import '../../core/constants/api_constants.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
 import '../../core/widgets/doctor_avatar_widget.dart';
@@ -12,6 +13,9 @@ import '../../data/services/careid_api_services.dart';
 /// Matches Figma Node 10:2244 ("Medical Document Viewer")
 class MedicalDocumentViewerScreen extends StatefulWidget {
   final MedicalRecordItem? recordArg;
+
+  @visibleForTesting
+  static http.Client? testHttpClient;
 
   const MedicalDocumentViewerScreen({super.key, this.recordArg});
 
@@ -28,9 +32,10 @@ class _MedicalDocumentViewerScreenState
   final int _totalPages = 1;
   String? _authToken;
   String? _resolvedPatientName;
-  Uint8List? _pdfBytes;
-  bool _isLoadingPdf = false;
-  String? _pdfError;
+  Uint8List? _documentBytes;
+  bool _resolvedIsPdf = false;
+  bool _isLoadingDocument = true;
+  String? _documentError;
   bool _hasInitializedDoc = false;
 
   @override
@@ -54,7 +59,10 @@ class _MedicalDocumentViewerScreenState
     if (!mounted) return;
     setState(() => _authToken = token);
 
-    if (record == null) return;
+    if (record == null) {
+      setState(() => _isLoadingDocument = false);
+      return;
+    }
 
     if (record.patientName != null && record.patientName!.isNotEmpty) {
       setState(() => _resolvedPatientName = record.patientName);
@@ -74,43 +82,130 @@ class _MedicalDocumentViewerScreenState
     }
 
     final docUrl = record.documentUrl;
-    if (docUrl != null && docUrl.isNotEmpty && _isPdfRecord(record, docUrl)) {
-      await _loadPdfBytes(docUrl, token);
+    if (record.hasDocument && docUrl != null && docUrl.isNotEmpty) {
+      await _loadDocumentBytes(record, docUrl);
+    } else {
+      setState(() => _isLoadingDocument = false);
     }
+  }
+
+  bool _looksLikePdfBytes(Uint8List data) =>
+      data.length >= 4 &&
+      data[0] == 0x25 &&
+      data[1] == 0x50 &&
+      data[2] == 0x44 &&
+      data[3] == 0x46;
+
+  bool _looksLikeImageBytes(Uint8List data) {
+    final isJpeg = data.length >= 3 &&
+        data[0] == 0xFF &&
+        data[1] == 0xD8 &&
+        data[2] == 0xFF;
+    final isPng = data.length >= 8 &&
+        data[0] == 0x89 &&
+        data[1] == 0x50 &&
+        data[2] == 0x4E &&
+        data[3] == 0x47 &&
+        data[4] == 0x0D &&
+        data[5] == 0x0A &&
+        data[6] == 0x1A &&
+        data[7] == 0x0A;
+    final isWebp = data.length >= 12 &&
+        data[0] == 0x52 &&
+        data[1] == 0x49 &&
+        data[2] == 0x46 &&
+        data[3] == 0x46 &&
+        data[8] == 0x57 &&
+        data[9] == 0x45 &&
+        data[10] == 0x42 &&
+        data[11] == 0x50;
+    return isJpeg || isPng || isWebp;
   }
 
   bool _isPdfRecord(MedicalRecordItem record, String docUrl) {
     final mime = (record.mimeType ?? '').toLowerCase();
-    return mime.contains('pdf') || docUrl.toLowerCase().endsWith('.pdf');
+    final cleanUrl = docUrl.split('?').first.toLowerCase();
+    return mime.contains('pdf') || cleanUrl.endsWith('.pdf');
   }
 
-  Future<void> _loadPdfBytes(String docUrl, String? token) async {
+  Map<String, String>? _authHeadersForUrl(String docUrl) {
+    if (_authToken == null || _authToken!.isEmpty) return null;
+    final parsedDoc = Uri.tryParse(docUrl);
+    final parsedBase = Uri.tryParse(ApiConstants.baseUrl);
+    if (parsedDoc != null &&
+        parsedBase != null &&
+        parsedDoc.hasScheme &&
+        parsedDoc.host.isNotEmpty &&
+        parsedDoc.host != parsedBase.host) {
+      return null;
+    }
+    return <String, String>{'Authorization': 'Bearer $_authToken'};
+  }
+
+  Future<void> _loadDocumentBytes(MedicalRecordItem record, String docUrl) async {
     setState(() {
-      _isLoadingPdf = true;
-      _pdfError = null;
+      _isLoadingDocument = true;
+      _documentError = null;
+      _documentBytes = null;
     });
     try {
-      final resp = await http
-          .get(
-            Uri.parse(docUrl),
-            headers: {
-              if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-            },
-          )
-          .timeout(const Duration(seconds: 30));
+      final headers = _authHeadersForUrl(docUrl) ?? <String, String>{};
+      final client = MedicalDocumentViewerScreen.testHttpClient ?? http.Client();
+      final shouldClose = MedicalDocumentViewerScreen.testHttpClient == null;
+      http.Response resp;
+      try {
+        resp = await client
+            .get(Uri.parse(docUrl), headers: headers)
+            .timeout(const Duration(seconds: 30));
+        if (resp.statusCode == 404 &&
+            record.attachmentId != null &&
+            record.attachmentId!.isNotEmpty) {
+          final fallbackRaw = await AttachmentService().getDownloadUrlStrict(
+            record.attachmentId!,
+          );
+          if (fallbackRaw != null && fallbackRaw.trim().isNotEmpty) {
+            final fallbackUrl = fallbackRaw.trim().startsWith('/')
+                ? '${ApiConstants.baseUrl.replaceFirst(RegExp(r'/api/v1$'), '')}${fallbackRaw.trim()}'
+                : fallbackRaw.trim();
+            final fallbackHeaders =
+                _authHeadersForUrl(fallbackUrl) ?? <String, String>{};
+            resp = await client
+                .get(Uri.parse(fallbackUrl), headers: fallbackHeaders)
+                .timeout(const Duration(seconds: 30));
+          }
+        }
+      } finally {
+        if (shouldClose) client.close();
+      }
       if (!mounted) return;
-      if (resp.statusCode != 200) {
-        throw Exception('HTTP ${resp.statusCode} while loading document');
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        throw Exception('Access denied or clinical consent has expired.');
+      }
+      if (resp.statusCode == 404) {
+        throw Exception('Original document is unavailable.');
+      }
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw Exception('Unable to load original document.');
+      }
+      final bytes = resp.bodyBytes;
+      if (bytes.isEmpty) {
+        throw Exception('Original document file is empty.');
+      }
+      final isPdf = _looksLikePdfBytes(bytes) ||
+          (!_looksLikeImageBytes(bytes) && _isPdfRecord(record, docUrl));
+      if (!isPdf && !_looksLikeImageBytes(bytes)) {
+        throw Exception('Invalid or unsupported document file.');
       }
       setState(() {
-        _pdfBytes = resp.bodyBytes;
-        _isLoadingPdf = false;
+        _documentBytes = bytes;
+        _resolvedIsPdf = isPdf;
+        _isLoadingDocument = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _isLoadingPdf = false;
-        _pdfError = e.toString().replaceFirst('Exception: ', '');
+        _isLoadingDocument = false;
+        _documentError = e.toString().replaceFirst('Exception: ', '');
       });
     }
   }
@@ -565,28 +660,30 @@ class _MedicalDocumentViewerScreenState
       );
     }
 
-    if (_isPdfRecord(record, docUrl)) {
-      if (_isLoadingPdf) {
-        return const SizedBox(
-          width: 358,
-          height: 460,
-          child: Center(child: CircularProgressIndicator()),
-        );
-      }
-      if (_pdfError != null || _pdfBytes == null) {
-        return _buildFallbackDocumentCard(
-          record,
-          reason: _pdfError ?? 'Unable to load PDF document.',
-          onRetry: () => _loadPdfBytes(docUrl, _authToken),
-        );
-      }
+    if (_isLoadingDocument) {
+      return const SizedBox(
+        width: 358,
+        height: 460,
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    if (_documentError != null || _documentBytes == null) {
+      return _buildFallbackDocumentCard(
+        record,
+        reason: _documentError ?? 'Unable to load original document.',
+        onRetry: () => _loadDocumentBytes(record, docUrl),
+      );
+    }
+
+    if (_resolvedIsPdf) {
       return SizedBox(
         width: 358,
         height: 520,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: PdfPreview(
-            build: (_) async => _pdfBytes!,
+            build: (_) async => _documentBytes!,
             canChangeOrientation: false,
             canChangePageFormat: false,
             allowPrinting: true,
@@ -596,10 +693,6 @@ class _MedicalDocumentViewerScreenState
         ),
       );
     }
-
-    final headers = (_authToken != null && _authToken!.isNotEmpty)
-        ? <String, String>{'Authorization': 'Bearer $_authToken'}
-        : null;
 
     return Container(
       width: 358,
@@ -617,21 +710,13 @@ class _MedicalDocumentViewerScreenState
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: Image.network(
-          docUrl,
-          headers: headers,
+        child: Image.memory(
+          _documentBytes!,
           fit: BoxFit.contain,
-          loadingBuilder: (context, child, progress) {
-            if (progress == null) return child;
-            return const SizedBox(
-              height: 260,
-              child: Center(child: CircularProgressIndicator()),
-            );
-          },
           errorBuilder: (context, error, stackTrace) => _buildFallbackDocumentCard(
             record,
-            reason: 'Failed to load original image (${error.toString()}).',
-            onRetry: () => setState(() {}),
+            reason: 'Unable to render original image.',
+            onRetry: () => _loadDocumentBytes(record, docUrl),
           ),
         ),
       ),

@@ -357,9 +357,17 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
           behavior: SnackBarBehavior.floating,
         ),
       );
+      AppDataSyncManager.instance.notifyFamilyUpdated();
+      final int originTabIndex = data['originTabIndex'] is int
+          ? data['originTabIndex'] as int
+          : 1;
       Navigator.of(context).pushNamedAndRemoveUntil(
         AppRoutes.familyMemberList,
-        (route) => route.isFirst || route.settings.name == AppRoutes.familyDashboard,
+        (route) =>
+            route.isFirst ||
+            route.settings.name == AppRoutes.recordDetailsHub ||
+            route.settings.name == AppRoutes.familyDashboard,
+        arguments: {'originTabIndex': originTabIndex},
       );
     }
   }
@@ -742,7 +750,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
       bottomNavigationBar: CareIDBottomNavBar(
         currentIndex: data['originTabIndex'] is int
             ? data['originTabIndex'] as int
-            : 2,
+            : 1,
       ),
     );
   }

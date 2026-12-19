@@ -34,6 +34,13 @@ export class DoctorRepository implements IDoctorRepository {
         certifications: true,
         experiences: true,
         documents: { include: { medicalAttachment: true } },
+        facilities: {
+          where: { isActive: true },
+          include: {
+            facility: { select: { id: true, name: true, facilityType: true, facilityCode: true, city: true, state: true } },
+            department: { select: { id: true, name: true } },
+          },
+        },
         history: { orderBy: { createdAt: 'desc' } },
       },
     })) as unknown as DoctorProfileEntity | null;
@@ -103,6 +110,13 @@ export class DoctorRepository implements IDoctorRepository {
         certifications: true,
         experiences: true,
         documents: { include: { medicalAttachment: true } },
+        facilities: {
+          where: { isActive: true },
+          include: {
+            facility: { select: { id: true, name: true, facilityType: true, facilityCode: true, city: true, state: true } },
+            department: { select: { id: true, name: true } },
+          },
+        },
         history: { orderBy: { createdAt: 'desc' } },
       },
     })) as unknown as DoctorProfileEntity | null;
@@ -268,6 +282,13 @@ export class DoctorRepository implements IDoctorRepository {
         certifications: true,
         experiences: true,
         documents: { include: { medicalAttachment: true } },
+        facilities: {
+          where: { isActive: true },
+          include: {
+            facility: { select: { id: true, name: true, facilityType: true, facilityCode: true, city: true, state: true } },
+            department: { select: { id: true, name: true } },
+          },
+        },
         history: { orderBy: { createdAt: 'desc' } },
       },
     })) as unknown as DoctorProfileEntity;
@@ -360,6 +381,31 @@ export class DoctorRepository implements IDoctorRepository {
       include: { medicalAttachment: true },
       orderBy: { createdAt: 'desc' },
     })) as unknown as DoctorDocumentEntity[];
+  }
+
+  async assignPrimaryFacility(doctorId: string, facilityId: string): Promise<void> {
+    const facility = await this.db.facility.findUnique({ where: { id: facilityId } });
+    if (!facility) return;
+    await this.db.doctorFacility.upsert({
+      where: {
+        doctorId_facilityId: {
+          doctorId,
+          facilityId,
+        },
+      },
+      update: {
+        assignmentType: 'PRIMARY',
+        isActive: true,
+      },
+      create: {
+        doctorId,
+        facilityId,
+        assignmentType: 'PRIMARY',
+        privileges: [],
+        startDate: new Date(),
+        isActive: true,
+      },
+    });
   }
 
   async findSlotsByDoctorId(doctorProfileId: string): Promise<DoctorScheduleSlotEntity[]> {

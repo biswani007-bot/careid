@@ -1631,7 +1631,9 @@ export const patientService = {
 
     try {
       const response = await apiClient.get<unknown>(url);
-      const records = unwrapMedicalRecords(response.data);
+      const records = unwrapMedicalRecords(response.data).filter(
+        (r) => r.isDeleted !== true && String(r.status || '').toUpperCase() !== 'DELETED'
+      );
       if (fmId) {
         return records.filter(r => r.familyMemberId === fmId);
       }

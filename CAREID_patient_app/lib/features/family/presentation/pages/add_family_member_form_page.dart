@@ -244,7 +244,7 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
     final args = ModalRoute.of(context)?.settings.arguments;
     final int originTabIndex = (args is Map && args['originTabIndex'] is int)
         ? args['originTabIndex'] as int
-        : 2;
+        : 1;
 
     final data = {
       'originTabIndex': originTabIndex,
@@ -274,7 +274,7 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
     final args = ModalRoute.of(context)?.settings.arguments;
     final int originTabIndex = (args is Map && args['originTabIndex'] is int)
         ? args['originTabIndex'] as int
-        : 2;
+        : 1;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),

@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/network/api_client.dart';
 import '../presentation/models/record_detail_data.dart';
 
@@ -14,16 +15,68 @@ class HealthRecordsService {
   bool get isTestModeInstance => isTestMode;
 
   final Map<String, List<RecordDetailData>> _recordsCacheByKey = {};
+  final Set<String> _sessionDeletedRecordIds = {};
+  final Set<String> _sessionDeletedOcrJobIds = {};
+  bool _legacyTombstonesCleared = false;
+  static const String _legacyPrefsDeletedIdsKey = 'careid_deleted_record_ids';
+
+  Future<void> _clearLegacyTombstonesOnce() async {
+    if (_legacyTombstonesCleared || isTestMode) return;
+    _legacyTombstonesCleared = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.containsKey(_legacyPrefsDeletedIdsKey)) {
+        await prefs.remove(_legacyPrefsDeletedIdsKey);
+      }
+    } catch (_) {}
+  }
+
+  bool isRecordDeleted(String? id) {
+    if (id == null || id.isEmpty) return false;
+    return _sessionDeletedRecordIds.contains(id);
+  }
+
+  bool isOcrJobDeleted(String? ocrJobId) {
+    if (ocrJobId == null || ocrJobId.isEmpty) return false;
+    return _sessionDeletedOcrJobIds.contains(ocrJobId);
+  }
+
+  Future<void> markRecordDeletedLocally(String recordId) async {
+    if (recordId.isEmpty) return;
+    _sessionDeletedRecordIds.add(recordId);
+    for (final key in _recordsCacheByKey.keys.toList()) {
+      _recordsCacheByKey[key] = _recordsCacheByKey[key]!
+          .where((r) => r.id != recordId)
+          .toList();
+    }
+  }
+
+  Future<void> markOcrJobDeletedLocally(String ocrJobId) async {
+    if (ocrJobId.isEmpty) return;
+    _sessionDeletedOcrJobIds.add(ocrJobId);
+    for (final key in _recordsCacheByKey.keys.toList()) {
+      _recordsCacheByKey[key] = _recordsCacheByKey[key]!
+          .where((r) => r.ocrJobId != ocrJobId)
+          .toList();
+    }
+  }
 
   List<RecordDetailData>? getCachedRecords(String cacheKey) {
     if (cacheKey.isEmpty) return null;
     final list = _recordsCacheByKey[cacheKey];
-    return list == null ? null : List<RecordDetailData>.unmodifiable(list);
+    if (list == null) return null;
+    return List<RecordDetailData>.unmodifiable(
+      list.where(
+        (r) => !isRecordDeleted(r.id) && !isOcrJobDeleted(r.ocrJobId),
+      ),
+    );
   }
 
   void setCachedRecords(String cacheKey, List<RecordDetailData> records) {
     if (cacheKey.isEmpty) return;
-    _recordsCacheByKey[cacheKey] = List<RecordDetailData>.from(records);
+    _recordsCacheByKey[cacheKey] = records
+        .where((r) => !isRecordDeleted(r.id) && !isOcrJobDeleted(r.ocrJobId))
+        .toList();
   }
 
   List<RecordDetailData>? getCachedMedicalRecords(String subjectKey) {
@@ -41,6 +94,14 @@ class HealthRecordsService {
 
   void clearCache() {
     _recordsCacheByKey.clear();
+    _sessionDeletedRecordIds.clear();
+    _sessionDeletedOcrJobIds.clear();
+  }
+
+  void clearSessionDeletedIdsForTest() {
+    _sessionDeletedRecordIds.clear();
+    _sessionDeletedOcrJobIds.clear();
+    _legacyTombstonesCleared = false;
   }
 
   /// Fetches clinical records from GET /records
@@ -49,6 +110,7 @@ class HealthRecordsService {
     String? patientName,
     String? familyMemberId,
   }) async {
+    await _clearLegacyTombstonesOnce();
     if (isTestMode) {
       return ApiResponse.success(200, [
         RecordDetailData.fullBloodCount(),
@@ -428,6 +490,147 @@ class HealthRecordsService {
     return response.mapEmptyList();
   }
 
+  /// Canonical deduplication & merge helper shared across My Health Records
+  /// and Medical/Dental/Vision category screens so displayed lists and counts
+  /// always match 1:1 without merging distinct records that share a title/date.
+  static List<RecordDetailData> mergeAndDeduplicateRecords({
+    required List<RecordDetailData> baseRecords,
+    List<Map<String, dynamic>>? ocrJobs,
+    String? patientName,
+    bool baseRecordsLoaded = true,
+    Set<String> includeOcrCategoriesUpper = const {},
+    Set<String> excludeOcrCategoriesUpper = const {},
+  }) {
+    final svc = HealthRecordsService.instance;
+    final combined = <RecordDetailData>[];
+    final seenRecordIds = <String>{};
+    final seenOcrJobIds = <String>{};
+    final seenAttachmentIds = <String>{};
+
+    for (final r in baseRecords) {
+      final rOcrJobId = r.ocrJobId ?? '';
+      if (svc.isRecordDeleted(r.id) || svc.isOcrJobDeleted(rOcrJobId)) {
+        continue;
+      }
+      if (r.id.isNotEmpty && !seenRecordIds.add(r.id)) {
+        continue;
+      }
+      if (rOcrJobId.isNotEmpty && !seenOcrJobIds.add(rOcrJobId)) {
+        continue;
+      }
+      for (final att in r.attachments) {
+        if (att.id != null && att.id!.isNotEmpty) {
+          seenAttachmentIds.add(att.id!);
+        }
+      }
+      combined.add(r);
+    }
+
+    if (ocrJobs != null) {
+      for (final job in ocrJobs) {
+        final jobId = job['id']?.toString() ?? '';
+        final pubId = job['publishedMedicalRecordId']?.toString() ?? '';
+        final attId = job['medicalAttachmentId']?.toString() ?? '';
+        if (jobId.isNotEmpty &&
+            (svc.isOcrJobDeleted(jobId) || !seenOcrJobIds.add(jobId))) {
+          continue;
+        }
+        if (pubId.isNotEmpty &&
+            (seenRecordIds.contains(pubId) ||
+                svc.isRecordDeleted(pubId) ||
+                baseRecordsLoaded)) {
+          continue;
+        }
+        if (attId.isNotEmpty && seenAttachmentIds.contains(attId)) {
+          continue;
+        }
+        final mapped = RecordDetailData.fromOcrJobJson(
+          job,
+          patientName: patientName,
+        );
+        if (mapped == null) continue;
+        final catUpper = mapped.category.toUpperCase();
+        if (includeOcrCategoriesUpper.isNotEmpty &&
+            !includeOcrCategoriesUpper.contains(catUpper)) {
+          continue;
+        }
+        if (excludeOcrCategoriesUpper.contains(catUpper)) {
+          continue;
+        }
+        if (attId.isNotEmpty) seenAttachmentIds.add(attId);
+        combined.add(mapped);
+      }
+    }
+
+    return combined;
+  }
+
+  /// Fetches authoritative, deduplicated SELF record counts for Medical, Dental,
+  /// and Vision using the exact same endpoints and merge logic as each category screen.
+  Future<({int medical, int dental, int vision})?> fetchConsistentSelfRecordCounts({
+    String patientProfileId = 'me',
+    String? patientName,
+  }) async {
+    if (isTestMode) return null;
+    try {
+      final results = await Future.wait([
+        getRecords(category: 'GENERAL_MEDICAL', patientName: patientName),
+        getPatientPrescriptions(patientProfileId, patientName: patientName),
+        getReferrals(patientName: patientName),
+        getDentalRecords(patientName: patientName),
+        getVisionRecords(patientName: patientName),
+        getMyOcrUploads(),
+      ]);
+
+      final medRecRes = results[0] as ApiResponse<List<RecordDetailData>>;
+      final rxRes = results[1] as ApiResponse<List<RecordDetailData>>;
+      final refRes = results[2] as ApiResponse<List<RecordDetailData>>;
+      final dentRes = results[3] as ApiResponse<List<RecordDetailData>>;
+      final visRes = results[4] as ApiResponse<List<RecordDetailData>>;
+      final uploadsRes = results[5] as ApiResponse<List<Map<String, dynamic>>>;
+      final ocrJobs = uploadsRes.isSuccess ? uploadsRes.data : null;
+
+      final medBase = <RecordDetailData>[
+        if (medRecRes.isSuccess && medRecRes.data != null) ...medRecRes.data!,
+        if (rxRes.isSuccess && rxRes.data != null) ...rxRes.data!,
+        if (refRes.isSuccess && refRes.data != null) ...refRes.data!,
+      ];
+      final medCombined = mergeAndDeduplicateRecords(
+        baseRecords: medBase,
+        ocrJobs: ocrJobs,
+        patientName: patientName,
+        baseRecordsLoaded: medRecRes.isSuccess,
+        excludeOcrCategoriesUpper: const {'DENTAL', 'VISION', 'PET'},
+      );
+      final dentCombined = mergeAndDeduplicateRecords(
+        baseRecords: dentRes.isSuccess && dentRes.data != null
+            ? dentRes.data!
+            : const [],
+        ocrJobs: ocrJobs,
+        patientName: patientName,
+        baseRecordsLoaded: dentRes.isSuccess,
+        includeOcrCategoriesUpper: const {'DENTAL'},
+      );
+      final visCombined = mergeAndDeduplicateRecords(
+        baseRecords: visRes.isSuccess && visRes.data != null
+            ? visRes.data!
+            : const [],
+        ocrJobs: ocrJobs,
+        patientName: patientName,
+        baseRecordsLoaded: visRes.isSuccess,
+        includeOcrCategoriesUpper: const {'VISION'},
+      );
+
+      return (
+        medical: medCombined.length,
+        dental: dentCombined.length,
+        vision: visCombined.length,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Toggles favorite status on a record
   Future<ApiResponse<dynamic>> toggleFavorite(
     String recordId,
@@ -537,7 +740,49 @@ class HealthRecordsService {
 
   /// Soft deletes a medical record via DELETE /records/:id
   Future<ApiResponse<dynamic>> deleteRecord(String recordId) async {
-    return await _client.delete('/records/$recordId');
+    await _clearLegacyTombstonesOnce();
+    final res = await _client.delete('/records/$recordId');
+    if (res.isSuccess) {
+      await markRecordDeletedLocally(recordId);
+    }
+    return res;
+  }
+
+  /// Soft deletes an OCR job / upload via DELETE /ocr/jobs/:id
+  Future<ApiResponse<dynamic>> deleteOcrJob(String ocrJobId) async {
+    await _clearLegacyTombstonesOnce();
+    final res = await _client.delete('/ocr/jobs/$ocrJobId');
+    if (res.isSuccess) {
+      await markOcrJobDeletedLocally(ocrJobId);
+    }
+    return res;
+  }
+
+  /// Resolves the authoritative backend target (MedicalRecord vs OCRJob) and soft-deletes it.
+  Future<ApiResponse<dynamic>> deleteRecordOrOcrJob(RecordDetailData rec) async {
+    final catLower = rec.category.toLowerCase();
+    final ocrJobId = rec.ocrJobId ?? '';
+    if (rec.id.isNotEmpty) {
+      if ((catLower == 'prescription' || catLower == 'referral') &&
+          ocrJobId.isEmpty) {
+        return ApiResponse.error(
+          403,
+          'Doctor-authored prescriptions and referrals cannot be deleted.',
+        );
+      }
+      final res = await deleteRecord(rec.id);
+      if (res.isSuccess && ocrJobId.isNotEmpty) {
+        await markOcrJobDeletedLocally(ocrJobId);
+      }
+      return res;
+    }
+    if (ocrJobId.isNotEmpty) {
+      return deleteOcrJob(ocrJobId);
+    }
+    return ApiResponse.error(
+      400,
+      'Unable to resolve record identifier for deletion.',
+    );
   }
 
   /// Uploads attachment to an existing record via POST /records/:id/attachments

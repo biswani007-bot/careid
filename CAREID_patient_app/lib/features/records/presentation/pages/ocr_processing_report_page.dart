@@ -285,12 +285,26 @@ class _OcrProcessingReportPageState extends State<OcrProcessingReportPage>
           }
         }
 
+        final routeArgs = ModalRoute.of(context)?.settings.arguments;
+        final routeMap = routeArgs is Map ? Map<String, dynamic>.from(routeArgs) : const <String, dynamic>{};
+
         final Map<String, dynamic> extractedData = {
           'documentType': data['documentType'] ?? docType,
           'category': resolvedCategory,
           if (subCategory != null && subCategory.trim().isNotEmpty) 'subCategory': subCategory.trim(),
           if (resolvedPetCategory != null) 'petCategory': resolvedPetCategory,
           if (resolvedPetCategory != null) 'recordCategory': resolvedPetCategory,
+          if (recipientType != null && recipientType.trim().isNotEmpty)
+            'recipientType': recipientType.trim(),
+          if (petId != null && petId.trim().isNotEmpty) 'petId': petId.trim(),
+          if (familyMemberId != null && familyMemberId.trim().isNotEmpty)
+            'familyMemberId': familyMemberId.trim(),
+          if (routeMap['memberName'] != null) 'memberName': routeMap['memberName'],
+          if (routeMap['relationship'] != null) 'relationship': routeMap['relationship'],
+          if (routeMap['photoUrl'] != null) 'photoUrl': routeMap['photoUrl'],
+          if (routeMap['lockOwner'] == true) 'lockOwner': true,
+          if (routeMap['returnToFamilySharedRecords'] == true)
+            'returnToFamilySharedRecords': true,
           'confidence': data['confidence'],
           'engine': raw['engine'] ?? 'Google-Gemini-AI',
           'isSimulated': false,

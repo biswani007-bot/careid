@@ -53,10 +53,13 @@ class CareIDAvatarImage extends StatelessWidget {
           : null;
       return Image.network(
         raw,
+        key: ValueKey(raw),
         width: width,
         height: height,
         fit: fit,
         headers: headers,
+        loadingBuilder: (context, child, loadingProgress) =>
+            loadingProgress == null ? child : _defaultFallback(),
         errorBuilder: (context, error, stackTrace) => _defaultFallback(),
       );
     }
@@ -73,10 +76,13 @@ class CareIDAvatarImage extends StatelessWidget {
           : null;
       return Image.network(
         fullUrl,
+        key: ValueKey(fullUrl),
         width: width,
         height: height,
         fit: fit,
         headers: headers,
+        loadingBuilder: (context, child, loadingProgress) =>
+            loadingProgress == null ? child : _defaultFallback(),
         errorBuilder: (context, error, stackTrace) => _defaultFallback(),
       );
     }

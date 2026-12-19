@@ -251,6 +251,7 @@ export class PetResponseDto {
   @ApiProperty({ nullable: true }) weight?: number;
   @ApiProperty({ nullable: true }) microchipId?: string;
   @ApiProperty({ nullable: true }) notes?: string;
+  @ApiPropertyOptional({ nullable: true }) photoUrl?: string | null;
   @ApiPropertyOptional({ nullable: true }) ownerName?: string;
   @ApiPropertyOptional({ nullable: true }) ownerPhone?: string;
   @ApiPropertyOptional({ nullable: true }) ownerEmail?: string;

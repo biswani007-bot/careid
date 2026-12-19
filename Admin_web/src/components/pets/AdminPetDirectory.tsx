@@ -583,8 +583,7 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
                       <thead>
                         <tr>
                           <th>Companion Animal</th>
-                          <th>Guardian / Owner ID</th>
-                          <th>Microchip ID</th>
+                          <th>Guardian / Owner</th>
                           <th>Age / Gender</th>
                           <th>Weight</th>
                           <th>Vaccinations</th>
@@ -610,20 +609,11 @@ export const AdminPetDirectory: React.FC<AdminPetDirectoryProps> = ({
                                   </div>
                                 </div>
                               </td>
-                              <td className="font-mono text-[12px] text-slate-600 whitespace-nowrap">
+                              <td className="text-[13px] font-medium text-slate-700 whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
                                   <User className="size-3.5 text-slate-400 shrink-0" />
-                                  <span>{pet.ownerUserId ? `${pet.ownerUserId.slice(0, 12)}...` : '—'}</span>
+                                  <span>{pet.ownerName?.trim() || 'Unknown Owner'}</span>
                                 </div>
-                              </td>
-                              <td>
-                                {pet.microchipId ? (
-                                  <span className="pet-vault-mono-pill">
-                                    {pet.microchipId}
-                                  </span>
-                                ) : (
-                                  <span className="text-slate-400 italic text-xs">Not chipped</span>
-                                )}
                               </td>
                               <td className="whitespace-nowrap">
                                 {pet.age ? `${pet.age} yrs` : 'Unknown'} • {pet.gender || 'Unknown'}

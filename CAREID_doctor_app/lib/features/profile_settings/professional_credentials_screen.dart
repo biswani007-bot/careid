@@ -1,5 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:printing/printing.dart';
 import '../../core/widgets/app_bottom_nav.dart';
 import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/routes/app_routes.dart';
@@ -45,9 +48,11 @@ class _ProfessionalCredentialsScreenState
   String? _doctorId;
   String? _liveLicense;
   String? _liveCouncil;
-  String? _liveSpecialization;
+  String? _liveCertifications;
   String? _liveProviderId;
   String? _liveVerificationStatus;
+  String? _liveVerificationNotes;
+  String? _liveFacilityName;
   String? _liveCreatedAt;
   List<DoctorDocumentItem> _documents = [];
   bool _isUploading = false;
@@ -67,13 +72,19 @@ class _ProfessionalCredentialsScreenState
       } catch (_) {}
       if (!mounted) return;
       final reg = profile.registrationNumber ?? profile.licenseNumber;
+      final certTitles = profile.certifications
+          .map((c) => c['title']?.toString().trim() ?? '')
+          .where((t) => t.isNotEmpty)
+          .toList();
       setState(() {
         _doctorId = profile.id;
         _liveLicense = (reg != null && reg.isNotEmpty) ? reg : null;
         _liveCouncil = profile.medicalCouncil;
-        _liveSpecialization = profile.primarySpecialization;
+        _liveCertifications = certTitles.isNotEmpty ? certTitles.join(', ') : null;
         _liveProviderId = profile.providerIdentifier;
         _liveVerificationStatus = profile.verificationStatus;
+        _liveVerificationNotes = profile.verificationNotes;
+        _liveFacilityName = profile.primaryFacilityName;
         _liveCreatedAt = profile.createdAt;
         _documents = docs;
       });
@@ -97,15 +108,16 @@ class _ProfessionalCredentialsScreenState
     final certifications =
         widget.certifications ??
         args?['certifications'] as String? ??
-        (_liveSpecialization != null && _liveSpecialization!.isNotEmpty
-            ? _liveSpecialization!
-            : 'Not provided');
+        (_liveCertifications ?? 'None recorded');
+    final hasPendingUpdate = (_liveVerificationNotes ?? '').contains('[PENDING CREDENTIAL UPDATE]');
     final npdbStatus =
         widget.npdbStatus ??
         args?['npdbStatus'] as String? ??
-        (_liveVerificationStatus != null && _liveVerificationStatus!.isNotEmpty
-            ? _liveVerificationStatus!
-            : 'Not verified');
+        (hasPendingUpdate
+            ? '${_liveVerificationStatus ?? 'VERIFIED'} (Update Pending)'
+            : (_liveVerificationStatus != null && _liveVerificationStatus!.isNotEmpty
+                ? _liveVerificationStatus!
+                : 'Not verified'));
     final npiNumber =
         widget.npiNumber ??
         args?['npiNumber'] as String? ??
@@ -113,7 +125,11 @@ class _ProfessionalCredentialsScreenState
             ? _liveProviderId!
             : 'Not provided');
     final einNumber =
-        widget.einNumber ?? args?['einNumber'] as String? ?? 'Not provided';
+        widget.einNumber ??
+        args?['einNumber'] as String? ??
+        (_liveFacilityName != null && _liveFacilityName!.isNotEmpty
+            ? _liveFacilityName!
+            : 'Not provided');
     final lastSyncTime =
         widget.lastSyncTime ??
         args?['lastSyncTime'] as String? ??
@@ -143,8 +159,11 @@ class _ProfessionalCredentialsScreenState
 
               // 2. Scrollable Body
               Expanded(
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
+                child: RefreshIndicator(
+                  color: const Color(0xFF28006D),
+                  onRefresh: _loadLiveCredentials,
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 24,
                     vertical: 24,
@@ -186,6 +205,7 @@ class _ProfessionalCredentialsScreenState
                       const SizedBox(height: 100),
                     ],
                   ),
+                ),
                 ),
               ),
             ],
@@ -700,22 +720,41 @@ class _ProfessionalCredentialsScreenState
         children: [
           Row(
             children: [
-              const Text(
-                'Submitted Documents',
-                style: TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF191C1D),
+              const Expanded(
+                child: Text(
+                  'Submitted Documents',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF191C1D),
+                  ),
                 ),
               ),
-              const Spacer(),
               if (_isUploading)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+                const Padding(
+                  padding: EdgeInsets.only(right: 8),
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
                 ),
+              TextButton.icon(
+                key: const Key('upload_document_btn'),
+                onPressed: _isUploading ? null : () => _showUpdateModal(context),
+                icon: const Icon(Icons.upload_file_outlined, size: 16),
+                label: const Text('Upload Document'),
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFF28006D),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  textStyle: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -803,6 +842,20 @@ class _ProfessionalCredentialsScreenState
                           color: statusFg,
                         ),
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'Preview Document',
+                      icon: const Icon(Icons.visibility_outlined, size: 18, color: Color(0xFF28006D)),
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      padding: EdgeInsets.zero,
+                      onPressed: () => _previewDocument(doc),
+                    ),
+                    IconButton(
+                      tooltip: 'Download Document',
+                      icon: const Icon(Icons.download_outlined, size: 18, color: Color(0xFF006971)),
+                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                      padding: EdgeInsets.zero,
+                      onPressed: () => _downloadDocument(doc),
                     ),
                   ],
                 ),
@@ -897,14 +950,17 @@ class _ProfessionalCredentialsScreenState
                   children: const [
                     Icon(Icons.edit_outlined, size: 16, color: Colors.white),
                     SizedBox(width: 8),
-                    Text(
-                      'Update Credentials',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                        height: 1.42,
+                    Flexible(
+                      child: Text(
+                        'Update Credentials',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                          height: 1.42,
+                        ),
                       ),
                     ),
                   ],
@@ -935,6 +991,107 @@ class _ProfessionalCredentialsScreenState
     );
   }
 
+  Future<void> _previewDocument(DoctorDocumentItem doc) async {
+    if (_doctorId == null) return;
+    try {
+      final result = await DoctorService().fetchDocumentFileBytes(
+        doctorId: _doctorId!,
+        docId: doc.id,
+      );
+      if (!mounted) return;
+      final isPdf = result.mimeType.toLowerCase().contains('pdf') ||
+          (doc.fileName ?? '').toLowerCase().endsWith('.pdf');
+      if (isPdf) {
+        await Printing.layoutPdf(
+          name: doc.fileName ?? '${doc.documentType}.pdf',
+          onLayout: (_) async => result.bytes,
+        );
+        return;
+      }
+      await showDialog<void>(
+        context: context,
+        builder: (dCtx) => Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        doc.fileName ?? doc.documentType.replaceAll('_', ' '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(dCtx),
+                    ),
+                  ],
+                ),
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: Image.memory(result.bytes, fit: BoxFit.contain),
+              ),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    }
+  }
+
+  Future<void> _downloadDocument(DoctorDocumentItem doc) async {
+    if (_doctorId == null) return;
+    try {
+      final result = await DoctorService().fetchDocumentFileBytes(
+        doctorId: _doctorId!,
+        docId: doc.id,
+        download: true,
+      );
+      final dir = await getApplicationDocumentsDirectory();
+      final safeName = (doc.fileName ?? '${doc.documentType}_${doc.id}.bin')
+          .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+      final outFile = File('${dir.path}${Platform.pathSeparator}$safeName');
+      await outFile.writeAsBytes(result.bytes);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Saved $safeName (${result.bytes.length} bytes)'),
+          backgroundColor: const Color(0xFF006971),
+          action: SnackBarAction(
+            label: 'Share',
+            textColor: Colors.white,
+            onPressed: () {
+              Printing.sharePdf(bytes: result.bytes, filename: safeName);
+            },
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Download failed: ${e.toString().replaceFirst('Exception: ', '')}'),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    }
+  }
+
   // ==========================================
   // Update Credentials Modal Sheet
   // ==========================================
@@ -942,9 +1099,8 @@ class _ProfessionalCredentialsScreenState
     String selectedDocType = 'MEDICAL_LICENSE';
     const docTypes = <Map<String, String>>[
       {'value': 'MEDICAL_LICENSE', 'label': 'Medical License'},
-      {'value': 'DEGREE_CERTIFICATE', 'label': 'Degree Certificate'},
-      {'value': 'BOARD_CERTIFICATE', 'label': 'Board Certificate'},
       {'value': 'GOVERNMENT_ID', 'label': 'Government ID'},
+      {'value': 'AFFILIATION_LETTER', 'label': 'Affiliation Letter'},
     ];
 
     showModalBottomSheet(

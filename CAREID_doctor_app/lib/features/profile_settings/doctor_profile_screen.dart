@@ -36,6 +36,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
   String _liveSpecialty = '';
   String _liveLicense = '';
   String _liveHospital = '';
+  String _liveMedicalCouncil = '';
   AppVersionInfo? _appVersionInfo;
   int? _todayPatientsCount;
   int? _completedCount;
@@ -134,10 +135,8 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
           } else if (profile.licenseNumber != null && profile.licenseNumber!.isNotEmpty) {
             _liveLicense = profile.licenseNumber!;
           }
-          if (profile.primaryFacilityName != null &&
-              profile.primaryFacilityName!.isNotEmpty) {
-            _liveHospital = profile.primaryFacilityName!;
-          }
+          _liveMedicalCouncil = profile.medicalCouncil ?? '';
+          _liveHospital = profile.primaryFacilityName ?? '';
         });
       }
     } catch (_) {}
@@ -180,8 +179,14 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
 
               // 2. Scrollable Body
               Expanded(
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
+                child: RefreshIndicator(
+                  color: const Color(0xFF28006D),
+                  onRefresh: () => Future.wait([
+                    _loadLiveDoctorProfile(),
+                    _loadProfileStats(),
+                  ]),
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
                   padding: EdgeInsets.symmetric(
                     horizontal: AppResponsive.horizontalPadding(context),
                     vertical: 20,
@@ -222,6 +227,7 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                       SizedBox(height: AppResponsive.bottomNavClearance(context)),
                     ],
                   ),
+                ),
                 ),
               ),
             ],
@@ -977,8 +983,15 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                     ),
                     GestureDetector(
                       onTap: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Edit Medical License')),
+                        Navigator.pushNamed(
+                          context,
+                          AppRoutes.professionalCredentials,
+                          arguments: {
+                            'doctorName': doctorName,
+                            'specialty': specialty,
+                            'licenseNumber': licenseNumber,
+                            'hospitalName': hospitalName,
+                          },
                         );
                       },
                       child: const Icon(
@@ -1001,9 +1014,11 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                   ),
                 ),
                 const SizedBox(height: 2),
-                const Text(
-                  'State Medical Board',
-                  style: TextStyle(
+                Text(
+                  _liveMedicalCouncil.isNotEmpty
+                      ? _liveMedicalCouncil
+                      : 'Medical Council not specified',
+                  style: const TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 14,
                     fontWeight: FontWeight.normal,
@@ -1067,10 +1082,15 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                 const SizedBox(height: 12),
                 GestureDetector(
                   onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Opening License Renewal Portal...'),
-                      ),
+                    Navigator.pushNamed(
+                      context,
+                      AppRoutes.professionalCredentials,
+                      arguments: {
+                        'doctorName': doctorName,
+                        'specialty': specialty,
+                        'licenseNumber': licenseNumber,
+                        'hospitalName': hospitalName,
+                      },
                     );
                   },
                   behavior: HitTestBehavior.opaque,
