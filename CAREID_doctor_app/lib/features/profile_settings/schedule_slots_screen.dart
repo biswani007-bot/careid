@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/network/api_client.dart';
 import '../../core/routes/app_routes.dart';
+import '../appointments/live_queue_screen.dart';
 import 'consultation_services_screen.dart';
 
 class DoctorSlotItem {
@@ -17,6 +18,12 @@ class DoctorSlotItem {
   final ConsultationServiceItem? consultationService;
   final String? notes;
   final String timezone;
+  final String slotMode;
+  final int maxCapacity;
+  final int bookedCount;
+  final int remainingCapacity;
+  final int delayMinutes;
+  final String queueStatus;
 
   DoctorSlotItem({
     required this.id,
@@ -31,12 +38,20 @@ class DoctorSlotItem {
     this.consultationService,
     this.notes,
     required this.timezone,
+    this.slotMode = 'FIXED_SLOT',
+    this.maxCapacity = 1,
+    this.bookedCount = 0,
+    this.remainingCapacity = 1,
+    this.delayMinutes = 0,
+    this.queueStatus = 'NOT_STARTED',
   });
 
   factory DoctorSlotItem.fromJson(Map<String, dynamic> json, {String fallbackTimezone = 'UTC'}) {
     final svcMap = json['consultationService'] is Map
         ? Map<String, dynamic>.from(json['consultationService'] as Map)
         : null;
+    final maxCap = (json['maxCapacity'] as num?)?.toInt() ?? 1;
+    final booked = (json['bookedCount'] as num?)?.toInt() ?? 0;
     return DoctorSlotItem(
       id: json['id']?.toString() ?? '',
       scheduleId: json['scheduleId']?.toString() ?? '',
@@ -50,6 +65,12 @@ class DoctorSlotItem {
       consultationService: svcMap != null ? ConsultationServiceItem.fromJson(svcMap) : null,
       notes: json['notes']?.toString(),
       timezone: json['timezone']?.toString() ?? fallbackTimezone,
+      slotMode: json['slotMode']?.toString().toUpperCase() ?? 'FIXED_SLOT',
+      maxCapacity: maxCap,
+      bookedCount: booked,
+      remainingCapacity: (json['remainingCapacity'] as num?)?.toInt() ?? (maxCap - booked).clamp(0, maxCap),
+      delayMinutes: (json['delayMinutes'] as num?)?.toInt() ?? 0,
+      queueStatus: json['queueStatus']?.toString().toUpperCase() ?? 'NOT_STARTED',
     );
   }
 }
@@ -174,6 +195,12 @@ class _ScheduleSlotsScreenState extends State<ScheduleSlotsScreen> {
     String startTime = existing?.startTime ?? '10:00';
     final initialSvc = _services.firstWhere((s) => s.id == selectedServiceId);
     String endTime = existing?.endTime ?? _addMinutesToTime(startTime, initialSvc.durationMinutes);
+    String slotMode = existing?.slotMode ?? 'FIXED_SLOT';
+    final maxCapacityController = TextEditingController(
+      text: (existing != null && existing.slotMode == 'CONSULTATION_WINDOW')
+          ? existing.maxCapacity.toString()
+          : '10',
+    );
     final notesController = TextEditingController(text: existing?.notes ?? '');
 
     await showModalBottomSheet(
@@ -228,7 +255,9 @@ class _ScheduleSlotsScreenState extends State<ScheduleSlotsScreen> {
                       final svc = _services.firstWhere((s) => s.id == val);
                       setModalState(() {
                         selectedServiceId = val;
-                        endTime = _addMinutesToTime(startTime, svc.durationMinutes);
+                        if (slotMode != 'CONSULTATION_WINDOW') {
+                          endTime = _addMinutesToTime(startTime, svc.durationMinutes);
+                        }
                       });
                     },
                   ),
@@ -273,7 +302,9 @@ class _ScheduleSlotsScreenState extends State<ScheduleSlotsScreen> {
                               final nextStart = _formatTimeOfDay(picked);
                               setModalState(() {
                                 startTime = nextStart;
-                                endTime = _addMinutesToTime(nextStart, currentSvc.durationMinutes);
+                                if (slotMode != 'CONSULTATION_WINDOW') {
+                                  endTime = _addMinutesToTime(nextStart, currentSvc.durationMinutes);
+                                }
                               });
                             }
                           },
@@ -283,6 +314,61 @@ class _ScheduleSlotsScreenState extends State<ScheduleSlotsScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Slot Mode',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF475569)),
+                  ),
+                  const SizedBox(height: 6),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'FIXED_SLOT', label: Text('Fixed Slot')),
+                      ButtonSegment(value: 'CONSULTATION_WINDOW', label: Text('Consultation Window')),
+                    ],
+                    selected: {slotMode},
+                    onSelectionChanged: (sel) {
+                      final next = sel.first;
+                      setModalState(() {
+                        slotMode = next;
+                        if (next == 'CONSULTATION_WINDOW' && endTime == _addMinutesToTime(startTime, currentSvc.durationMinutes)) {
+                          endTime = _addMinutesToTime(startTime, 120);
+                        }
+                      });
+                    },
+                  ),
+                  if (slotMode == 'CONSULTATION_WINDOW') ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: maxCapacityController,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Maximum Patients (1–100)',
+                        helperText: 'Patients book this window and receive a queue number & live ETA.',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () async {
+                          final parts = endTime.split(':');
+                          final picked = await showTimePicker(
+                            context: ctx,
+                            initialTime: TimeOfDay(
+                              hour: int.tryParse(parts[0]) ?? 12,
+                              minute: int.tryParse(parts[1]) ?? 0,
+                            ),
+                          );
+                          if (picked != null) {
+                            setModalState(() => endTime = _formatTimeOfDay(picked));
+                          }
+                        },
+                        icon: const Icon(Icons.schedule, size: 16),
+                        label: Text('Change Window End Time ($endTime)'),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   TextField(
                     controller: notesController,
@@ -303,14 +389,26 @@ class _ScheduleSlotsScreenState extends State<ScheduleSlotsScreen> {
                       onPressed: _isSaving
                           ? null
                           : () async {
+                              final parsedCap = int.tryParse(maxCapacityController.text.trim()) ?? 0;
+                              if (slotMode == 'CONSULTATION_WINDOW' && (parsedCap < 1 || parsedCap > 100)) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Maximum Patients must be between 1 and 100.'),
+                                    backgroundColor: Colors.red,
+                                  ),
+                                );
+                                return;
+                              }
                               setModalState(() => _isSaving = true);
                               try {
                                 final body = <String, dynamic>{
-                                  if (_scheduleId != null) 'scheduleId': _scheduleId,
+                                  if (existing == null && _scheduleId != null) 'scheduleId': _scheduleId,
                                   'slotDate': selectedDate.toIso8601String().split('T').first,
                                   'startTime': startTime,
                                   'endTime': endTime,
                                   'consultationServiceId': selectedServiceId,
+                                  'slotMode': slotMode,
+                                  if (slotMode == 'CONSULTATION_WINDOW') 'maxCapacity': parsedCap,
                                   if (notesController.text.trim().isNotEmpty)
                                     'notes': notesController.text.trim(),
                                 };
@@ -346,6 +444,9 @@ class _ScheduleSlotsScreenState extends State<ScheduleSlotsScreen> {
   Future<void> _cancelSlot(DoctorSlotItem slot) async {
     try {
       await _api.delete('${ApiConstants.scheduleMeSlotById(slot.id)}?reason=Cancelled%20from%20Doctor%20App');
+      if (mounted) {
+        setState(() => _slots.removeWhere((s) => s.id == slot.id));
+      }
       await _loadData();
     } catch (e) {
       if (mounted) {
@@ -359,6 +460,7 @@ class _ScheduleSlotsScreenState extends State<ScheduleSlotsScreen> {
   @override
   Widget build(BuildContext context) {
     final visibleSlots = _slots.where((s) {
+      if (s.status == 'CANCELLED') return false;
       if (_sourceFilter == 'ALL') return true;
       return s.source == _sourceFilter;
     }).toList();
@@ -467,18 +569,68 @@ class _ScheduleSlotsScreenState extends State<ScheduleSlotsScreen> {
                                         : 'Any active service · ${slot.durationMinutes} min · ${slot.timezone}',
                                     style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
                                   ),
-                                  if (canEdit)
+                                  if (slot.slotMode == 'CONSULTATION_WINDOW') ...[
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      children: [
+                                        Chip(
+                                          label: Text(
+                                            'Window · ${slot.bookedCount}/${slot.maxCapacity} booked',
+                                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF006666)),
+                                          ),
+                                          backgroundColor: const Color(0xFFE6F4F4),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        Chip(
+                                          label: Text(
+                                            'Queue: ${slot.queueStatus}',
+                                            style: const TextStyle(fontSize: 11),
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        if (slot.delayMinutes > 0)
+                                          Chip(
+                                            label: Text(
+                                              '+${slot.delayMinutes}m delay',
+                                              style: const TextStyle(fontSize: 11, color: Color(0xFFB45309)),
+                                            ),
+                                            backgroundColor: const Color(0xFFFEF3C7),
+                                            visualDensity: VisualDensity.compact,
+                                          ),
+                                      ],
+                                    ),
+                                  ],
                                     Row(
                                       mainAxisAlignment: MainAxisAlignment.end,
                                       children: [
-                                        TextButton(
-                                          onPressed: () => _openSlotDialog(existing: slot),
-                                          child: const Text('Edit'),
-                                        ),
-                                        TextButton(
-                                          onPressed: () => _cancelSlot(slot),
-                                          child: const Text('Cancel', style: TextStyle(color: Colors.red)),
-                                        ),
+                                        if (slot.slotMode == 'CONSULTATION_WINDOW')
+                                          TextButton.icon(
+                                            onPressed: () {
+                                              Navigator.push(
+                                                context,
+                                                MaterialPageRoute(
+                                                  builder: (_) => LiveQueueScreen(
+                                                    slotId: slot.id,
+                                                    windowLabel: '${slot.startTime}–${slot.endTime}',
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                            icon: const Icon(Icons.queue, size: 16),
+                                            label: const Text('Live Queue'),
+                                          ),
+                                        if (canEdit)
+                                          TextButton(
+                                            onPressed: () => _openSlotDialog(existing: slot),
+                                            child: const Text('Edit'),
+                                          ),
+                                        if (canEdit)
+                                          TextButton(
+                                            onPressed: () => _cancelSlot(slot),
+                                            child: const Text('Cancel', style: TextStyle(color: Colors.red)),
+                                          ),
                                       ],
                                     ),
                                 ],

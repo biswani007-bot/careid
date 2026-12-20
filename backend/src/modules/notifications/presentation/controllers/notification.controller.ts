@@ -33,10 +33,10 @@ export class NotificationController {
   @ApiOperation({ summary: 'Register FCM device token for current user' })
   async registerDeviceToken(
     @Req() req: any,
-    @Body() body: { token: string },
+    @Body() body: { token: string; platform?: string },
   ): Promise<{ success: boolean }> {
     const userId = req.user?.userId || req.user?.id;
-    this.fcmService?.registerDeviceToken(userId, body?.token);
+    await this.fcmService?.registerDeviceToken(userId, body?.token, body?.platform);
     return { success: true };
   }
 
@@ -48,7 +48,7 @@ export class NotificationController {
     @Body() body?: { token?: string },
   ): Promise<{ success: boolean }> {
     const userId = req.user?.userId || req.user?.id;
-    this.fcmService?.unregisterDeviceToken(userId, body?.token);
+    await this.fcmService?.unregisterDeviceToken(userId, body?.token);
     return { success: true };
   }
 

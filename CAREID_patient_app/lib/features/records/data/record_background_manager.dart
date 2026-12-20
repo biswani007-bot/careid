@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -55,12 +56,25 @@ class RecordBackgroundManager extends ChangeNotifier {
   String? _activePatientId;
   String? _testPatientIdOverride;
   final Map<String, String> _customBgPaths = {};
+  final Map<String, int> _bgVersions = {};
   int _loadGeneration = 0;
   bool _isLoading = false;
 
   bool get isLoading => _isLoading;
   String? get activePatientId => _activePatientId;
   Map<String, String> get customBgPaths => Map.unmodifiable(_customBgPaths);
+
+  /// Monotonic version counter per card key used to bust widget/image caches
+  /// when a custom background is replaced repeatedly.
+  int getBackgroundVersion(String cardKey) {
+    return _bgVersions[canonicalizeKey(cardKey)] ?? 0;
+  }
+
+  Future<void> _evictImageCache(String path) async {
+    try {
+      await FileImage(File(path)).evict();
+    } catch (_) {}
+  }
 
   bool get _isSessionAuthenticated =>
       _testPatientIdOverride != null || SessionManager.instance.isAuthenticated;
@@ -169,13 +183,32 @@ class RecordBackgroundManager extends ChangeNotifier {
           }
         }
 
-        // 3. Fallback to direct patient-scoped file convention
+        // 3. Fallback to direct patient-scoped file convention (legacy or versioned)
         final directFile = File('${patientDir.path}/$key.jpg');
         if (await directFile.exists()) {
           loaded[key] = directFile.path;
           try {
             await _storage.write(key: prefKey, value: directFile.path);
           } catch (_) {}
+          continue;
+        }
+        if (await patientDir.exists()) {
+          final matches = await patientDir
+              .list()
+              .where((e) => e is File)
+              .cast<File>()
+              .where((f) {
+                final name = f.uri.pathSegments.last;
+                return name.startsWith('${key}_v') && name.endsWith('.jpg');
+              })
+              .toList();
+          if (matches.isNotEmpty) {
+            matches.sort((a, b) => b.path.compareTo(a.path));
+            loaded[key] = matches.first.path;
+            try {
+              await _storage.write(key: prefKey, value: matches.first.path);
+            } catch (_) {}
+          }
         }
       }
 
@@ -209,13 +242,33 @@ class RecordBackgroundManager extends ChangeNotifier {
     }
 
     final canonical = canonicalizeKey(cardKey);
+    final previousPath = _customBgPaths[canonical];
+
+    // If the user selected the exact same image bytes already active, keep it
+    // without creating a duplicate file.
+    if (previousPath != null && previousPath.isNotEmpty) {
+      final prevFile = File(previousPath);
+      if (await prevFile.exists()) {
+        try {
+          final prevBytes = await prevFile.readAsBytes();
+          if (listEquals(prevBytes, imageBytes)) {
+            return previousPath;
+          }
+        } catch (_) {}
+      }
+    }
+
     final appDir = await getApplicationDocumentsDirectory();
     final patientDir = Directory('${appDir.path}/patient_backgrounds/$patientId');
     if (!await patientDir.exists()) {
       await patientDir.create(recursive: true);
     }
 
-    final targetPath = '${patientDir.path}/$canonical.jpg';
+    // Write to a new versioned path so Flutter's FileImage cache never serves
+    // a stale bitmap from an overwritten path. Previous image stays intact if
+    // writing fails.
+    final versionStamp = DateTime.now().microsecondsSinceEpoch;
+    final targetPath = '${patientDir.path}/${canonical}_v$versionStamp.jpg';
     final targetFile = File(targetPath);
     await targetFile.writeAsBytes(imageBytes, flush: true);
 
@@ -226,6 +279,25 @@ class RecordBackgroundManager extends ChangeNotifier {
     } catch (_) {}
 
     _customBgPaths[canonical] = targetPath;
+    _bgVersions[canonical] = (_bgVersions[canonical] ?? 0) + 1;
+
+    // Clean up and evict previous image only AFTER the replacement succeeds.
+    if (previousPath != null && previousPath.isNotEmpty && previousPath != targetPath) {
+      await _evictImageCache(previousPath);
+      final oldFile = File(previousPath);
+      if (await oldFile.exists()) {
+        await oldFile.delete().catchError((_) => oldFile);
+      }
+    }
+    final legacySamePath = '${patientDir.path}/$canonical.jpg';
+    if (legacySamePath != targetPath) {
+      await _evictImageCache(legacySamePath);
+      final legacyFile = File(legacySamePath);
+      if (await legacyFile.exists()) {
+        await legacyFile.delete().catchError((_) => legacyFile);
+      }
+    }
+
     notifyListeners();
     return targetPath;
   }
@@ -253,11 +325,32 @@ class RecordBackgroundManager extends ChangeNotifier {
     final path = _customBgPaths[canonical];
 
     if (path != null) {
+      await _evictImageCache(path);
       final file = File(path);
       if (await file.exists()) {
         await file.delete().catchError((_) => file);
       }
     }
+    try {
+      final appDir = await getApplicationDocumentsDirectory();
+      final patientDir = Directory('${appDir.path}/patient_backgrounds/$patientId');
+      if (await patientDir.exists()) {
+        final orphans = await patientDir
+            .list()
+            .where((e) => e is File)
+            .cast<File>()
+            .where((f) {
+              final name = f.uri.pathSegments.last;
+              return name == '$canonical.jpg' ||
+                  (name.startsWith('${canonical}_v') && name.endsWith('.jpg'));
+            })
+            .toList();
+        for (final orphan in orphans) {
+          await _evictImageCache(orphan.path);
+          await orphan.delete().catchError((_) => orphan);
+        }
+      }
+    } catch (_) {}
 
     final prefKey = storageKeyFor(patientId, canonical);
     try {
@@ -265,6 +358,7 @@ class RecordBackgroundManager extends ChangeNotifier {
     } catch (_) {}
 
     _customBgPaths.remove(canonical);
+    _bgVersions[canonical] = (_bgVersions[canonical] ?? 0) + 1;
     notifyListeners();
     return true;
   }
@@ -299,6 +393,7 @@ class RecordBackgroundManager extends ChangeNotifier {
     _testPatientIdOverride = null;
     _activePatientId = null;
     _customBgPaths.clear();
+    _bgVersions.clear();
     _isLoading = false;
   }
 

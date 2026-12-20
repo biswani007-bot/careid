@@ -161,16 +161,23 @@ class DoctorProfile {
     this.createdAt,
   });
 
+  String? _extractFacilityName(Map<String, dynamic> f) {
+    final nested = f['facility'];
+    final nestedName = nested is Map ? nested['name'] : null;
+    final name = (f['facilityName'] ?? f['name'] ?? nestedName)?.toString().trim();
+    return (name != null && name.isNotEmpty) ? name : null;
+  }
+
   Map<String, dynamic>? get primaryFacility {
     for (final f in facilities) {
       final isPrimary = f['isPrimary'] == true ||
           f['assignmentType']?.toString().toUpperCase() == 'PRIMARY';
-      if (isPrimary && f['isActive'] != false) {
+      if (isPrimary && f['isActive'] != false && _extractFacilityName(f) != null) {
         return f;
       }
     }
     for (final f in facilities) {
-      if (f['isActive'] != false) return f;
+      if (f['isActive'] != false && _extractFacilityName(f) != null) return f;
     }
     return null;
   }
@@ -178,8 +185,7 @@ class DoctorProfile {
   String? get primaryFacilityName {
     final primary = primaryFacility;
     if (primary == null) return null;
-    final name = (primary['facilityName'] ?? primary['name'])?.toString().trim();
-    return (name != null && name.isNotEmpty) ? name : null;
+    return _extractFacilityName(primary);
   }
 
   String? get primaryFacilityId => primaryFacility?['facilityId']?.toString();

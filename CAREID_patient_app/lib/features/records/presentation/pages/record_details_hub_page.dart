@@ -493,10 +493,19 @@ class _RecordDetailsHubPageState extends State<RecordDetailsHubPage> {
               Positioned.fill(
                 child: Opacity(
                   opacity: 0.35,
-                  child: Image.file(
-                    File(RecordBackgroundManager.instance.getBackgroundPath(cardKey)!),
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox(),
+                  child: Builder(
+                    builder: (_) {
+                      final bgPath =
+                          RecordBackgroundManager.instance.getBackgroundPath(cardKey)!;
+                      final bgVersion =
+                          RecordBackgroundManager.instance.getBackgroundVersion(cardKey);
+                      return Image.file(
+                        File(bgPath),
+                        key: ValueKey('${cardKey}_${bgPath}_$bgVersion'),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const SizedBox(),
+                      );
+                    },
                   ),
                 ),
               ),

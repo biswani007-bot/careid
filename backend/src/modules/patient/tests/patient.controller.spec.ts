@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { PatientController } from '../presentation/controllers/patient.controller';
 import { PatientService } from '../application/use-cases/patient.service';
+import { NearbyHospitalsService } from '../application/services/nearby-hospitals.service';
 
 describe('PatientController (Route Resolution & Completion Endpoints)', () => {
   let controller: PatientController;
@@ -30,6 +31,10 @@ describe('PatientController (Route Resolution & Completion Endpoints)', () => {
         {
           provide: PatientService,
           useValue: mockPatientService,
+        },
+        {
+          provide: NearbyHospitalsService,
+          useValue: { findNearbyHospitals: jest.fn() },
         },
       ],
     }).compile();

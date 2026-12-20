@@ -284,7 +284,7 @@ export class ScheduleService {
             appointmentDate: { gte: fromDate, lte: toDateEnd },
             status: { notIn: ['CANCELLED', 'NO_SHOW'] },
           },
-          select: { appointmentDate: true, startTime: true, endTime: true },
+          select: { appointmentDate: true, startTime: true, endTime: true, slotId: true },
         })
       : [];
 
@@ -297,7 +297,19 @@ export class ScheduleService {
       const exceptions = sched.exceptions || [];
 
       for (const slot of slots) {
-        if (slot.status !== 'AVAILABLE') continue;
+        const slotMode = (slot as any).slotMode || 'FIXED_SLOT';
+        const maxCapacity = Math.max(1, Number((slot as any).maxCapacity ?? 1));
+        const activeCountForSlot =
+          slotMode === 'CONSULTATION_WINDOW'
+            ? existingAppointments.filter((apt: any) => apt.slotId === slot.id).length
+            : Number((slot as any).bookedCount ?? 0);
+
+        if (slotMode === 'CONSULTATION_WINDOW') {
+          if (slot.status === 'CANCELLED' || slot.status === 'BLOCKED') continue;
+          if (activeCountForSlot >= maxCapacity) continue;
+        } else {
+          if (slot.status !== 'AVAILABLE') continue;
+        }
         if (requiredDuration && slot.durationMinutes < requiredDuration) continue;
         if (serviceId && (slot as any).consultationServiceId && (slot as any).consultationServiceId !== serviceId) {
           continue;
@@ -325,17 +337,21 @@ export class ScheduleService {
         });
         if (inException) continue;
 
-        // Exclude overlapping existing appointments
+        // Exclude overlapping existing appointments (for FIXED_SLOT only; CONSULTATION_WINDOW checks capacity)
+        const bookedCount = activeCountForSlot;
         const sStartMin = this.parseTimeToMinutes(slot.startTime);
         const sEndMin = this.parseTimeToMinutes(slot.endTime);
-        const hasApptConflict = existingAppointments.some((apt: any) => {
-          const aptDateStr = new Date(apt.appointmentDate).toISOString().split('T')[0];
-          if (aptDateStr !== slotDateStr) return false;
-          const aStartMin = this.parseTimeToMinutes(apt.startTime);
-          const aEndMin = this.parseTimeToMinutes(apt.endTime);
-          return sStartMin < aEndMin && sEndMin > aStartMin;
-        });
-        if (hasApptConflict) continue;
+
+        if (slotMode !== 'CONSULTATION_WINDOW') {
+          const hasApptConflict = existingAppointments.some((apt: any) => {
+            const aptDateStr = new Date(apt.appointmentDate).toISOString().split('T')[0];
+            if (aptDateStr !== slotDateStr) return false;
+            const aStartMin = this.parseTimeToMinutes(apt.startTime);
+            const aEndMin = this.parseTimeToMinutes(apt.endTime);
+            return sStartMin < aEndMin && sEndMin > aStartMin;
+          });
+          if (hasApptConflict) continue;
+        }
 
         collectedSlots.push({
           id: slot.id,
@@ -344,7 +360,7 @@ export class ScheduleService {
           startTime: slot.startTime,
           endTime: slot.endTime,
           durationMinutes: slot.durationMinutes,
-          status: slot.status,
+          status: slotMode === 'CONSULTATION_WINDOW' && bookedCount < maxCapacity && slot.status === 'BOOKED' ? 'AVAILABLE' : slot.status,
           statusReason: slot.statusReason || undefined,
           source: (slot as any).source || 'GENERATED',
           consultationServiceId: (slot as any).consultationServiceId ?? null,
@@ -359,6 +375,12 @@ export class ScheduleService {
               }
             : null,
           notes: (slot as any).notes ?? null,
+          slotMode,
+          maxCapacity,
+          bookedCount,
+          remainingCapacity: Math.max(0, maxCapacity - bookedCount),
+          delayMinutes: Number((slot as any).delayMinutes ?? 0),
+          queueStatus: (slot as any).queueStatus || 'NOT_STARTED',
           createdAt: slot.createdAt instanceof Date ? slot.createdAt.toISOString() : String(slot.createdAt),
           updatedAt: (slot as any).updatedAt instanceof Date ? (slot as any).updatedAt.toISOString() : undefined,
           timezone: tz,
@@ -428,6 +450,9 @@ export class ScheduleService {
 
   private mapSlotDto(slot: any, fallbackTimezone?: string): GeneratedSlotResponseDto {
     const tz = slot.schedule?.timezone || fallbackTimezone;
+    const slotMode = slot.slotMode || 'FIXED_SLOT';
+    const maxCapacity = Math.max(1, Number(slot.maxCapacity ?? 1));
+    const bookedCount = Number(slot.bookedCount ?? 0);
     return {
       id: slot.id,
       scheduleId: slot.scheduleId,
@@ -451,6 +476,12 @@ export class ScheduleService {
         : null,
       notes: slot.notes ?? null,
       timezone: tz,
+      slotMode,
+      maxCapacity,
+      bookedCount,
+      remainingCapacity: Math.max(0, maxCapacity - bookedCount),
+      delayMinutes: Number(slot.delayMinutes ?? 0),
+      queueStatus: slot.queueStatus || 'NOT_STARTED',
       createdAt: slot.createdAt instanceof Date ? slot.createdAt.toISOString() : String(slot.createdAt),
       updatedAt: slot.updatedAt instanceof Date ? slot.updatedAt.toISOString() : undefined,
     };
@@ -714,6 +745,18 @@ export class ScheduleService {
         );
       }
 
+      const slotMode = dto.slotMode || 'FIXED_SLOT';
+      const maxCapacity =
+        slotMode === 'CONSULTATION_WINDOW'
+          ? Math.max(1, Number(dto.maxCapacity ?? 1))
+          : 1;
+      if (slotMode === 'CONSULTATION_WINDOW' && (!dto.maxCapacity || dto.maxCapacity < 1)) {
+        throw new BadRequestException('maxCapacity (>= 1) is required for CONSULTATION_WINDOW slots');
+      }
+      if (maxCapacity > 100) {
+        throw new BadRequestException('maxCapacity cannot exceed 100 patients per consultation window');
+      }
+
       const slot = await tx.generatedSlot.create({
         data: {
           scheduleId: schedule.id,
@@ -725,6 +768,11 @@ export class ScheduleService {
           source: 'MANUAL' as any,
           consultationServiceId: svc.id,
           notes: dto.notes?.trim() || null,
+          slotMode,
+          maxCapacity,
+          bookedCount: 0,
+          delayMinutes: 0,
+          queueStatus: 'NOT_STARTED',
           createdBy: userId,
         },
         include: {
@@ -800,6 +848,8 @@ export class ScheduleService {
     };
     if (filters.status) {
       where.status = filters.status.toUpperCase();
+    } else {
+      where.status = { not: 'CANCELLED' };
     }
     if (filters.source) {
       where.source = filters.source.toUpperCase();
@@ -823,12 +873,43 @@ export class ScheduleService {
       orderBy: [{ slotDate: 'asc' }, { startTime: 'asc' }],
     });
 
+    const windowSlotIds = slots
+      .filter((s: any) => (s.slotMode || 'FIXED_SLOT') === 'CONSULTATION_WINDOW')
+      .map((s: any) => s.id);
+    const activeCountBySlot = new Map<string, number>();
+    if (windowSlotIds.length > 0) {
+      const grouped = await this.db.appointment.groupBy({
+        by: ['slotId'],
+        where: {
+          slotId: { in: windowSlotIds },
+          isDeleted: false,
+          status: { notIn: ['CANCELLED', 'NO_SHOW'] },
+        },
+        _count: { _all: true },
+      });
+      for (const g of grouped) {
+        if (g.slotId) activeCountBySlot.set(g.slotId, g._count._all);
+      }
+    }
+
     return {
       scheduleId: schedule.id,
       hasActiveSchedule: true,
       timezone: schedule.timezone || 'UTC',
       workingHours: schedule.workingHours || [],
-      slots: slots.map((s: any) => this.mapSlotDto(s, schedule.timezone)),
+      slots: slots.map((s: any) => {
+        const dto = this.mapSlotDto(s, schedule.timezone);
+        if (dto.slotMode === 'CONSULTATION_WINDOW') {
+          const authCount = activeCountBySlot.get(s.id) ?? 0;
+          const cap = Math.max(1, Number(dto.maxCapacity ?? 1));
+          dto.bookedCount = authCount;
+          dto.remainingCapacity = Math.max(0, cap - authCount);
+          if (dto.status === 'BOOKED' && authCount < cap) {
+            dto.status = 'AVAILABLE';
+          }
+        }
+        return dto;
+      }),
     };
   }
 
@@ -929,6 +1010,20 @@ export class ScheduleService {
         );
       }
 
+      const nextSlotMode = dto.slotMode || existing.slotMode || 'FIXED_SLOT';
+      const nextMaxCapacity =
+        nextSlotMode === 'CONSULTATION_WINDOW'
+          ? Math.max(1, Number(dto.maxCapacity ?? existing.maxCapacity ?? 1))
+          : 1;
+      if (nextMaxCapacity < Number(existing.bookedCount ?? 0)) {
+        throw new BadRequestException(
+          `maxCapacity (${nextMaxCapacity}) cannot be less than already booked count (${existing.bookedCount})`,
+        );
+      }
+      if (nextMaxCapacity > 100) {
+        throw new BadRequestException('maxCapacity cannot exceed 100 patients per consultation window');
+      }
+
       const slot = await tx.generatedSlot.update({
         where: { id: slotId },
         data: {
@@ -939,6 +1034,8 @@ export class ScheduleService {
           consultationServiceId: targetServiceId || null,
           status: (dto.status || existing.status) as any,
           notes: dto.notes !== undefined ? (dto.notes?.trim() || null) : existing.notes,
+          slotMode: nextSlotMode,
+          maxCapacity: nextMaxCapacity,
         },
         include: {
           consultationService: {

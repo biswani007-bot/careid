@@ -765,48 +765,144 @@ export class QrService {
     };
   }
 
-  private buildVerifiedPatientSummary(profile: any): QrVerifiedPatientSummaryDto {
-    const firstName =
-      typeof profile.firstName === 'string' && profile.firstName.trim().length > 0
-        ? profile.firstName.trim()
-        : null;
-    const lastName =
-      typeof profile.lastName === 'string' && profile.lastName.trim().length > 0
-        ? profile.lastName.trim()
-        : null;
-    const fullName = [firstName, lastName].filter(Boolean).join(' ') || 'Not provided';
-    const patientNumber =
-      typeof profile.patientNumber === 'string' && profile.patientNumber.trim().length > 0
-        ? profile.patientNumber.trim()
-        : 'Not provided';
-    const dateOfBirth = profile.dateOfBirth
-      ? new Date(profile.dateOfBirth).toISOString().split('T')[0]
-      : null;
-    const gender =
-      typeof profile.gender === 'string' && profile.gender.trim().length > 0
-        ? profile.gender.trim()
-        : null;
-    const bloodGroup =
-      typeof profile.bloodGroup === 'string' && profile.bloodGroup.trim().length > 0
-        ? profile.bloodGroup.trim()
-        : null;
-    const photoUrl =
-      typeof profile.photoUrl === 'string' && profile.photoUrl.trim().length > 0
-        ? profile.photoUrl.trim()
-        : null;
-
+  private normalizeQrSharedFields(raw: unknown): {
+    fullName: boolean;
+    careIdNumber: boolean;
+    dateOfBirth: boolean;
+    bloodGroup: boolean;
+    gender: boolean;
+    profilePhoto: boolean;
+    mobileNumber: boolean;
+    emailAddress: boolean;
+    residentialAddress: boolean;
+  } {
+    const obj =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
     return {
-      id: profile.id,
-      patientNumber,
-      careIdNumber: patientNumber,
-      fullName,
-      firstName,
-      lastName,
-      dateOfBirth,
-      gender,
-      bloodGroup,
-      photoUrl,
+      fullName: typeof obj.fullName === 'boolean' ? obj.fullName : true,
+      careIdNumber: typeof obj.careIdNumber === 'boolean' ? obj.careIdNumber : true,
+      dateOfBirth: typeof obj.dateOfBirth === 'boolean' ? obj.dateOfBirth : false,
+      bloodGroup: typeof obj.bloodGroup === 'boolean' ? obj.bloodGroup : false,
+      gender: typeof obj.gender === 'boolean' ? obj.gender : false,
+      profilePhoto: typeof obj.profilePhoto === 'boolean' ? obj.profilePhoto : false,
+      mobileNumber: typeof obj.mobileNumber === 'boolean' ? obj.mobileNumber : false,
+      emailAddress: typeof obj.emailAddress === 'boolean' ? obj.emailAddress : false,
+      residentialAddress:
+        typeof obj.residentialAddress === 'boolean' ? obj.residentialAddress : false,
     };
+  }
+
+  private formatResidentialAddress(profile: any): string | null {
+    const parts = [
+      profile.currentAddressLine1,
+      profile.currentAddressLine2,
+      profile.currentCity,
+      profile.currentDistrict,
+      profile.currentState,
+      profile.currentPostalCode,
+      profile.currentCountry,
+    ]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim());
+
+    if (parts.length > 0) {
+      return parts.join(', ');
+    }
+    if (typeof profile.address === 'string' && profile.address.trim().length > 0) {
+      return profile.address.trim();
+    }
+    return null;
+  }
+
+  private buildVerifiedPatientSummary(
+    profile: any,
+    rawSharedFields?: unknown,
+  ): { patient: QrVerifiedPatientSummaryDto; disclosedFields: string[] } {
+    const sharedFields = this.normalizeQrSharedFields(rawSharedFields ?? profile?.qrSharedFields);
+    const patient: QrVerifiedPatientSummaryDto = { id: profile.id };
+    const disclosedFields: string[] = ['id'];
+
+    if (sharedFields.fullName) {
+      const firstName =
+        typeof profile.firstName === 'string' && profile.firstName.trim().length > 0
+          ? profile.firstName.trim()
+          : null;
+      const lastName =
+        typeof profile.lastName === 'string' && profile.lastName.trim().length > 0
+          ? profile.lastName.trim()
+          : null;
+      const fullName = [firstName, lastName].filter(Boolean).join(' ') || 'Not provided';
+      patient.fullName = fullName;
+      patient.firstName = firstName;
+      patient.lastName = lastName;
+      disclosedFields.push('fullName');
+    }
+
+    if (sharedFields.careIdNumber) {
+      const patientNumber =
+        typeof profile.patientNumber === 'string' && profile.patientNumber.trim().length > 0
+          ? profile.patientNumber.trim()
+          : 'Not provided';
+      patient.patientNumber = patientNumber;
+      patient.careIdNumber = patientNumber;
+      disclosedFields.push('careIdNumber', 'patientNumber');
+    }
+
+    if (sharedFields.dateOfBirth) {
+      patient.dateOfBirth = profile.dateOfBirth
+        ? new Date(profile.dateOfBirth).toISOString().split('T')[0]
+        : null;
+      disclosedFields.push('dateOfBirth');
+    }
+
+    if (sharedFields.gender) {
+      patient.gender =
+        typeof profile.gender === 'string' && profile.gender.trim().length > 0
+          ? profile.gender.trim()
+          : null;
+      disclosedFields.push('gender');
+    }
+
+    if (sharedFields.bloodGroup) {
+      patient.bloodGroup =
+        typeof profile.bloodGroup === 'string' && profile.bloodGroup.trim().length > 0
+          ? profile.bloodGroup.trim()
+          : null;
+      disclosedFields.push('bloodGroup');
+    }
+
+    if (sharedFields.profilePhoto) {
+      patient.photoUrl =
+        typeof profile.photoUrl === 'string' && profile.photoUrl.trim().length > 0
+          ? profile.photoUrl.trim()
+          : null;
+      disclosedFields.push('profilePhoto', 'photoUrl');
+    }
+
+    if (sharedFields.mobileNumber) {
+      patient.mobileNumber =
+        typeof profile.user?.phone === 'string' && profile.user.phone.trim().length > 0
+          ? profile.user.phone.trim()
+          : null;
+      disclosedFields.push('mobileNumber');
+    }
+
+    if (sharedFields.emailAddress) {
+      patient.emailAddress =
+        typeof profile.user?.email === 'string' && profile.user.email.trim().length > 0
+          ? profile.user.email.trim()
+          : null;
+      disclosedFields.push('emailAddress');
+    }
+
+    if (sharedFields.residentialAddress) {
+      patient.residentialAddress = this.formatResidentialAddress(profile);
+      disclosedFields.push('residentialAddress');
+    }
+
+    return { patient, disclosedFields };
   }
 
   async verifyQrPayload(
@@ -1692,7 +1788,10 @@ export class QrService {
       };
     }
 
-    const patient = this.buildVerifiedPatientSummary(profile);
+    const { patient, disclosedFields } = this.buildVerifiedPatientSummary(
+      profile,
+      profile.qrSharedFields,
+    );
 
     await this.repository.createScanLog({
       qrCodeId: qr.id,
@@ -1701,7 +1800,7 @@ export class QrService {
       verifierUserId,
       validationResult: 'VALID',
       accessOutcome: clinicalAccess.granted ? 'ALLOWED' : 'DENIED_UNAUTHORIZED',
-      disclosedFields: ['id', 'patientNumber', 'fullName', 'dateOfBirth', 'gender', 'bloodGroup', 'photoUrl'],
+      disclosedFields,
       viewerIdentity,
       deviceInfo: dto.deviceInfo,
       ipAddress,

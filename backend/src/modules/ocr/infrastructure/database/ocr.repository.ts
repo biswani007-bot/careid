@@ -1613,26 +1613,34 @@ export class PrismaOcrRepository implements IOcrRepository {
         }
       }
 
-      const rawCat = String(options.subCategory || options.category || '').trim().toUpperCase();
+      const explicitCat = String(options.category || '').trim().toUpperCase();
+      const explicitSub = String(options.subCategory || '').trim().toUpperCase();
       const extractedDocType = String(fieldMap.get('documenttype') || '').toUpperCase();
       const rawTitle = (options.title && options.title.trim()) ||
         fieldMap.get('title') ||
         attachment.originalName ||
         `${docTypeUpper} Scan`;
 
+      let subToken = '';
+      if (explicitSub.includes('LAB')) subToken = 'LAB_REPORT';
+      else if (explicitSub.includes('IMMUN') || explicitSub.includes('VACCIN')) subToken = 'IMMUNIZATION';
+      else if (explicitSub.includes('PRESCRIP') || explicitSub === 'RX') subToken = 'PRESCRIPTION';
+
       let encounterType = 'GENERAL_MEDICAL';
-      if (rawCat.includes('DENT') || docTypeUpper === 'DENTAL' || extractedDocType.includes('DENTAL')) {
-        encounterType = 'DENTAL';
-      } else if (rawCat.includes('VIS') || rawCat.includes('OPT') || docTypeUpper === 'VISION' || extractedDocType.includes('VISION')) {
-        encounterType = 'VISION';
-      } else if (rawCat.includes('LAB') || docTypeUpper === 'LAB_REPORT' || extractedDocType.includes('LAB')) {
-        encounterType = 'LAB_REPORT';
-      } else if (rawCat.includes('IMMUN') || rawCat.includes('VACCIN') || docTypeUpper === 'VACCINATION_RECORD') {
-        encounterType = 'IMMUNIZATION';
-      } else if (rawCat.includes('PRESCRIP') || docTypeUpper === 'PRESCRIPTION' || extractedDocType.includes('PRESCRIP')) {
-        encounterType = 'PRESCRIPTION';
-      } else if (rawCat === 'PET' || rawCat.startsWith('PET_')) {
+      if (explicitCat.includes('DENT') || (!explicitCat && (docTypeUpper === 'DENTAL' || extractedDocType.includes('DENTAL')))) {
+        encounterType = subToken ? `DENTAL_${subToken}` : 'DENTAL';
+      } else if (explicitCat.includes('VIS') || explicitCat.includes('OPT') || (!explicitCat && (docTypeUpper === 'VISION' || extractedDocType.includes('VISION')))) {
+        encounterType = subToken ? `VISION_${subToken}` : 'VISION';
+      } else if (explicitCat === 'PET' || explicitCat.startsWith('PET_')) {
         encounterType = 'PET';
+      } else if (subToken) {
+        encounterType = subToken;
+      } else if (explicitCat.includes('LAB') || (!explicitCat && (docTypeUpper === 'LAB_REPORT' || extractedDocType.includes('LAB')))) {
+        encounterType = 'LAB_REPORT';
+      } else if (explicitCat.includes('IMMUN') || explicitCat.includes('VACCIN') || (!explicitCat && docTypeUpper === 'VACCINATION_RECORD')) {
+        encounterType = 'IMMUNIZATION';
+      } else if (explicitCat.includes('PRESCRIP') || (!explicitCat && (docTypeUpper === 'PRESCRIPTION' || extractedDocType.includes('PRESCRIP')))) {
+        encounterType = 'PRESCRIPTION';
       }
 
       const providerName =

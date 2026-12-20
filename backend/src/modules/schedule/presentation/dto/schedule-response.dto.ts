@@ -80,6 +80,12 @@ export class GeneratedSlotResponseDto {
   consultationService?: SlotConsultationServiceSummaryDto | null;
   @ApiProperty({ nullable: true, required: false }) notes?: string | null;
   @ApiProperty({ required: false }) timezone?: string;
+  @ApiProperty({ required: false, default: 'FIXED_SLOT' }) slotMode?: string;
+  @ApiProperty({ required: false, default: 1 }) maxCapacity?: number;
+  @ApiProperty({ required: false, default: 0 }) bookedCount?: number;
+  @ApiProperty({ required: false, default: 0 }) remainingCapacity?: number;
+  @ApiProperty({ required: false, default: 0 }) delayMinutes?: number;
+  @ApiProperty({ required: false, default: 'NOT_STARTED' }) queueStatus?: string;
   @ApiProperty() createdAt!: string;
   @ApiProperty({ required: false }) updatedAt?: string;
 }

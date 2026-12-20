@@ -473,16 +473,21 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
     final fallbackMap = isFamilyMember
         ? (verifyResult.familyMember ?? <String, dynamic>{})
         : (verifyResult.patient ?? <String, dynamic>{});
-    final source = profileMap['id']?.toString() == subjectId ? profileMap : fallbackMap;
+    final source = isFamilyMember
+        ? (profileMap['id']?.toString() == subjectId ? profileMap : fallbackMap)
+        : fallbackMap;
 
     final rawFullName = (fallbackMap['fullName'] ??
             fallbackMap['name'] ??
             '')
         .toString()
         .trim();
+    final combinedFallback = ('${fallbackMap['firstName'] ?? ''} ${fallbackMap['lastName'] ?? ''}').trim();
     final resolvedName = rawFullName.isNotEmpty
         ? rawFullName
-        : ('${fallbackMap['firstName'] ?? ''} ${fallbackMap['lastName'] ?? ''}').trim();
+        : (combinedFallback.isNotEmpty
+            ? combinedFallback
+            : (isFamilyMember ? '' : 'CareID Patient'));
     if (resolvedName.isEmpty || subjectId.isEmpty || bookingAccountId.isEmpty ||
         (isFamilyMember ? verifyResult.familyMemberId != subjectId || subjectId == bookingAccountId : verifyResult.familyMemberId != null || subjectId != bookingAccountId)) {
       throw StateError('Verified clinical subject unavailable');
@@ -733,13 +738,9 @@ class _QrProcessingScreenState extends State<QrProcessingScreen> {
                     }
                   } catch (_) {}
                 } else if (!isFamily && subjectId.isNotEmpty) {
-                  try {
-                    profileMap = await DoctorService().getPatientById(subjectId);
-                  } on ApiException catch (e) {
-                    if (e.statusCode == 401 || e.statusCode == 403) {
-                      rethrow;
-                    }
-                  } catch (_) {}
+                  // Respect backend QR-shared field visibility; do not backfill
+                  // stripped fields from the full patient profile endpoint.
+                  profileMap = const <String, dynamic>{};
                 }
 
                 processResult = _buildSubjectPatient(

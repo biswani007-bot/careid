@@ -477,6 +477,12 @@ class AppointmentsService {
               facilityId: s['facilityId']?.toString(),
               startAtUtc: s['startAtUtc']?.toString(),
               endAtUtc: s['endAtUtc']?.toString(),
+              slotMode: s['slotMode']?.toString().toUpperCase() ?? 'FIXED_SLOT',
+              maxCapacity: (s['maxCapacity'] as num?)?.toInt() ?? 1,
+              bookedCount: (s['bookedCount'] as num?)?.toInt() ?? 0,
+              remainingCapacity: (s['remainingCapacity'] as num?)?.toInt() ?? 1,
+              delayMinutes: (s['delayMinutes'] as num?)?.toInt() ?? 0,
+              queueStatus: s['queueStatus']?.toString().toUpperCase() ?? 'NOT_STARTED',
             ));
           }
         }

@@ -648,6 +648,32 @@ export const PatientProfilePage: React.FC = () => {
                 </p>
               </div>
 
+              {/* Height */}
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-[#494552] uppercase tracking-wider">
+                  Height
+                </p>
+                <p className="text-sm font-medium text-[#191c1d]">
+                  {(() => {
+                    const h = (patient as unknown as { heightCm?: number | null }).heightCm;
+                    return h != null ? `${h} cm` : 'Not recorded';
+                  })()}
+                </p>
+              </div>
+
+              {/* Weight */}
+              <div className="space-y-1">
+                <p className="text-xs font-semibold text-[#494552] uppercase tracking-wider">
+                  Weight
+                </p>
+                <p className="text-sm font-medium text-[#191c1d]">
+                  {(() => {
+                    const w = (patient as unknown as { weightKg?: number | null }).weightKg;
+                    return w != null ? `${w} kg` : 'Not recorded';
+                  })()}
+                </p>
+              </div>
+
               {/* Primary Physician */}
               <div className="space-y-1">
                 <p className="text-xs font-semibold text-[#494552] uppercase tracking-wider">

@@ -183,6 +183,17 @@ export class CreateManualSlotDto {
   @IsString()
   @MaxLength(500)
   notes?: string;
+
+  @ApiProperty({ enum: ['FIXED_SLOT', 'CONSULTATION_WINDOW'], required: false, default: 'FIXED_SLOT' })
+  @IsOptional()
+  @IsIn(['FIXED_SLOT', 'CONSULTATION_WINDOW'])
+  slotMode?: 'FIXED_SLOT' | 'CONSULTATION_WINDOW';
+
+  @ApiProperty({ example: 10, required: false, description: 'Maximum patients allowed in a consultation window' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxCapacity?: number;
 }
 
 export class UpdateManualSlotDto {
@@ -222,6 +233,17 @@ export class UpdateManualSlotDto {
   @IsString()
   @MaxLength(500)
   notes?: string;
+
+  @ApiProperty({ enum: ['FIXED_SLOT', 'CONSULTATION_WINDOW'], required: false })
+  @IsOptional()
+  @IsIn(['FIXED_SLOT', 'CONSULTATION_WINDOW'])
+  slotMode?: 'FIXED_SLOT' | 'CONSULTATION_WINDOW';
+
+  @ApiProperty({ example: 10, required: false })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxCapacity?: number;
 }
 
 export class BlockScheduleDto {

@@ -57,15 +57,18 @@ export class QrResponseDto {
 
 export class QrVerifiedPatientSummaryDto {
   @ApiProperty() id!: string;
-  @ApiProperty() patientNumber!: string;
-  @ApiPropertyOptional() careIdNumber?: string;
-  @ApiProperty() fullName!: string;
-  @ApiProperty({ nullable: true }) firstName!: string | null;
-  @ApiProperty({ nullable: true }) lastName!: string | null;
-  @ApiProperty({ nullable: true }) dateOfBirth!: string | null;
-  @ApiProperty({ nullable: true }) gender!: string | null;
-  @ApiProperty({ nullable: true }) bloodGroup!: string | null;
-  @ApiProperty({ nullable: true }) photoUrl!: string | null;
+  @ApiPropertyOptional({ nullable: true }) patientNumber?: string | null;
+  @ApiPropertyOptional({ nullable: true }) careIdNumber?: string | null;
+  @ApiPropertyOptional({ nullable: true }) fullName?: string | null;
+  @ApiPropertyOptional({ nullable: true }) firstName?: string | null;
+  @ApiPropertyOptional({ nullable: true }) lastName?: string | null;
+  @ApiPropertyOptional({ nullable: true }) dateOfBirth?: string | null;
+  @ApiPropertyOptional({ nullable: true }) gender?: string | null;
+  @ApiPropertyOptional({ nullable: true }) bloodGroup?: string | null;
+  @ApiPropertyOptional({ nullable: true }) photoUrl?: string | null;
+  @ApiPropertyOptional({ nullable: true }) mobileNumber?: string | null;
+  @ApiPropertyOptional({ nullable: true }) emailAddress?: string | null;
+  @ApiPropertyOptional({ nullable: true }) residentialAddress?: string | null;
 }
 
 export class QrVerifiedFamilyMemberSummaryDto {

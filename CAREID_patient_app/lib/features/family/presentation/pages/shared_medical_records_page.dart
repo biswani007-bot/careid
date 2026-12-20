@@ -9,6 +9,7 @@ import '../../../../core/widgets/care_id_notification_button.dart';
 import 'package:care_id_patient_app/features/family/data/family_service.dart';
 import 'package:care_id_patient_app/features/records/data/health_records_service.dart';
 import 'package:care_id_patient_app/features/records/presentation/models/record_detail_data.dart';
+import 'package:care_id_patient_app/features/records/presentation/widgets/record_delete_helper.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
 import '../../../profile/data/demo_patient_profile_store.dart';
 import '../widgets/family_member_avatar.dart';
@@ -1250,21 +1251,63 @@ class _SharedMedicalRecordsPageState extends State<SharedMedicalRecordsPage> {
                     ],
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
-                  onPressed: () {
-                    final firstAtt = r.attachments.isNotEmpty ? r.attachments.first : null;
-                    Navigator.of(context).pushNamed(
-                      AppRoutes.documentViewer,
-                      arguments: {
-                        'title': r.title,
-                        'filename': firstAtt?.filename ?? firstAtt?.name ?? r.title,
-                        'attachmentId': firstAtt?.id,
-                        'fileUrl': firstAtt?.fileUrl,
-                        'mimeType': firstAtt?.mimeType,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    RecordCardDeleteButton(
+                      key: Key('shared_record_delete_${r.id}'),
+                      onPressed: () async {
+                        final tabLabel = _selectedFilterIndex == 1
+                            ? 'Vision'
+                            : (_selectedFilterIndex == 2 ? 'Dental' : 'Medical');
+                        final deleted = await confirmAndDeleteRecord(
+                          context: context,
+                          title: 'Delete $tabLabel Record?',
+                          message:
+                              'Are you sure you want to delete this record? This action may affect access to the record and its attached document.',
+                          confirmLabel: 'Delete Record',
+                          onConfirmDelete: () =>
+                              HealthRecordsService.instance.deleteRecordOrOcrJob(r),
+                        );
+                        if (deleted && mounted) {
+                          setState(() {
+                            _memberRecords.removeWhere((item) => item.id == r.id);
+                          });
+                          AppDataSyncManager.instance.notifyRecordsUpdated();
+                          await _fetchRecordsForSelectedMember();
+                        }
                       },
-                    );
-                  },
+                    ),
+                    IconButton(
+                      key: Key('shared_record_open_${r.id}'),
+                      icon: const Icon(Icons.chevron_right, color: Color(0xFF94A3B8)),
+                      onPressed: () async {
+                        if (r.isOcrPendingItem &&
+                            r.id.isEmpty &&
+                            r.attachments.isNotEmpty) {
+                          final firstAtt = r.attachments.first;
+                          await Navigator.of(context).pushNamed(
+                            AppRoutes.documentViewer,
+                            arguments: {
+                              'title': r.title,
+                              'filename': firstAtt.filename ?? firstAtt.name ?? r.title,
+                              'attachmentId': firstAtt.id,
+                              'fileUrl': firstAtt.fileUrl,
+                              'mimeType': firstAtt.mimeType,
+                            },
+                          );
+                        } else {
+                          await Navigator.of(context).pushNamed(
+                            AppRoutes.recordDetail,
+                            arguments: r,
+                          );
+                        }
+                        if (mounted) {
+                          await _fetchRecordsForSelectedMember();
+                        }
+                      },
+                    ),
+                  ],
                 ),
               ],
             ),

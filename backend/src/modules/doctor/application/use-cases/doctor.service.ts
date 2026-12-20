@@ -2444,6 +2444,35 @@ export class DoctorService {
     return scopeFallback.getLegacyUnscopedSummary(patient.id);
   }
 
+  private normalizePatientSharedFields(raw: unknown): {
+    fullName: boolean;
+    careIdNumber: boolean;
+    dateOfBirth: boolean;
+    bloodGroup: boolean;
+    gender: boolean;
+    profilePhoto: boolean;
+    mobileNumber: boolean;
+    emailAddress: boolean;
+    residentialAddress: boolean;
+  } {
+    const obj =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
+    return {
+      fullName: typeof obj.fullName === 'boolean' ? obj.fullName : true,
+      careIdNumber: typeof obj.careIdNumber === 'boolean' ? obj.careIdNumber : true,
+      dateOfBirth: typeof obj.dateOfBirth === 'boolean' ? obj.dateOfBirth : false,
+      bloodGroup: typeof obj.bloodGroup === 'boolean' ? obj.bloodGroup : false,
+      gender: typeof obj.gender === 'boolean' ? obj.gender : false,
+      profilePhoto: typeof obj.profilePhoto === 'boolean' ? obj.profilePhoto : false,
+      mobileNumber: typeof obj.mobileNumber === 'boolean' ? obj.mobileNumber : false,
+      emailAddress: typeof obj.emailAddress === 'boolean' ? obj.emailAddress : false,
+      residentialAddress:
+        typeof obj.residentialAddress === 'boolean' ? obj.residentialAddress : false,
+    };
+  }
+
   async getPatientProfile(
     userId: string,
     patientProfileId: string,
@@ -2471,43 +2500,19 @@ export class DoctorService {
       ipAddress,
     });
 
-    return {
+    const sharedFields = this.normalizePatientSharedFields(fullPatient.qrSharedFields);
+    const response: Record<string, any> = {
       id: fullPatient.id,
       userId: fullPatient.userId,
-      patientNumber: fullPatient.patientNumber || fullPatient.id,
-      firstName: fullPatient.firstName ?? null,
-      lastName: fullPatient.lastName ?? null,
-      dateOfBirth: fullPatient.dateOfBirth ? new Date(fullPatient.dateOfBirth).toISOString().split('T')[0] : null,
-      gender: fullPatient.gender ?? null,
-      bloodGroup: fullPatient.bloodGroup ?? null,
       nationality: fullPatient.nationality ?? null,
       occupation: fullPatient.occupation ?? null,
       maritalStatus: fullPatient.maritalStatus ?? null,
       languages: fullPatient.languages || [],
-      phone: fullPatient.user?.phone ?? null,
-      email: fullPatient.user?.email ?? null,
-      address: fullPatient.address ?? null,
-      currentAddress: fullPatient.currentAddressLine1 || fullPatient.currentCity ? {
-        line1: fullPatient.currentAddressLine1 ?? null,
-        line2: fullPatient.currentAddressLine2 ?? null,
-        city: fullPatient.currentCity ?? null,
-        state: fullPatient.currentState ?? null,
-        district: fullPatient.currentDistrict ?? null,
-        postalCode: fullPatient.currentPostalCode ?? null,
-        country: fullPatient.currentCountry ?? null,
-      } : null,
-      permanentAddress: fullPatient.permanentAddressLine1 || fullPatient.permanentCity ? {
-        line1: fullPatient.permanentAddressLine1 ?? null,
-        line2: fullPatient.permanentAddressLine2 ?? null,
-        city: fullPatient.permanentCity ?? null,
-        state: fullPatient.permanentState ?? null,
-        postalCode: fullPatient.permanentPostalCode ?? null,
-        country: fullPatient.permanentCountry ?? null,
-      } : null,
-      photoUrl: fullPatient.photoUrl ?? null,
       knownAllergies: fullPatient.knownAllergies || [],
       chronicConditions: fullPatient.chronicConditions || [],
       disabilities: fullPatient.disabilities || [],
+      heightCm: fullPatient.heightCm ?? null,
+      weightKg: fullPatient.weightKg ?? null,
       currentMedications: Array.isArray(fullPatient.currentMedications) ? fullPatient.currentMedications : [],
       previousSurgeries: Array.isArray(fullPatient.previousSurgeries) ? fullPatient.previousSurgeries : [],
       familyHealthHistory: Array.isArray(fullPatient.familyHealthHistory) ? fullPatient.familyHealthHistory : [],
@@ -2524,9 +2529,61 @@ export class DoctorService {
       status: fullPatient.status || 'ACTIVE',
       accountVerificationStatus: fullPatient.user?.accountVerificationStatus ?? null,
       authSource,
+      qrSharingEnabled: Boolean(fullPatient.qrSharingEnabled),
+      sharedFields,
       createdAt: new Date(fullPatient.createdAt).toISOString(),
       updatedAt: new Date(fullPatient.updatedAt).toISOString(),
     };
+
+    if (sharedFields.fullName) {
+      response.firstName = fullPatient.firstName ?? null;
+      response.lastName = fullPatient.lastName ?? null;
+    }
+    if (sharedFields.careIdNumber) {
+      response.patientNumber = fullPatient.patientNumber || fullPatient.id;
+    }
+    if (sharedFields.dateOfBirth) {
+      response.dateOfBirth = fullPatient.dateOfBirth
+        ? new Date(fullPatient.dateOfBirth).toISOString().split('T')[0]
+        : null;
+    }
+    if (sharedFields.gender) {
+      response.gender = fullPatient.gender ?? null;
+    }
+    if (sharedFields.bloodGroup) {
+      response.bloodGroup = fullPatient.bloodGroup ?? null;
+    }
+    if (sharedFields.profilePhoto) {
+      response.photoUrl = fullPatient.photoUrl ?? null;
+    }
+    if (sharedFields.mobileNumber) {
+      response.phone = fullPatient.user?.phone ?? null;
+    }
+    if (sharedFields.emailAddress) {
+      response.email = fullPatient.user?.email ?? null;
+    }
+    if (sharedFields.residentialAddress) {
+      response.address = fullPatient.address ?? null;
+      response.currentAddress = fullPatient.currentAddressLine1 || fullPatient.currentCity ? {
+        line1: fullPatient.currentAddressLine1 ?? null,
+        line2: fullPatient.currentAddressLine2 ?? null,
+        city: fullPatient.currentCity ?? null,
+        state: fullPatient.currentState ?? null,
+        district: fullPatient.currentDistrict ?? null,
+        postalCode: fullPatient.currentPostalCode ?? null,
+        country: fullPatient.currentCountry ?? null,
+      } : null;
+      response.permanentAddress = fullPatient.permanentAddressLine1 || fullPatient.permanentCity ? {
+        line1: fullPatient.permanentAddressLine1 ?? null,
+        line2: fullPatient.permanentAddressLine2 ?? null,
+        city: fullPatient.permanentCity ?? null,
+        state: fullPatient.permanentState ?? null,
+        postalCode: fullPatient.permanentPostalCode ?? null,
+        country: fullPatient.permanentCountry ?? null,
+      } : null;
+    }
+
+    return response as DoctorPatientDetailDto;
   }
 
   async updatePatientClinicalAlerts(

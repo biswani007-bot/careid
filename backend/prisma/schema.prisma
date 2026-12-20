@@ -42,6 +42,7 @@ model User {
   authOtps                   AuthOtp[]
   userSessions               UserSession[]
   refreshTokens              RefreshToken[]
+  deviceTokens               DeviceToken[]
   userRoles                  UserRole[]
   patientProfile             PatientProfile?
   doctorProfile              DoctorProfile?
@@ -2110,6 +2111,13 @@ model GeneratedSlot {
   source                SlotSource @default(GENERATED) @map("source")
   consultationServiceId String?    @map("consultation_service_id")
   notes                 String?    @db.Text
+  slotMode              String     @default("FIXED_SLOT") @map("slot_mode")
+  maxCapacity           Int        @default(1) @map("max_capacity")
+  bookedCount           Int        @default(0) @map("booked_count")
+  delayMinutes          Int        @default(0) @map("delay_minutes")
+  queueStatus           String     @default("NOT_STARTED") @map("queue_status")
+  queueMode             String     @default("MANUAL") @map("queue_mode")
+  priorityPolicy        Json?      @map("priority_policy")
   createdBy             String?    @map("created_by")
   cancelledAt           DateTime?  @map("cancelled_at")
   cancelledBy           String?    @map("cancelled_by")
@@ -2119,9 +2127,11 @@ model GeneratedSlot {
   schedule            Schedule                   @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
   consultationService DoctorConsultationService? @relation(fields: [consultationServiceId], references: [id], onDelete: SetNull)
   appointments        Appointment[]
+  queueAuditEvents    QueueAuditEvent[]
 
   @@index([scheduleId, slotDate])
   @@index([scheduleId, slotDate, status])
+  @@index([scheduleId, slotDate, slotMode])
   @@index([consultationServiceId])
   @@map("generated_slots")
 }
@@ -2172,6 +2182,21 @@ model Appointment {
   petId                    String?                  @map("pet_id")
   recipientType            String                   @default("SELF") @map("recipient_type")
   familyMemberId           String?                  @map("family_member_id")
+  queueNumber              Int?                     @map("queue_number")
+  currentPosition          Int?                     @map("current_position")
+  isPositionLocked         Boolean                  @default(false) @map("is_position_locked")
+  priorityLevel            String                   @default("ROUTINE") @map("priority_level")
+  visitCategory            String                   @default("GENERAL") @map("visit_category")
+  seniorEligible           Boolean                  @default(false) @map("senior_eligible")
+  accessibilityFlag        Boolean                  @default(false) @map("accessibility_flag")
+  displacedCount           Int                      @default(0) @map("displaced_count")
+  etaConfidenceMinutes     Int                      @default(5) @map("eta_confidence_minutes")
+  etaStartUtc              DateTime?                @map("eta_start_utc")
+  etaEndUtc                DateTime?                @map("eta_end_utc")
+  checkedInAt              DateTime?                @map("checked_in_at")
+  consultationStartAt      DateTime?                @map("consultation_start_at")
+  consultationEndAt        DateTime?                @map("consultation_end_at")
+  queueVersion             Int                      @default(0) @map("queue_version")
   isDeleted                Boolean                  @default(false) @map("is_deleted")
   createdAt                DateTime                 @default(now()) @map("created_at")
   updatedAt                DateTime                 @updatedAt @map("updated_at")
@@ -2193,6 +2218,7 @@ model Appointment {
   petClinicalRecord   PetClinicalRecord?
   petVaccinations     PetVaccination[]
   procedureLinks      AppointmentProcedureLink[]
+  queueAuditEvents    QueueAuditEvent[]
 
   @@index([patientProfileId, appointmentDate])
   @@index([patientProfileId, familyMemberId])
@@ -2200,11 +2226,33 @@ model Appointment {
   @@index([doctorProfileId, appointmentDate])
   @@index([facilityId, appointmentDate])
   @@index([slotId])
+  @@index([slotId, queueNumber])
+  @@index([slotId, currentPosition])
   @@index([status])
   @@index([petId])
   @@index([referralId])
   @@index([facilityRoomId])
   @@map("appointments")
+}
+
+model QueueAuditEvent {
+  id               String   @id @default(uuid())
+  slotId           String   @map("slot_id")
+  appointmentId    String?  @map("appointment_id")
+  action           String
+  performedBy      String?  @map("performed_by")
+  previousPosition Int?     @map("previous_position")
+  newPosition      Int?     @map("new_position")
+  reason           String?  @db.Text
+  metadata         Json?
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  slot        GeneratedSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  appointment Appointment?  @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+
+  @@index([slotId, createdAt])
+  @@index([appointmentId])
+  @@map("queue_audit_events")
 }
 
 // ─── Phase 17: Enterprise Administration Platform ───────────────────────────
@@ -2857,14 +2905,34 @@ model NotificationQueue {
   status         NotificationStatus @default(QUEUED)
   nextRetryAt    DateTime?          @map("next_retry_at")
   lastError      String?            @map("last_error")
+  lockedAt       DateTime?          @map("locked_at")
+  lockedBy       String?            @map("locked_by")
   createdAt      DateTime           @default(now()) @map("created_at")
   updatedAt      DateTime           @updatedAt @map("updated_at")
 
   notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
 
   @@index([status, createdAt])
+  @@index([status, nextRetryAt, lockedAt])
   @@index([notificationId])
   @@map("notification_queues")
+}
+
+model DeviceToken {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  token      String    @unique
+  platform   String    @default("ANDROID")
+  isActive   Boolean   @default(true) @map("is_active")
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isActive])
+  @@map("device_tokens")
 }
 
 model NotificationAuditLog {
@@ -4626,4 +4694,51 @@ model CashDiscountRequest {
   @@index([status, createdAt])
   @@index([patientProfileId, facilityId, procedureId, doctorProfileId, status], map: "cdr_dup_lookup_idx")
   @@map("cash_discount_requests")
+}
+
+model SmartQueuePredictionState {
+  scopeKey             String    @id @map("scope_key")
+  activeMode           String    @default("DETERMINISTIC_BASELINE") @map("active_mode")
+  lifecycleStatus      String    @default("GEMINI_READY_AWAITING_VALIDATION_DATA") @map("lifecycle_status")
+  validSampleCount     Int       @default(0) @map("valid_sample_count")
+  baselineMae          Float?    @map("baseline_mae")
+  empiricalMae         Float?    @map("empirical_mae")
+  geminiMae            Float?    @map("gemini_mae")
+  intervalCoverage     Float?    @map("interval_coverage")
+  modelVersion         String?   @map("model_version")
+  datasetFingerprint   String?   @map("dataset_fingerprint")
+  lastEvaluationAt     DateTime? @map("last_evaluation_at")
+  nextEvaluationAt     DateTime? @map("next_evaluation_at")
+  activatedAt          DateTime? @map("activated_at")
+  rolledBackAt         DateTime? @map("rolled_back_at")
+  rollbackReason       String?   @map("rollback_reason") @db.Text
+  cooldownUntil        DateTime? @map("cooldown_until")
+  evaluationVersion    Int       @default(0) @map("evaluation_version")
+  leaseOwner           String?   @map("lease_owner")
+  leaseExpiresAt       DateTime? @map("lease_expires_at")
+  rollingErrorsJson    Json      @default("[]") @map("rolling_errors_json")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  @@index([activeMode])
+  @@index([nextEvaluationAt])
+  @@map("smartqueue_prediction_states")
+}
+
+model SmartQueuePredictionAudit {
+  id             String   @id @default(uuid())
+  scopeKey       String   @map("scope_key")
+  eventType      String   @map("event_type")
+  previousMode   String?  @map("previous_mode")
+  newMode        String?  @map("new_mode")
+  sampleCount    Int      @default(0) @map("sample_count")
+  baselineMae    Float?   @map("baseline_mae")
+  geminiMae      Float?   @map("gemini_mae")
+  modelVersion   String?  @map("model_version")
+  reason         String?  @db.Text
+  workerId       String?  @map("worker_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([scopeKey, createdAt])
+  @@map("smartqueue_prediction_audits")
 }

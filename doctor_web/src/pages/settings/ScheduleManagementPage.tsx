@@ -80,6 +80,8 @@ export const ScheduleManagementPage: React.FC = () => {
   const [manualEndTime, setManualEndTime] = useState<string>('10:30');
   const [manualServiceId, setManualServiceId] = useState<string>('');
   const [manualNotes, setManualNotes] = useState<string>('');
+  const [manualSlotMode, setManualSlotMode] = useState<'FIXED_SLOT' | 'CONSULTATION_WINDOW'>('FIXED_SLOT');
+  const [manualMaxCapacity, setManualMaxCapacity] = useState<number>(10);
   const [manualSaving, setManualSaving] = useState(false);
   const [manualFormError, setManualFormError] = useState<string | null>(null);
 
@@ -107,7 +109,7 @@ export const ScheduleManagementPage: React.FC = () => {
     }
   }, []);
 
-  const refreshSlotsList = useCallback(async (scheduleId?: string) => {
+  const refreshSlotsList = useCallback(async (scheduleId?: string, statusFilter?: 'ALL' | 'AVAILABLE' | 'BOOKED' | 'CANCELLED') => {
     setSlotsLoading(true);
     setSlotsError(null);
     try {
@@ -116,14 +118,20 @@ export const ScheduleManagementPage: React.FC = () => {
       const twoWeeks = new Date(today);
       twoWeeks.setDate(today.getDate() + 14);
       const toDate = twoWeeks.toISOString().split('T')[0];
-      const res = await scheduleService.listMySlots({ fromDate, toDate, scheduleId });
+      const activeStatus = statusFilter ?? slotFilter;
+      const res = await scheduleService.listMySlots({
+        fromDate,
+        toDate,
+        scheduleId,
+        status: activeStatus === 'CANCELLED' ? 'CANCELLED' : undefined,
+      });
       setSlots(res.slots);
     } catch (err: any) {
       setSlotsError(err?.message || 'Unable to load schedule slots.');
     } finally {
       setSlotsLoading(false);
     }
-  }, []);
+  }, [slotFilter]);
 
   // Load Initial Schedule
   const loadSchedule = useCallback(async () => {
@@ -361,6 +369,8 @@ export const ScheduleManagementPage: React.FC = () => {
     setManualServiceId(defaultSvc?.id || '');
     setManualEndTime(computeEndTime('10:00', defaultSvc?.durationMinutes || 30));
     setManualNotes('');
+    setManualSlotMode('FIXED_SLOT');
+    setManualMaxCapacity(10);
     setManualFormError(null);
     setIsManualModalOpen(true);
   };
@@ -373,6 +383,8 @@ export const ScheduleManagementPage: React.FC = () => {
     setManualEndTime(slot.endTime);
     setManualServiceId(svcId);
     setManualNotes(slot.notes || '');
+    setManualSlotMode(slot.slotMode === 'CONSULTATION_WINDOW' ? 'CONSULTATION_WINDOW' : 'FIXED_SLOT');
+    setManualMaxCapacity(slot.maxCapacity && slot.maxCapacity > 0 ? slot.maxCapacity : 10);
     setManualFormError(null);
     setIsManualModalOpen(true);
   };
@@ -408,19 +420,23 @@ export const ScheduleManagementPage: React.FC = () => {
     }
 
     try {
-      const payload = {
-        scheduleId: targetScheduleId,
+      const basePayload = {
         slotDate: manualDate,
         startTime: manualStartTime,
         endTime: manualEndTime,
         consultationServiceId: manualServiceId,
         notes: manualNotes.trim() || undefined,
+        slotMode: manualSlotMode,
+        ...(manualSlotMode === 'CONSULTATION_WINDOW' ? { maxCapacity: Math.max(1, Math.min(100, manualMaxCapacity)) } : {}),
       };
       if (editingSlot) {
-        await scheduleService.updateManualSlot(editingSlot.id, payload);
+        await scheduleService.updateManualSlot(editingSlot.id, basePayload);
         setSuccessMessage('Manual slot updated successfully.');
       } else {
-        await scheduleService.createManualSlot(payload);
+        await scheduleService.createManualSlot({
+          scheduleId: targetScheduleId,
+          ...basePayload,
+        });
         setSuccessMessage('Manual appointment slot created successfully.');
       }
       setIsManualModalOpen(false);
@@ -441,6 +457,7 @@ export const ScheduleManagementPage: React.FC = () => {
     setSuccessMessage(null);
     try {
       await scheduleService.cancelManualSlot(slot.id, 'Cancelled by doctor from Schedule Monitor');
+      setSlots((prev) => prev.filter((s) => s.id !== slot.id));
       setSuccessMessage(`Slot ${slot.slotDate} ${slot.startTime}–${slot.endTime} cancelled.`);
       await refreshSlotsList(schedule?.id);
     } catch (err: any) {
@@ -448,7 +465,9 @@ export const ScheduleManagementPage: React.FC = () => {
     }
   };
 
+  const activeSlotsCount = slots.filter((s) => s.status !== 'CANCELLED').length;
   const filteredSlots = slots.filter((s) => {
+    if (slotFilter === 'ALL' && s.status === 'CANCELLED') return false;
     if (slotFilter !== 'ALL' && s.status !== slotFilter) return false;
     if (sourceFilter !== 'ALL' && (s.source || 'GENERATED') !== sourceFilter) return false;
     return true;
@@ -730,7 +749,7 @@ export const ScheduleManagementPage: React.FC = () => {
               Generated Slots &amp; Vacancy Monitor
             </h2>
             <p className="text-xs text-gray-500 mt-0.5">
-              Showing manual and generated consultation availability ({timezone}). Total slots: {slots.length}
+              Showing manual and generated consultation availability ({timezone}). Total slots: {slotFilter === 'CANCELLED' ? filteredSlots.length : activeSlotsCount}
             </p>
           </div>
 
@@ -766,10 +785,17 @@ export const ScheduleManagementPage: React.FC = () => {
             <select
               aria-label="Filter by slot status"
               value={slotFilter}
-              onChange={(e) => setSlotFilter(e.target.value as any)}
+              onChange={(e) => {
+                const next = e.target.value as 'ALL' | 'AVAILABLE' | 'BOOKED' | 'CANCELLED';
+                const prev = slotFilter;
+                setSlotFilter(next);
+                if (next === 'CANCELLED' || prev === 'CANCELLED') {
+                  void refreshSlotsList(schedule?.id, next);
+                }
+              }}
               className="text-xs border-gray-300 rounded px-2.5 py-1.5 focus:ring-[#006666] focus:border-[#006666]"
             >
-              <option value="ALL">All Statuses ({slots.length})</option>
+              <option value="ALL">All Statuses ({slotFilter === 'CANCELLED' ? 'Active' : activeSlotsCount})</option>
               <option value="AVAILABLE">Vacant / Available</option>
               <option value="BOOKED">Booked</option>
               <option value="CANCELLED">Cancelled / Reusable</option>
@@ -860,6 +886,11 @@ export const ScheduleManagementPage: React.FC = () => {
                         >
                           {slot.status}
                         </span>
+                        {slot.slotMode === 'CONSULTATION_WINDOW' && (
+                          <div className="text-[11px] font-medium text-[#006666] mt-1">
+                            {slot.bookedCount ?? 0}/{slot.maxCapacity ?? 1} booked
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                         <button
@@ -1047,6 +1078,33 @@ export const ScheduleManagementPage: React.FC = () => {
 
                 <div className="text-xs text-gray-500">
                   Schedule Timezone: <strong className="text-gray-700">{timezone}</strong>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Slot Mode</label>
+                    <select
+                      value={manualSlotMode}
+                      onChange={(e) => setManualSlotMode(e.target.value as 'FIXED_SLOT' | 'CONSULTATION_WINDOW')}
+                      className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                    >
+                      <option value="FIXED_SLOT">Fixed Slot</option>
+                      <option value="CONSULTATION_WINDOW">Consultation Window</option>
+                    </select>
+                  </div>
+                  {manualSlotMode === 'CONSULTATION_WINDOW' && (
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-700 mb-1">Maximum Patients (1–100)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={manualMaxCapacity}
+                        onChange={(e) => setManualMaxCapacity(Number(e.target.value) || 1)}
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div>

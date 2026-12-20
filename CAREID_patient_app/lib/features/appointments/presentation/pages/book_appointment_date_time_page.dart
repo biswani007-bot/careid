@@ -194,7 +194,9 @@ class _BookAppointmentDateTimePageState
 
       for (final slot in avail.slots) {
         if (slot.slotDate != dateStr) continue;
-        final label = _format24To12(slot.startTime);
+        final label = slot.isConsultationWindow
+            ? '${_format24To12(slot.startTime)}–${_format24To12(slot.endTime)}'
+            : _format24To12(slot.startTime);
         _slotsByLabel[label] = slot;
         final hour = int.tryParse(slot.startTime.split(':').first) ?? 0;
         if (hour < 12) {
@@ -1172,6 +1174,8 @@ class _BookAppointmentDateTimePageState
           runSpacing: 10,
           children: slots.map((slot) {
             final isSelected = _selectedTime == slot;
+            final slotModel = _slotsByLabel[slot];
+            final isWindow = slotModel?.isConsultationWindow == true;
 
             return GestureDetector(
               onTap: () {
@@ -1201,21 +1205,39 @@ class _BookAppointmentDateTimePageState
                     ),
                   ],
                 ),
-                child: Row(
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (isSelected) ...[
-                      const Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF56F5F8)),
-                      const SizedBox(width: 6),
-                    ],
-                    Text(
-                      slot,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-                        color: isSelected ? Colors.white : const Color(0xFF0B1C30),
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isSelected) ...[
+                          const Icon(Icons.check_circle_rounded, size: 14, color: Color(0xFF56F5F8)),
+                          const SizedBox(width: 6),
+                        ],
+                        Text(
+                          slot,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                            color: isSelected ? Colors.white : const Color(0xFF0B1C30),
+                          ),
+                        ),
+                      ],
                     ),
+                    if (isWindow && slotModel != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          '${slotModel.remainingCapacity} spots left · Queue Window',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: isSelected ? const Color(0xFFBAE6FD) : const Color(0xFF0369A1),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

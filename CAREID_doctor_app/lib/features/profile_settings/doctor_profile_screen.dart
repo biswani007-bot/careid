@@ -153,9 +153,13 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
     final licenseNumber = (widget.licenseNumber != null && widget.licenseNumber!.isNotEmpty)
         ? widget.licenseNumber!
         : (_liveLicense.isNotEmpty ? _liveLicense : '—');
-    final hospitalName = (widget.hospitalName != null && widget.hospitalName!.isNotEmpty)
-        ? widget.hospitalName!
-        : (_liveHospital.isNotEmpty ? _liveHospital : 'No primary hospital affiliated');
+    final passedHospital = widget.hospitalName?.trim() ?? '';
+    final hospitalName = (passedHospital.isNotEmpty &&
+            passedHospital != 'No primary hospital affiliated')
+        ? passedHospital
+        : (_liveHospital.trim().isNotEmpty
+            ? _liveHospital.trim()
+            : 'No primary hospital affiliated');
 
     return Scaffold(
       backgroundColor: const Color(0xFFFFF7ED),
@@ -1032,95 +1036,6 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
           const SizedBox(height: 16),
 
           // Subsection 2: Expiry Alert (Node 10:3118)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(17),
-            decoration: BoxDecoration(
-              color: const Color(0x4DFFDAD6), // rgba(255,218,214,0.3)
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: const Color(0x33BA1A1A), // rgba(186,26,26,0.2)
-                width: 1,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: const [
-                    Icon(
-                      Icons.event_busy_rounded,
-                      size: 18,
-                      color: Color(0xFF93000A),
-                    ),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'License Status',
-                        style: TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF93000A),
-                          height: 1.5,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Verified Active Medical License',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 14,
-                    fontWeight: FontWeight.normal,
-                    color: Color(0xFF494552),
-                    height: 1.42,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                GestureDetector(
-                  onTap: () {
-                    Navigator.pushNamed(
-                      context,
-                      AppRoutes.professionalCredentials,
-                      arguments: {
-                        'doctorName': doctorName,
-                        'specialty': specialty,
-                        'licenseNumber': licenseNumber,
-                        'hospitalName': hospitalName,
-                      },
-                    );
-                  },
-                  behavior: HitTestBehavior.opaque,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFBA1A1A),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: const Text(
-                      'Renew Now',
-                      style: TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        fontWeight: FontWeight.w500,
-                        letterSpacing: 0.1,
-                        color: Colors.white,
-                        height: 1.42,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-
           // Subsection 3: More information Gradient Button (Node 10:3131, 10:3132)
           GestureDetector(
             onTap: () {
@@ -1245,7 +1160,9 @@ class _DoctorProfileScreenState extends State<DoctorProfileScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '$specialty • Primary',
+                              hospitalName != 'No primary hospital affiliated'
+                                  ? '$specialty • Primary'
+                                  : specialty,
                               style: const TextStyle(
                                 fontFamily: 'Plus Jakarta Sans',
                                 fontSize: 14,

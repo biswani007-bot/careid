@@ -23,6 +23,8 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
   late final TextEditingController _dobController;
   late final TextEditingController _genderController;
   late final TextEditingController _bloodGroupController;
+  late final TextEditingController _heightController;
+  late final TextEditingController _weightController;
 
   // Phone is split into a country selector + national number field
   late final TextEditingController _nationalPhoneController;
@@ -60,12 +62,22 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
     }
   }
 
+  String _formatMeasurement(double? value) {
+    if (value == null) return '';
+    return value == value.roundToDouble()
+        ? value.toInt().toString()
+        : value.toStringAsFixed(1);
+  }
+
   void _populateFromStore() {
-    final profile = DemoPatientProfileStore.instance.currentProfile;
+    final store = DemoPatientProfileStore.instance;
+    final profile = store.currentProfile;
     _nameController = TextEditingController(text: profile.fullName);
     _dobController = TextEditingController(text: profile.dateOfBirth);
     _genderController = TextEditingController(text: profile.gender);
     _bloodGroupController = TextEditingController(text: profile.bloodGroup);
+    _heightController = TextEditingController(text: _formatMeasurement(store.heightCm));
+    _weightController = TextEditingController(text: _formatMeasurement(store.weightKg));
     _parseStoredPhone(profile.mobile);
     _emailController = TextEditingController(text: profile.email);
     _addressController = TextEditingController(text: profile.address);
@@ -74,11 +86,16 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
 
   void _onStoreChanged() {
     if (!mounted || _isSaving) return;
-    final profile = DemoPatientProfileStore.instance.currentProfile;
+    final store = DemoPatientProfileStore.instance;
+    final profile = store.currentProfile;
     if (_nameController.text != profile.fullName) _nameController.text = profile.fullName;
     if (_dobController.text != profile.dateOfBirth) _dobController.text = profile.dateOfBirth;
     if (_genderController.text != profile.gender) _genderController.text = profile.gender;
     if (_bloodGroupController.text != profile.bloodGroup) _bloodGroupController.text = profile.bloodGroup;
+    final hText = _formatMeasurement(store.heightCm);
+    if (_heightController.text != hText) _heightController.text = hText;
+    final wText = _formatMeasurement(store.weightKg);
+    if (_weightController.text != wText) _weightController.text = wText;
     // Only update phone if the stored E.164 differs from what we'd produce
     final currentE164 = '${_selectedCountry.dialCode}${_nationalPhoneController.text.replaceAll(RegExp(r'\D'), '')}';
     if (profile.mobile.isNotEmpty && profile.mobile != currentE164) {
@@ -107,6 +124,8 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
     _dobController.dispose();
     _genderController.dispose();
     _bloodGroupController.dispose();
+    _heightController.dispose();
+    _weightController.dispose();
     _nationalPhoneController.dispose();
     _emailController.dispose();
     _addressController.dispose();
@@ -122,6 +141,8 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
       _dobController.text = saved.dateOfBirth;
       _genderController.text = saved.gender;
       _bloodGroupController.text = saved.bloodGroup;
+      _heightController.text = _formatMeasurement(DemoPatientProfileStore.instance.heightCm);
+      _weightController.text = _formatMeasurement(DemoPatientProfileStore.instance.weightKg);
       if (inferred != null) {
         _selectedCountry = inferred;
         _nationalPhoneController.text =
@@ -161,6 +182,10 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
     final nationalPhone = _nationalPhoneController.text.trim();
     final email = _emailController.text.trim();
     final address = _addressController.text.trim();
+    final rawHeight = _heightController.text.trim();
+    final rawWeight = _weightController.text.trim();
+    final parsedHeight = rawHeight.isEmpty ? null : double.tryParse(rawHeight);
+    final parsedWeight = rawWeight.isEmpty ? null : double.tryParse(rawWeight);
 
     // Validate phone using libphonenumber via CountryCodeHelper
     final phoneResult = CountryCodeHelper.normalizeAndValidate(
@@ -180,6 +205,10 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
       error = 'Gender is required.';
     } else if (bloodGroup.isEmpty) {
       error = 'Blood Group is required.';
+    } else if (rawHeight.isNotEmpty && (parsedHeight == null || parsedHeight < 30 || parsedHeight > 280)) {
+      error = 'Please enter a valid height between 30 and 280 cm.';
+    } else if (rawWeight.isNotEmpty && (parsedWeight == null || parsedWeight < 1 || parsedWeight > 500)) {
+      error = 'Please enter a valid weight between 1 and 500 kg.';
     } else if (!phoneResult.isValid) {
       error = phoneResult.errorMessage ?? 'Please enter a valid mobile number for ${_selectedCountry.name}.';
     } else if (email.isNotEmpty && (!email.contains('@') || !email.contains('.'))) {
@@ -234,7 +263,31 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
       avatarAsset: _currentAvatar,
     );
 
-    final success = await DemoPatientProfileStore.instance.saveCompleteProfile(updated);
+    final store = DemoPatientProfileStore.instance;
+    final heightChanged = parsedHeight != null && parsedHeight != store.heightCm;
+    final weightChanged = parsedWeight != null && parsedWeight != store.weightKg;
+    if (heightChanged || weightChanged) {
+      final measureOk = await store.updateBodyMeasurements(
+        heightCm: heightChanged ? parsedHeight : null,
+        weightKg: weightChanged ? parsedWeight : null,
+      );
+      if (!measureOk) {
+        if (!mounted) return;
+        setState(() => _isSaving = false);
+        final err = store.lastError ?? 'Failed to update height/weight';
+        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(err, style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w600, color: Colors.white)),
+            backgroundColor: const Color(0xFFBA1A1A),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+    }
+
+    final success = await store.saveCompleteProfile(updated);
 
     if (!mounted) return;
 
@@ -889,6 +942,32 @@ class _PersonalDetailsIdentityPageState extends State<PersonalDetailsIdentityPag
           controller: _bloodGroupController,
           showDropdownIcon: true,
           onTap: _selectBloodGroup,
+        ),
+        const SizedBox(height: 16),
+
+        // Height (cm) & Weight (kg) row
+        Row(
+          children: [
+            Expanded(
+              child: _buildInputField(
+                label: 'Height (cm)',
+                icon: Icons.height_rounded,
+                controller: _heightController,
+                showEditIcon: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildInputField(
+                label: 'Weight (kg)',
+                icon: Icons.monitor_weight_outlined,
+                controller: _weightController,
+                showEditIcon: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 16),
 

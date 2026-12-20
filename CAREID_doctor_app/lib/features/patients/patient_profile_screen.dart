@@ -16,8 +16,13 @@ import '../../core/services/session_service.dart';
 /// "Patient Profile - Medical Overview"
 class PatientProfileScreen extends StatefulWidget {
   final dynamic patientArg;
+  final Map<String, dynamic>? initialPatientDetail;
 
-  const PatientProfileScreen({super.key, this.patientArg});
+  const PatientProfileScreen({
+    super.key,
+    this.patientArg,
+    this.initialPatientDetail,
+  });
 
   /// Classifies a backend medical-record payload into `medical`, `vision`,
   /// `dental`, or `other` without shifting Dental/Vision/Pet/Insurance records.
@@ -253,14 +258,16 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
     if (_loadedSubjectKey != key) {
       _loadedSubjectKey = key;
       _activePatient = resolved;
-      _patientDetail = null;
+      _patientDetail = widget.initialPatientDetail;
       _latestVitals = null;
       _medications = [];
       _insuranceCards = [];
       _recordsList = [];
       _selectedRecordFilter = 'medical';
       _timelineEvents = [];
-      _loadPatientData(resolved);
+      if (widget.initialPatientDetail == null) {
+        _loadPatientData(resolved);
+      }
     }
   }
 
@@ -495,13 +502,26 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                           '')
                       .toString()
                       .trim();
+              final rawShared = detail['sharedFields'];
+              final sharedMap = rawShared is Map ? rawShared : null;
+              bool isShared(String key) {
+                if (sharedMap == null) return true;
+                return sharedMap[key] == true;
+              }
               _activePatient = _activePatient!.copyWith(
-                name: dName.isNotEmpty ? dName : _activePatient!.name,
-                careId: dCareId.isNotEmpty ? dCareId : _activePatient!.careId,
-                gender: detail['gender']?.toString() ?? _activePatient!.gender,
-                bloodGroup:
-                    detail['bloodGroup']?.toString() ??
-                    _activePatient!.bloodGroup,
+                name: isShared('fullName')
+                    ? (dName.isNotEmpty ? dName : _activePatient!.name)
+                    : 'Hidden by patient',
+                careId: isShared('careIdNumber')
+                    ? (dCareId.isNotEmpty ? dCareId : _activePatient!.careId)
+                    : '',
+                gender: isShared('gender')
+                    ? (detail['gender']?.toString() ?? _activePatient!.gender)
+                    : 'Hidden by patient',
+                bloodGroup: isShared('bloodGroup')
+                    ? (detail['bloodGroup']?.toString() ??
+                        _activePatient!.bloodGroup)
+                    : '',
                 guardianName:
                     detail['guardianName']?.toString() ??
                     _activePatient!.guardianName,
@@ -540,7 +560,40 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
     'Insurance',
   ];
 
+  bool _isSharedFieldEnabled(String key, {bool defaultWhenAbsent = true}) {
+    final raw = _patientDetail?['sharedFields'];
+    if (raw is Map) {
+      return raw[key] == true;
+    }
+    return defaultWhenAbsent;
+  }
+
+  String? _formatResidentialAddress(Map<String, dynamic>? detail) {
+    if (detail == null) return null;
+    final current = detail['currentAddress'];
+    if (current is Map) {
+      final parts = [
+        current['line1'],
+        current['line2'],
+        current['city'],
+        current['district'],
+        current['state'],
+        current['postalCode'],
+        current['country'],
+      ]
+          .map((v) => v?.toString().trim() ?? '')
+          .where((s) => s.isNotEmpty)
+          .toList();
+      if (parts.isNotEmpty) return parts.join(', ');
+    }
+    final flat = detail['address']?.toString().trim() ?? '';
+    return flat.isNotEmpty ? flat : null;
+  }
+
   String? _getAuthorizedPhotoUrl(Patient patient) {
+    if (!_isSharedFieldEnabled('profilePhoto')) {
+      return null;
+    }
     if (_patientDetail != null) {
       final photo =
           _patientDetail!['photoUrl'] ??
@@ -554,6 +607,9 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   }
 
   int? _calculateAge(Patient patient) {
+    if (!_isSharedFieldEnabled('dateOfBirth')) {
+      return null;
+    }
     DateTime? dob;
     if (_patientDetail != null && _patientDetail!['dateOfBirth'] != null) {
       dob = DateTime.tryParse(_patientDetail!['dateOfBirth'].toString());
@@ -639,7 +695,9 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
       subjectType: patient.isFamilyMember ? 'FAMILY_MEMBER' : 'SELF',
       patientProfileId: patient.resolvedBookingAccountId,
       familyMemberId: patient.familyMemberId,
-      displayName: patient.name,
+      displayName: _isSharedFieldEnabled('fullName')
+          ? patient.name
+          : 'Hidden by patient',
       bookingUserName: patient.guardianName,
       relationship: patient.relationship,
     );
@@ -929,18 +987,31 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
 
   Widget _buildPatientHeaderCard(Patient patient) {
     final isCompact = MediaQuery.sizeOf(context).width < 360;
+    final showFullName = _isSharedFieldEnabled('fullName');
+    final showCareId = _isSharedFieldEnabled('careIdNumber');
+    final showDob = _isSharedFieldEnabled('dateOfBirth');
+    final showGender = _isSharedFieldEnabled('gender');
+    final showBloodGroup = _isSharedFieldEnabled('bloodGroup');
     final photoUrl = _getAuthorizedPhotoUrl(patient);
     final calculatedAge = _calculateAge(patient);
-    final ageText = calculatedAge != null
-        ? '$calculatedAge Years'
-        : 'Age Unavailable';
-    final bloodGroupText = _formatBloodGroup(patient.bloodGroup);
-    final genderText = _formatGender(patient.gender);
-    final careIdText = patient.careId.trim().isEmpty
-        ? 'CR-Unavailable'
-        : (patient.careId.startsWith('CR-')
-              ? patient.careId
-              : 'CR-${patient.careId}');
+    final displayName = showFullName ? patient.name : 'Hidden by patient';
+    final avatarDisplayName = showFullName ? patient.name : 'P';
+    final ageText = showDob
+        ? (calculatedAge != null ? '$calculatedAge Years' : 'Age Unavailable')
+        : 'Hidden by patient';
+    final bloodGroupText = showBloodGroup
+        ? _formatBloodGroup(patient.bloodGroup)
+        : 'Hidden by patient';
+    final genderText = showGender
+        ? _formatGender(patient.gender)
+        : 'Hidden by patient';
+    final careIdText = showCareId
+        ? (patient.careId.trim().isEmpty
+            ? 'CR-Unavailable'
+            : (patient.careId.startsWith('CR-')
+                ? patient.careId
+                : 'CR-${patient.careId}'))
+        : 'Hidden by patient';
     final avatarSize = isCompact ? 80.0 : 92.0;
 
     return Container(
@@ -1003,7 +1074,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(12),
                       child: PatientAvatarHelper.buildAvatar(
-                        name: patient.name,
+                        name: avatarDisplayName,
                         photoUrl: photoUrl,
                         authToken: _authToken,
                         radius: avatarSize / 2 - 4,
@@ -1016,24 +1087,23 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                   const SizedBox(height: 14),
 
                   // Name and Verified Checkmark (Node 10:1678)
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Expanded(
-                        child: Text(
-                          patient.name,
-                          softWrap: true,
-                          maxLines: 3,
-                          style: TextStyle(
-                            fontFamily: 'Plus Jakarta Sans',
-                            fontSize: isCompact ? 20 : 22,
-                            fontWeight: FontWeight.w600,
-                            height: 1.3,
-                            color: const Color(0xFF191C1D),
-                          ),
+                      Text(
+                        displayName,
+                        softWrap: true,
+                        maxLines: 3,
+                        style: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: isCompact ? 20 : 22,
+                          fontWeight: FontWeight.w600,
+                          height: 1.3,
+                          color: const Color(0xFF191C1D),
                         ),
                       ),
-                      const SizedBox(width: 8),
                       Builder(
                         builder: (_) {
                           final rawStatus =
@@ -1061,13 +1131,16 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                                   ),
                                   const SizedBox(width: 4),
                                 ],
-                                Text(
-                                  badge.label,
-                                  style: TextStyle(
-                                    fontFamily: 'Plus Jakarta Sans',
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: Color(badge.fgColorHex),
+                                Flexible(
+                                  child: Text(
+                                    badge.label,
+                                    softWrap: true,
+                                    style: TextStyle(
+                                      fontFamily: 'Plus Jakarta Sans',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(badge.fgColorHex),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -1168,7 +1241,7 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                       ),
 
                       // Blood Group Pill (Node 10:1692)
-                      if (bloodGroupText != 'Not recorded')
+                      if (showBloodGroup && bloodGroupText != 'Not recorded')
                         Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 12,
@@ -1290,10 +1363,12 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
           _buildPatientReportedClinicalHistoryCard(),
           const SizedBox(height: 16),
           _buildOtherRelevantInfoCard(patient),
+          if (_hasAnyVisibleContactField()) ...[
+            const SizedBox(height: 16),
+            _buildContactInformationCard(),
+          ],
           const SizedBox(height: 16),
           _buildLatestVitalsSection(),
-          const SizedBox(height: 16),
-          _buildInternalReviewCommentsCard(context),
           const SizedBox(height: 16),
           _buildCurrentMedicationsCard(context),
           const SizedBox(height: 16),
@@ -2369,16 +2444,18 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
   // CARD 3: OTHER RELEVANT INFO (Node 10:1728)
   // ==========================================
   Widget _buildOtherRelevantInfoCard(Patient patient) {
-    String weightText = 'Not recorded';
-    String heightText = 'Not recorded';
-    if (_latestVitals != null) {
-      if (_latestVitals!['weightKg'] != null) {
-        weightText = '${_latestVitals!['weightKg']} kg';
-      }
-      if (_latestVitals!['heightCm'] != null) {
-        heightText = '${_latestVitals!['heightCm']} cm';
-      }
-    }
+    final dynamic rawWeight =
+        _latestVitals?['weightKg'] ?? _patientDetail?['weightKg'];
+    final dynamic rawHeight =
+        _latestVitals?['heightCm'] ?? _patientDetail?['heightCm'];
+    String weightText =
+        (rawWeight != null && rawWeight.toString().trim().isNotEmpty)
+            ? '$rawWeight kg'
+            : 'Not recorded';
+    String heightText =
+        (rawHeight != null && rawHeight.toString().trim().isNotEmpty)
+            ? '$rawHeight cm'
+            : 'Not recorded';
 
     return Container(
       decoration: BoxDecoration(
@@ -2424,8 +2501,11 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
           // 3. Blood Type Row (Node 10:1747)
           Builder(
             builder: (context) {
-              final bloodGroupText = _formatBloodGroup(patient.bloodGroup);
-              final isRecorded = bloodGroupText != 'Not recorded';
+              final showBlood = _isSharedFieldEnabled('bloodGroup');
+              final bloodGroupText = showBlood
+                  ? _formatBloodGroup(patient.bloodGroup)
+                  : 'Hidden by patient';
+              final isRecorded = showBlood && bloodGroupText != 'Not recorded';
               return Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 14,
@@ -2479,7 +2559,9 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                         borderRadius: BorderRadius.circular(9999),
                       ),
                       child: Text(
-                        isRecorded ? 'Recorded' : 'Not recorded',
+                        showBlood
+                            ? (isRecorded ? 'Recorded' : 'Not recorded')
+                            : 'Hidden',
                         style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 12,
@@ -2494,6 +2576,163 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
                 ),
               );
             },
+          ),
+        ],
+      ),
+    );
+  }
+
+  bool _hasAnyVisibleContactField() {
+    return _isSharedFieldEnabled('mobileNumber', defaultWhenAbsent: false) ||
+        _isSharedFieldEnabled('emailAddress', defaultWhenAbsent: false) ||
+        _isSharedFieldEnabled('residentialAddress', defaultWhenAbsent: false);
+  }
+
+  Widget _buildContactInformationCard() {
+    final showMobile =
+        _isSharedFieldEnabled('mobileNumber', defaultWhenAbsent: false);
+    final showEmail =
+        _isSharedFieldEnabled('emailAddress', defaultWhenAbsent: false);
+    final showAddress =
+        _isSharedFieldEnabled('residentialAddress', defaultWhenAbsent: false);
+
+    if (!showMobile && !showEmail && !showAddress) {
+      return const SizedBox.shrink();
+    }
+
+    final rawMobile = _patientDetail?['phone']?.toString().trim() ?? '';
+    final rawEmail = _patientDetail?['email']?.toString().trim() ?? '';
+    final rawAddress = _formatResidentialAddress(_patientDetail) ?? '';
+
+    final rows = <Widget>[];
+    if (showMobile) {
+      rows.add(
+        _buildContactRow(
+          icon: Icons.phone_outlined,
+          label: 'Mobile Number',
+          value: rawMobile.isNotEmpty ? rawMobile : 'Not recorded',
+        ),
+      );
+    }
+    if (showEmail) {
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 10));
+      rows.add(
+        _buildContactRow(
+          icon: Icons.email_outlined,
+          label: 'Email Address',
+          value: rawEmail.isNotEmpty ? rawEmail : 'Not recorded',
+        ),
+      );
+    }
+    if (showAddress) {
+      if (rows.isNotEmpty) rows.add(const SizedBox(height: 10));
+      rows.add(
+        _buildContactRow(
+          icon: Icons.location_on_outlined,
+          label: 'Residential Address',
+          value: rawAddress.isNotEmpty ? rawAddress : 'Not recorded',
+        ),
+      );
+    }
+
+    return Container(
+      key: const Key('contact_information_card'),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D000000),
+            blurRadius: 2,
+            offset: Offset(0, 1),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.contact_phone_outlined,
+                size: 18,
+                color: Color(0xFF28006D),
+              ),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Contact Information',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    height: 24 / 16,
+                    color: Color(0xFF191C1D),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          ...rows,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContactRow({
+    required IconData icon,
+    required String label,
+    required String value,
+  }) {
+    final isMissing = value == 'Not recorded';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF3F4F5),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(icon, size: 18, color: const Color(0xFF494552)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: 0.2,
+                    color: Color(0xFF494552),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  softWrap: true,
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    fontWeight: isMissing ? FontWeight.w400 : FontWeight.w600,
+                    color: isMissing
+                        ? const Color(0xFF7A7583)
+                        : const Color(0xFF191C1D),
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

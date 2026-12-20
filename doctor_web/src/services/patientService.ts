@@ -212,6 +212,8 @@ export interface PatientListItem {
   dateOfBirth?: string | null;
   gender?: string | null;
   bloodGroup?: string | null;
+  heightCm?: number | null;
+  weightKg?: number | null;
   nationality?: string | null;
   phone?: string | null;
   email?: string | null;
@@ -287,6 +289,8 @@ export interface PatientProfileResponse {
 
 export interface PatientProfileDetail extends PatientProfileResponse {
   fullName: string;
+  heightCm?: number | null;
+  weightKg?: number | null;
   subjectType?: 'PATIENT' | 'FAMILY_MEMBER';
   clinicalSubjectType?: 'SELF' | 'FAMILY_MEMBER';
   clinicalSubjectId?: string;
@@ -2573,6 +2577,8 @@ function mapRawToProfileDetail(
     dateOfBirth: raw.dateOfBirth ? String(raw.dateOfBirth) : '',
     gender: raw.gender ? String(raw.gender) : '',
     bloodGroup: raw.bloodGroup ? String(raw.bloodGroup) : null,
+    heightCm: raw.heightCm != null && !Number.isNaN(Number(raw.heightCm)) ? Number(raw.heightCm) : null,
+    weightKg: raw.weightKg != null && !Number.isNaN(Number(raw.weightKg)) ? Number(raw.weightKg) : null,
     nationality: raw.nationality ? String(raw.nationality) : null,
     phone,
     phoneNumber,

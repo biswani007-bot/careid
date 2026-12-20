@@ -12,6 +12,7 @@ import '../../data/appointments_repository.dart';
 import '../../data/appointments_service.dart';
 import '../../data/calendar_service.dart';
 import '../../domain/models/appointment_models.dart';
+import '../widgets/patient_queue_status_card.dart';
 
 /// Screen 8: Care ID - Appointment Details (`20:29399`)
 class AppointmentDetailsPage extends StatefulWidget {
@@ -129,6 +130,8 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
 
                     // Countdown / Schedule Highlight Banner
                     _buildCountdownBanner(),
+                    if (_appointment.id.isNotEmpty)
+                      PatientQueueStatusCard(appointmentId: _appointment.id),
                     const SizedBox(height: 16),
 
                     // Doctor & Location Card

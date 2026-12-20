@@ -9,6 +9,7 @@ import '../../data/appointments_repository.dart';
 import '../../data/appointments_service.dart';
 import '../../data/calendar_service.dart';
 import '../../domain/models/appointment_models.dart';
+import '../widgets/patient_queue_status_card.dart';
 
 /// Screen 6: Care ID - Appointment Confirmation (`20:29208`)
 class AppointmentConfirmationPage extends StatefulWidget {
@@ -102,6 +103,8 @@ class _AppointmentConfirmationPageState
 
                     // Digital Care Pass Snapshot Card (Figma Bento Grid)
                     _buildPassSnapshotCard(),
+                    if (_appointment.id.isNotEmpty)
+                      PatientQueueStatusCard(appointmentId: _appointment.id),
                     const SizedBox(height: 20),
 
                     // Next Steps & Patient Arrival Guide

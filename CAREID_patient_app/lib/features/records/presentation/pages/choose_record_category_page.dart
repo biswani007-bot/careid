@@ -307,7 +307,10 @@ class _ChooseRecordCategoryPageState extends State<ChooseRecordCategoryPage> {
         : (rawBytes is List<int> ? Uint8List.fromList(rawBytes) : null);
     final filename = _data['filename']?.toString() ?? 'scanned_record.jpg';
     final mimeType = _data['mimeType']?.toString() ?? 'image/jpeg';
-    final recordType = _data['documentType']?.toString() ?? 'Medical Document';
+    final explicitSub = _data['subCategory']?.toString().trim();
+    final recordType = (explicitSub != null && explicitSub.isNotEmpty)
+        ? explicitSub
+        : (_data['documentType']?.toString() ?? 'Medical Document');
 
     final String? familyMemberId =
         _selectedDestination == 'FAMILY_MEMBER' ? _selectedMemberId : null;

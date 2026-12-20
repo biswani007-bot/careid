@@ -1,5 +1,7 @@
 import '../../data/services/careid_api_services.dart';
 import 'package:flutter/material.dart';
+import '../../core/constants/api_constants.dart';
+import '../../core/network/api_client.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/services/session_service.dart';
 import '../../core/theme/app_responsive.dart';
@@ -9,6 +11,7 @@ import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../core/widgets/patient_avatar_helper.dart';
 import '../../data/models/api_models.dart';
 import '../../data/models/clinical_models.dart';
+import 'live_queue_screen.dart';
 
 /// Clinical appointment item matching Figma node 10:5164
 class _OverviewAppointmentItem {
@@ -85,6 +88,8 @@ class _AppointmentsOverviewScreenState
   String _searchQuery = '';
   DateTime _currentDate = DateTime.now();
   bool _filterBySelectedDate = true;
+  String _visitTypeFilter = 'ALL'; // ALL, IN_PERSON, VIRTUAL
+  bool _isOpeningLiveQueue = false;
 
   final List<Map<String, dynamic>> _statusTabs = [
     {'label': 'Upcoming', 'count': 0},
@@ -431,11 +436,31 @@ class _AppointmentsOverviewScreenState
 
     // For Upcoming tab, show all qualifying upcoming appointments across dates
     // unless the doctor explicitly selects a calendar date filter.
-    final baseList = (_selectedStatusTab == 0 && !_filterBySelectedDate)
+    var baseList = (_selectedStatusTab == 0 && !_filterBySelectedDate)
         ? items.toList()
         : items.where((item) {
             return extractCalendarDate(item.rawAppointment.date) == selectedDateStr;
           }).toList();
+
+    if (_visitTypeFilter == 'VIRTUAL') {
+      baseList = baseList.where((item) {
+        final t = item.rawAppointment.type.toUpperCase();
+        final f = (item.facility ?? '').toUpperCase();
+        return t.contains('VIDEO') ||
+            t.contains('TELE') ||
+            t.contains('VIRTUAL') ||
+            f.contains('VIRTUAL');
+      }).toList();
+    } else if (_visitTypeFilter == 'IN_PERSON') {
+      baseList = baseList.where((item) {
+        final t = item.rawAppointment.type.toUpperCase();
+        final f = (item.facility ?? '').toUpperCase();
+        return !t.contains('VIDEO') &&
+            !t.contains('TELE') &&
+            !t.contains('VIRTUAL') &&
+            !f.contains('VIRTUAL');
+      }).toList();
+    }
 
     if (_searchQuery.isEmpty) return baseList;
     return baseList.where((item) {
@@ -482,7 +507,13 @@ class _AppointmentsOverviewScreenState
               children: [
                 // Header Bar (Figma Node 10:5167)
                 _buildHeaderBar(context),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
+
+                // SmartQueue quick access (Availability & Live Queue)
+                if (!_isVeterinarian) ...[
+                  _buildSmartQueueActionsRow(context),
+                  const SizedBox(height: 14),
+                ],
 
                 // Status Filter Chips (Figma Node 10:5178)
                 _buildStatusFilterChips(),
@@ -700,31 +731,404 @@ class _AppointmentsOverviewScreenState
 
         // Right: Filter Preferences Button
         GestureDetector(
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Filter preferences'),
-                duration: Duration(milliseconds: 1000),
+          onTap: _openFilterPreferencesSheet,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: (_visitTypeFilter != 'ALL' || !_filterBySelectedDate)
+                      ? const Color(0xFFEDE9FE)
+                      : const Color(0xFFEDEEEF),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.tune_rounded,
+                  size: 18,
+                  color: (_visitTypeFilter != 'ALL' || !_filterBySelectedDate)
+                      ? const Color(0xFF5B14B8)
+                      : const Color(0xFF191C1D),
+                ),
               ),
-            );
-          },
-          child: Container(
-            width: 40,
-            height: 40,
-            decoration: const BoxDecoration(
-              color: Color(0xFFEDEEEF),
-              shape: BoxShape.circle,
+              if (_visitTypeFilter != 'ALL' || !_filterBySelectedDate)
+                Positioned(
+                  top: 2,
+                  right: 2,
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF5B14B8),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSmartQueueActionsRow(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: OutlinedButton.icon(
+            onPressed: () => Navigator.pushNamed(context, AppRoutes.scheduleSlots),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF28006D),
+              backgroundColor: Colors.white,
+              side: const BorderSide(color: Color(0xFFCBC4D4)),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
-            alignment: Alignment.center,
-            child: const Icon(
-              Icons.tune_rounded,
-              size: 18,
-              color: Color(0xFF191C1D),
+            icon: const Icon(Icons.calendar_month_rounded, size: 17),
+            label: const Text(
+              'Availability',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: ElevatedButton.icon(
+            onPressed: _isOpeningLiveQueue ? null : _openLiveQueuePicker,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF006971),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            icon: _isOpeningLiveQueue
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.queue_rounded, size: 17),
+            label: const Text(
+              'Live Queue',
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ),
       ],
     );
+  }
+
+  Future<void> _openFilterPreferencesSheet() async {
+    String selectedType = _visitTypeFilter;
+    bool selectedDateOnly = _filterBySelectedDate;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Filter Appointments',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF191C1D),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'Consultation Type',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF494552),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('All Types'),
+                      selected: selectedType == 'ALL',
+                      onSelected: (_) => setSheetState(() => selectedType = 'ALL'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('In-Person'),
+                      selected: selectedType == 'IN_PERSON',
+                      onSelected: (_) => setSheetState(() => selectedType = 'IN_PERSON'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Video / Virtual'),
+                      selected: selectedType == 'VIRTUAL',
+                      onSelected: (_) => setSheetState(() => selectedType = 'VIRTUAL'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Selected Date Only',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Turn off to view all upcoming dates together',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  value: selectedDateOnly,
+                  onChanged: (v) => setSheetState(() => selectedDateOnly = v),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          setState(() {
+                            _visitTypeFilter = 'ALL';
+                            _filterBySelectedDate = true;
+                          });
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Reset'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF28006D),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: () {
+                          setState(() {
+                            _visitTypeFilter = selectedType;
+                            _filterBySelectedDate = selectedDateOnly;
+                          });
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Apply Filters'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openLiveQueuePicker() async {
+    setState(() => _isOpeningLiveQueue = true);
+    try {
+      final now = DateTime.now();
+      final fromDate = now.toIso8601String().split('T').first;
+      final toDate = now.add(const Duration(days: 30)).toIso8601String().split('T').first;
+
+      final res = await ApiClient().get<Map<String, dynamic>>(
+        ApiConstants.schedulesMeSlots,
+        queryParameters: {'fromDate': fromDate, 'toDate': toDate},
+      );
+      final payload = res.data ?? <String, dynamic>{};
+      final rawSlots = (payload['slots'] as List<dynamic>? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .where((s) =>
+              (s['slotMode']?.toString().toUpperCase() ?? '') ==
+                  'CONSULTATION_WINDOW' &&
+              (s['status']?.toString().toUpperCase() ?? '') != 'CANCELLED')
+          .toList();
+
+      if (!mounted) return;
+
+      if (rawSlots.isEmpty) {
+        await showModalBottomSheet<void>(
+          context: context,
+          backgroundColor: Colors.white,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          builder: (ctx) => SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'No Consultation Windows Found',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF191C1D),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Live Queue is available for Consultation Window slots. '
+                    'Create or enable a Consultation Window in Availability Management.',
+                    style: TextStyle(fontSize: 13, color: Color(0xFF494552)),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF28006D),
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        Navigator.pushNamed(context, AppRoutes.scheduleSlots);
+                      },
+                      icon: const Icon(Icons.calendar_month_rounded, size: 18),
+                      label: const Text('Manage Availability'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        return;
+      }
+
+      if (rawSlots.length == 1) {
+        final w = rawSlots.first;
+        final slotId = w['id']?.toString() ?? '';
+        final label = '${w['startTime'] ?? ''}–${w['endTime'] ?? ''}';
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => LiveQueueScreen(slotId: slotId, windowLabel: label),
+          ),
+        );
+        return;
+      }
+
+      await showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Select Consultation Window',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF191C1D),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: rawSlots.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (_, idx) {
+                      final w = rawSlots[idx];
+                      final slotId = w['id']?.toString() ?? '';
+                      final date = (w['slotDate']?.toString() ?? '').split('T').first;
+                      final timeRange = '${w['startTime'] ?? ''}–${w['endTime'] ?? ''}';
+                      final booked = (w['bookedCount'] as num?)?.toInt() ?? 0;
+                      final maxCap = (w['maxCapacity'] as num?)?.toInt() ?? 1;
+                      final qStatus = w['queueStatus']?.toString().toUpperCase() ?? 'NOT_STARTED';
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const CircleAvatar(
+                          backgroundColor: Color(0xFFE6F4F4),
+                          child: Icon(Icons.queue_rounded, color: Color(0xFF006971), size: 18),
+                        ),
+                        title: Text(
+                          '$date · $timeRange',
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          'Booked $booked/$maxCap · $qStatus',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => LiveQueueScreen(
+                                slotId: slotId,
+                                windowLabel: timeRange,
+                              ),
+                            ),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Unable to load consultation windows: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isOpeningLiveQueue = false);
+    }
   }
 
   // --- Status Filter Chips (Figma Node 10:5178) ---

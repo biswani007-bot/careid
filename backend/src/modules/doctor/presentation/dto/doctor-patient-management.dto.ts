@@ -156,14 +156,30 @@ export class DoctorPatientDetailDto extends DoctorPatientSummaryDto {
   @ApiProperty({ example: ['English', 'Spanish'], type: [String] })
   languages!: string[];
 
-  @ApiProperty({ example: '123 Main Street, Metropolis', nullable: true })
-  address!: string | null;
+  @ApiPropertyOptional({ example: '123 Main Street, Metropolis', nullable: true })
+  address?: string | null;
 
   @ApiPropertyOptional({ type: DoctorPatientAddressDto, nullable: true })
   currentAddress?: DoctorPatientAddressDto | null;
 
   @ApiPropertyOptional({ type: DoctorPatientAddressDto, nullable: true })
   permanentAddress?: DoctorPatientAddressDto | null;
+
+  @ApiPropertyOptional({ example: true })
+  qrSharingEnabled?: boolean;
+
+  @ApiPropertyOptional({ type: Object })
+  sharedFields?: {
+    fullName: boolean;
+    careIdNumber: boolean;
+    dateOfBirth: boolean;
+    bloodGroup: boolean;
+    gender: boolean;
+    profilePhoto: boolean;
+    mobileNumber: boolean;
+    emailAddress: boolean;
+    residentialAddress: boolean;
+  };
 
   @ApiProperty({ example: ['Penicillin', 'Peanuts'], type: [String] })
   knownAllergies!: string[];
@@ -173,6 +189,12 @@ export class DoctorPatientDetailDto extends DoctorPatientSummaryDto {
 
   @ApiProperty({ example: [], type: [String] })
   disabilities!: string[];
+
+  @ApiPropertyOptional({ example: 175, nullable: true })
+  heightCm?: number | null;
+
+  @ApiPropertyOptional({ example: 70, nullable: true })
+  weightKg?: number | null;
 
   @ApiPropertyOptional({ type: Array, default: [] })
   currentMedications?: any[];

@@ -661,6 +661,12 @@ class AvailableSlot {
   final String? facilityId;
   final String? startAtUtc;
   final String? endAtUtc;
+  final String slotMode;
+  final int maxCapacity;
+  final int bookedCount;
+  final int remainingCapacity;
+  final int delayMinutes;
+  final String queueStatus;
 
   const AvailableSlot({
     required this.id,
@@ -673,7 +679,15 @@ class AvailableSlot {
     this.facilityId,
     this.startAtUtc,
     this.endAtUtc,
+    this.slotMode = 'FIXED_SLOT',
+    this.maxCapacity = 1,
+    this.bookedCount = 0,
+    this.remainingCapacity = 1,
+    this.delayMinutes = 0,
+    this.queueStatus = 'NOT_STARTED',
   });
+
+  bool get isConsultationWindow => slotMode == 'CONSULTATION_WINDOW';
 }
 
 class DoctorAvailabilityResult {

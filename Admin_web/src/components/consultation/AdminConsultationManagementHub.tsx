@@ -25,6 +25,7 @@ import {
 import AdminSidebar from '../common/AdminSidebar';
 import AdminProfileAvatar from '../common/AdminProfileAvatar';
 import ConsultationPagination from '../common/ConsultationPagination';
+import { AdminQueueMonitorCard } from '../appointments/AdminQueueMonitorCard';
 import {
   useProceduresQuery,
   useCreateProcedureMutation,
@@ -112,6 +113,7 @@ export const AdminConsultationManagementHub: React.FC<AdminConsultationManagemen
   const [activeTab, setActiveTabState] = useState<ConsultationTab>(
     tabParam && validTabs.includes(tabParam) ? tabParam : 'procedures'
   );
+  const [monitorSlotId, setMonitorSlotId] = useState<string>('');
 
   const setActiveTab = (tab: ConsultationTab) => {
     setActiveTabState(tab);
@@ -1926,6 +1928,33 @@ export const AdminConsultationManagementHub: React.FC<AdminConsultationManagemen
                       </div>
                     </form>
                   )}
+
+                  <div className="mt-8 border-t border-slate-200 pt-6">
+                    <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">
+                          Consultation Window Queue Monitor
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Operational visibility only: capacity, status, delay offset, and audit history.
+                        </p>
+                      </div>
+                      <input
+                        type="text"
+                        value={monitorSlotId}
+                        onChange={(e) => setMonitorSlotId(e.target.value.trim())}
+                        placeholder="Enter Consultation Window Slot ID"
+                        className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs sm:w-80"
+                      />
+                    </div>
+                    {monitorSlotId ? (
+                      <AdminQueueMonitorCard slotId={monitorSlotId} />
+                    ) : (
+                      <div className="rounded-lg border border-dashed border-slate-300 p-4 text-xs text-slate-500">
+                        Enter a consultation window slot ID to inspect live capacity, queue status, delays, and audit events.
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 

@@ -76,7 +76,12 @@ export interface GeneratedSlotDTO {
   notes?: string | null;
   timezone?: string;
   currentBookings?: number;
+  slotMode?: 'FIXED_SLOT' | 'CONSULTATION_WINDOW';
   maxCapacity?: number;
+  bookedCount?: number;
+  remainingCapacity?: number;
+  delayMinutes?: number;
+  queueStatus?: 'NOT_STARTED' | 'ACTIVE' | 'PAUSED' | 'COMPLETED';
   isAvailable?: boolean;
 }
 
@@ -103,6 +108,8 @@ export interface CreateManualSlotPayload {
   consultationServiceId: string;
   status?: 'AVAILABLE' | 'BLOCKED';
   notes?: string;
+  slotMode?: 'FIXED_SLOT' | 'CONSULTATION_WINDOW';
+  maxCapacity?: number;
 }
 
 export const scheduleService = {

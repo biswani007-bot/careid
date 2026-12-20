@@ -72,7 +72,7 @@ describe('AppointmentService', () => {
     await expect(service.startVisit('user-doc-1', appointment.id, ['DOCTOR'])).resolves.toMatchObject({ appointmentId: appointment.id, encounterId: encounter.id, doctorId: appointment.doctorProfileId, bookingAccountId: appointment.patientProfileId, clinicalSubjectId: familyMemberId ?? appointment.patientProfileId, familyMemberId });
     expect(db.medicalEncounter.create).not.toHaveBeenCalled();
     repository.findById.mockResolvedValue({ ...appointment, petId: 'pet-test' } as any);
-    await expect(service.startVisit('user-doc-1', appointment.id, ['DOCTOR'])).rejects.toThrow(BadRequestException);
+    await expect(service.startVisit('user-doc-1', appointment.id, ['DOCTOR'])).rejects.toThrow(ForbiddenException);
   });
 
   it('completes only a documented exact-subject consultation without changing prescriptions', async () => {

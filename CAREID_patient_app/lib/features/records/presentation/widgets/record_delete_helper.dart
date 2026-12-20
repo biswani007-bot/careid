@@ -55,6 +55,10 @@ class RecordCardDeleteButton extends StatelessWidget {
 Future<bool> confirmAndDeleteRecord({
   required BuildContext context,
   required Future<ApiResponse<dynamic>> Function() onConfirmDelete,
+  String title = 'Delete Record?',
+  String message =
+      'Are you sure you want to delete this record? This action cannot be undone.',
+  String confirmLabel = 'Delete',
 }) async {
   bool isSubmitting = false;
 
@@ -69,7 +73,7 @@ Future<bool> confirmAndDeleteRecord({
               borderRadius: BorderRadius.circular(16),
             ),
             title: Text(
-              'Delete Record?',
+              title,
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
@@ -77,7 +81,7 @@ Future<bool> confirmAndDeleteRecord({
               ),
             ),
             content: Text(
-              'Are you sure you want to delete this record? This action cannot be undone.',
+              message,
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 14,
                 fontWeight: FontWeight.w500,
@@ -124,7 +128,7 @@ Future<bool> confirmAndDeleteRecord({
                         ),
                       )
                     : Text(
-                        'Delete',
+                        confirmLabel,
                         style: GoogleFonts.plusJakartaSans(
                           fontWeight: FontWeight.w700,
                         ),

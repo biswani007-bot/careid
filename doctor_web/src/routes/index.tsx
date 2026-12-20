@@ -58,6 +58,7 @@ import { AccountSecurityPage } from '@/pages/settings/AccountSecurityPage';
 import { NotificationPreferencesPage } from '@/pages/settings/NotificationPreferencesPage';
 import { SupportCenterPage } from '@/pages/settings/SupportCenterPage';
 import { ScheduleManagementPage } from '@/pages/settings/ScheduleManagementPage';
+import { LiveQueuePage } from '@/pages/schedule/LiveQueuePage';
 import { EhrIntegrationPage } from '@/pages/settings/EhrIntegrationPage';
 import { FacilityManagementPage } from '@/pages/facilities/FacilityManagementPage';
 import { OfficeChatConsolePage } from '@/pages/communication/OfficeChatConsolePage';
@@ -677,6 +678,10 @@ const router = createBrowserRouter([
       {
         path: '/settings/schedule',
         element: <ScheduleManagementPage />,
+      },
+      {
+        path: '/live-queue',
+        element: <LiveQueuePage />,
       },
       {
         path: '/facilities',

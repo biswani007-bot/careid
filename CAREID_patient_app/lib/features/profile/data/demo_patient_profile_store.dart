@@ -741,6 +741,43 @@ class DemoPatientProfileStore extends ChangeNotifier {
     }
   }
 
+  /// Partially updates heightCm / weightKg without clearing any other medical summary field.
+  Future<bool> updateBodyMeasurements({
+    double? heightCm,
+    double? weightKg,
+  }) async {
+    final body = <String, dynamic>{
+      'heightCm': ?heightCm,
+      'weightKg': ?weightKg,
+    };
+    if (body.isEmpty) return true;
+
+    if (isTestMode) {
+      if (heightCm != null) _heightCm = heightCm;
+      if (weightKg != null) _weightKg = weightKg;
+      _lastError = null;
+      notifyListeners();
+      AppDataSyncManager.instance.notifyProfileUpdated();
+      return true;
+    }
+
+    final res = await ApiClient.instance.patch(
+      '/patients/me/medical-summary',
+      body: body,
+    );
+    if (res.isSuccess) {
+      if (heightCm != null) _heightCm = heightCm;
+      if (weightKg != null) _weightKg = weightKg;
+      _lastError = null;
+      notifyListeners();
+      AppDataSyncManager.instance.notifyProfileUpdated();
+      return true;
+    }
+    _lastError = res.errorMessage ?? 'Failed to update height/weight';
+    notifyListeners();
+    return false;
+  }
+
   /// In-memory update retained for backwards compatibility
   void updateProfile(PatientProfile profile) {
     _currentProfile = profile;

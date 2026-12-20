@@ -972,18 +972,44 @@ export class AppointmentService {
           // Serialize concurrent bookings for the same doctor to prevent double-booking races
           await tx.$executeRaw`SELECT id FROM doctor_profiles WHERE id = ${dto.doctorProfileId} FOR UPDATE`;
 
-          const doctorConflict = await tx.appointment.findFirst({
-            where: {
-              doctorProfileId: dto.doctorProfileId,
-              appointmentDate: { gte: startOfDay, lte: endOfDay },
-              status: { notIn: ['CANCELLED', 'NO_SHOW'] },
-              isDeleted: false,
-              startTime: { lt: endTime },
-              endTime: { gt: startTime },
-            },
-          });
-          if (doctorConflict) {
-            throw new ConflictException('Doctor is already booked for this time window');
+          let targetWindowSlot: any = null;
+          let activeWindowBookings = 0;
+          if (dto.slotId && tx.generatedSlot) {
+            await tx.$executeRaw`SELECT id FROM generated_slots WHERE id = ${dto.slotId} FOR UPDATE`;
+            const slotRow = await tx.generatedSlot.findUnique({ where: { id: dto.slotId } });
+            if (slotRow && (slotRow as any).slotMode === 'CONSULTATION_WINDOW') {
+              targetWindowSlot = slotRow;
+              if (slotRow.status === 'CANCELLED' || slotRow.status === 'BLOCKED') {
+                throw new ConflictException('Consultation window is not open for booking');
+              }
+              const maxCap = Math.max(1, Number((slotRow as any).maxCapacity ?? 1));
+              activeWindowBookings = await tx.appointment.count({
+                where: {
+                  slotId: dto.slotId,
+                  isDeleted: false,
+                  status: { notIn: ['CANCELLED', 'NO_SHOW'] },
+                },
+              });
+              if (activeWindowBookings >= maxCap) {
+                throw new ConflictException('Consultation window is at full capacity');
+              }
+            }
+          }
+
+          if (!targetWindowSlot) {
+            const doctorConflict = await tx.appointment.findFirst({
+              where: {
+                doctorProfileId: dto.doctorProfileId,
+                appointmentDate: { gte: startOfDay, lte: endOfDay },
+                status: { notIn: ['CANCELLED', 'NO_SHOW'] },
+                isDeleted: false,
+                startTime: { lt: endTime },
+                endTime: { gt: startTime },
+              },
+            });
+            if (doctorConflict) {
+              throw new ConflictException('Doctor is already booked for this time window');
+            }
           }
 
           const patientConflict = await tx.appointment.findFirst({
@@ -1018,8 +1044,24 @@ export class AppointmentService {
             }
           }
 
+          let assignedQueueNumber: number | undefined;
+          let assignedPosition: number | undefined;
+          if (targetWindowSlot) {
+            const maxQRows: Array<{ max_q: number | null }> = await tx.$queryRaw`
+              SELECT MAX(queue_number)::int AS max_q FROM appointments WHERE slot_id = ${dto.slotId}
+            `;
+            assignedQueueNumber = Number(maxQRows?.[0]?.max_q ?? 0) + 1;
+            assignedPosition = activeWindowBookings + 1;
+          }
+
           const appt = await tx.appointment.create({
-            data: appointmentPayload,
+            data: targetWindowSlot
+              ? {
+                  ...appointmentPayload,
+                  queueNumber: assignedQueueNumber,
+                  currentPosition: assignedPosition,
+                }
+              : appointmentPayload,
             include: {
               patientProfile: { include: { user: true } },
               doctorProfile: { include: { user: true } },
@@ -1030,10 +1072,23 @@ export class AppointmentService {
           });
 
           if (dto.slotId) {
-            await tx.generatedSlot.updateMany({
-              where: { id: dto.slotId },
-              data: { status: 'BOOKED', statusReason: null },
-            });
+            if (targetWindowSlot) {
+              const newBookedCount = activeWindowBookings + 1;
+              const maxCap = Math.max(1, Number((targetWindowSlot as any).maxCapacity ?? 1));
+              await tx.generatedSlot.update({
+                where: { id: dto.slotId },
+                data: {
+                  bookedCount: newBookedCount,
+                  status: newBookedCount >= maxCap ? 'BOOKED' : 'AVAILABLE',
+                  statusReason: null,
+                },
+              });
+            } else {
+              await tx.generatedSlot.updateMany({
+                where: { id: dto.slotId },
+                data: { status: 'BOOKED', statusReason: null },
+              });
+            }
           }
 
           if (linkedTreatmentOffer?.procedures?.length && tx.appointmentProcedureLink) {

@@ -566,6 +566,7 @@ describe('MedicalRecordService', () => {
         const rec = {
           id: `rec-up-${seq}`,
           patientProfileId: profileId,
+          petId: data.petId ?? null,
           title: data.title,
           chiefComplaint: data.chiefComplaint,
           clinicalNotes: data.clinicalNotes,
@@ -599,11 +600,18 @@ describe('MedicalRecordService', () => {
         return att;
       });
 
+      (mockRepo as any).findPetById = jest.fn().mockImplementation(async (petId: string) => {
+        if (petId === 'pet-owned-1') {
+          return { id: 'pet-owned-1', ownerUserId: mockUserId, name: 'Barnaby', species: 'Dog' };
+        }
+        return null;
+      });
+
       const pdfBuffer = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF');
       const cases = [
         { category: 'LAB_REPORT', recordType: 'Blood Panel', expectedCat: 'LAB_REPORT', expectedAtt: 'LAB_RESULT' },
         { category: 'CLINICAL_NOTE', recordType: 'Consultation', expectedCat: 'CLINICAL_NOTE', expectedAtt: 'CLINICAL_NOTE' },
-        { category: 'PET', recordType: 'Vaccination', expectedCat: 'PET', expectedAtt: 'PET_VACCINATION_RECORD' },
+        { category: 'PET', recordType: 'Vaccination', petId: 'pet-owned-1', expectedCat: 'PET', expectedAtt: 'PET_VACCINATION_RECORD' },
         { category: 'DENTAL', recordType: 'Dental X-Ray', expectedCat: 'DENTAL', expectedAtt: 'DENTAL_XRAY' },
         { category: 'VISION', recordType: 'Glasses Rx', expectedCat: 'VISION', expectedAtt: 'OPTICAL_PRESCRIPTION' },
       ];
@@ -615,6 +623,7 @@ describe('MedicalRecordService', () => {
             category: tc.category,
             recordType: tc.recordType,
             title: `${tc.category} Upload`,
+            ...(tc.petId ? { petId: tc.petId } : {}),
           },
           ['PATIENT'],
           {

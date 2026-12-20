@@ -6,6 +6,7 @@ import {
   Building2,
   FileText,
   LayoutDashboard,
+  ListOrdered,
   LogOut,
   MessageSquare,
   Plus,
@@ -33,6 +34,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const navItems = [
     { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+    { name: 'Live Queue', path: '/live-queue', icon: ListOrdered },
     { name: 'Patient Directory', path: '/patients', icon: Users },
     { name: 'Health Records', path: '/records', icon: FileText },
     { name: 'OCR Verification', path: '/ocr/upload', icon: ScanLine },

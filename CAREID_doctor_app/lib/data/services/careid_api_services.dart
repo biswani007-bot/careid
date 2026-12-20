@@ -258,6 +258,7 @@ class DoctorService {
       doctorId: profile.id,
       fullName: profile.fullName,
       specialization: profile.primarySpecialization,
+      facility: profile.primaryFacilityName ?? '',
       licenseNumber: profile.registrationNumber,
       practiceType: profile.clinicalPracticeType,
     );
@@ -307,6 +308,7 @@ class DoctorService {
       doctorId: profile.id,
       fullName: profile.fullName,
       specialization: profile.primarySpecialization,
+      facility: profile.primaryFacilityName ?? '',
       licenseNumber: profile.registrationNumber,
       practiceType: profile.clinicalPracticeType,
     );

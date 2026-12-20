@@ -5,7 +5,10 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:care_id_patient_app/core/routing/app_routes.dart';
 import 'package:care_id_patient_app/core/theme/app_colors.dart';
 import '../../data/health_records_service.dart';
+import '../../../../core/network/api_client.dart';
 import '../../../../core/state/app_data_sync_manager.dart';
+import '../../data/confirmed_ocr_notes.dart';
+import '../widgets/formatted_clinical_text.dart';
 import '../widgets/structured_clinical_notes_view.dart';
 
 /// 100% Document-Driven Clinical Record Review
@@ -39,12 +42,196 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
     }
   }
 
-  void _onProceedToCategorySelection() {
-    if (_extractedData == null) return;
+  bool get _hasLockedFamilyMember {
+    final d = _extractedData;
+    if (d == null) return false;
+    final locked = d['lockOwner'] == true;
+    final recipient = (d['recipientType']?.toString() ?? '').trim().toUpperCase();
+    final fmId = (d['familyMemberId']?.toString() ?? '').trim();
+    return locked && recipient == 'FAMILY_MEMBER' && fmId.isNotEmpty;
+  }
+
+  String _lockedMemberDisplayName() {
+    final name = (_extractedData?['memberName']?.toString() ?? '').trim();
+    return name.isNotEmpty ? name : 'Family Member';
+  }
+
+  String _resolvedCategoryDisplayLabel() {
+    final cat = (_extractedData?['category']?.toString() ?? '').trim().toUpperCase();
+    final sub = (_extractedData?['subCategory']?.toString() ?? '').trim();
+    String main = 'Medical';
+    if (cat.contains('DENT')) main = 'Dental';
+    else if (cat.contains('VIS') || cat.contains('OPT')) main = 'Vision';
+    return sub.isNotEmpty ? '$main • $sub' : main;
+  }
+
+  Future<void> _onProceedToCategorySelection() async {
+    if (_extractedData == null || _isSaving) return;
+    if (_hasLockedFamilyMember) {
+      await _confirmAndSaveDirectlyToFamilyMember();
+      return;
+    }
     Navigator.of(context).pushNamed(
       AppRoutes.chooseRecordCategory,
       arguments: _extractedData,
     );
+  }
+
+  Future<void> _confirmAndSaveDirectlyToFamilyMember() async {
+    final data = _extractedData;
+    if (data == null || _isSaving) return;
+    final familyMemberId = (data['familyMemberId']?.toString() ?? '').trim();
+    if (familyMemberId.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Family member selection is invalid. Please re-open Shared Records.'),
+          backgroundColor: Color(0xFFBA1A1A),
+        ),
+      );
+      return;
+    }
+    final memberName = _lockedMemberDisplayName();
+    final categoryLabel = _resolvedCategoryDisplayLabel();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          'Save Record?',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFF0B1C30),
+          ),
+        ),
+        content: Text(
+          'Save this record directly to $memberName ($categoryLabel)?',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+            color: const Color(0xFF494552),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF28006D),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Confirm & Save'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _isSaving) return;
+
+    setState(() => _isSaving = true);
+    try {
+      final ocrJobId = data['ocrJobId']?.toString().trim() ?? '';
+      final explicitSub = data['subCategory']?.toString().trim() ?? '';
+      final explicitCat = data['category']?.toString().trim() ?? 'GENERAL_MEDICAL';
+      final title = data['title']?.toString().trim() ?? 'Clinical Health Document';
+      final doctor = data['attendingDoctor']?.toString().trim() ?? '';
+      final facility = data['facilityName']?.toString().trim() ?? '';
+      final notes = confirmedOcrNotes(data);
+      final docDate = data['documentDate']?.toString().trim() ?? '';
+
+      if (ocrJobId.isEmpty) {
+        throw StateError('Missing OCR job reference. Please retry scanning.');
+      }
+
+      final reevalRes = await ApiClient.instance.post(
+        '/ocr/jobs/${Uri.encodeComponent(ocrJobId)}/reevaluate-subject',
+        body: {
+          'confirmSave': true,
+          'recipientType': 'FAMILY_MEMBER',
+          'familyMemberId': familyMemberId,
+          'category': explicitCat,
+          if (explicitSub.isNotEmpty) 'subCategory': explicitSub,
+          'title': title,
+          if (docDate.isNotEmpty) 'serviceDate': docDate,
+          if (doctor.isNotEmpty) 'providerName': doctor,
+          if (facility.isNotEmpty) 'facilityName': facility,
+          if (notes.trim().isNotEmpty) 'clinicalNotes': notes.trim(),
+        },
+      );
+
+      if (!mounted) return;
+      if (!reevalRes.isSuccess) {
+        final msg = (reevalRes.errorMessage ?? '').trim();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              msg.isNotEmpty
+                  ? msg
+                  : 'Unable to save record for $memberName. Please try again.',
+            ),
+            backgroundColor: const Color(0xFFBA1A1A),
+          ),
+        );
+        return;
+      }
+
+      final documentedDiagnosis =
+          data['documentedDiagnosis']?.toString().trim() ?? '';
+      if (documentedDiagnosis.isNotEmpty && reevalRes.data is Map) {
+        final jobMap = Map<String, dynamic>.from(reevalRes.data as Map);
+        final inner = jobMap['data'] is Map
+            ? Map<String, dynamic>.from(jobMap['data'] as Map)
+            : jobMap;
+        final att = inner['attachment'] is Map
+            ? Map<String, dynamic>.from(inner['attachment'] as Map)
+            : null;
+        final canonicalRecordId =
+            inner['publishedMedicalRecordId']?.toString().trim() ??
+            inner['publishedRecordId']?.toString().trim() ??
+            inner['medicalRecordId']?.toString().trim() ??
+            att?['medicalRecordId']?.toString().trim();
+        if (canonicalRecordId != null && canonicalRecordId.isNotEmpty) {
+          try {
+            await HealthRecordsService.instance.updateRecord(
+              canonicalRecordId,
+              {'chiefComplaint': documentedDiagnosis},
+            );
+          } catch (_) {}
+        }
+      }
+
+      AppDataSyncManager.instance.notifyRecordsUpdated();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Saved to $memberName ($categoryLabel).'),
+          backgroundColor: const Color(0xFF006E70),
+        ),
+      );
+      if (data['returnToFamilySharedRecords'] == true) {
+        Navigator.of(context).popUntil(
+          (route) =>
+              route.settings.name == AppRoutes.sharedMedicalRecords ||
+              route.isFirst,
+        );
+      } else {
+        Navigator.of(context).pop(true);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to save record for $memberName: $e'),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
   }
 
   String _formatReadableLabel(String raw) {
@@ -150,23 +337,37 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
     final recommendations = data['recommendations'] is List ? List.from(data['recommendations'] as List) : <dynamic>[];
     final clinicalNotes = (data['clinicalNotes'] ?? data['summaryText'])?.toString();
     final List<Map<String, String>> additionalFields = [];
+    final List<String> rawTextParts = [];
     if (data['additionalFields'] is List) {
       for (final item in (data['additionalFields'] as List)) {
         if (item is Map && item['label'] != null && item['value'] != null) {
+          final rawLabel = item['label'].toString();
           final val = item['value'].toString().trim();
-          if (val.isNotEmpty) {
-            additionalFields.add({'label': _formatReadableLabel(item['label'].toString()), 'value': val});
+          if (val.isEmpty) continue;
+          if (isRawTextFieldLabel(rawLabel)) {
+            rawTextParts.add(val);
+          } else {
+            additionalFields.add({'label': _formatReadableLabel(rawLabel), 'value': val});
           }
         }
       }
     } else if (data['extractedFields'] is Map) {
       (data['extractedFields'] as Map).forEach((k, v) {
+        final rawLabel = k.toString();
         final val = v?.toString().trim() ?? '';
-        if (val.isNotEmpty) {
-          additionalFields.add({'label': _formatReadableLabel(k.toString()), 'value': val});
+        if (val.isEmpty) return;
+        if (isRawTextFieldLabel(rawLabel)) {
+          rawTextParts.add(val);
+        } else {
+          additionalFields.add({'label': _formatReadableLabel(rawLabel), 'value': val});
         }
       });
     }
+    final topLevelRawText = data['rawText']?.toString().trim() ?? '';
+    if (topLevelRawText.isNotEmpty && !rawTextParts.contains(topLevelRawText)) {
+      rawTextParts.add(topLevelRawText);
+    }
+    final originalExtractedText = rawTextParts.join('\n\n').trim();
     final fileBytes = data['fileBytes'] as Uint8List?;
     final filename = data['filename']?.toString() ?? 'Scanned Document';
 
@@ -332,13 +533,12 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
                         const Icon(Icons.check_circle_outline, color: Color(0xFF0D9488), size: 20),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Text(
-                            diagnosis,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: const Color(0xFF115E59),
-                            ),
+                          child: FormattedClinicalText(
+                            text: diagnosis,
+                            headingColor: const Color(0xFF0F766E),
+                            bodyColor: const Color(0xFF115E59),
+                            fontSize: 15,
+                            lineHeight: 1.45,
                           ),
                         ),
                       ],
@@ -614,14 +814,23 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
                   title: 'CLINICAL NOTES',
                   icon: Icons.notes_outlined,
                   color: const Color(0xFF0F766E),
-                  child: StructuredClinicalNotesView(
-                    rawText: clinicalNotes.trim(),
-                    plainTextStyle: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      height: 1.5,
-                      color: const Color(0xFF334155),
-                    ),
-                  ),
+                  child: (StructuredClinicalNotesView.tryParseJsonMap(clinicalNotes.trim()) != null ||
+                          StructuredClinicalNotesView.tryParseLegacyOcrText(clinicalNotes.trim()) != null)
+                      ? StructuredClinicalNotesView(
+                          rawText: clinicalNotes.trim(),
+                          plainTextStyle: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            height: 1.55,
+                            color: const Color(0xFF334155),
+                          ),
+                        )
+                      : FormattedClinicalText(
+                          text: clinicalNotes.trim(),
+                          headingColor: const Color(0xFF0F766E),
+                          bodyColor: const Color(0xFF334155),
+                          fontSize: 14,
+                          lineHeight: 1.55,
+                        ),
                 ),
                 const SizedBox(height: 16),
               ],
@@ -636,19 +845,22 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: recommendations.map((r) {
                       return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        padding: const EdgeInsets.only(bottom: 8),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(Icons.check_circle_outline, color: Color(0xFF7C3AED), size: 18),
+                            const Padding(
+                              padding: EdgeInsets.only(top: 2),
+                              child: Icon(Icons.check_circle_outline, color: Color(0xFF7C3AED), size: 18),
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text(
-                                r.toString(),
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 14,
-                                  color: const Color(0xFF334155),
-                                ),
+                              child: FormattedClinicalText(
+                                text: r.toString(),
+                                headingColor: const Color(0xFF5B21B6),
+                                bodyColor: const Color(0xFF334155),
+                                fontSize: 14,
+                                lineHeight: 1.5,
                               ),
                             ),
                           ],
@@ -660,46 +872,65 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
                 const SizedBox(height: 16),
               ],
 
-              // Dynamic Additional Extracted Fields
+              // Dynamic Additional Extracted Fields (structured only — Raw Text shown separately below)
               if (additionalFields.isNotEmpty) ...[
                 _buildSectionCard(
                   title: 'ADDITIONAL EXTRACTED DETAILS',
                   icon: Icons.list_alt_outlined,
                   color: const Color(0xFF334155),
                   child: Column(
-                    children: additionalFields.map((field) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              flex: 2,
-                              child: Text(
-                                field['label'] ?? '',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: const Color(0xFF64748B),
+                    children: [
+                      for (var i = 0; i < additionalFields.length; i++) ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              SizedBox(
+                                width: 124,
+                                child: Text(
+                                  additionalFields[i]['label'] ?? '',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.4,
+                                    color: const Color(0xFF64748B),
+                                  ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              flex: 3,
-                              child: Text(
-                                field['value'] ?? '',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: const Color(0xFF0F172A),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  additionalFields[i]['value'] ?? '',
+                                  softWrap: true,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.45,
+                                    color: const Color(0xFF0F172A),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      );
-                    }).toList(),
+                        if (i < additionalFields.length - 1)
+                          const Divider(height: 1, color: Color(0xFFF1F5F9)),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
+              // Full-width Original Extracted Text Card (Expandable)
+              if (originalExtractedText.isNotEmpty) ...[
+                _buildSectionCard(
+                  title: 'ORIGINAL EXTRACTED TEXT',
+                  icon: Icons.article_outlined,
+                  color: const Color(0xFF0F172A),
+                  child: ExpandableExtractedTextCard(
+                    text: originalExtractedText,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -775,12 +1006,30 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
                 label: const Text('Edit extracted details'),
               ),
 
-              // Bottom Proceed Button
+              // Bottom Proceed / Direct Save Button
               ElevatedButton.icon(
-                onPressed: _onProceedToCategorySelection,
-                icon: const Icon(Icons.arrow_forward, size: 20),
+                onPressed: _isSaving ? null : _onProceedToCategorySelection,
+                icon: _isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : Icon(
+                        _hasLockedFamilyMember
+                            ? Icons.check_circle_outline
+                            : Icons.arrow_forward,
+                        size: 20,
+                      ),
                 label: Text(
-                  'Choose Record Category & Save',
+                  _isSaving
+                      ? 'Saving...'
+                      : (_hasLockedFamilyMember
+                          ? 'Save to ${_lockedMemberDisplayName()}'
+                          : 'Choose Record Category & Save'),
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
@@ -828,13 +1077,15 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
             children: [
               Icon(icon, size: 18, color: color),
               const SizedBox(width: 8),
-              Text(
-                title,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 1.0,
-                  color: color,
+              Expanded(
+                child: Text(
+                  title,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
+                    color: color,
+                  ),
                 ),
               ),
             ],
@@ -847,6 +1098,7 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
   }
 
   Widget _buildVitalBadge(String label, String value, String unit, IconData icon) {
+    final displayValue = formatVitalValue(value, unit);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
@@ -856,29 +1108,36 @@ class _ReviewHealthRecordPageState extends State<ReviewHealthRecordPage> {
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 16, color: const Color(0xFFE11D48)),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Icon(icon, size: 16, color: const Color(0xFFE11D48)),
+          ),
           const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFFBE123C),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    color: const Color(0xFFBE123C),
+                  ),
                 ),
-              ),
-              Text(
-                '$value $unit'.trim(),
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: const Color(0xFF881337),
+                Text(
+                  displayValue,
+                  softWrap: true,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: const Color(0xFF881337),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
