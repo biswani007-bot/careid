@@ -91,4 +91,34 @@ class GoogleWalletService {
       response.errorData ?? response.data,
     );
   }
+
+  /// Requests a signed Save-to-Google-Wallet link for an appointment kiosk pass.
+  /// Endpoint: `POST /api/v1/wallet/google/appointment-pass/save-link`
+  Future<ApiResponse<GoogleWalletSaveLinkResult>> createAppointmentPassSaveLink({
+    required String appointmentId,
+  }) async {
+    final trimmedId = appointmentId.trim();
+    if (trimmedId.isEmpty) {
+      return ApiResponse.error(400, 'Appointment ID is required.');
+    }
+
+    final response = await _client.post(
+      '/wallet/google/appointment-pass/save-link',
+      body: {'appointmentId': trimmedId},
+    );
+    final raw = response.data;
+    if (response.isSuccess && raw is Map) {
+      final parsed = GoogleWalletSaveLinkResult.fromJson(
+        Map<String, dynamic>.from(raw),
+      );
+      return ApiResponse.success(response.statusCode, parsed);
+    }
+
+    return ApiResponse.error(
+      response.statusCode,
+      response.errorMessage ?? 'Appointment Google Wallet pass generation failed.',
+      null,
+      response.errorData ?? response.data,
+    );
+  }
 }

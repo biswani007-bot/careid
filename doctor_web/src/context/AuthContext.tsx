@@ -334,21 +334,35 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [user, setUser] = useState<AuthenticatedUser>(() => {
     const cached = authService.getUserCache<AuthenticatedUser>();
     if (!cached) return EMPTY_AUTHENTICATED_USER;
-    if (!cached.workspaceType) {
+    // Never hydrate ephemeral blob: URLs from localStorage (dead across reloads)
+    const cleanAvatar =
+      cached.avatarUrl && !cached.avatarUrl.startsWith('blob:')
+        ? cached.avatarUrl
+        : '';
+    const cleanSidebarAvatar =
+      cached.sidebarAvatarUrl && !cached.sidebarAvatarUrl.startsWith('blob:')
+        ? cached.sidebarAvatarUrl
+        : '';
+    const sanitizedCached: AuthenticatedUser = {
+      ...cached,
+      avatarUrl: cleanAvatar,
+      sidebarAvatarUrl: cleanSidebarAvatar,
+    };
+    if (!sanitizedCached.workspaceType) {
       const details = resolveWorkspaceDetails(
-        { id: cached.userId, email: cached.email, roles: cached.roles },
+        { id: sanitizedCached.userId, email: sanitizedCached.email, roles: sanitizedCached.roles },
         {
-          id: cached.id,
-          primarySpecialization: cached.specialty,
-          department: cached.profile?.department,
+          id: sanitizedCached.id,
+          primarySpecialization: sanitizedCached.specialty,
+          department: sanitizedCached.profile?.department,
         }
       );
       return {
-        ...cached,
+        ...sanitizedCached,
         ...details,
       };
     }
-    return cached;
+    return sanitizedCached;
   });
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
@@ -397,13 +411,18 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     const authUser = buildAuthenticatedUser(userMe, doctorMe, primaryFacility, facilities);
+    const cacheableUser: AuthenticatedUser = { ...authUser };
     if (doctorMe.profilePhotoUrl) {
-      const authenticatedUrl = await loadAuthenticatedPhotoUrl(doctorMe.profilePhotoUrl);
+      const authenticatedUrl = await loadAuthenticatedPhotoUrl(
+        doctorMe.profilePhotoUrl,
+        tokenOverride
+      );
       authUser.avatarUrl = authenticatedUrl || '';
       authUser.sidebarAvatarUrl = authenticatedUrl || '';
     }
     setUser(authUser);
-    authService.saveUserCache(authUser);
+    // Persist only canonical URL (never ephemeral blob: URL) in localStorage
+    authService.saveUserCache(cacheableUser);
     setIsAuthenticated(true);
     return authUser;
   }, []);

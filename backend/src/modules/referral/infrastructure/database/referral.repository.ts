@@ -503,14 +503,24 @@ export class PrismaReferralRepository implements IReferralRepository {
     return !!patient;
   }
 
-  async validateMedicalRecordBelongsToPatient(medicalRecordId: string, patientProfileId: string): Promise<boolean> {
+  async validateMedicalRecordBelongsToPatient(
+    medicalRecordId: string,
+    patientProfileId: string,
+    familyMemberId?: string | null,
+  ): Promise<boolean> {
     if (!medicalRecordId || !patientProfileId) return false;
     const rec = await this.db.medicalRecord.findUnique({
       where: { id: medicalRecordId },
-      select: { id: true, patientProfileId: true },
+      select: { id: true, patientProfileId: true, familyMemberId: true },
     });
-    if (!rec) return false;
-    return rec.patientProfileId === patientProfileId;
+    if (!rec || rec.patientProfileId !== patientProfileId) return false;
+    if (familyMemberId !== undefined) {
+      if (familyMemberId === null) {
+        return !rec.familyMemberId;
+      }
+      return rec.familyMemberId === familyMemberId;
+    }
+    return true;
   }
 
   async validateFacilityExists(facilityId: string): Promise<boolean> {

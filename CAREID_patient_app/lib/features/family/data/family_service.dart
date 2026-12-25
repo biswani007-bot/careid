@@ -33,6 +33,7 @@ class FamilyService {
     bool? isDependent,
     bool? isCaregiver,
     String? notes,
+    String? dateOfBirth,
   })? createFamilyMemberOverride;
 
   @visibleForTesting
@@ -168,6 +169,7 @@ class FamilyService {
     bool? isDependent,
     bool? isCaregiver,
     String? notes,
+    String? dateOfBirth,
   }) async {
     if (createFamilyMemberOverride != null) {
       return createFamilyMemberOverride!(
@@ -180,6 +182,7 @@ class FamilyService {
         isDependent: isDependent,
         isCaregiver: isCaregiver,
         notes: notes,
+        dateOfBirth: dateOfBirth,
       );
     }
     final body = {
@@ -192,6 +195,8 @@ class FamilyService {
       if (isDependent != null) 'isDependent': isDependent,
       if (isCaregiver != null) 'isCaregiver': isCaregiver,
       if (notes != null) 'notes': notes,
+      if (dateOfBirth != null && dateOfBirth.trim().isNotEmpty)
+        'dateOfBirth': dateOfBirth.trim(),
     };
     return await _client.post('/family/members', body: body);
   }

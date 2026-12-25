@@ -2,7 +2,7 @@ import React from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { ShieldCheck, Lock } from 'lucide-react';
 import { Logo } from '@/components/shared/Logo';
-import careidCloudMark from '@/assets/branding/careid-cloud-mark.png';
+import careidCloudMark from '@/assets/branding/careid-full-logo-transparent.png';
 import { OtpLayout } from './OtpLayout';
 
 export const AuthLayout: React.FC = () => {

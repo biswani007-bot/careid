@@ -16,9 +16,11 @@ class EditFamilyMemberPage extends StatefulWidget {
 
 class _EditFamilyMemberPageState extends State<EditFamilyMemberPage> {
   final _fullNameController = TextEditingController();
+  final _dobController = TextEditingController();
   final _phoneController = TextEditingController();
   final _notesController = TextEditingController();
 
+  DateTime? _selectedDob;
   String _relationship = 'Child / Minor';
   String? _memberId;
   String? _photoUrl;
@@ -56,6 +58,7 @@ class _EditFamilyMemberPageState extends State<EditFamilyMemberPage> {
     _fullNameController.text = (m['fullName'] ?? m['name'] ?? '').toString();
     _phoneController.text = (m['phone'] ?? '').toString();
     _notesController.text = (m['notes'] ?? '').toString();
+    _applyDobValue(m['dateOfBirth']?.toString());
     final rel = (m['relationship'] ?? m['relation'] ?? '').toString();
     if (_relationshipOptions.contains(rel)) {
       _relationship = rel;
@@ -64,6 +67,35 @@ class _EditFamilyMemberPageState extends State<EditFamilyMemberPage> {
     }
     final rawPhoto = m['photoUrl']?.toString().trim();
     _photoUrl = (rawPhoto != null && rawPhoto.isNotEmpty) ? rawPhoto : null;
+  }
+
+  void _applyDobValue(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return;
+    final parsed = DateTime.tryParse(trimmed);
+    if (parsed != null && !parsed.isAfter(DateTime.now())) {
+      _selectedDob = DateTime(parsed.year, parsed.month, parsed.day);
+      _dobController.text =
+          '${parsed.year.toString().padLeft(4, '0')}-${parsed.month.toString().padLeft(2, '0')}-${parsed.day.toString().padLeft(2, '0')}';
+    }
+  }
+
+  Future<void> _pickDateOfBirth() async {
+    final now = DateTime.now();
+    final initial = _selectedDob ?? DateTime(now.year - 30, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial.isAfter(now) ? now : initial,
+      firstDate: DateTime(1900),
+      lastDate: now,
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _selectedDob = DateTime(picked.year, picked.month, picked.day);
+        _dobController.text =
+            '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+      });
+    }
   }
 
   Future<void> _refreshMemberFromBackend() async {
@@ -81,6 +113,9 @@ class _EditFamilyMemberPageState extends State<EditFamilyMemberPage> {
         if (_phoneController.text.trim().isEmpty && res.data!['phone'] != null) {
           _phoneController.text = res.data!['phone'].toString();
         }
+        if (_selectedDob == null && res.data!['dateOfBirth'] != null) {
+          _applyDobValue(res.data!['dateOfBirth'].toString());
+        }
       });
     }
   }
@@ -88,6 +123,7 @@ class _EditFamilyMemberPageState extends State<EditFamilyMemberPage> {
   @override
   void dispose() {
     _fullNameController.dispose();
+    _dobController.dispose();
     _phoneController.dispose();
     _notesController.dispose();
     super.dispose();
@@ -213,6 +249,7 @@ class _EditFamilyMemberPageState extends State<EditFamilyMemberPage> {
     final res = await FamilyService.instance.updateFamilyMember(memberId, {
       'fullName': name,
       'relationship': _relationship,
+      if (_dobController.text.trim().isNotEmpty) 'dateOfBirth': _dobController.text.trim(),
       if (_phoneController.text.trim().isNotEmpty) 'phone': _phoneController.text.trim(),
       if (_notesController.text.trim().isNotEmpty) 'notes': _notesController.text.trim(),
     });
@@ -383,6 +420,20 @@ class _EditFamilyMemberPageState extends State<EditFamilyMemberPage> {
               onChanged: (v) {
                 if (v != null) setState(() => _relationship = v);
               },
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: _dobController,
+              readOnly: true,
+              onTap: _pickDateOfBirth,
+              decoration: const InputDecoration(
+                labelText: 'Date of Birth (Optional)',
+                hintText: 'YYYY-MM-DD',
+                suffixIcon: Icon(Icons.calendar_today_outlined, size: 20),
+                border: OutlineInputBorder(),
+                filled: true,
+                fillColor: Colors.white,
+              ),
             ),
             const SizedBox(height: 14),
             TextField(

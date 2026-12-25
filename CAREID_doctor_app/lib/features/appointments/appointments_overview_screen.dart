@@ -512,6 +512,8 @@ class _AppointmentsOverviewScreenState
                 // SmartQueue quick access (Availability & Live Queue)
                 if (!_isVeterinarian) ...[
                   _buildSmartQueueActionsRow(context),
+                  const SizedBox(height: 10),
+                  _buildCancelDayButton(context),
                   const SizedBox(height: 14),
                 ],
 
@@ -836,6 +838,275 @@ class _AppointmentsOverviewScreenState
         ),
       ],
     );
+  }
+
+  static const List<String> _bulkCancelReasons = [
+    'Physician Availability / Emergency',
+    'Emergency Clinical Duty',
+    'Patient Mutual Request',
+    'Clinical Schedule Conflict',
+    'Facility / Equipment Unavailable',
+    'Other Administrative Reason',
+  ];
+
+  Widget _buildCancelDayButton(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: () => _openCancelDayAppointmentsDialog(context),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: const Color(0xFFBA1A1A),
+          backgroundColor: Colors.white,
+          side: const BorderSide(color: Color(0xFFFFB4AB)),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        icon: const Icon(Icons.event_busy_rounded, size: 17),
+        label: Text(
+          'Cancel Day Appointments (${_formatDisplayDate(_currentDate).replaceFirst('Today, ', '')})',
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCancelDayAppointmentsDialog(BuildContext context) async {
+    final targetDateStr = formatLocalCalendarDate(_currentDate);
+    final api = AppointmentService();
+
+    int eligibleCount = 0;
+    int protectedCount = 0;
+    try {
+      final preview = await api.cancelDayAppointments(
+        date: targetDateStr,
+        cancellationReason: _bulkCancelReasons.first,
+        dryRun: true,
+      );
+      eligibleCount = (preview['eligibleCount'] as num?)?.toInt() ?? 0;
+      protectedCount =
+          (preview['protectedInProgressCount'] as num?)?.toInt() ?? 0;
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not preview day appointments: $e'),
+          backgroundColor: const Color(0xFFBA1A1A),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    String selectedReason = _bulkCancelReasons.first;
+    final remarksController = TextEditingController();
+    bool isSubmitting = false;
+
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      barrierDismissible: !isSubmitting,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.event_busy_rounded, color: Color(0xFFBA1A1A)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Cancel Day Appointments',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  "You're about to cancel all eligible appointments for this date. Affected patients will be notified.",
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 13,
+                    color: Color(0xFF494552),
+                    height: 1.4,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFDAD6).withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Date: $targetDateStr',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Eligible to cancel: $eligibleCount',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFFBA1A1A),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (protectedCount > 0)
+                        Text(
+                          'Protected (in progress): $protectedCount',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                DropdownButtonFormField<String>(
+                  value: selectedReason,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Cancellation Reason',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: _bulkCancelReasons
+                      .map((r) => DropdownMenuItem(
+                            value: r,
+                            child: Text(
+                              r,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ))
+                      .toList(),
+                  onChanged: isSubmitting
+                      ? null
+                      : (v) {
+                          if (v != null) {
+                            setDialogState(() => selectedReason = v);
+                          }
+                        },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: remarksController,
+                  enabled: !isSubmitting,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Optional Explanation',
+                    hintText: 'Shown to affected patients if appropriate',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed:
+                  isSubmitting ? null : () => Navigator.of(dialogCtx).pop(),
+              child: const Text('Keep Appointments'),
+            ),
+            ElevatedButton(
+              onPressed: (isSubmitting || eligibleCount == 0)
+                  ? null
+                  : () async {
+                      setDialogState(() => isSubmitting = true);
+                      try {
+                        final res = await api.cancelDayAppointments(
+                          date: targetDateStr,
+                          cancellationReason: selectedReason,
+                          remarks: remarksController.text.trim(),
+                          dryRun: false,
+                        );
+                        if (dialogCtx.mounted) {
+                          Navigator.of(dialogCtx).pop(res);
+                        }
+                      } catch (e) {
+                        if (dialogCtx.mounted) {
+                          setDialogState(() => isSubmitting = false);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Bulk cancellation failed: $e'),
+                              backgroundColor: const Color(0xFFBA1A1A),
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        }
+                      }
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFBA1A1A),
+                foregroundColor: Colors.white,
+              ),
+              child: isSubmitting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Cancel All'),
+            ),
+          ],
+        ),
+      ),
+    );
+    remarksController.dispose();
+
+    if (result != null && mounted) {
+      final cancelled = (result['cancelledCount'] as num?)?.toInt() ?? 0;
+      final protected =
+          (result['protectedInProgressCount'] as num?)?.toInt() ?? 0;
+      final blocked = (result['slotsBlockedCount'] as num?)?.toInt() ?? 0;
+      final notified = (result['notificationsQueued'] as num?)?.toInt() ?? 0;
+      await _loadLiveAppointments();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Cancellation Summary'),
+          content: Text(
+            'Date: $targetDateStr\n'
+            'Appointments cancelled: $cancelled\n'
+            'Protected (in progress): $protected\n'
+            'Slots blocked: $blocked\n'
+            'Notifications queued: $notified',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    }
   }
 
   Future<void> _openFilterPreferencesSheet() async {

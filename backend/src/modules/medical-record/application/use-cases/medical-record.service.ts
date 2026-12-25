@@ -894,6 +894,16 @@ export class MedicalRecordService {
           );
         }
       }
+      if (record.familyMemberId && this.scopeService) {
+        const cat = this.deriveCategory(record);
+        const consentCat =
+          cat === 'DENTAL'
+            ? 'DENTAL_RECORDS'
+            : cat === 'VISION'
+              ? 'VISION_RECORDS'
+              : 'MEDICAL_RECORDS';
+        await this.scopeService.verifyFamilyMemberCategoryAccess(record.familyMemberId, consentCat);
+      }
       return this.mapRecord(record, false);
     }
 
@@ -1693,6 +1703,17 @@ export class MedicalRecordService {
       }
     }
 
+    if (record.familyMemberId && this.scopeService) {
+      const cat = this.deriveCategory(record);
+      const consentCat =
+        cat === 'DENTAL'
+          ? 'DENTAL_RECORDS'
+          : cat === 'VISION'
+            ? 'VISION_RECORDS'
+            : 'MEDICAL_RECORDS';
+      await this.scopeService.verifyFamilyMemberCategoryAccess(record.familyMemberId, consentCat);
+    }
+
     const attachments = await this.repository.findAttachmentsByRecord(recordId);
     return attachments.map((a) => this.mapAttachment(a));
   }
@@ -1741,6 +1762,16 @@ export class MedicalRecordService {
         const profileId = await this.resolveProfile(userId);
         if (attachment.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
       }
+    }
+
+    if (attachment.familyMemberId && this.scopeService) {
+      const parentRecord = attachment.medicalRecordId
+        ? await this.repository.findRecordById(attachment.medicalRecordId)
+        : null;
+      const consentCat = this.scopeService.mapRecordCategoryToConsentCategory(
+        parentRecord ? this.deriveCategory(parentRecord) : attachment.category,
+      );
+      await this.scopeService.verifyFamilyMemberCategoryAccess(attachment.familyMemberId, consentCat);
     }
 
     return this.mapAttachment(attachment);
@@ -1891,6 +1922,15 @@ export class MedicalRecordService {
           throw new ForbiddenException('Access denied: You do not have permission to download this attachment');
         }
       }
+    }
+    if (!isAdmin && attachment.familyMemberId && this.scopeService) {
+      const parentRecord = attachment.medicalRecordId
+        ? await this.repository.findRecordById(attachment.medicalRecordId)
+        : null;
+      const consentCat = this.scopeService.mapRecordCategoryToConsentCategory(
+        parentRecord ? this.deriveCategory(parentRecord) : attachment.category,
+      );
+      await this.scopeService.verifyFamilyMemberCategoryAccess(attachment.familyMemberId, consentCat);
     }
 
     if (!this.b2StorageService || !this.b2StorageService.isConfigured()) {

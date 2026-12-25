@@ -268,8 +268,10 @@ export class QueueEngineService {
    * authoritative clinical subject's DOB on the facility-local consultation date.
    *
    * - SELF: reads patientProfile.dateOfBirth for the appointment's patientProfileId.
-   * - FAMILY_MEMBER: FamilyMember schema has no DOB column; never borrows the
-   *   booking account holder's DOB. Returns false.
+   * - FAMILY_MEMBER: reads familyMember.dateOfBirth strictly scoped to
+   *   { id: familyMemberId, patientProfileId }. Never borrows the booking
+   *   account holder's DOB. Returns false if DOB is missing/invalid or
+   *   ownership does not match.
    * - PET: human senior policy does not apply. Returns false.
    * - Never trusts client-supplied seniorEligible/age values.
    */
@@ -285,13 +287,35 @@ export class QueueEngineService {
       seniorAgeThreshold: number;
     },
   ): Promise<boolean> {
-    if (
-      params.recipientType !== 'SELF' ||
-      Boolean(params.familyMemberId) ||
-      Boolean(params.petId) ||
-      !params.patientProfileId
-    ) {
+    if (Boolean(params.petId) || params.recipientType === 'PET' || !params.patientProfileId) {
       return false;
+    }
+
+    if (params.recipientType === 'FAMILY_MEMBER' || Boolean(params.familyMemberId)) {
+      if (!params.familyMemberId) {
+        return false;
+      }
+      const fmFinder = tx?.familyMember?.findFirst ?? tx?.familyMember?.findUnique;
+      if (typeof fmFinder !== 'function') {
+        return false;
+      }
+      const member = await fmFinder.call(tx.familyMember, {
+        where: { id: params.familyMemberId },
+        select: { id: true, patientProfileId: true, dateOfBirth: true, status: true },
+      });
+      if (
+        !member ||
+        member.patientProfileId !== params.patientProfileId ||
+        (member.status && member.status !== 'ACTIVE')
+      ) {
+        return false;
+      }
+      return isSeniorEligibleOnDate(
+        member.dateOfBirth,
+        params.consultationDate,
+        params.timeZone,
+        params.seniorAgeThreshold,
+      );
     }
 
     const finder = tx?.patientProfile?.findUnique ?? tx?.patientProfile?.findFirst;

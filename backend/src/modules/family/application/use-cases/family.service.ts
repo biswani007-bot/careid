@@ -49,6 +49,7 @@ export class FamilyService {
       id: m.id,
       photoUrl: m.photoKey && m.status !== 'ARCHIVED' ? `/api/v1/family/members/${encodeURIComponent(m.id)}/photo` : null,
       fullName: m.fullName,
+      dateOfBirth: m.dateOfBirth ? new Date(m.dateOfBirth).toISOString().split('T')[0] : null,
       relationship: m.relationship,
       relationshipType: m.relationshipType,
       phone: m.phone,
@@ -258,8 +259,24 @@ export class FamilyService {
 
   // ─── Family Members ───────────────────────────────────────────────────────
 
+  private parseOptionalDateOfBirth(raw?: string | null): Date | null | undefined {
+    if (raw === undefined) return undefined;
+    if (raw === null || raw.trim() === '') return null;
+    const parsed = new Date(raw.trim());
+    if (Number.isNaN(parsed.getTime())) {
+      throw new BadRequestException('Invalid dateOfBirth format. Expected YYYY-MM-DD.');
+    }
+    const todayEnd = new Date();
+    todayEnd.setUTCHours(23, 59, 59, 999);
+    if (parsed.getTime() > todayEnd.getTime()) {
+      throw new BadRequestException('dateOfBirth cannot be in the future.');
+    }
+    return parsed;
+  }
+
   async createFamilyMember(userId: string, dto: CreateFamilyMemberDto): Promise<FamilyMemberResponseDto> {
     const profileId = await this.resolveProfile(userId);
+    const parsedDob = this.parseOptionalDateOfBirth(dto.dateOfBirth);
 
     // Prevent duplicate active family members with the same phone number for this patient
     const existing = await this.familyRepository.findFamilyMembersByProfile(profileId);
@@ -272,6 +289,7 @@ export class FamilyService {
 
     const member = await this.familyRepository.createFamilyMember(profileId, {
       fullName: dto.fullName,
+      ...(parsedDob !== undefined ? { dateOfBirth: parsedDob } : {}),
       relationship: dto.relationship,
       relationshipType: dto.relationshipType || 'OTHER',
       phone: dto.phone,
@@ -307,9 +325,11 @@ export class FamilyService {
 
     if (!member) throw new NotFoundException('Family member not found');
     if (member.patientProfileId !== profileId) throw new ForbiddenException('Access denied');
+    const parsedDob = this.parseOptionalDateOfBirth(dto.dateOfBirth);
 
     const updated = await this.familyRepository.updateFamilyMember(memberId, {
       fullName: dto.fullName,
+      ...(parsedDob !== undefined ? { dateOfBirth: parsedDob } : {}),
       relationship: dto.relationship,
       relationshipType: dto.relationshipType,
       phone: dto.phone,

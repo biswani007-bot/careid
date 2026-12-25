@@ -6,11 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Phone, KeyRound, ArrowRight } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { useBranding } from '../../context/BrandingContext';
 import './AdminLogin.css';
 
-// Authentic assets imported directly from Figma frame 20:56
-import logoImg from '../../assets/CareIDlogo.png';
+// Full transparent CareID logo
+import logoImg from '../../assets/dashboard/careid-full-logo-transparent.png';
 import mailIcon from '../../assets/icon-mail.svg';
 import lockIcon from '../../assets/icon-lock.svg';
 import eyeIcon from '../../assets/icon-eye.svg';
@@ -38,7 +37,6 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { login, requestOtp, loginWithOtp } = useAuth();
-  const { logoUrl } = useBranding();
   const [loginMode, setLoginMode] = useState<'password' | 'otp'>('password');
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -196,16 +194,11 @@ export const AdminLogin: React.FC<AdminLoginProps> = ({ onLoginSuccess }) => {
         <header className="login-header" data-node-id="20:58">
           <div className="login-logo-container" data-node-id="20:59">
             <img
-              src={logoUrl || logoImg}
+              src={logoImg}
               alt={t('auth.title')}
               className="login-logo"
               id="careid-login-logo"
               data-node-id="20:60"
-              onError={(e) => {
-                if (e.currentTarget.src !== logoImg) {
-                  e.currentTarget.src = logoImg;
-                }
-              }}
             />
           </div>
           <div data-node-id="20:61">

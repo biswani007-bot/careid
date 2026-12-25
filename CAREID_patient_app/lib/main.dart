@@ -11,6 +11,7 @@ import 'core/services/fcm_service.dart';
 import 'core/session/session_manager.dart';
 import 'core/state/app_data_sync_manager.dart';
 import 'core/theme/app_theme.dart';
+import 'features/appointments/data/appointments_repository.dart';
 import 'features/appointments/data/appointments_service.dart';
 
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -44,6 +45,7 @@ class CareIDPatientApp extends StatefulWidget {
 class _CareIDPatientAppState extends State<CareIDPatientApp> {
   StreamSubscription<RemoteMessage>? _openedAppSub;
   StreamSubscription<RemoteMessage>? _foregroundSub;
+  final Set<String> _recentForegroundKeys = <String>{};
   late bool _wasAuthenticated;
 
   @override
@@ -78,18 +80,71 @@ class _CareIDPatientAppState extends State<CareIDPatientApp> {
       (RemoteMessage message) {
         AppDataSyncManager.instance.notifyNotificationsUpdated();
         AppDataSyncManager.instance.notifyAppointmentsUpdated();
+        final eventType = _extractEventType(message);
+        if (eventType == 'APPOINTMENT_CANCELLED' ||
+            eventType == 'APPOINTMENT_BULK_CANCELLED' ||
+            eventType == 'SLOT_AVAILABLE') {
+          unawaited(AppointmentsRepository.instance.syncWithBackend());
+        }
         final ctx = appNavigatorKey.currentContext;
-        final hasTarget = _extractAppointmentId(message) != null ||
+        final isAppointmentAlert = eventType == 'APPOINTMENT_CANCELLED' ||
+            eventType == 'APPOINTMENT_BULK_CANCELLED' ||
+            eventType == 'SLOT_AVAILABLE';
+        final hasTarget = isAppointmentAlert ||
+            _extractAppointmentId(message) != null ||
             _extractTreatmentOfferId(message) != null ||
             _extractCashDiscountRequestId(message) != null;
         if (ctx != null && hasTarget) {
-          final title = message.notification?.title ?? 'CareID Update';
-          ScaffoldMessenger.of(ctx).showSnackBar(
+          final dedupeKey = message.messageId ??
+              '$eventType:${_extractAppointmentId(message) ?? ''}:${message.notification?.title ?? ''}:${message.notification?.body ?? ''}';
+          if (!_recentForegroundKeys.add(dedupeKey)) {
+            return;
+          }
+          if (_recentForegroundKeys.length > 50) {
+            _recentForegroundKeys.remove(_recentForegroundKeys.first);
+          }
+
+          final title = message.notification?.title ??
+              (eventType == 'APPOINTMENT_BULK_CANCELLED'
+                  ? 'Appointment Cancelled by Doctor'
+                  : eventType == 'SLOT_AVAILABLE'
+                      ? 'Appointment Slot Available'
+                      : 'CareID Update');
+          final body = message.notification?.body ?? '';
+          final messenger = ScaffoldMessenger.of(ctx);
+          messenger.hideCurrentSnackBar();
+          messenger.showSnackBar(
             SnackBar(
-              content: Text(title),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: isAppointmentAlert ? 6 : 4),
+              showCloseIcon: true,
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  if (body.trim().isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      body,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ],
+                ],
+              ),
               action: SnackBarAction(
-                label: 'View',
+                label: eventType == 'SLOT_AVAILABLE' ? 'Book' : 'View',
+                textColor: Colors.amberAccent,
                 onPressed: () {
+                  messenger.hideCurrentSnackBar();
                   navigateFromRemoteMessage(message);
                 },
               ),
@@ -138,6 +193,9 @@ class _CareIDPatientAppState extends State<CareIDPatientApp> {
     return null;
   }
 
+  static String? _extractEventType(RemoteMessage message) =>
+      _extractFromMessage(message, const ['eventType', 'type'])?.toUpperCase();
+
   static String? _extractTreatmentOfferId(RemoteMessage message) =>
       _extractFromMessage(message, const ['treatmentOfferId', 'offerId']);
 
@@ -158,6 +216,12 @@ class _CareIDPatientAppState extends State<CareIDPatientApp> {
     if (SessionManager.instance.isAccessTokenExpired() &&
         !SessionManager.instance.isRefreshTokenExpired()) {
       await ApiClient.instance.refreshToken();
+    }
+
+    final eventType = _extractEventType(message);
+    if (eventType == 'SLOT_AVAILABLE') {
+      appNavigatorKey.currentState?.pushNamed(AppRoutes.doctors);
+      return;
     }
 
     final appointmentId = _extractAppointmentId(message);

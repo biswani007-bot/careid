@@ -132,6 +132,42 @@ export class ClinicalSubjectScopeService {
   }
 
   /**
+   * Returns the set of active, non-expired ConsentCategory values granted for a family member.
+   */
+  async getActiveFamilyMemberCategories(familyMemberId: string): Promise<Set<string>> {
+    const active = new Set<string>();
+    if (!this.db?.consentRecord?.findMany) {
+      return active;
+    }
+    const records = await this.db.consentRecord.findMany({
+      where: {
+        familyMemberId,
+      },
+    });
+    const now = new Date();
+    for (const r of records || []) {
+      if (r.isActive === true && (!r.expiresAt || new Date(r.expiresAt) > now)) {
+        if (r.category) active.add(String(r.category).toUpperCase());
+      }
+    }
+    return active;
+  }
+
+  /**
+   * Maps a medical record's category/type to the governing family member ConsentCategory.
+   */
+  mapRecordCategoryToConsentCategory(
+    categoryOrType?: string | null,
+  ): 'MEDICAL_RECORDS' | 'DENTAL_RECORDS' | 'VISION_RECORDS' {
+    const raw = String(categoryOrType || '').trim().toUpperCase();
+    if (raw.includes('DENTAL')) return 'DENTAL_RECORDS';
+    if (raw.includes('VISION') || raw.includes('OPTIC') || raw.includes('OPHTHALM')) {
+      return 'VISION_RECORDS';
+    }
+    return 'MEDICAL_RECORDS';
+  }
+
+  /**
    * Verifies that an active, non-expired ConsentRecord exists for the given
    * familyMemberId and category (MEDICAL_RECORDS, DENTAL_RECORDS, VISION_RECORDS, EMERGENCY_ACCESS).
    */

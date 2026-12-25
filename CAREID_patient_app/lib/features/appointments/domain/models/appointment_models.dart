@@ -747,6 +747,10 @@ class PatientAppointment {
   final String? patientGender;
   final String? patientPhone;
   final String? patientEmail;
+  final String? recipientType;
+  final String? familyMemberId;
+  final String? familyMemberName;
+  final String? familyMemberRelationship;
   final FacilityInfo? facility;
   final PetSummary? pet;
   final String? petId;
@@ -794,6 +798,10 @@ class PatientAppointment {
     this.patientGender,
     this.patientPhone,
     this.patientEmail,
+    this.recipientType,
+    this.familyMemberId,
+    this.familyMemberName,
+    this.familyMemberRelationship,
     this.facility,
     this.pet,
     this.petId,
@@ -804,6 +812,37 @@ class PatientAppointment {
   });
 
   String get patientCareId => careIdNumber;
+
+  bool get isFamilyMember =>
+      (recipientType?.toUpperCase() == 'FAMILY_MEMBER') ||
+      (familyMemberId != null && familyMemberId!.trim().isNotEmpty);
+
+  /// Clinical subject display name (never substitutes booking account holder for FAMILY_MEMBER).
+  String get displaySubjectName {
+    if (isVeterinary) {
+      final petName = pet?.name.trim() ?? '';
+      return petName.isNotEmpty ? petName : 'Pet Patient';
+    }
+    if (isFamilyMember) {
+      final fmName = familyMemberName?.trim() ?? '';
+      if (fmName.isNotEmpty) return fmName;
+      return 'Family Member';
+    }
+    return patientName.trim().isNotEmpty ? patientName.trim() : 'Patient';
+  }
+
+  /// Clinical subject identifier (never borrows booking account's CareID for FAMILY_MEMBER).
+  String get displaySubjectIdentifier {
+    if (isFamilyMember) {
+      final fmId = familyMemberId?.trim() ?? '';
+      if (fmId.isNotEmpty) {
+        final shortId = fmId.length > 8 ? fmId.substring(0, 8).toUpperCase() : fmId.toUpperCase();
+        return 'FM-$shortId';
+      }
+      return '';
+    }
+    return careIdNumber;
+  }
 
   bool get isVeterinary =>
       (clinicalPracticeType?.toUpperCase() == 'VETERINARY_MEDICINE') ||
@@ -1008,6 +1047,24 @@ class PatientAppointment {
                 : 'In-Person Consultation');
     final bookedServiceDesc = _nonEmptyString(json['bookedServiceDescription']) ?? '';
 
+    final rawRecipientType = (_nonEmptyString(json['recipientType']) ??
+            _nonEmptyString(json['clinicalSubjectType']))
+        ?.toUpperCase();
+    final familyMemberMap = json['familyMember'] is Map
+        ? Map<String, dynamic>.from(json['familyMember'] as Map)
+        : null;
+    final familyMemberId = _nonEmptyString(json['familyMemberId']) ??
+        (familyMemberMap != null ? _nonEmptyString(familyMemberMap['id']) : null);
+    final familyMemberName = familyMemberMap != null
+        ? _nonEmptyString(familyMemberMap['fullName'])
+        : null;
+    final familyMemberRelationship = familyMemberMap != null
+        ? _nonEmptyString(familyMemberMap['relationship'])
+        : null;
+    final isFamilyBooking =
+        rawRecipientType == 'FAMILY_MEMBER' ||
+        (familyMemberId != null && familyMemberId.isNotEmpty);
+
     String patientName = '';
     String careIdNumber = '';
     String? patientId = _nonEmptyString(json['patientId']);
@@ -1028,6 +1085,23 @@ class PatientAppointment {
       patientGender = _nonEmptyString(pMap['gender']);
       patientPhone = _nonEmptyString(pMap['phone']);
       patientEmail = _nonEmptyString(pMap['email']);
+    }
+
+    // Strict clinical subject separation: never substitute booking account holder
+    // name or CareID when recipientType is FAMILY_MEMBER.
+    if (isFamilyBooking) {
+      patientName = familyMemberName ?? 'Family Member';
+      final fmShort = (familyMemberId != null && familyMemberId.isNotEmpty)
+          ? (familyMemberId.length > 8
+              ? familyMemberId.substring(0, 8).toUpperCase()
+              : familyMemberId.toUpperCase())
+          : '';
+      careIdNumber = fmShort.isNotEmpty ? 'FM-$fmShort' : '';
+      patientGender = familyMemberMap != null
+          ? _nonEmptyString(familyMemberMap['gender'])
+          : null;
+      patientPhone = null;
+      patientEmail = null;
     }
 
     final eligibility = json['eligibility'] is Map
@@ -1114,6 +1188,10 @@ class PatientAppointment {
       patientGender: patientGender,
       patientPhone: patientPhone,
       patientEmail: patientEmail,
+      recipientType: rawRecipientType ?? (isFamilyBooking ? 'FAMILY_MEMBER' : 'SELF'),
+      familyMemberId: familyMemberId,
+      familyMemberName: familyMemberName,
+      familyMemberRelationship: familyMemberRelationship,
       facility: facility,
       pet: pet,
       petId: petId,
@@ -1163,6 +1241,10 @@ class PatientAppointment {
     String? patientGender,
     String? patientPhone,
     String? patientEmail,
+    String? recipientType,
+    String? familyMemberId,
+    String? familyMemberName,
+    String? familyMemberRelationship,
     FacilityInfo? facility,
     PetSummary? pet,
     String? petId,
@@ -1211,6 +1293,11 @@ class PatientAppointment {
       patientGender: patientGender ?? this.patientGender,
       patientPhone: patientPhone ?? this.patientPhone,
       patientEmail: patientEmail ?? this.patientEmail,
+      recipientType: recipientType ?? this.recipientType,
+      familyMemberId: familyMemberId ?? this.familyMemberId,
+      familyMemberName: familyMemberName ?? this.familyMemberName,
+      familyMemberRelationship:
+          familyMemberRelationship ?? this.familyMemberRelationship,
       facility: facility ?? this.facility,
       pet: pet ?? this.pet,
       petId: petId ?? this.petId,

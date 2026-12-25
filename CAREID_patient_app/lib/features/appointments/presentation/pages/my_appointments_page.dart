@@ -17,7 +17,8 @@ class MyAppointmentsPage extends StatefulWidget {
   State<MyAppointmentsPage> createState() => _MyAppointmentsPageState();
 }
 
-class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
+class _MyAppointmentsPageState extends State<MyAppointmentsPage>
+    with WidgetsBindingObserver {
   int _selectedTabIndex = 0; // 0: Upcoming, 1: Completed, 2: Cancelled
   final repo = AppointmentsRepository.instance;
   bool _isLoading = false;
@@ -25,20 +26,29 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _syncAppointments();
     AppDataSyncManager.instance.appointmentsTick.addListener(
       _onAppointmentsTick,
     );
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _syncAppointments();
+    }
+  }
+
   void _onAppointmentsTick() {
     if (mounted) {
-      _syncAppointments();
+      setState(() {});
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     AppDataSyncManager.instance.appointmentsTick.removeListener(
       _onAppointmentsTick,
     );
@@ -135,7 +145,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            '${appointments.length} Active',
+                            _selectedTabIndex == 0
+                                ? '${appointments.length} Active'
+                                : (_selectedTabIndex == 1
+                                      ? '${appointments.length} Completed'
+                                      : '${appointments.length} Cancelled'),
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
@@ -986,9 +1000,11 @@ class _MyAppointmentsPageState extends State<MyAppointmentsPage> {
               Expanded(
                 child: GestureDetector(
                   onTap: () {
-                    Navigator.of(
-                      context,
-                    ).pushNamed(AppRoutes.appointmentDetails, arguments: apt);
+                    Navigator.of(context)
+                        .pushNamed(AppRoutes.appointmentDetails, arguments: apt)
+                        .then((_) {
+                          if (mounted) _syncAppointments();
+                        });
                   },
                   behavior: HitTestBehavior.opaque,
                   child: Container(

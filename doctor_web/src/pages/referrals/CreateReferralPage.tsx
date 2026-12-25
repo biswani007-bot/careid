@@ -32,6 +32,9 @@ interface ReferralLocationState {
     mrn?: string;
     ageGender: string;
     bloodGroup?: string;
+    bookingAccountId?: string;
+    familyMemberId?: string | null;
+    recipientType?: 'SELF' | 'FAMILY_MEMBER';
   };
   specialty?: string;
   primaryReason?: string;
@@ -45,7 +48,37 @@ export const CreateReferralPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const navState = (location.state as ReferralLocationState) || null;
 
-  const queryPatientId = searchParams.get('patientId') || navState?.patient?.id || '';
+  const rawFamilyParam = searchParams.get('familyMemberId')?.trim() || '';
+  const rawRecipientParam = (
+    searchParams.get('recipientType') ||
+    searchParams.get('clinicalSubjectType') ||
+    ''
+  )
+    .trim()
+    .toUpperCase();
+  const rawPatientIdParam =
+    searchParams.get('patientId')?.trim() ||
+    searchParams.get('bookingAccountId')?.trim() ||
+    '';
+
+  const queryFamilyMemberId =
+    rawFamilyParam ||
+    (navState?.patient?.familyMemberId ? navState.patient.familyMemberId.trim() : '');
+  const isFamilyReferral =
+    Boolean(queryFamilyMemberId) ||
+    rawRecipientParam === 'FAMILY_MEMBER' ||
+    navState?.patient?.recipientType === 'FAMILY_MEMBER';
+  const queryPatientId =
+    rawPatientIdParam ||
+    navState?.patient?.bookingAccountId ||
+    navState?.patient?.id ||
+    '';
+  const querySubjectKey = isFamilyReferral
+    ? `FAMILY_MEMBER:${queryPatientId}:${queryFamilyMemberId}`
+    : queryPatientId
+      ? `SELF:${queryPatientId}`
+      : '';
+  const latestSubjectLoadRef = useRef(0);
 
   // Patient directory search state (when no patient selected)
   const [patientSearchTerm, setPatientSearchTerm] = useState('');
@@ -58,14 +91,28 @@ export const CreateReferralPage: React.FC = () => {
     limit: 25,
   });
 
-  // Active patient context (never auto-selects default/first patient)
+  // Active clinical subject context (never auto-selects default/first patient)
   const [activePatient, setActivePatient] = useState<{
     name: string;
     id: string;
     mrn?: string;
     ageGender: string;
     bloodGroup?: string;
-  } | null>(navState?.patient || null);
+    bookingAccountId: string;
+    familyMemberId: string | null;
+    recipientType: 'SELF' | 'FAMILY_MEMBER';
+  } | null>(
+    navState?.patient
+      ? {
+          ...navState.patient,
+          bookingAccountId: navState.patient.bookingAccountId || navState.patient.id,
+          familyMemberId: navState.patient.familyMemberId || null,
+          recipientType:
+            navState.patient.recipientType ||
+            (navState.patient.familyMemberId ? 'FAMILY_MEMBER' : 'SELF'),
+        }
+      : null
+  );
   const [isPatientLoading, setIsPatientLoading] = useState(false);
   const [patientLoadError, setPatientLoadError] = useState<string | null>(null);
 
@@ -105,54 +152,102 @@ export const CreateReferralPage: React.FC = () => {
     setTimeout(() => setShowToast(false), 3500);
   };
 
-  // Fetch active patient and patient's real medical records when queryPatientId is present
+  // Fetch authoritative clinical subject (SELF or FAMILY_MEMBER) and ONLY that subject's records
   useEffect(() => {
     let isMounted = true;
-    if (!queryPatientId) {
+    const loadGen = ++latestSubjectLoadRef.current;
+
+    if (!querySubjectKey) {
       setActivePatient(null);
       setPatientRecords([]);
       setSelectedRecordIds(new Set());
       setIsPatientLoading(false);
+      setIsRecordsLoading(false);
+      setPatientLoadError(null);
       return;
     }
 
-    if (navState?.patient && navState.patient.id === queryPatientId) {
-      setActivePatient(navState.patient);
+    if (isFamilyReferral && !queryFamilyMemberId) {
+      setActivePatient(null);
+      setPatientRecords([]);
+      setSelectedRecordIds(new Set());
+      setIsPatientLoading(false);
+      setIsRecordsLoading(false);
+      setPatientLoadError('Family member identity is missing. Please reopen from the family member profile.');
+      return;
     }
 
+    // Clear previous subject state immediately to prevent identity or record leakage
+    setActivePatient(null);
+    setPatientRecords([]);
+    setSelectedRecordIds(new Set());
     setIsPatientLoading(true);
     setIsRecordsLoading(true);
     setPatientLoadError(null);
 
-    Promise.allSettled([
-      patientService.getPatientById(queryPatientId),
-      patientService.getPatientMedicalRecords(queryPatientId),
-    ]).then(([profileRes, recordsRes]) => {
-      if (!isMounted) return;
+    const profilePromise = isFamilyReferral
+      ? patientService.getDoctorPatientProfile(`family:${queryFamilyMemberId}`)
+      : patientService.getPatientById(queryPatientId);
+
+    const recordsPromise = isFamilyReferral
+      ? patientService.getPatientMedicalRecords(queryPatientId || `family:${queryFamilyMemberId}`, {
+          familyMemberId: queryFamilyMemberId,
+          recipientType: 'FAMILY_MEMBER',
+        })
+      : patientService.getPatientMedicalRecords(queryPatientId, {
+          recipientType: 'SELF',
+        });
+
+    Promise.allSettled([profilePromise, recordsPromise]).then(([profileRes, recordsRes]) => {
+      if (!isMounted || latestSubjectLoadRef.current !== loadGen) return;
       setIsPatientLoading(false);
       setIsRecordsLoading(false);
 
       if (profileRes.status === 'fulfilled' && profileRes.value) {
         const p = profileRes.value;
-        const calcAge = p.dateOfBirth
-          ? Math.abs(new Date(Date.now() - new Date(p.dateOfBirth).getTime()).getUTCFullYear() - 1970)
-          : 35;
+        const pAny = p as unknown as {
+          mrn?: string;
+          patientProfileId?: string;
+          careIdNumber?: string;
+          fullName?: string;
+        };
+        const resolvedAge = p.dateOfBirth
+          ? `${Math.max(0, Math.abs(new Date(Date.now() - new Date(p.dateOfBirth).getTime()).getUTCFullYear() - 1970))} Yrs`
+          : 'Not recorded';
+        const resolvedGender = p.gender && String(p.gender).trim() ? String(p.gender).trim() : 'Not recorded';
+        const resolvedBlood = p.bloodGroup && String(p.bloodGroup).trim() ? String(p.bloodGroup).trim() : 'Not recorded';
+        const resolvedBookingId = isFamilyReferral
+          ? (pAny.patientProfileId || queryPatientId)
+          : p.id;
         setActivePatient({
-          name: p.fullName || `${p.firstName || ''} ${p.lastName || ''}`.trim() || 'Patient',
-          id: p.id,
-          mrn: (p as unknown as { mrn?: string }).mrn || p.patientNumber || p.id.slice(0, 8),
-          ageGender: `${calcAge} Yrs / ${p.gender || 'Patient'}`,
-          bloodGroup: p.bloodGroup || 'O Positive',
+          name: pAny.fullName || `${p.firstName || ''} ${p.lastName || ''}`.trim() || 'Not recorded',
+          id: isFamilyReferral ? queryFamilyMemberId : p.id,
+          mrn: pAny.mrn || pAny.careIdNumber || p.patientNumber || (isFamilyReferral ? queryFamilyMemberId : p.id).slice(0, 8),
+          ageGender: `${resolvedAge} / ${resolvedGender}`,
+          bloodGroup: resolvedBlood,
+          bookingAccountId: resolvedBookingId,
+          familyMemberId: isFamilyReferral ? queryFamilyMemberId : null,
+          recipientType: isFamilyReferral ? 'FAMILY_MEMBER' : 'SELF',
         });
-      } else if (!navState?.patient) {
-        setPatientLoadError('Could not load patient profile for referral.');
+      } else {
+        setPatientLoadError(
+          isFamilyReferral
+            ? 'Could not load the selected family member profile for referral.'
+            : 'Could not load patient profile for referral.'
+        );
       }
 
       if (recordsRes.status === 'fulfilled' && Array.isArray(recordsRes.value)) {
-        setPatientRecords(recordsRes.value);
-        // By default select all existing records so receiving specialist has complete clinical context
-        const allIds = new Set(recordsRes.value.map((r) => r.id));
-        setSelectedRecordIds(allIds);
+        const scopedRecords = isFamilyReferral
+          ? recordsRes.value.filter(
+              (r) =>
+                (r as unknown as { familyMemberId?: string | null }).familyMemberId === queryFamilyMemberId
+            )
+          : recordsRes.value.filter(
+              (r) => !(r as unknown as { familyMemberId?: string | null }).familyMemberId
+            );
+        setPatientRecords(scopedRecords);
+        setSelectedRecordIds(new Set(scopedRecords.map((r) => r.id)));
       } else {
         setPatientRecords([]);
         setSelectedRecordIds(new Set());
@@ -162,7 +257,7 @@ export const CreateReferralPage: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [queryPatientId, navState]);
+  }, [querySubjectKey, queryPatientId, queryFamilyMemberId, isFamilyReferral]);
 
   // Debounced live search across enterprise doctor directory and facilities (300ms)
   useEffect(() => {
@@ -371,11 +466,13 @@ export const CreateReferralPage: React.FC = () => {
         return;
       }
     }
+    latestSubjectLoadRef.current++;
     setPrimaryReason('');
     setClinicalSummary('');
     setSelectedRecordIds(new Set());
     setPatientRecords([]);
     setActivePatient(null);
+    setPatientLoadError(null);
     setSearchParams({});
   };
 
@@ -413,7 +510,11 @@ export const CreateReferralPage: React.FC = () => {
       const primaryRecordId = selectedRecordsList.length > 0 ? selectedRecordsList[0].id : undefined;
 
       const payload: CreateReferralPayload = {
-        patientId: activePatient.id,
+        patientId: activePatient.bookingAccountId,
+        recipientType: activePatient.recipientType,
+        ...(activePatient.recipientType === 'FAMILY_MEMBER' && activePatient.familyMemberId
+          ? { familyMemberId: activePatient.familyMemberId }
+          : {}),
         receivingFacilityId: selectedFacility,
         priority: priority === 'urgent' ? ('URGENT' as const) : ('ROUTINE' as const),
         referralType: 'SPECIALIST_CONSULTATION',
@@ -532,12 +633,12 @@ export const CreateReferralPage: React.FC = () => {
       </div>
 
       {/* CONDITIONAL RENDERING: Patient Selection Screen vs Referral Form */}
-      {queryPatientId && isPatientLoading && !activePatient ? (
+      {querySubjectKey && isPatientLoading && !activePatient ? (
         <div className="bg-white border border-[#cbc4d4] rounded-2xl p-12 flex flex-col items-center justify-center text-slate-400 gap-3 shadow-sm">
           <Loader2 className="size-8 animate-spin text-[#5b14b8]" />
           <span className="text-sm font-medium text-slate-600">Loading patient profile for referral...</span>
         </div>
-      ) : queryPatientId && patientLoadError && !activePatient ? (
+      ) : querySubjectKey && patientLoadError && !activePatient ? (
         <div className="bg-white border border-[#cbc4d4] rounded-2xl p-8 shadow-sm space-y-4">
           <div className="p-4 bg-rose-50 border border-rose-200 text-rose-700 text-sm rounded-xl flex items-center gap-3">
             <AlertCircle className="size-5 shrink-0" />
@@ -551,7 +652,7 @@ export const CreateReferralPage: React.FC = () => {
             Return to Patient Selection
           </button>
         </div>
-      ) : !queryPatientId || !activePatient ? (
+      ) : !querySubjectKey || !activePatient ? (
         /* Patient Selection Screen (Preserves Prescriptions & Medical Records Pattern) */
         <div className="bg-white border border-[#cbc4d4] rounded-2xl p-6 shadow-sm space-y-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#e1e3e4]">

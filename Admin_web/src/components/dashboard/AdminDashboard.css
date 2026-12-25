@@ -56,9 +56,11 @@
 }
 
 .sidebar-logo {
-  height: 25px;
+  height: auto;
+  max-height: 38px;
   width: auto;
-  max-width: 115px;
+  max-width: 140px;
+  margin-left: 5%;
   object-fit: contain;
   display: block;
 }

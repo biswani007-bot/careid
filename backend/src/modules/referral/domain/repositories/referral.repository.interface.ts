@@ -52,7 +52,11 @@ export interface IReferralRepository {
   findPatientProfileByIdOrUserId?(idOrUserId: string): Promise<{ id: string; userId: string } | null>;
   findStaffFacilitiesByUserId(userId: string): Promise<{ primaryFacilityId: string; secondaryFacilityId?: string | null } | null>;
   validatePatientExists(patientId: string): Promise<boolean>;
-  validateMedicalRecordBelongsToPatient?(medicalRecordId: string, patientProfileId: string): Promise<boolean>;
+  validateMedicalRecordBelongsToPatient?(
+    medicalRecordId: string,
+    patientProfileId: string,
+    familyMemberId?: string | null,
+  ): Promise<boolean>;
   validateFacilityExists(facilityId: string): Promise<boolean>;
   validateDoctorExists(doctorId: string): Promise<boolean>;
   findDoctorProfileByUserId(userId: string): Promise<{ id: string; fullName: string } | null>;

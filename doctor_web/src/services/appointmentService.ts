@@ -607,6 +607,40 @@ export const appointmentService = {
       return checkedIn;
     }
   },
+
+  /**
+   * 16. Bulk cancel all eligible appointments for the authenticated doctor on a given date
+   * Endpoint: POST /api/v1/appointments/doctor/cancel-day
+   */
+  async cancelDayAppointments(payload: {
+    date: string;
+    cancellationReason: string;
+    remarks?: string;
+    facilityId?: string;
+    dryRun?: boolean;
+  }): Promise<{
+    date: string;
+    doctorProfileId: string;
+    facilityId?: string | null;
+    dryRun: boolean;
+    eligibleCount: number;
+    cancelledCount: number;
+    skippedCount: number;
+    protectedInProgressCount: number;
+    slotsBlockedCount: number;
+    notificationsQueued: number;
+    failures: string[];
+  }> {
+    const res = await apiClient.post<any>(
+      '/api/v1/appointments/doctor/cancel-day',
+      payload
+    );
+    const data = res?.data;
+    if (data && typeof data === 'object' && 'data' in data && data.data) {
+      return data.data;
+    }
+    return data;
+  },
 };
 
 /**

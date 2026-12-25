@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/state/app_data_sync_manager.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../../data/appointments_repository.dart';
@@ -24,16 +25,38 @@ class AppointmentDetailsPage extends StatefulWidget {
   State<AppointmentDetailsPage> createState() => _AppointmentDetailsPageState();
 }
 
-class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
+class _AppointmentDetailsPageState extends State<AppointmentDetailsPage>
+    with WidgetsBindingObserver {
   late PatientAppointment _appointment;
   AppointmentQrPass? _qrPass;
   bool _isLoadingQr = false;
+  bool _isRefreshingAppointment = false;
+  String? _loadedArgsAppointmentId;
+
+  bool get _isCancelled {
+    final raw = (_appointment.rawStatus ?? '').trim().toUpperCase();
+    return raw == 'CANCELLED' ||
+        _appointment.status == AppointmentStatus.cancelled;
+  }
+
+  bool get _isNoShow {
+    final raw = (_appointment.rawStatus ?? '').trim().toUpperCase();
+    return raw == 'NO_SHOW';
+  }
+
+  bool get _isInactiveForActions => _isCancelled || _isNoShow;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _appointment = widget.appointment ??
-        AppointmentsRepository.instance.getAppointments()[0];
+        AppointmentsRepository.instance.getAppointments().first;
+    _loadedArgsAppointmentId = _appointment.id;
+    AppDataSyncManager.instance.appointmentsTick.addListener(
+      _onAppointmentsTick,
+    );
+    _refreshAppointmentFromBackend();
     _loadQrPass();
   }
 
@@ -41,10 +64,60 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final args = ModalRoute.of(context)?.settings.arguments;
-    if (args is PatientAppointment) {
+    if (args is PatientAppointment && args.id != _loadedArgsAppointmentId) {
       _appointment = args;
+      _loadedArgsAppointmentId = args.id;
+      _refreshAppointmentFromBackend();
       _loadQrPass();
     }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _refreshAppointmentFromBackend();
+    }
+  }
+
+  void _onAppointmentsTick() {
+    if (!mounted || _appointment.id.isEmpty) return;
+    final latest =
+        AppointmentsRepository.instance.getAppointmentById(_appointment.id);
+    if (latest != null &&
+        (latest.rawStatus != _appointment.rawStatus ||
+            latest.status != _appointment.status ||
+            latest.cancellationReason != _appointment.cancellationReason)) {
+      setState(() => _appointment = latest);
+    }
+  }
+
+  Future<void> _refreshAppointmentFromBackend() async {
+    if (_isRefreshingAppointment ||
+        _appointment.id.isEmpty ||
+        AppointmentsRepository.isTestMode) {
+      return;
+    }
+    _isRefreshingAppointment = true;
+    try {
+      final res = await AppointmentsRepository.instance
+          .fetchAppointmentById(_appointment.id);
+      if (mounted && res.isSuccess && res.data != null) {
+        setState(() => _appointment = res.data!);
+      }
+    } catch (_) {
+      // Keep last known authoritative state if offline
+    } finally {
+      _isRefreshingAppointment = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    AppDataSyncManager.instance.appointmentsTick.removeListener(
+      _onAppointmentsTick,
+    );
+    super.dispose();
   }
 
   Future<void> _loadQrPass() async {
@@ -234,7 +307,7 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF56F5F8),
+                    color: _statusBadgeBgColor(),
                     borderRadius: BorderRadius.circular(9999),
                   ),
                   child: Row(
@@ -243,8 +316,8 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
                       Container(
                         width: 8,
                         height: 8,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFF00696B),
+                        decoration: BoxDecoration(
+                          color: _statusDotColor(),
                           shape: BoxShape.circle,
                         ),
                       ),
@@ -304,6 +377,30 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
         ),
       ],
     );
+  }
+
+  Color _statusBadgeBgColor() {
+    final raw = (_appointment.rawStatus ?? '').trim().toUpperCase();
+    if (raw == 'CANCELLED' || raw == 'NO_SHOW' || _appointment.status == AppointmentStatus.cancelled) {
+      return const Color(0xFFFFDAD6);
+    }
+    if (raw == 'IN_PROGRESS') return const Color(0xFFEDE9FE);
+    if (raw == 'COMPLETED' || _appointment.status == AppointmentStatus.completed) {
+      return const Color(0xFFDCFCE7);
+    }
+    return const Color(0xFF56F5F8);
+  }
+
+  Color _statusDotColor() {
+    final raw = (_appointment.rawStatus ?? '').trim().toUpperCase();
+    if (raw == 'CANCELLED' || raw == 'NO_SHOW' || _appointment.status == AppointmentStatus.cancelled) {
+      return const Color(0xFFB42318);
+    }
+    if (raw == 'IN_PROGRESS') return const Color(0xFF5B14B8);
+    if (raw == 'COMPLETED' || _appointment.status == AppointmentStatus.completed) {
+      return const Color(0xFF067647);
+    }
+    return const Color(0xFF00696B);
   }
 
   Color _statusTextColor() {
@@ -1066,89 +1163,128 @@ class _AppointmentDetailsPageState extends State<AppointmentDetailsPage> {
 
   /// Primary Action Buttons Area
   Widget _buildActionButtonsArea() {
+    final isDisabled = _isInactiveForActions;
     return Column(
       children: [
         // Primary CTA: Chat with The Facility
-        GestureDetector(
-          onTap: () {
-            Navigator.of(context).pushNamed(AppRoutes.liveChat);
-          },
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            width: double.infinity,
-            height: 48,
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
+        Semantics(
+          button: true,
+          enabled: !isDisabled,
+          label: 'Chat with The Facility',
+          child: GestureDetector(
+            key: const Key('appointment_chat_facility_button'),
+            onTap: isDisabled
+                ? null
+                : () {
+                    Navigator.of(context).pushNamed(AppRoutes.liveChat);
+                  },
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              width: double.infinity,
+              height: 48,
+              decoration: BoxDecoration(
+                color: isDisabled ? const Color(0xFFE4E7EC) : null,
+                gradient: isDisabled
+                    ? null
+                    : const LinearGradient(
+                        colors: [Color(0xFFA44CFF), Color(0xFF5B14B8)],
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                      ),
+                borderRadius: BorderRadius.circular(9999),
+                boxShadow: isDisabled
+                    ? const []
+                    : const [
+                        BoxShadow(
+                          color: Color(0x3328006D),
+                          blurRadius: 10,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
               ),
-              borderRadius: BorderRadius.circular(9999),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x3328006D),
-                  blurRadius: 10,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.chat_bubble_outline, size: 16, color: Colors.white),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    'Chat with The Facility',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    Icons.chat_bubble_outline,
+                    size: 16,
+                    color: isDisabled ? const Color(0xFF98A2B3) : Colors.white,
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Chat with The Facility',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color:
+                            isDisabled ? const Color(0xFF98A2B3) : Colors.white,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
         const SizedBox(height: 8),
 
         // Secondary: Manage Appointment & Actions
-        GestureDetector(
-          onTap: () {
-            Navigator.of(context).pushNamed(
-              AppRoutes.appointmentDetailsActions,
-              arguments: _appointment,
-            );
-          },
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            width: double.infinity,
-            height: 46,
-            decoration: BoxDecoration(
-              color: const Color(0xFFE5EEFF),
-              borderRadius: BorderRadius.circular(9999),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Flexible(
-                  child: Text(
-                    'Manage Appointment & Actions',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF28006D),
+        Semantics(
+          button: true,
+          enabled: !isDisabled,
+          label: 'Manage Appointment & Actions',
+          child: GestureDetector(
+            key: const Key('appointment_manage_actions_button'),
+            onTap: isDisabled
+                ? null
+                : () {
+                    Navigator.of(context)
+                        .pushNamed(
+                          AppRoutes.appointmentDetailsActions,
+                          arguments: _appointment,
+                        )
+                        .then((_) => _refreshAppointmentFromBackend());
+                  },
+            behavior: HitTestBehavior.opaque,
+            child: Container(
+              width: double.infinity,
+              height: 46,
+              decoration: BoxDecoration(
+                color: isDisabled
+                    ? const Color(0xFFF2F4F7)
+                    : const Color(0xFFE5EEFF),
+                borderRadius: BorderRadius.circular(9999),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Flexible(
+                    child: Text(
+                      'Manage Appointment & Actions',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: isDisabled
+                            ? const Color(0xFF98A2B3)
+                            : const Color(0xFF28006D),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                const Icon(Icons.arrow_forward_rounded, size: 14, color: Color(0xFF28006D)),
-              ],
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.arrow_forward_rounded,
+                    size: 14,
+                    color: isDisabled
+                        ? const Color(0xFF98A2B3)
+                        : const Color(0xFF28006D),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

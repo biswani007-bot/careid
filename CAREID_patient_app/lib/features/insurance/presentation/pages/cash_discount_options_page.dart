@@ -632,34 +632,40 @@ class _CashDiscountOptionsPageState extends State<CashDiscountOptionsPage> {
         final active = i == _step;
         final done = i < _step;
         return Expanded(
-          child: Column(
-            children: [
-              Container(
-                height: 6,
-                margin: EdgeInsets.only(right: i < labels.length - 1 ? 6 : 0),
-                decoration: BoxDecoration(
-                  color: done
-                      ? const Color(0xFF00696B)
-                      : (active
-                          ? const Color(0xFF28006D)
-                          : const Color(0xFFE2E8F0)),
-                  borderRadius: BorderRadius.circular(9999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 3),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Container(
+                  width: double.infinity,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: done
+                        ? const Color(0xFF00696B)
+                        : (active
+                            ? const Color(0xFF28006D)
+                            : const Color(0xFFE2E8F0)),
+                    borderRadius: BorderRadius.circular(9999),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                labels[i],
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 10,
-                  fontWeight: active || done ? FontWeight.w700 : FontWeight.w500,
-                  color: active
-                      ? const Color(0xFF28006D)
-                      : const Color(0xFF64748B),
+                const SizedBox(height: 4),
+                Text(
+                  labels[i],
+                  maxLines: 1,
+                  softWrap: false,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 10,
+                    fontWeight: active || done ? FontWeight.w700 : FontWeight.w500,
+                    color: active
+                        ? const Color(0xFF28006D)
+                        : const Color(0xFF64748B),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       }),

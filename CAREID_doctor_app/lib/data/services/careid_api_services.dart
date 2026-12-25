@@ -1403,6 +1403,40 @@ class AppointmentService {
     return response.success;
   }
 
+  /// POST /api/v1/appointments/doctor/cancel-day
+  Future<Map<String, dynamic>> cancelDayAppointments({
+    required String date,
+    required String cancellationReason,
+    String? remarks,
+    String? facilityId,
+    bool dryRun = false,
+  }) async {
+    final body = <String, dynamic>{
+      'date': date,
+      'cancellationReason': cancellationReason,
+      if (remarks != null && remarks.trim().isNotEmpty)
+        'remarks': remarks.trim(),
+      if (facilityId != null && facilityId.trim().isNotEmpty)
+        'facilityId': facilityId.trim(),
+      'dryRun': dryRun,
+    };
+    final response = await _client.post<Map<String, dynamic>>(
+      '/appointments/doctor/cancel-day',
+      body: body,
+      fromJsonT: (json) => json is Map<String, dynamic>
+          ? json
+          : (json is Map ? Map<String, dynamic>.from(json) : <String, dynamic>{}),
+    );
+    if (!response.success) {
+      throw Exception(
+        response.message.isNotEmpty
+            ? response.message
+            : 'Failed to cancel appointments for the selected day',
+      );
+    }
+    return response.data ?? <String, dynamic>{};
+  }
+
   /// GET /api/v1/schedules/doctor/:doctorProfileId/availability
   Future<DoctorAvailabilityResponse> getDoctorAvailability(
     String doctorProfileId, {

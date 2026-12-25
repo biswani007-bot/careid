@@ -24,6 +24,37 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
   bool _isSending = false;
   bool _isCreating = false;
 
+  String? _normalizeDobToIso(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    final isoMatch = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(trimmed);
+    if (isoMatch != null) {
+      final y = int.tryParse(isoMatch.group(1)!);
+      final m = int.tryParse(isoMatch.group(2)!);
+      final d = int.tryParse(isoMatch.group(3)!);
+      if (y != null && m != null && d != null) {
+        final dt = DateTime(y, m, d);
+        if (!dt.isAfter(DateTime.now())) {
+          return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+        }
+      }
+      return null;
+    }
+    final usMatch = RegExp(r'^(\d{1,2})\s*/\s*(\d{1,2})\s*/\s*(\d{4})$').firstMatch(trimmed);
+    if (usMatch != null) {
+      final m = int.tryParse(usMatch.group(1)!);
+      final d = int.tryParse(usMatch.group(2)!);
+      final y = int.tryParse(usMatch.group(3)!);
+      if (y != null && m != null && d != null) {
+        final dt = DateTime(y, m, d);
+        if (!dt.isAfter(DateTime.now())) {
+          return '${y.toString().padLeft(4, '0')}-${m.toString().padLeft(2, '0')}-${d.toString().padLeft(2, '0')}';
+        }
+      }
+    }
+    return null;
+  }
+
   int _parseDurationMonths(String? raw) {
     if (raw == null || raw.isEmpty) return 12;
     final match = RegExp(r'(\d+)').firstMatch(raw);
@@ -134,6 +165,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
         : null;
     final String relationship = data['relationship']?.toString() ?? 'Other';
     final String? dob = (data['dob']?.toString() ?? '').trim().isNotEmpty ? data['dob']?.toString() : null;
+    final String? isoDob = _normalizeDobToIso(dob);
     final String? notes = data['notes']?.toString();
 
     String relType = 'OTHER';
@@ -173,7 +205,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
     final String memberPhone = (phone != null && phone.isNotEmpty) ? phone : '+16505550005';
     final List<String> notesParts = [];
     if (notes != null && notes.isNotEmpty) notesParts.add(notes);
-    if (dob != null && dob.isNotEmpty) notesParts.add('DOB: $dob');
+    if (dob != null && dob.isNotEmpty && isoDob == null) notesParts.add('DOB: $dob');
     final String? combinedNotes = notesParts.isNotEmpty ? notesParts.join(' | ') : null;
 
     // Step 2: Create family member record on backend
@@ -185,6 +217,7 @@ class _AddFamilyMemberReviewPageState extends State<AddFamilyMemberReviewPage> {
       isDependent: isDependent,
       relationshipType: relType,
       notes: combinedNotes,
+      dateOfBirth: isoDob,
     );
 
     if (!res.isSuccess) {

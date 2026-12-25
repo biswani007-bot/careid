@@ -114,19 +114,6 @@ export class ReferralService {
       }
     }
 
-    // 2b. Validate medical record belongs to the referred patient if provided
-    if (dto.medicalRecordId) {
-      if (typeof this.referralRepository.validateMedicalRecordBelongsToPatient === 'function') {
-        const belongs = await this.referralRepository.validateMedicalRecordBelongsToPatient(
-          dto.medicalRecordId,
-          canonicalPatientProfileId,
-        );
-        if (!belongs) {
-          throw new BadRequestException('The selected medical record does not belong to the referred patient');
-        }
-      }
-    }
-
     // 3. Validate receiving facility exists
     const receivingFacilityExists = await this.referralRepository.validateFacilityExists(dto.receivingFacilityId);
     if (!receivingFacilityExists) {
@@ -241,6 +228,19 @@ export class ReferralService {
       { recipientType: dto.recipientType, familyMemberId: dto.familyMemberId },
       true,
     );
+    // Validate medical record belongs to the EXACT resolved clinical subject (SELF vs FAMILY_MEMBER)
+    if (dto.medicalRecordId) {
+      if (typeof this.referralRepository.validateMedicalRecordBelongsToPatient === 'function') {
+        const belongs = await this.referralRepository.validateMedicalRecordBelongsToPatient(
+          dto.medicalRecordId,
+          canonicalPatientProfileId,
+          resolvedSubject.familyMemberId,
+        );
+        if (!belongs) {
+          throw new BadRequestException('The selected medical record does not belong to the referred clinical subject');
+        }
+      }
+    }
     if (dto.appointmentId && this.scopeService) {
       await this.scopeService.validateAppointmentSubjectConsistency(
         canonicalPatientProfileId,

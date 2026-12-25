@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString } from 'class-validator';
+import { IsIn, IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class CreateGoogleWalletSaveLinkDto {
   @IsOptional()
@@ -11,6 +11,11 @@ export class CreateGoogleWalletSaveLinkDto {
   recipientType?: 'SELF' | 'FAMILY_MEMBER';
 }
 
+export class CreateAppointmentWalletPassDto {
+  @IsUUID()
+  appointmentId!: string;
+}
+
 export interface GoogleWalletSaveLinkResponse {
   success: boolean;
   walletProvider: 'GOOGLE';
@@ -20,7 +25,7 @@ export interface GoogleWalletSaveLinkResponse {
   classId: string;
   objectId: string;
   issuerId: string;
-  subjectType: 'SELF' | 'FAMILY_MEMBER';
+  subjectType: 'SELF' | 'FAMILY_MEMBER' | 'PET';
   walletApiVerified: boolean;
   blocker?: string;
 }

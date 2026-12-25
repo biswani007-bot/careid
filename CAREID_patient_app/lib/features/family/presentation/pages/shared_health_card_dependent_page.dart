@@ -13,6 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/network/api_client.dart';
 import '../../../../core/routing/app_routes.dart';
+import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 import '../widgets/family_member_avatar.dart';
@@ -815,30 +816,31 @@ class _SharedHealthCardDependentPageState
                   },
                 ),
                 const SizedBox(width: 4),
-                Container(
-                  width: 40,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: const Color(0xFF3F1D8B),
-                      width: 2,
-                    ),
-                  ),
-                  child: ClipOval(
-                    child: Image.asset(
-                      'assets/images/patient_avatar.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
+                GestureDetector(
+                  key: const Key('family_member_header_main_avatar'),
+                  onTap: () =>
+                      Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
+                  child: Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
                         color: const Color(0xFF3F1D8B),
-                        alignment: Alignment.center,
-                        child: Text(
-                          'P',
-                          style: GoogleFonts.plusJakartaSans(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
-                          ),
+                        width: 2,
+                      ),
+                    ),
+                    child: ClipOval(
+                      child: ListenableBuilder(
+                        listenable: DemoPatientProfileStore.instance,
+                        builder: (context, _) => CareIDAvatarImage(
+                          avatarUrl: DemoPatientProfileStore
+                              .instance
+                              .currentProfile
+                              .avatarAsset,
+                          width: 34,
+                          height: 34,
+                          fit: BoxFit.cover,
                         ),
                       ),
                     ),

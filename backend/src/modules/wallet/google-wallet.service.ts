@@ -11,6 +11,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import { DatabaseService } from '@database/database.service';
 import {
+  CreateAppointmentWalletPassDto,
   CreateGoogleWalletSaveLinkDto,
   GoogleWalletSaveLinkResponse,
 } from './google-wallet.dto';
@@ -478,6 +479,274 @@ export class GoogleWalletService {
     };
 
     const apiCheck = await this.verifyIssuerAndEnsureClassAndObject(creds, genericClass, genericObject);
+
+    const jwt = this.signSaveJwt(creds, {
+      genericClasses: [genericClass],
+      genericObjects: [genericObject],
+    });
+
+    return {
+      success: true,
+      walletProvider: 'GOOGLE',
+      environment,
+      saveUrl: `https://pay.google.com/gp/v/save/${jwt}`,
+      passObjectId: objectId,
+      classId,
+      objectId,
+      issuerId,
+      subjectType,
+      walletApiVerified: apiCheck.walletApiVerified,
+      ...(apiCheck.blocker ? { blocker: apiCheck.blocker } : {}),
+    };
+  }
+
+  private getAppointmentQrSecret(): string {
+    return (
+      process.env.QR_PEPPER ||
+      process.env.JWT_SECRET ||
+      'careid_appointment_qr_secure_pepper_2026'
+    );
+  }
+
+  private generateAppointmentQrToken(appointmentId: string, expiresAtMs: number): string {
+    const secret = this.getAppointmentQrSecret();
+    const payload = `v1:${appointmentId}:${expiresAtMs}`;
+    const sig = crypto
+      .createHmac('sha256', secret)
+      .update(payload)
+      .digest('hex')
+      .substring(0, 32);
+    return `appt_v1_${appointmentId}_${expiresAtMs}_${sig}`;
+  }
+
+  async createAppointmentPassSaveLink(
+    userId: string,
+    dto: CreateAppointmentWalletPassDto,
+  ): Promise<GoogleWalletSaveLinkResponse> {
+    if (!userId) {
+      throw new ForbiddenException('Authenticated patient user required');
+    }
+
+    const appointmentId = dto?.appointmentId?.trim();
+    if (!appointmentId) {
+      throw new BadRequestException('appointmentId is required');
+    }
+
+    if (!this.prisma?.patientProfile || !this.prisma?.appointment) {
+      throw new ServiceUnavailableException('Appointment database service is unavailable.');
+    }
+
+    const profile = await this.prisma.patientProfile.findUnique({
+      where: { userId },
+      select: { id: true, firstName: true, lastName: true, patientNumber: true },
+    });
+    if (!profile) {
+      throw new NotFoundException('Patient profile not found for authenticated user');
+    }
+
+    const appointment = await this.prisma.appointment.findFirst({
+      where: { id: appointmentId, isDeleted: false },
+      select: {
+        id: true,
+        appointmentNumber: true,
+        patientProfileId: true,
+        recipientType: true,
+        familyMemberId: true,
+        petId: true,
+        appointmentDate: true,
+        startTime: true,
+        endTime: true,
+        status: true,
+        patientProfile: {
+          select: { id: true, firstName: true, lastName: true, patientNumber: true },
+        },
+        familyMember: {
+          select: { id: true, fullName: true, relationship: true },
+        },
+        pet: {
+          select: { id: true, name: true, species: true },
+        },
+        doctorProfile: {
+          select: { fullName: true },
+        },
+        facility: {
+          select: { name: true },
+        },
+      },
+    });
+
+    if (!appointment) {
+      throw new NotFoundException('Appointment not found');
+    }
+
+    if (appointment.patientProfileId !== profile.id) {
+      throw new ForbiddenException('Access denied: appointment belongs to another patient profile');
+    }
+
+    const normalizedStatus = String(appointment.status || '').trim().toUpperCase();
+    if (normalizedStatus === 'CANCELLED' || normalizedStatus === 'NO_SHOW') {
+      throw new BadRequestException(
+        'Cancelled or no-show appointments cannot be added to Google Wallet.',
+      );
+    }
+
+    const creds = this.loadCredentials();
+    const issuerId = this.issuerId;
+    const environment = this.environment;
+    const cleanApptId = appointment.id.replace(/[^a-zA-Z0-9_-]/g, '');
+    const classId = `${issuerId}.careid_appointment_pass_v1`;
+    const objectId = `${issuerId}.careid_appt_${cleanApptId}`;
+
+    const rawRecipient = String(appointment.recipientType || '').trim().toUpperCase();
+    const isFamilyMember = rawRecipient === 'FAMILY_MEMBER' || Boolean(appointment.familyMemberId);
+    const isPet = !isFamilyMember && Boolean(appointment.petId || appointment.pet);
+
+    const subjectType: 'SELF' | 'FAMILY_MEMBER' | 'PET' = isFamilyMember
+      ? 'FAMILY_MEMBER'
+      : isPet
+        ? 'PET'
+        : 'SELF';
+
+    // Strict identity resolution: never substitute booking account holder's name/CareID for FAMILY_MEMBER
+    let displaySubjectName: string;
+    if (isFamilyMember) {
+      displaySubjectName = appointment.familyMember?.fullName?.trim() || 'Family Member';
+    } else if (isPet) {
+      displaySubjectName = appointment.pet?.name?.trim() || 'Pet Patient';
+    } else {
+      displaySubjectName =
+        [appointment.patientProfile?.firstName, appointment.patientProfile?.lastName]
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .map((v) => v.trim())
+          .join(' ') || 'CareID Patient';
+    }
+
+    const rawDoctorName = appointment.doctorProfile?.fullName?.trim() || '';
+    const doctorLabel = rawDoctorName
+      ? (/^dr\.?\s/i.test(rawDoctorName) ? rawDoctorName : `Dr. ${rawDoctorName}`)
+      : 'CareID Clinician';
+    const facilityName = appointment.facility?.name?.trim() || 'CareID Clinic';
+
+    const dateStr =
+      appointment.appointmentDate instanceof Date
+        ? appointment.appointmentDate.toISOString().split('T')[0]
+        : String(appointment.appointmentDate).split('T')[0];
+    const timeLabel = appointment.startTime
+      ? appointment.endTime
+        ? `${appointment.startTime} - ${appointment.endTime}`
+        : appointment.startTime
+      : '';
+    const scheduleLabel = timeLabel ? `${dateStr} • ${timeLabel}` : dateStr;
+
+    // Reuse existing appointment kiosk QR payload format
+    const apptDateTime = new Date(appointment.appointmentDate);
+    if (appointment.endTime) {
+      const [h, m] = appointment.endTime.split(':').map((x) => parseInt(x, 10));
+      apptDateTime.setHours(h || 23, m || 59, 0, 0);
+    }
+    const endMs = apptDateTime.getTime() + 24 * 60 * 60 * 1000;
+    const minExpiryMs = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const expiresAtMs = Math.max(endMs, minExpiryMs);
+    const token = this.generateAppointmentQrToken(appointment.id, expiresAtMs);
+    const baseUrl = process.env.PUBLIC_API_URL || process.env.API_BASE_URL || '';
+    const verificationUrl = baseUrl
+      ? `${baseUrl}/qr/public/appointment/${token}`
+      : `/api/v1/qr/public/appointment/${token}`;
+
+    const genericClass: Record<string, unknown> = {
+      id: classId,
+      classTemplateInfo: {
+        cardTemplateOverride: {
+          cardRowTemplateInfos: [
+            {
+              twoItems: {
+                startItem: {
+                  firstValue: {
+                    fields: [{ fieldPath: "object.textModulesData['schedule']" }],
+                  },
+                },
+                endItem: {
+                  firstValue: {
+                    fields: [{ fieldPath: "object.textModulesData['reference']" }],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
+
+    const logoUrl = this.logoUrl;
+    const textModulesData = [
+      {
+        id: 'schedule',
+        header: 'DATE & TIME',
+        body: scheduleLabel,
+      },
+      {
+        id: 'reference',
+        header: 'APPOINTMENT',
+        body: appointment.appointmentNumber || appointment.id,
+      },
+      {
+        id: 'clinician',
+        header: 'PROVIDER',
+        body: doctorLabel,
+      },
+      {
+        id: 'facility',
+        header: 'LOCATION',
+        body: facilityName,
+      },
+    ];
+
+    // Minimal non-PHI check-in pass — zero diagnoses, prescriptions, lab data, or notes
+    const genericObject: Record<string, unknown> = {
+      id: objectId,
+      classId,
+      state: 'ACTIVE',
+      hexBackgroundColor: '#28006D',
+      ...(logoUrl
+        ? {
+            logo: {
+              sourceUri: { uri: logoUrl },
+              contentDescription: {
+                defaultValue: { language: 'en-US', value: 'CareID Logo' },
+              },
+            },
+          }
+        : {}),
+      cardTitle: {
+        defaultValue: {
+          language: 'en-US',
+          value: 'CareID Kiosk Pass',
+        },
+      },
+      header: {
+        defaultValue: {
+          language: 'en-US',
+          value: displaySubjectName,
+        },
+      },
+      subheader: {
+        defaultValue: {
+          language: 'en-US',
+          value: facilityName,
+        },
+      },
+      textModulesData,
+      barcode: {
+        type: 'QR_CODE',
+        value: verificationUrl,
+      },
+    };
+
+    const apiCheck = await this.verifyIssuerAndEnsureClassAndObject(
+      creds,
+      genericClass,
+      genericObject,
+    );
 
     const jwt = this.signSaveJwt(creds, {
       genericClasses: [genericClass],

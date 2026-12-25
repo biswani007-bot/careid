@@ -98,7 +98,6 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
   Widget build(BuildContext context) {
     final repo = MockInsuranceRepository.instance;
     final offers = repo.treatmentOffers;
-    final hospitals = repo.partnerHospitals;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FF),
@@ -183,10 +182,6 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                     _buildModule4CashDiscount(context),
                     const SizedBox(height: 14),
                     _buildFinancingApplicationsSummary(context, _applications),
-                    if (hospitals.isNotEmpty) ...[
-                      const SizedBox(height: 24),
-                      _buildPartnerHospitalsSection(hospitals),
-                    ],
                   ],
                 ),
               ),
@@ -1203,106 +1198,6 @@ class _InsuranceFinancingHubPageState extends State<InsuranceFinancingHubPage> {
                 ),
         ],
       ),
-    );
-  }
-
-  Widget _buildPartnerHospitalsSection(List<PartnerHospital> hospitals) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'PARTICIPATING FACILITIES',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.6,
-                color: const Color(0xFF0B1C30),
-              ),
-            ),
-            Text(
-              '${hospitals.length} Verified',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: const Color(0xFF00696B),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        for (final hosp in hospitals) ...[
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFCBC4D4).withOpacity(0.3)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x08000000),
-                  blurRadius: 8,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Image.asset(
-                    hosp.imageAsset,
-                    width: 56,
-                    height: 56,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      width: 56,
-                      height: 56,
-                      color: const Color(0xFFE5EEFF),
-                      child: const Icon(Icons.local_hospital, color: Color(0xFF28006D)),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        hosp.name,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                          color: const Color(0xFF0B1C30),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        hosp.subtitle,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          color: const Color(0xFF494552),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        hosp.distance,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          color: const Color(0xFF00696B),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ],
     );
   }
 }

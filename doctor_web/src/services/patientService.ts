@@ -72,7 +72,10 @@ export function resolvePatientPhotoUrl(rawUrl?: string | null): string | null {
  * Loads a patient photo URL with authentication if required, returning a local blob URL.
  * If public or already blob/data, returns as is. If fetch fails, returns null.
  */
-export async function loadAuthenticatedPhotoUrl(photoUrl?: string | null): Promise<string | null> {
+export async function loadAuthenticatedPhotoUrl(
+  photoUrl?: string | null,
+  tokenOverride?: string
+): Promise<string | null> {
   if (!photoUrl) return null;
   const resolved = resolvePatientPhotoUrl(photoUrl);
   if (!resolved) return null;
@@ -93,7 +96,7 @@ export async function loadAuthenticatedPhotoUrl(photoUrl?: string | null): Promi
   }
 
   try {
-    const token = authService.getAccessToken();
+    const token = tokenOverride || authService.getAccessToken();
     const headers: Record<string, string> = {};
     if (token) {
       headers['Authorization'] = `Bearer ${token}`;

@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { Logo } from '@/components/shared/Logo';
+import { FloatingScanQrButton } from '@/components/shared/FloatingScanQrButton';
 import { Breadcrumbs } from './Breadcrumbs';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
@@ -490,6 +491,7 @@ export const VeterinaryLayout: React.FC = () => {
           </div>
         </main>
       </div>
+      <FloatingScanQrButton />
     </div>
   );
 };

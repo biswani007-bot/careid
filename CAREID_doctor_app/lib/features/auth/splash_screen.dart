@@ -27,9 +27,9 @@ class _SplashScreenState extends State<SplashScreen>
     SystemChrome.setSystemUIOverlayStyle(
       const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
-        statusBarIconBrightness: Brightness.light,
+        statusBarIconBrightness: Brightness.dark,
         systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarIconBrightness: Brightness.dark,
+        systemNavigationBarIconBrightness: Brightness.light,
       ),
     );
 
@@ -79,86 +79,88 @@ class _SplashScreenState extends State<SplashScreen>
     final screenWidth = mediaQuery.size.width;
 
     if (screenWidth <= 0 || screenHeight <= 0) {
-      return const Scaffold(backgroundColor: Color(0xFF0D5E79));
+      return const Scaffold(backgroundColor: Color(0xFF0A1633));
     }
 
-    // Proportional dimensions directly calibrated against Figma node 10:57 (388 x 990 frame)
-    final double safeTop = mediaQuery.padding.top > 0
-        ? mediaQuery.padding.top + 16.0
-        : 62.0;
-
-    // Doctor photo illustration: spans full width (388 on 388 frame) with aspect ratio 587/714 (~0.822)
-    final double doctorWidth = screenWidth;
-    final double doctorHeight = doctorWidth / (587.0 / 714.0);
-    // In Figma, doctor top is at 146px (offset 52px below Doctor App header)
-    final double doctorTop = safeTop + 52.0;
-
-    // CareID Badge: in Figma width is 268px on 388px frame (ratio 0.6907), aspect ratio 1536/1024 (1.5)
-    final double badgeWidth = (screenWidth * 0.6907).clamp(240.0, 320.0);
-    final double badgeHeight = badgeWidth / 1.5;
-    // In Figma, badge top is at 528px (doctorTop + doctorHeight * 0.8093)
-    final double badgeTop = doctorTop + (doctorHeight * 0.8093);
-    final double badgeLeft = (screenWidth - badgeWidth) / 2;
-
-    // Slider: in Figma, bottom is at 116px on 990px frame (Node 10:66)
-    final double sliderBottom = (screenHeight * (116.0 / 990.0)).clamp(
-      mediaQuery.padding.bottom + 60.0,
-      150.0,
-    );
-
     return Scaffold(
-      backgroundColor: const Color(0xFF0D5E79),
+      backgroundColor: const Color(0xFF0A1633),
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. Exact fluid background image with teal-to-mint curves (Node 10:61)
+          // 1. Full-screen edge-to-edge doctor photograph
           Positioned.fill(
             child: Image.asset(
-              'assets/images/splash_background.png',
+              'assets/images/splash_doctor_portrait.jpg',
+              key: const Key('splash_doctor_portrait'),
               fit: BoxFit.cover,
               alignment: Alignment.topCenter,
+              semanticLabel: 'CareID Doctor Portrait',
             ),
           ),
 
-          // 2. Animated Content Overlay
+          // 2. Subtle bottom gradient overlay for logo & slider legibility
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: const [0.0, 0.48, 0.72, 1.0],
+                  colors: [
+                    Colors.transparent,
+                    Colors.transparent,
+                    const Color(0xFF091430).withValues(alpha: 0.58),
+                    const Color(0xFF060E24).withValues(alpha: 0.88),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // 3. Bottom-anchored CareID logo (~50% smaller) + Swipe to start slider
           FadeTransition(
             opacity: _fadeAnimation,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                // Doctor Photo Illustration (Node 10:62)
-                Positioned(
-                  top: doctorTop,
-                  left: 0,
-                  width: doctorWidth,
-                  height: doctorHeight,
-                  child: Image.asset(
-                    'assets/images/splash_doctor.png',
-                    fit: BoxFit.contain,
-                    alignment: Alignment.topCenter,
-                  ),
-                ),
+            child: SafeArea(
+              top: false,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final availWidth = constraints.maxWidth;
+                  final horizPad = (availWidth * 0.055).clamp(16.0, 28.0);
+                  final isCompact = constraints.maxHeight < 680;
+                  final logoWidth = (availWidth * 0.44).clamp(150.0, 210.0);
 
-                // 3D CareID Cloud Logo Badge Overlay (Node 10:65)
-                Positioned(
-                  top: badgeTop,
-                  left: badgeLeft,
-                  width: badgeWidth,
-                  height: badgeHeight,
-                  child: Image.asset(
-                    'assets/images/splash_careid_badge.png',
-                    fit: BoxFit.contain,
-                  ),
-                ),
-
-                // Bottom Action: Interactive "Swipe to start" Slider (Node 10:66)
-                Positioned(
-                  left: 19.0,
-                  right: 19.0,
-                  bottom: sliderBottom,
-                  child: _buildSwipeSlider(screenWidth - 38.0),
-                ),
-              ],
+                  return Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        horizPad,
+                        0,
+                        horizPad,
+                        isCompact ? 46.0 : 54.0,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: logoWidth,
+                            child: AspectRatio(
+                              aspectRatio: 1230.0 / 1013.0,
+                              child: Image.asset(
+                                'assets/images/splash_careid_logo_transparent.png',
+                                key: const Key('splash_careid_logo'),
+                                fit: BoxFit.contain,
+                                semanticLabel: 'CareID Logo',
+                              ),
+                            ),
+                          ),
+                          SizedBox(height: isCompact ? 12.0 : 18.0),
+                          _buildSwipeSlider(availWidth - (horizPad * 2)),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
             ),
           ),
         ],
@@ -167,12 +169,13 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Widget _buildSwipeSlider(double totalWidth) {
-    // Exact Figma specifications: h: 54px, rounded: 22px (Figma Node 10:66)
-    const double sliderHeight = 54.0;
-    // Thumb: 40px circle vertically centered (top: (54 - 40) / 2 = 7px) with 2px inset on left
-    const double thumbSize = 40.0;
-    const double paddingX = 2.0;
+    // Increased by +8dp (0.2 cm): 54.0 -> 62.0
+    const double sliderHeight = 62.0;
+    // Thumb scaled proportionally: 40.0 -> 48.0, centered with equal 7.0dp inset
+    const double thumbSize = 48.0;
+    const double paddingX = 7.0;
     const double paddingY = (sliderHeight - thumbSize) / 2; // 7.0px
+    const double sliderRadius = sliderHeight / 2; // 31.0px rounded capsule
     final double rawMaxDrag = totalWidth - thumbSize - (paddingX * 2);
     final double maxDrag = rawMaxDrag > 0 ? rawMaxDrag : 0.0;
 
@@ -180,7 +183,7 @@ class _SplashScreenState extends State<SplashScreen>
       width: totalWidth,
       height: sliderHeight,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(22.0),
+        borderRadius: BorderRadius.circular(sliderRadius),
         gradient: const LinearGradient(
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
@@ -202,7 +205,7 @@ class _SplashScreenState extends State<SplashScreen>
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(22.0),
+          borderRadius: BorderRadius.circular(sliderRadius),
           onTap: _onSwipeComplete,
           child: Stack(
             alignment: Alignment.centerLeft,
@@ -270,7 +273,7 @@ class _SplashScreenState extends State<SplashScreen>
                         '››',
                         style: GoogleFonts.poppins(
                           color: const Color(0xFF3A34C9),
-                          fontSize: 20,
+                          fontSize: 23,
                           fontWeight: FontWeight.w400,
                           letterSpacing: -2.0,
                           height: 1.0,

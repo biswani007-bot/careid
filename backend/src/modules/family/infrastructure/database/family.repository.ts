@@ -70,6 +70,7 @@ export class FamilyRepository implements IFamilyRepository {
       data: {
         patientProfileId,
         fullName: data.fullName!,
+        dateOfBirth: data.dateOfBirth ?? null,
         relationship: data.relationship!,
         relationshipType: data.relationshipType as any || 'OTHER',
         phone: data.phone!,
@@ -110,6 +111,7 @@ export class FamilyRepository implements IFamilyRepository {
       where: { id },
       data: {
         fullName: data.fullName || undefined,
+        ...(data.dateOfBirth !== undefined ? { dateOfBirth: data.dateOfBirth } : {}),
         relationship: data.relationship || undefined,
         relationshipType: data.relationshipType as any || undefined,
         phone: data.phone || undefined,
@@ -348,6 +350,34 @@ export class FamilyRepository implements IFamilyRepository {
         },
         data: {
           isRevoked: true,
+          revokedAt: now,
+        },
+      });
+    }
+
+    // If no other active doctor share grants remain for this family member,
+    // deactivate DOCTOR_ACCESS ConsentRecord so revocation takes effect immediately.
+    const remainingGrants = await this.db.securityConsentRecord.count({
+      where: {
+        patientId: patientProfileId,
+        evidenceReference: familyMemberId,
+        purpose: `FAMILY_MEMBER_SHARE:${familyMemberId}`,
+        status: 'GRANTED',
+        isDeleted: false,
+        withdrawnAt: null,
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+    });
+    if (remainingGrants === 0 && this.db.consentRecord?.updateMany) {
+      await this.db.consentRecord.updateMany({
+        where: {
+          patientProfileId,
+          familyMemberId,
+          category: 'DOCTOR_ACCESS' as any,
+          isActive: true,
+        },
+        data: {
+          isActive: false,
           revokedAt: now,
         },
       });

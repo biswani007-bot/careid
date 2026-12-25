@@ -24,6 +24,7 @@ import { DoctorProfile } from './types';
 import { useAuth } from '@/context/AuthContext';
 import { profileService, UpdateDoctorProfilePayload, UpdateUserAccountPayload } from '@/services/profileService';
 import { ApiError } from '@/services/apiClient';
+import { invalidatePhotoCache } from '@/services/patientService';
 
 const EMPTY_PROFILE: DoctorProfile = {
   name: '',
@@ -187,6 +188,7 @@ export const ProfessionalProfilePage: React.FC = () => {
     setIsUploadingPhoto(true);
     try {
       await profileService.uploadDoctorPhoto(user.id, file);
+      invalidatePhotoCache();
       setAvatarLoadError(false);
       await refreshUserSession();
       showToast('Profile photo updated successfully', 'success');

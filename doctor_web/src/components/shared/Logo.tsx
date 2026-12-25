@@ -1,6 +1,6 @@
 import React from 'react';
-import careidLogo from '@/assets/branding/careid-logo.png';
-import careidAuthLogo from '@/assets/branding/careid-auth-logo.png';
+import careidLogo from '@/assets/branding/careid-fingerprint-logo.png';
+import careidAuthLogo from '@/assets/branding/careid-full-logo-transparent.png';
 
 interface LogoProps {
   className?: string;

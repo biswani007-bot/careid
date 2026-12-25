@@ -1983,10 +1983,19 @@ export class DoctorService {
       throw new ForbiddenException('Access denied: Veterinarians are not authorized to access human patient clinical records');
     }
 
-    const activeFacilityIds = await this.repository.getDoctorActiveFacilityIds(doctor.id);
-
     const safePage = Math.max(1, query.page || 1);
     const safeLimit = Math.min(Math.max(1, query.limit || 20), 100);
+
+    // Newly registered / unverified (PENDING) doctors must NEVER inherit
+    // facility-wide patients before administrative verification.
+    if (doctor.verificationStatus === 'PENDING') {
+      return {
+        data: [],
+        meta: buildPaginationMeta(0, safePage, safeLimit),
+      };
+    }
+
+    const activeFacilityIds = await this.repository.getDoctorActiveFacilityIds(doctor.id);
 
     const { items, total } = await this.repository.findAuthorizedPatients(
       doctor.id,
@@ -2184,48 +2193,62 @@ export class DoctorService {
       }
     }
 
+    const activeCats = this.scopeService
+      ? await this.scopeService.getActiveFamilyMemberCategories(fm.id)
+      : new Set<string>(['MEDICAL_RECORDS', 'DENTAL_RECORDS', 'VISION_RECORDS', 'EMERGENCY_ACCESS']);
+    const canMedical = activeCats.has('MEDICAL_RECORDS');
+    const canDental = activeCats.has('DENTAL_RECORDS');
+    const canVision = activeCats.has('VISION_RECORDS');
+    const canEmergency = activeCats.has('EMERGENCY_ACCESS');
+
     const [records, prescriptions, reports, labs, dentalRecords, visionRecords] = await Promise.all([
-      db.medicalRecord?.findMany
+      (canMedical || canDental || canVision) && db.medicalRecord?.findMany
         ? db.medicalRecord.findMany({
             where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id, isDeleted: false },
             orderBy: { createdAt: 'desc' },
             include: { encounters: true, diagnoses: true, attachments: { where: { isDeleted: false, patientProfileId: fm.patientProfileId, familyMemberId: fm.id } } },
           })
         : [],
-      db.prescription?.findMany
+      canMedical && db.prescription?.findMany
         ? db.prescription.findMany({
             where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
             orderBy: { prescribedAt: 'desc' },
             include: { items: true, refills: true, doctorProfile: { select: { id: true, fullName: true } } },
           })
         : [],
-      db.medicalReport?.findMany
+      canMedical && db.medicalReport?.findMany
         ? db.medicalReport.findMany({
             where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id, isDeleted: false },
             orderBy: { createdAt: 'desc' },
             include: { attachments: true },
           })
         : [],
-      db.laboratoryReport?.findMany
+      canMedical && db.laboratoryReport?.findMany
         ? db.laboratoryReport.findMany({
             where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
             orderBy: { reportedDate: 'desc' },
             include: { testItems: true },
           })
         : [],
-      db.dentalRecord?.findMany
+      canDental && db.dentalRecord?.findMany
         ? db.dentalRecord.findMany({
             where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id, isArchived: false },
             orderBy: { treatmentDate: 'desc' },
           })
         : [],
-      db.visionRecord?.findMany
+      canVision && db.visionRecord?.findMany
         ? db.visionRecord.findMany({
             where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id, isArchived: false },
             orderBy: { examinationDate: 'desc' },
           })
         : [],
     ]);
+
+    const filteredRecords = (records || []).filter((r: any) => {
+      if (!this.scopeService) return true;
+      const needed = this.scopeService.mapRecordCategoryToConsentCategory(r.category || r.recordType);
+      return activeCats.has(needed);
+    });
 
     try {
       await this.repository.createSecurityAuditLog({
@@ -2257,13 +2280,13 @@ export class DoctorService {
         displayName: `${fm.fullName} (${bookingUserName})`,
         bookingUserName,
         relationship: fm.relationship,
-        phone: fm.phone || null,
+        phone: canEmergency ? (fm.phone || null) : null,
         email: null,
         dateOfBirth: null,
         gender: null,
         bloodGroup: null,
         status: fm.status || 'ACTIVE',
-        medicalRecords: (records || []).map((r: any) => this.mapMedicalRecord(r)),
+        medicalRecords: filteredRecords.map((r: any) => this.mapMedicalRecord(r)),
         prescriptions: (prescriptions || []).map((p: any) => ({
           id: p.id,
           patientProfileId: p.patientProfileId,
@@ -2339,29 +2362,45 @@ export class DoctorService {
     ipAddress?: string,
   ) {
     const { db, fm } = await this.verifyFamilyMemberClinicalReadAccess(userId, familyMemberId, ipAddress);
+    const activeCats = this.scopeService
+      ? await this.scopeService.getActiveFamilyMemberCategories(fm.id)
+      : new Set<string>(['MEDICAL_RECORDS', 'DENTAL_RECORDS', 'VISION_RECORDS']);
+    const allowedCategories: string[] = [];
+    if (activeCats.has('MEDICAL_RECORDS')) allowedCategories.push('MEDICAL_RECORDS');
+    if (activeCats.has('DENTAL_RECORDS')) allowedCategories.push('DENTAL_RECORDS');
+    if (activeCats.has('VISION_RECORDS')) allowedCategories.push('VISION_RECORDS');
+
     const page = Math.max(1, Number(query?.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(query?.limit) || 20));
+    if (allowedCategories.length === 0) {
+      return {
+        data: [],
+        meta: { total: 0, page, limit, totalPages: 1 },
+      };
+    }
     const where: any = {
       patientProfileId: fm.patientProfileId,
       familyMemberId: fm.id,
       isDeleted: false,
     };
-    const [rows, total] = await Promise.all([
-      db.medicalRecord.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
-        include: {
-          encounters: true,
-          diagnoses: true,
-          attachments: {
-            where: { isDeleted: false, patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
-          },
+    const allRows = await db.medicalRecord.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        encounters: true,
+        diagnoses: true,
+        attachments: {
+          where: { isDeleted: false, patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
         },
-      }),
-      db.medicalRecord.count({ where }),
-    ]);
+      },
+    });
+    const permittedRows = (allRows || []).filter((r: any) => {
+      if (!this.scopeService) return true;
+      const needed = this.scopeService.mapRecordCategoryToConsentCategory(r.category || r.recordType);
+      return activeCats.has(needed);
+    });
+    const total = permittedRows.length;
+    const rows = permittedRows.slice((page - 1) * limit, (page - 1) * limit + limit);
 
     const attIds = (rows || []).flatMap((r: any) => (r.attachments || []).map((a: any) => a.id)).filter(Boolean);
     const ocrByAttId = new Map<string, any>();
@@ -2391,6 +2430,9 @@ export class DoctorService {
 
   async getFamilyMemberVitals(userId: string, familyMemberId: string, ipAddress?: string) {
     const { db, fm } = await this.verifyFamilyMemberClinicalReadAccess(userId, familyMemberId, ipAddress);
+    if (this.scopeService) {
+      await this.scopeService.verifyFamilyMemberCategoryAccess(fm.id, 'MEDICAL_RECORDS');
+    }
     const rows = db.vitalSign?.findMany
       ? await db.vitalSign.findMany({
           where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
@@ -2403,6 +2445,9 @@ export class DoctorService {
 
   async getFamilyMemberPrescriptions(userId: string, familyMemberId: string, ipAddress?: string) {
     const { db, fm } = await this.verifyFamilyMemberClinicalReadAccess(userId, familyMemberId, ipAddress);
+    if (this.scopeService) {
+      await this.scopeService.verifyFamilyMemberCategoryAccess(fm.id, 'MEDICAL_RECORDS');
+    }
     const rows = db.prescription?.findMany
       ? await db.prescription.findMany({
           where: { patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
@@ -3514,6 +3559,16 @@ export class DoctorService {
     const prescription = await this.repository.findPrescriptionById(prescriptionId);
     if (!prescription) {
       throw new NotFoundException(`Prescription with ID ${prescriptionId} not found`);
+    }
+
+    if (prescription.verifiedBy !== userId) {
+      await this.verifyDoctorPatientAccess(
+        userId,
+        prescription.patientProfileId,
+        ipAddress,
+        true,
+        (prescription as any).familyMemberId ?? null,
+      );
     }
 
     if (!['ACTIVE', 'VERIFIED'].includes(prescription.status)) {

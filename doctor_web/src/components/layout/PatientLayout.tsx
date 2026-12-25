@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import {
-  BarChart3,
   BadgePercent,
   Bell,
   ChevronDown,
@@ -19,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { Logo } from '@/components/shared/Logo';
+import { FloatingScanQrButton } from '@/components/shared/FloatingScanQrButton';
 import { Breadcrumbs } from './Breadcrumbs';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/context/AuthContext';
@@ -42,6 +42,11 @@ export const PatientLayout: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuth();
+  const [avatarError, setAvatarError] = useState(false);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user?.sidebarAvatarUrl]);
   const { selectedSubject } = useClinicalSubject();
   const unreadCount = useUnreadNotificationCount();
 
@@ -97,18 +102,6 @@ export const PatientLayout: React.FC = () => {
     location.pathname.startsWith('/chat/') ||
     location.pathname.startsWith('/communication/chat');
 
-  const isReportsRoute =
-    location.pathname.startsWith('/reports') ||
-    location.pathname.startsWith('/records/labs') ||
-    location.pathname.startsWith('/records/imaging');
-  const isLabReportsActive = location.pathname.startsWith('/records/labs');
-  const isImagingActive = location.pathname.startsWith('/records/imaging');
-  const isClinicalReportsActive =
-    location.pathname === '/reports' ||
-    (location.pathname.startsWith('/reports') &&
-      !location.pathname.startsWith('/records/labs') &&
-      !location.pathname.startsWith('/records/imaging'));
-
   const isSettingsRoute =
     location.pathname.startsWith('/settings') &&
     location.pathname !== '/settings/support';
@@ -155,13 +148,8 @@ export const PatientLayout: React.FC = () => {
   const prescriptionsPath = subjectQueryInput
     ? appendSubjectQueryParams('/records/prescriptions', subjectQueryInput)
     : '/records/prescriptions';
-  const labReportsPath = subjectQueryInput
-    ? appendSubjectQueryParams('/records/labs', subjectQueryInput)
-    : '/records/labs';
-  const imagingPath = '/records/imaging';
 
   const [isPatientsExpanded, setIsPatientsExpanded] = useState(() => isPatientsRoute);
-  const [isReportsExpanded, setIsReportsExpanded] = useState(() => isReportsRoute);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
 
   useEffect(() => {
@@ -171,10 +159,6 @@ export const PatientLayout: React.FC = () => {
   useEffect(() => {
     if (isPatientsRoute) setIsPatientsExpanded(true);
   }, [isPatientsRoute]);
-
-  useEffect(() => {
-    if (isReportsRoute) setIsReportsExpanded(true);
-  }, [isReportsRoute]);
 
   return (
     <div className="h-dvh w-full bg-[#f8f9fa] text-[#191c1d] flex font-sans overflow-hidden">
@@ -201,7 +185,7 @@ export const PatientLayout: React.FC = () => {
           <div className="pt-6 px-6 h-14 flex items-center justify-between">
             <NavLink
               to="/dashboard"
-              className="flex items-center focus:outline-none focus:ring-2 focus:ring-[#5b14b8] rounded-md"
+              className="flex items-center ml-[5%] focus:outline-none focus:ring-2 focus:ring-[#5b14b8] rounded-md"
               aria-label="CareID Home"
             >
               <Logo size="md" />
@@ -219,11 +203,12 @@ export const PatientLayout: React.FC = () => {
           {/* 2. Clinician Identity Card (Figma node 1:6939) */}
           <div className="mt-8 px-6 flex items-center gap-4">
             <div className="size-12 rounded-full overflow-hidden shrink-0 shadow-sm border border-slate-200 bg-[#3f1d8b] flex items-center justify-center">
-              {user?.sidebarAvatarUrl ? (
+              {user?.sidebarAvatarUrl && !avatarError ? (
                 <img
                   src={user.sidebarAvatarUrl}
                   alt={user.sidebarDisplayLabel || user.fullName || 'Doctor profile'}
                   className="size-full object-cover"
+                  onError={() => setAvatarError(true)}
                 />
               ) : (
                 <span className="text-sm font-semibold text-white">
@@ -446,85 +431,7 @@ export const PatientLayout: React.FC = () => {
               <span>Cash Discount Requests</span>
             </NavLink>
 
-            {/* Reports (Collapsible Group — Figma node 1:2877/1:4514/1:6986) */}
-            <div className="space-y-1">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!isReportsRoute) {
-                    navigate(labReportsPath);
-                    setIsReportsExpanded(true);
-                  } else {
-                    setIsReportsExpanded((prev) => !prev);
-                  }
-                }}
-                aria-expanded={isReportsExpanded}
-                aria-controls="reports-submenu"
-                className={cn(
-                  'w-full h-11 flex items-center justify-between px-4 rounded-full text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
-                  isReportsRoute
-                    ? 'bg-[#3f1d8b] text-[#ab8efd] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
-                    : 'text-[#494552] hover:bg-slate-200/60 hover:text-[#191c1d]'
-                )}
-              >
-                <div className="flex items-center gap-3">
-                  <BarChart3
-                    className={cn(
-                      'size-4.5 shrink-0 transition-colors',
-                      isReportsRoute ? 'text-[#ab8efd]' : 'text-[#494552]'
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span>Reports</span>
-                </div>
-                <ChevronDown
-                  className={cn(
-                    'size-4 transition-transform duration-200',
-                    isReportsRoute ? 'text-[#ab8efd]' : 'text-[#494552]',
-                    isReportsExpanded && 'rotate-180'
-                  )}
-                  aria-hidden="true"
-                />
-              </button>
-
-              {isReportsExpanded && (
-                <div id="reports-submenu" className="pl-6 space-y-1">
-                  <NavLink
-                    to={labReportsPath}
-                    className={cn(
-                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
-                      isLabReportsActive
-                        ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
-                        : 'text-[#494552] hover:bg-slate-200/60 font-normal'
-                    )}
-                  >
-                    Lab Reports
-                  </NavLink>
-                  <NavLink
-                    to={imagingPath}
-                    className={cn(
-                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
-                      isImagingActive
-                        ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
-                        : 'text-[#494552] hover:bg-slate-200/60 font-normal'
-                    )}
-                  >
-                    Imaging
-                  </NavLink>
-                  <NavLink
-                    to="/reports"
-                    className={cn(
-                      'w-full h-10 flex items-center px-4 rounded-full text-base transition-colors focus:outline-none focus:ring-2 focus:ring-[#5b14b8]',
-                      isClinicalReportsActive
-                        ? 'bg-[#3f1d8b]/15 text-[#3f1d8b] font-semibold shadow-[0px_1px_1px_rgba(0,0,0,0.05)]'
-                        : 'text-[#494552] hover:bg-slate-200/60 font-normal'
-                    )}
-                  >
-                    Clinical Reports
-                  </NavLink>
-                </div>
-              )}
-            </div>
+            {/* Reports menu intentionally hidden from Doctor Web sidebar; routes and patient-level report workflows remain intact. */}
 
             {/* Profile */}
             <NavLink
@@ -727,6 +634,7 @@ export const PatientLayout: React.FC = () => {
           </div>
         </main>
       </div>
+      <FloatingScanQrButton />
     </div>
   );
 };

@@ -193,6 +193,48 @@ export class CancelAppointmentDto {
   returnReferral?: boolean;
 }
 
+export class CancelDayAppointmentsDto {
+  @ApiProperty({ description: 'Target date in YYYY-MM-DD (facility local timezone)', example: '2026-12-21' })
+  @IsNotEmpty()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'date must be in YYYY-MM-DD format' })
+  date!: string;
+
+  @ApiProperty({ description: 'Cancellation reason', example: 'Physician Availability / Emergency' })
+  @IsNotEmpty()
+  @IsString()
+  cancellationReason!: string;
+
+  @ApiPropertyOptional({ description: 'Optional explanation for affected patients' })
+  @IsOptional()
+  @IsString()
+  remarks?: string;
+
+  @ApiPropertyOptional({ description: 'Optional facility UUID to scope cancellation' })
+  @IsOptional()
+  @IsUUID()
+  facilityId?: string;
+
+  @ApiPropertyOptional({ description: 'If true, returns eligible counts without mutating appointments or slots' })
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+}
+
+export class CancelDayAppointmentsResponseDto {
+  @ApiProperty() date!: string;
+  @ApiProperty() doctorProfileId!: string;
+  @ApiProperty({ nullable: true }) facilityId?: string | null;
+  @ApiProperty() dryRun!: boolean;
+  @ApiProperty() eligibleCount!: number;
+  @ApiProperty() cancelledCount!: number;
+  @ApiProperty() skippedCount!: number;
+  @ApiProperty() protectedInProgressCount!: number;
+  @ApiProperty() slotsBlockedCount!: number;
+  @ApiProperty() notificationsQueued!: number;
+  @ApiProperty({ type: [String] }) failures!: string[];
+}
+
 export class UpdateAppointmentStatusDto {
   @ApiProperty({ enum: AppointmentStatus, description: 'New appointment status' })
   @IsNotEmpty()

@@ -3,7 +3,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
+import '../../../home/data/google_wallet_service.dart';
 import '../../data/appointments_service.dart';
 import '../../domain/models/appointment_models.dart';
 
@@ -21,6 +23,7 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
   late PatientAppointment _appointment;
   AppointmentQrPass? _qrPass;
   bool _isLoadingQr = false;
+  bool _isWalletLoading = false;
 
   @override
   void initState() {
@@ -84,6 +87,78 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
       // Best effort load
     } finally {
       if (mounted) setState(() => _isLoadingQr = false);
+    }
+  }
+
+  Future<void> _handleAddToGoogleWallet() async {
+    if (_isWalletLoading) return;
+
+    final rawStatus = (_appointment.rawStatus ?? '').trim().toUpperCase();
+    if (rawStatus == 'CANCELLED' ||
+        rawStatus == 'NO_SHOW' ||
+        _appointment.status == AppointmentStatus.cancelled) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Cancelled or inactive appointments cannot be added to Google Wallet.'),
+            duration: Duration(seconds: 3),
+          ),
+        );
+      }
+      return;
+    }
+
+    if (_appointment.id.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Appointment details are unavailable. Please try again.'),
+            duration: Duration(seconds: 3),
+          ),
+        );
+      }
+      return;
+    }
+
+    setState(() => _isWalletLoading = true);
+    try {
+      final res = await GoogleWalletService.instance.createAppointmentPassSaveLink(
+        appointmentId: _appointment.id,
+      );
+
+      if (!mounted) return;
+
+      if (!res.isSuccess || res.data == null || !res.data!.hasValidSaveUrl) {
+        final msg = res.errorMessage?.trim().isNotEmpty == true
+            ? res.errorMessage!.trim()
+            : 'Unable to generate Google Wallet pass right now.';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), duration: const Duration(seconds: 4)),
+        );
+        return;
+      }
+
+      final uri = Uri.parse(res.data!.saveUrl);
+      final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not open Google Wallet on this device.'),
+            duration: Duration(seconds: 4),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Failed to open Google Wallet. Please try again.'),
+            duration: Duration(seconds: 4),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isWalletLoading = false);
     }
   }
 
@@ -559,14 +634,16 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
           // Detail Row 3: Patient Info
           _buildDetailRow(
             iconAsset: 'assets/icons/4eb37b87e08e9a45a2f31da626493886126de722.svg',
-            label: _appointment.isVeterinary ? 'PET PATIENT' : 'PATIENT INFO',
+            label: _appointment.isVeterinary
+                ? 'PET PATIENT'
+                : (_appointment.isFamilyMember ? 'FAMILY MEMBER' : 'PATIENT INFO'),
             customValueWidget: Row(
               children: [
                 Flexible(
                   child: Text(
                     _appointment.isVeterinary
                         ? '${_appointment.pet?.name ?? "Pet"} (${_appointment.pet?.species ?? "Veterinary"})'
-                        : _appointment.patientName,
+                        : _appointment.displaySubjectName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.plusJakartaSans(
@@ -576,22 +653,24 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEFF4FF),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    _appointment.careIdNumber,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: const Color(0xFF00696B),
+                if (_appointment.displaySubjectIdentifier.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF4FF),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      _appointment.displaySubjectIdentifier,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: const Color(0xFF00696B),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -718,16 +797,10 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
         ),
         const SizedBox(height: 12),
 
-        // Add to Google Pay Button
+        // Add to Google Wallet Button
         GestureDetector(
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Kiosk Pass added to Google Pay.'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-          },
+          key: const Key('kiosk_add_to_google_wallet_button'),
+          onTap: _isWalletLoading ? null : _handleAddToGoogleWallet,
           behavior: HitTestBehavior.opaque,
           child: Container(
             width: double.infinity,
@@ -746,19 +819,34 @@ class _FullKioskPassPageState extends State<FullKioskPassPage> {
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                SvgPicture.asset(
-                  'assets/icons/google-tile.svg',
-                  height: 24,
-                  width: 24,
-                ),
+                if (_isWalletLoading)
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.2,
+                      color: Color(0xFF28006D),
+                    ),
+                  )
+                else
+                  SvgPicture.asset(
+                    'assets/icons/google-tile.svg',
+                    height: 24,
+                    width: 24,
+                  ),
                 const SizedBox(width: 12),
-                Text(
-                  'Add to Google Pay',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF3C4043),
+                Flexible(
+                  child: Text(
+                    _isWalletLoading ? 'Preparing Pass...' : 'Add to Google Wallet',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF3C4043),
+                    ),
                   ),
                 ),
               ],

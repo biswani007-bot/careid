@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Bell, HelpCircle, Menu, Search, Settings, X } from 'lucide-react';
-import { Logo } from '@/components/shared/Logo';
+import careidFingerprintLogo from '@/assets/branding/careid-fingerprint-logo.png';
 import { useAuth } from '@/context/AuthContext';
 import { useUnreadNotificationCount } from '@/hooks/useUnreadNotificationCount';
 
@@ -36,7 +36,11 @@ export const Header: React.FC<HeaderProps> = ({
           className="focus:outline-none focus:ring-2 focus:ring-[#5b14b8] rounded-md"
           aria-label="CareID Doctor Portal Home"
         >
-          <Logo size="md" />
+          <img
+            src={careidFingerprintLogo}
+            alt="CareID"
+            className="h-9 w-auto max-w-[140px] object-contain ml-[5%]"
+          />
         </Link>
       </div>
 

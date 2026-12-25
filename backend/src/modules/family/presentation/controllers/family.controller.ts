@@ -4,6 +4,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
+import { RolesGuard } from '@modules/auth/infrastructure/guards/roles.guard';
+import { Roles } from '@modules/auth/infrastructure/decorators/roles.decorator';
 import { FamilyService } from '../../application/use-cases/family.service';
 import { FamilyPhotoService, FAMILY_PHOTO_LIMIT } from '../../application/use-cases/family-photo.service';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -96,6 +98,8 @@ export class FamilyController {
   // ─── Admin Patient Family Overview ────────────────────────────────────────
 
   @Get('admin/patient/:id')
+  @UseGuards(RolesGuard)
+  @Roles('ADMIN', 'SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Admin: Get complete family overview & members for a patient' })
   @ApiParam({ name: 'id', description: 'Patient Profile ID or User ID' })

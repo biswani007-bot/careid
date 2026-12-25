@@ -254,6 +254,12 @@ export class DentalService {
 
     if (patient.userId !== userId) {
       await this.verifyClinicalPatientAccess(userId, patient.id, upper, resolvedSubject.familyMemberId);
+      if (resolvedSubject.familyMemberId && this.scopeService) {
+        await this.scopeService.verifyFamilyMemberCategoryAccess(
+          resolvedSubject.familyMemberId,
+          'DENTAL_RECORDS',
+        );
+      }
     }
 
     const list = await this.repo.findByPatient(
@@ -281,13 +287,20 @@ export class DentalService {
     const isClinicianOrAdmin = upper.some((r) =>
       ['DOCTOR', 'PRACTITIONER', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r),
     );
+    const fmId = (rec as any).familyMemberId ?? null;
     if (!isClinicianOrAdmin) {
       const patient = await this.repo.findPatientProfile(rec.patientProfileId);
       if (!patient || patient.userId !== userId) {
         throw new ForbiddenException('Access to dental record denied');
       }
+      if (fmId && this.scopeService) {
+        await this.scopeService.verifyFamilyMemberCategoryAccess(fmId, 'DENTAL_RECORDS');
+      }
     } else {
-      await this.verifyClinicalPatientAccess(userId, rec.patientProfileId, upper, (rec as any).familyMemberId ?? null);
+      await this.verifyClinicalPatientAccess(userId, rec.patientProfileId, upper, fmId);
+      if (fmId && this.scopeService) {
+        await this.scopeService.verifyFamilyMemberCategoryAccess(fmId, 'DENTAL_RECORDS');
+      }
     }
 
     return this.mapDto(rec);

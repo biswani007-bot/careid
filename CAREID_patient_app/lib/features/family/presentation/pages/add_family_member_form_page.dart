@@ -604,7 +604,7 @@ class _AddFamilyMemberFormPageState extends State<AddFamilyMemberFormPage> {
                         final picked = await showDatePicker(
                           context: context,
                           initialDate: DateTime(2018, 5, 14),
-                          firstDate: DateTime(1920),
+                          firstDate: DateTime(1900),
                           lastDate: DateTime.now(),
                         );
                         if (picked != null) {

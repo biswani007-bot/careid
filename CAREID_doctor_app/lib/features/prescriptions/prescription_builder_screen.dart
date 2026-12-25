@@ -791,31 +791,31 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                     : SingleChildScrollView(
                         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                         physics: const BouncingScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             _buildPageHeader(),
-                            const SizedBox(height: 20),
+                            const SizedBox(height: 14),
                             if (_isHydrating)
                               const Padding(
-                                padding: EdgeInsets.only(bottom: 12),
+                                padding: EdgeInsets.only(bottom: 10),
                                 child: LinearProgressIndicator(minHeight: 2),
                               ),
                             _buildPatientSummaryCard(patient),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 12),
                             _buildClinicalDecisionSupportWidget(),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 12),
                             _buildClinicalAssessmentSection(),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 12),
                             _buildSearchAndAddSection(),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 12),
                             _buildCurrentPrescriptionList(),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 12),
                             _buildAdviceAndFollowUpSection(),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 12),
                             _buildInteractionAlertIndicator(),
-                            const SizedBox(height: 16),
+                            const SizedBox(height: 8),
                           ],
                         ),
                       ),
@@ -956,9 +956,9 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
             'Prescription Builder',
             style: TextStyle(
               fontFamily: 'Plus Jakarta Sans',
-              fontSize: 32,
+              fontSize: 26,
               fontWeight: FontWeight.w700,
-              height: 40 / 32,
+              height: 32 / 26,
             ),
           ),
         ),
@@ -1016,7 +1016,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
 
           // Card Content
           Padding(
-            padding: const EdgeInsets.all(21),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1130,34 +1130,31 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                   thickness: 1,
                   color: Color(0xFFE1E3E4),
                 ),
-                const SizedBox(height: 14),
-                Row(
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 4,
                   children: [
-                    if (patient.age > 0) ...[
-                      Expanded(
-                        child: Text(
-                          'Age: ${patient.age} yrs',
-                          style: const TextStyle(
-                            fontFamily: 'Plus Jakarta Sans',
-                            fontSize: 13,
-                            color: Color(0xFF494552),
-                          ),
-                        ),
-                      ),
-                    ],
-                    Expanded(
-                      child: Text(
-                        'Date: $_consultationDate',
+                    if (patient.age > 0)
+                      Text(
+                        'Age: ${patient.age} yrs',
                         style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
                           fontSize: 13,
                           color: Color(0xFF494552),
                         ),
                       ),
+                    Text(
+                      'Date: $_consultationDate',
+                      style: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 13,
+                        color: Color(0xFF494552),
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
 
                 // KNOWN ALLERGIES (subject-scoped)
                 const Text(
@@ -1289,10 +1286,10 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(21),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: const Color(0xFFF3F4F5),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
         boxShadow: const [
           BoxShadow(
@@ -1309,7 +1306,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
             children: [
               Icon(
                 Icons.lightbulb_outline_rounded,
-                size: 20,
+                size: 18,
                 color: Color(0xFF006971),
               ),
               SizedBox(width: 8),
@@ -1319,24 +1316,24 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 16,
+                    fontSize: 15,
                     fontWeight: FontWeight.w700,
                     color: Color(0xFF006971),
-                    height: 24 / 16,
+                    height: 22 / 15,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 8),
           Text(
             vitalsSummary,
             style: const TextStyle(
               fontFamily: 'Plus Jakarta Sans',
-              fontSize: 14,
+              fontSize: 13,
               fontWeight: FontWeight.w400,
               color: Color(0xFF494552),
-              height: 20 / 14,
+              height: 19 / 13,
             ),
           ),
         ],
@@ -1347,10 +1344,10 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
   Widget _buildClinicalAssessmentSection() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(21),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
         boxShadow: const [
           BoxShadow(
@@ -1373,32 +1370,32 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
               height: 24 / 16,
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _buildFloatingInputField(
             key: const Key('prescription_builder_chief_complaint'),
             label: 'Chief Complaint *',
             controller: _chiefComplaintController,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _buildFloatingInputField(
             key: const Key('prescription_builder_symptoms'),
             label: 'Symptoms *',
             controller: _symptomsController,
             isTextarea: true,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _buildFloatingInputField(
             key: const Key('prescription_builder_diagnosis_field'),
             label: 'Primary Diagnosis *',
             controller: _diagnosisController,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _buildFloatingInputField(
             key: const Key('prescription_builder_additional_diagnosis'),
             label: 'Additional Diagnosis (Optional)',
             controller: _additionalDiagnosisController,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _buildFloatingInputField(
             key: const Key('prescription_builder_clinical_findings'),
             label: 'Clinical Findings / Examination Notes (Optional)',
@@ -1413,10 +1410,10 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
   Widget _buildAdviceAndFollowUpSection() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(21),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
         boxShadow: const [
           BoxShadow(
@@ -1439,14 +1436,14 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
               height: 24 / 16,
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _buildFloatingInputField(
             key: const Key('prescription_builder_medical_advice'),
             label: 'General Medical Advice',
             controller: _medicalAdviceController,
             isTextarea: true,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           _buildFloatingInputField(
             key: const Key('prescription_builder_follow_up'),
             label: 'Follow-up Instructions (Optional)',
@@ -1460,15 +1457,14 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
 
   // ---------------------------------------------------------------------------
   // Search & Add Section (Figma Node 10:4493 - 10:4553)
-  // White card, 20px radius, 1px border #E1E3E4, padding 21px
   // ---------------------------------------------------------------------------
   Widget _buildSearchAndAddSection() {
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(21),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
         border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
         boxShadow: const [
           BoxShadow(
@@ -1492,51 +1488,51 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
               height: 24 / 16,
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
 
-          // Search Input (Node 10:4496 - 10:4505)
+          // Search Input (single clean outer border; disable theme inner borders)
           ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 54),
+            constraints: const BoxConstraints(minHeight: 48),
             child: Container(
               decoration: BoxDecoration(
                 color: const Color(0xFFF8F9FA),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x0D000000),
-                    offset: Offset(0, 1),
-                    blurRadius: 2,
-                  ),
-                ],
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
               child: Row(
-              children: [
-                const Icon(
-                  Icons.search_rounded,
-                  size: 20,
-                  color: Color(0xFF494552),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: _searchController,
-                    style: const TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 16,
-                      color: Color(0xFF191C1D),
-                    ),
-                    decoration: const InputDecoration(
-                      hintText: 'Search drug database...',
-                      hintStyle: TextStyle(
+                children: [
+                  const Icon(
+                    Icons.search_rounded,
+                    size: 20,
+                    color: Color(0xFF494552),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TextField(
+                      controller: _searchController,
+                      style: const TextStyle(
                         fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 16,
-                        color: Color(0xB3494552), // rgba(73,69,82,0.7)
+                        fontSize: 14,
+                        color: Color(0xFF191C1D),
                       ),
-                      border: InputBorder.none,
-                      isDense: true,
-                    ),
+                      decoration: const InputDecoration(
+                        hintText: 'Search drug database...',
+                        hintStyle: TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 14,
+                          color: Color(0xB3494552),
+                        ),
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(vertical: 10),
+                      ),
                     onSubmitted: (query) async {
                       if (query.trim().isNotEmpty) {
                         try {
@@ -1683,144 +1679,155 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
     );
   }
 
-  // Floating label style input widget matching CareID design without fixed-height clipping
+  // Single-border input widget: label above one clean bordered surface
   Widget _buildFloatingInputField({
     Key? key,
     required String label,
     required TextEditingController controller,
     bool isTextarea = false,
   }) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: isTextarea ? 88 : 58),
-      child: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: const Color(0xFFF8F9FA),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: const BorderSide(color: Color(0xFFCBC4D4), width: 1),
+    );
+    final focusedBorder = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(10),
+      borderSide: const BorderSide(color: Color(0xFF5B14B8), width: 1.5),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF494552),
+            letterSpacing: 0.2,
+            height: 16 / 12,
+          ),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: Color(0xFF494552),
-                letterSpacing: 0.4,
-                height: 16 / 12,
-              ),
+        const SizedBox(height: 6),
+        TextField(
+          key: key,
+          controller: controller,
+          minLines: isTextarea ? 2 : 1,
+          maxLines: isTextarea ? 5 : 1,
+          style: const TextStyle(
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 14,
+            fontWeight: FontWeight.w400,
+            color: Color(0xFF191C1D),
+            height: 20 / 14,
+          ),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: const Color(0xFFF8F9FA),
+            isDense: true,
+            contentPadding: EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: isTextarea ? 12 : 12,
             ),
-            const SizedBox(height: 4),
-            TextField(
-              key: key,
-              controller: controller,
-              minLines: isTextarea ? 2 : 1,
-              maxLines: isTextarea ? 4 : 1,
-              style: const TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 15,
-                fontWeight: FontWeight.w400,
-                color: Color(0xFF191C1D),
-                height: 22 / 15,
-              ),
-              decoration: const InputDecoration(
-                border: InputBorder.none,
-                isDense: true,
-                contentPadding: EdgeInsets.zero,
-              ),
+            border: border,
+            enabledBorder: border,
+            focusedBorder: focusedBorder,
+            disabledBorder: border,
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFFBA1A1A), width: 1),
             ),
-          ],
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(10),
+              borderSide: const BorderSide(color: Color(0xFFBA1A1A), width: 1.5),
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 
-  // Dropdown style selector matching CareID design without horizontal overflow
+  // Dropdown selector matching the exact single-border input style
   Widget _buildDropdownField({
     required String label,
     required TextEditingController controller,
     required List<String> options,
   }) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 58),
-      child: Container(
-        width: double.infinity,
-        decoration: BoxDecoration(
-          color: const Color(0xFFF8F9FA),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: Color(0xFF494552),
+            letterSpacing: 0.2,
+            height: 16 / 12,
+          ),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: Color(0xFF494552),
-                letterSpacing: 0.4,
-                height: 16 / 12,
-              ),
+        const SizedBox(height: 6),
+        PopupMenuButton<String>(
+          initialValue: controller.text,
+          onSelected: (String val) {
+            setState(() {
+              controller.text = val;
+            });
+          },
+          itemBuilder: (BuildContext context) {
+            return options.map((String opt) {
+              return PopupMenuItem<String>(
+                value: opt,
+                child: Text(
+                  opt,
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 14,
+                    color: Color(0xFF191C1D),
+                  ),
+                ),
+              );
+            }).toList();
+          },
+          child: Container(
+            width: double.infinity,
+            constraints: const BoxConstraints(minHeight: 46),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8F9FA),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFCBC4D4), width: 1),
             ),
-            const SizedBox(height: 4),
-            PopupMenuButton<String>(
-              initialValue: controller.text,
-              onSelected: (String val) {
-                setState(() {
-                  controller.text = val;
-                });
-              },
-              itemBuilder: (BuildContext context) {
-                return options.map((String opt) {
-                  return PopupMenuItem<String>(
-                    value: opt,
-                    child: Text(
-                      opt,
-                      style: const TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 14,
-                        color: Color(0xFF191C1D),
-                      ),
-                    ),
-                  );
-                }).toList();
-              },
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      controller.text,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 15,
-                        fontWeight: FontWeight.w400,
-                        color: Color(0xFF191C1D),
-                        height: 22 / 15,
-                      ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    controller.text,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w400,
+                      color: Color(0xFF191C1D),
+                      height: 20 / 14,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    size: 20,
-                    color: Color(0xFF494552),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: 20,
+                  color: Color(0xFF494552),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
+      ],
     );
   }
 
@@ -1850,10 +1857,10 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
         if (_prescriptionItems.isEmpty)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(18),
               border: Border.all(color: const Color(0xFFE1E3E4), width: 1),
             ),
             child: const Center(
@@ -2026,10 +2033,10 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 17),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
       decoration: BoxDecoration(
         color: hasConflict ? const Color(0xFFFEF3C7) : const Color(0xFFF3F4F5),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: hasConflict ? const Color(0xFFF59E0B) : const Color(0xFFE1E3E4),
           width: 1,
@@ -2077,7 +2084,7 @@ class _PrescriptionBuilderScreenState extends State<PrescriptionBuilderScreen> {
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
           child: SizedBox(
             width: double.infinity,
             height: 52,

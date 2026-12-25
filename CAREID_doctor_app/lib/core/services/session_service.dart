@@ -65,9 +65,15 @@ class SessionService {
     required String refreshToken,
   }) async {
     await init();
-    final tokenChanged = _cachedAccessToken != accessToken;
+    final previousAccessToken = _cachedAccessToken ?? _prefs?.getString(_keyAccessToken);
+    final tokenChanged = previousAccessToken != null && previousAccessToken != accessToken;
     _cachedAccessToken = accessToken;
     if (tokenChanged) {
+      // Prevent leaking cached recent patient IDs / avatars across doctor accounts
+      // when a new account signs in without an explicit logout.
+      await _prefs?.remove(_keyRecentPatientIds);
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
       _notifySessionReset();
     }
     await Future.wait([

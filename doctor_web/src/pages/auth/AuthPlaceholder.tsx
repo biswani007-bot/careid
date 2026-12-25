@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { authService } from '@/services/authService';
 import { ApiError } from '@/services/apiClient';
 import { useAuth } from '@/context/AuthContext';
+import { AUTH_UI_CONFIG } from '@/config/authUiConfig';
 
 interface AuthPlaceholderProps {
   title?: string;
@@ -88,8 +89,12 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     return '';
   });
 
-  // Login screen form state (Phone & Email options)
-  const [loginMode, setLoginMode] = useState<'phone' | 'email'>('phone');
+  // Login screen form state (visibility driven by centralized AUTH_UI_CONFIG)
+  const initialLoginMode: 'phone' | 'email' =
+    AUTH_UI_CONFIG.defaultLoginMethod === 'phone' && AUTH_UI_CONFIG.showPhoneLogin
+      ? 'phone'
+      : 'email';
+  const [loginMode, setLoginMode] = useState<'phone' | 'email'>(initialLoginMode);
   const [emailAuthMethod, setEmailAuthMethod] = useState<'otp' | 'password'>('otp');
   const [selectedCountry, setSelectedCountry] = useState<CountryOption>(COUNTRY_OPTIONS[0]);
   const [isCountryOpen, setIsCountryOpen] = useState(false);
@@ -1129,7 +1134,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
                 </div>
               </div>
 
-              {emailAuthMethod === 'password' ? (
+              {AUTH_UI_CONFIG.showPasswordLogin && emailAuthMethod === 'password' ? (
                 /* Password Input with Show/Hide Toggle */
                 <div className="space-y-2">
                   <label
@@ -1195,7 +1200,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
                     </Link>
                   </div>
                 </div>
-              ) : (
+              ) : AUTH_UI_CONFIG.showPasswordLogin ? (
                 <div className="flex justify-end">
                   <button
                     type="button"
@@ -1208,7 +1213,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
                     Sign in with Password instead
                   </button>
                 </div>
-              )}
+              ) : null}
             </>
           ) : (
             /* Standard Login Form Fields (Figma node 1:2) */
@@ -1379,7 +1384,11 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
           </div>
 
           {/* Register Prompt on Sign In */}
-          {!isOtpScreen && !isForgotPassword && !isResetPassword && !isRegister && (
+          {AUTH_UI_CONFIG.showRegistrationLink &&
+            !isOtpScreen &&
+            !isForgotPassword &&
+            !isResetPassword &&
+            !isRegister && (
             <div className="text-center pt-2">
               <span className="text-xs text-[#7a7583]">Need a clinical provider account? </span>
               <Link
@@ -1392,7 +1401,11 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
           )}
 
           {/* Mode Switchers: Phone OTP <-> Email & Password */}
-          {!isOtpScreen && !isForgotPassword && !isResetPassword && !isRegister && (
+          {AUTH_UI_CONFIG.showPhoneLogin &&
+            !isOtpScreen &&
+            !isForgotPassword &&
+            !isResetPassword &&
+            !isRegister && (
             <div className="pt-1">
               {loginMode === 'phone' ? (
                 <div className="space-y-3">

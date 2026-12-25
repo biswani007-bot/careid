@@ -1,7 +1,6 @@
 import React from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  BarChart3,
   BadgePercent,
   Building2,
   FileText,
@@ -31,6 +30,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout } = useAuth();
+  const [avatarError, setAvatarError] = React.useState(false);
+
+  React.useEffect(() => {
+    setAvatarError(false);
+  }, [user?.sidebarAvatarUrl]);
 
   const navItems = [
     { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
@@ -41,7 +45,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     { name: 'Referrals', path: '/referrals', icon: Send },
     { name: 'Office Chat', path: '/chat', icon: MessageSquare },
     { name: 'Facilities', path: '/facilities', icon: Building2 },
-    { name: 'Clinical Reports', path: '/reports', icon: BarChart3 },
     { name: 'Treatment Lifecycle', path: '/treatment-offers', icon: Stethoscope },
     { name: 'Cash Discount Requests', path: '/cash-discount-requests', icon: BadgePercent },
   ];
@@ -70,11 +73,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {/* Doctor Profile Card (Figma node 1:408) */}
           <div className="flex items-center gap-3 p-2 rounded-xl bg-white/70 border border-[#e1e3e4]/60">
             <div className="size-12 rounded-full bg-[#3f1d8b] overflow-hidden shrink-0 shadow-sm border border-slate-200 flex items-center justify-center text-white text-sm font-semibold">
-              {user?.sidebarAvatarUrl ? (
+              {user?.sidebarAvatarUrl && !avatarError ? (
                 <img
                   src={user.sidebarAvatarUrl}
                   alt={user.sidebarDisplayLabel || user.fullName || 'Doctor'}
                   className="size-full object-cover"
+                  onError={() => setAvatarError(true)}
                 />
               ) : (
                 <span>

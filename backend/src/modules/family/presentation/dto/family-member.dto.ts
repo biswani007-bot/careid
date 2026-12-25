@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsBoolean, IsEnum, IsNotEmpty } from 'class-validator';
+import { IsOptional, IsString, IsBoolean, IsEnum, IsNotEmpty, IsDateString } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 import { FamilyRelationshipType } from './invitation.dto';
 
@@ -49,6 +49,11 @@ export class CreateFamilyMemberDto {
   @IsBoolean()
   isCaregiver?: boolean;
 
+  @ApiProperty({ example: '1956-05-12', description: 'Optional date of birth (YYYY-MM-DD)', required: false })
+  @IsOptional()
+  @IsDateString()
+  dateOfBirth?: string;
+
   @ApiProperty({ example: 'Supporting Doc: birth_cert.pdf', required: false })
   @IsOptional()
   @IsString()
@@ -86,6 +91,11 @@ export class UpdateFamilyMemberDto {
   @IsBoolean()
   isPrimary?: boolean;
 
+  @ApiProperty({ example: '1956-05-12', description: 'Optional date of birth (YYYY-MM-DD)', required: false })
+  @IsOptional()
+  @IsDateString()
+  dateOfBirth?: string;
+
   @ApiProperty({ example: 'Clinical notes', required: false })
   @IsOptional()
   @IsString()
@@ -105,6 +115,7 @@ export class FamilyMemberResponseDto {
   @ApiProperty() isDependent!: boolean;
   @ApiProperty() isCaregiver!: boolean;
   @ApiProperty() verificationStatus!: string;
+  @ApiProperty({ type: String, nullable: true }) dateOfBirth?: string | null;
   @ApiProperty({ nullable: true }) notes?: string;
   @ApiProperty() createdAt!: string;
   @ApiProperty() updatedAt!: string;

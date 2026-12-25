@@ -5,7 +5,7 @@ import { X, ChevronDown, Plus, ShieldCheck, PawPrint, CreditCard, FileText, BarC
 import '../dashboard/AdminDashboard.css';
 
 // Authentic Assets
-import logoImg from '../../assets/dashboard/careid-logo.png';
+import logoImg from '../../assets/dashboard/careid-fingerprint-logo.png';
 import navDashboardIcon from '../../assets/dashboard/nav-dashboard.svg';
 import navUsersIcon from '../../assets/dashboard/nav-users.svg';
 import navPatientsIcon from '../../assets/dashboard/nav-patients.svg';
@@ -22,7 +22,6 @@ import navOcrBtnIcon from '../../assets/dashboard/nav-ocr-btn.svg';
 import SidebarLogoutButton from './SidebarLogoutButton';
 import { useOcrQueueStatsQuery } from '../../services/ocrService';
 import { useReferralStatsQuery } from '../../services/referralService';
-import { useBranding } from '../../context/BrandingContext';
 
 export interface AdminSidebarProps {
   activeNav: string;
@@ -195,7 +194,6 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const { logoUrl } = useBranding();
 
   // Dynamic OCR total records count from verified backend API
   const ocrStatsQuery = useOcrQueueStatsQuery();
@@ -270,15 +268,10 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       {/* Logo Container */}
       <div className="sidebar-logo-container">
         <img
-          src={logoUrl || logoImg}
+          src={logoImg}
           alt="CareID"
           className="sidebar-logo"
           id="careid-sidebar-logo"
-          onError={(e) => {
-            if (e.currentTarget.src !== logoImg) {
-              e.currentTarget.src = logoImg;
-            }
-          }}
         />
         {/* Mobile close button (hidden on desktop) */}
         <button

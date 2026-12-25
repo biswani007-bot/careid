@@ -160,11 +160,25 @@ class _PatientQueueStatusCardState extends State<PatientQueueStatusCard> {
       return const SizedBox.shrink();
     }
 
-    final qNum = _status!['queueNumber'];
-    final patientsAhead = _status!['patientsAhead'] ?? 0;
+    final rawQueueNumber = _status!['queueNumber'];
+    final int? queueNumber = rawQueueNumber is num
+        ? rawQueueNumber.toInt()
+        : int.tryParse(rawQueueNumber?.toString().trim() ?? '');
+    // Hide the entire Queue Token card when there is no valid positive queue assignment.
+    if (queueNumber == null || queueNumber <= 0) {
+      return const SizedBox.shrink();
+    }
+
+    final patientsAheadRaw = _status!['patientsAhead'];
+    final int patientsAhead = patientsAheadRaw is num
+        ? patientsAheadRaw.toInt()
+        : (int.tryParse(patientsAheadRaw?.toString() ?? '') ?? 0);
     final delayMin = (_status!['delayMinutes'] as num?)?.toInt() ?? 0;
-    final etaStart = _formatIsoTime(_status!['etaStartUtc']?.toString());
-    final etaEnd = _formatIsoTime(_status!['etaEndUtc']?.toString());
+    final etaStartRaw = _status!['etaStartUtc']?.toString();
+    final etaEndRaw = _status!['etaEndUtc']?.toString();
+    final etaStart = _formatIsoTime(etaStartRaw);
+    final etaEnd = _formatIsoTime(etaEndRaw);
+    final hasValidEta = etaStart != '--:--' && etaEnd != '--:--';
     final disclaimer = _status!['estimatedRangeDisclaimer']?.toString() ??
         'Estimated consultation time range. Actual start time may shift.';
 
@@ -183,7 +197,7 @@ class _PatientQueueStatusCardState extends State<PatientQueueStatusCard> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'Queue Token #$qNum',
+                'Queue Token #$queueNumber',
                 style: const TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
@@ -204,11 +218,13 @@ class _PatientQueueStatusCardState extends State<PatientQueueStatusCard> {
             'Patients ahead of you: $patientsAhead',
             style: const TextStyle(fontSize: 13, color: Color(0xFF0F172A)),
           ),
-          const SizedBox(height: 2),
-          Text(
-            'Estimated time: $etaStart – $etaEnd${delayMin > 0 ? ' (+${delayMin}m delay)' : ''}',
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0369A1)),
-          ),
+          if (hasValidEta) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Estimated time: $etaStart – $etaEnd${delayMin > 0 ? ' (+${delayMin}m delay)' : ''}',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF0369A1)),
+            ),
+          ],
           const SizedBox(height: 6),
           Text(
             disclaimer,

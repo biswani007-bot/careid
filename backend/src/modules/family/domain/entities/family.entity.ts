@@ -2,6 +2,7 @@ export class FamilyMemberEntity {
   id!: string;
   patientProfileId!: string;
   fullName!: string;
+  dateOfBirth?: Date | null;
   relationship!: string;
   relationshipType!: string;
   phone!: string;

@@ -9,7 +9,6 @@ import '../../../../core/localization/app_locale_manager.dart';
 import '../../../../core/routing/app_routes.dart';
 import '../../../../core/widgets/care_id_avatar_image.dart';
 import '../../../../core/widgets/care_id_bottom_nav_bar.dart';
-import '../../../../core/widgets/care_id_brand_logo.dart';
 import '../../../../core/widgets/care_id_notification_button.dart';
 
 import 'package:care_id_patient_app/features/home/data/health_card_service.dart';
@@ -41,12 +40,13 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   List<PatientAppointment> _liveUpcomingAppointments = [];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _initLiveSync();
@@ -58,10 +58,24 @@ class _HomePageState extends State<HomePage> {
     AppDataSyncManager.instance.profileTick.addListener(_onProfileTick);
   }
 
-  void _onAppointmentsTick() {
-    if (mounted) {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        mounted &&
+        SessionManager.instance.isAuthenticated &&
+        !DemoPatientProfileStore.instance.isTestMode) {
       _loadLiveAppointments();
     }
+  }
+
+  void _onAppointmentsTick() {
+    if (!mounted) return;
+    final upcoming = AppointmentsRepository.instance.getAppointments(
+      status: AppointmentStatus.upcoming,
+    );
+    setState(() {
+      _liveUpcomingAppointments = upcoming;
+    });
   }
 
   void _onProfileTick() {
@@ -103,6 +117,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     AppDataSyncManager.instance.appointmentsTick.removeListener(
       _onAppointmentsTick,
     );
@@ -286,7 +301,15 @@ class _HomePageState extends State<HomePage> {
             alignment: Alignment.center,
             children: [
               // Dead Center Logo
-              const Center(child: CareIdBrandLogo.compact(height: 28)),
+              Center(
+                child: Image.asset(
+                  'assets/images/careid_fingerprint_logo.png',
+                  key: const Key('home_header_careid_logo'),
+                  height: 42,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.medium,
+                ),
+              ),
 
               // Right End: Notification Bell + Avatar
               Positioned(
@@ -1401,9 +1424,14 @@ class _HomePageState extends State<HomePage> {
                   details: '${apt.doctor.name} · ${apt.timeSlot}',
                   cardBg: const Color(0xFFF8F6FF),
                   onTap: () {
-                    Navigator.of(
-                      context,
-                    ).pushNamed(AppRoutes.appointmentDetails, arguments: apt);
+                    Navigator.of(context)
+                        .pushNamed(
+                          AppRoutes.appointmentDetails,
+                          arguments: apt,
+                        )
+                        .then((_) {
+                          if (mounted) _loadLiveAppointments();
+                        });
                   },
                 ),
               );

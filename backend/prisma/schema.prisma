@@ -255,6 +255,7 @@ model FamilyMember {
   photoKey           String?                @map("photo_key")
   patientProfileId   String                 @map("patient_profile_id")
   fullName           String                 @map("full_name")
+  dateOfBirth        DateTime?              @map("date_of_birth")
   relationship       String
   relationshipType   FamilyRelationshipType @default(OTHER) @map("relationship_type")
   phone              String

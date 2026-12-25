@@ -150,6 +150,8 @@ export interface ReferralDashboardStatsDTO {
 
 export interface CreateReferralPayload {
   patientId: string;
+  recipientType?: 'SELF' | 'FAMILY_MEMBER';
+  familyMemberId?: string;
   receivingFacilityId: string;
   receivingDoctorId?: string;
   priority: 'URGENT' | 'ROUTINE';

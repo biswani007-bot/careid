@@ -29,6 +29,8 @@ import {
   RescheduleAppointmentDto,
   CancelAppointmentDto,
   CancelAppointmentResponseDto,
+  CancelDayAppointmentsDto,
+  CancelDayAppointmentsResponseDto,
   UpdateAppointmentStatusDto,
   AppointmentQueryDto,
   AppointmentResponseDto,
@@ -85,6 +87,18 @@ export class AppointmentController {
     @Query() query: AppointmentQueryDto,
   ): Promise<PaginatedResponseDto<AppointmentResponseDto>> {
     return this.appointmentService.getMyAppointmentsForDoctor(req.user.userId, query, req.user.roles || []);
+  }
+
+  @Post('doctor/cancel-day')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'FACILITY_ADMIN', 'ADMIN', 'SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Cancel all eligible appointments for a doctor on a selected date and mark availability blocked' })
+  @SwaggerResponse({ status: 200, type: CancelDayAppointmentsResponseDto })
+  async cancelDayAppointments(
+    @Req() req: any,
+    @Body() dto: CancelDayAppointmentsDto,
+  ): Promise<CancelDayAppointmentsResponseDto> {
+    return this.appointmentService.cancelDayAppointments(req.user.userId, req.user.roles || [], dto);
   }
 
   @Get(['patient/my-appointments', 'patient/me', 'my/patient'])

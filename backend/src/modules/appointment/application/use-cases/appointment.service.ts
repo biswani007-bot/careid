@@ -23,6 +23,8 @@ import {
   RescheduleAppointmentDto,
   CancelAppointmentDto,
   CancelAppointmentResponseDto,
+  CancelDayAppointmentsDto,
+  CancelDayAppointmentsResponseDto,
   UpdateAppointmentStatusDto,
   AppointmentQueryDto,
   AppointmentResponseDto,
@@ -1745,8 +1747,31 @@ export class AppointmentService {
       updated = current;
     } else {
       if (appt.slotId) {
-        await this.repository.updateSlotStatus(appt.slotId, 'AVAILABLE');
-        slotReleased = true;
+        if (this.db && (this.db as any).generatedSlot?.findUnique) {
+          const slotRow = await (this.db as any).generatedSlot.findUnique({
+            where: { id: appt.slotId },
+            select: { id: true, slotMode: true, bookedCount: true, maxCapacity: true, status: true },
+          });
+          if (slotRow && slotRow.slotMode === 'CONSULTATION_WINDOW') {
+            const nextBooked = Math.max(0, Number(slotRow.bookedCount ?? 1) - 1);
+            const maxCap = Math.max(1, Number(slotRow.maxCapacity ?? 1));
+            const keepBlocked = ['CANCELLED', 'BLOCKED'].includes(String(slotRow.status).toUpperCase());
+            await (this.db as any).generatedSlot.update({
+              where: { id: appt.slotId },
+              data: {
+                bookedCount: nextBooked,
+                ...(keepBlocked ? {} : { status: nextBooked < maxCap ? 'AVAILABLE' : 'BOOKED' }),
+              },
+            });
+            slotReleased = !keepBlocked && nextBooked < maxCap;
+          } else {
+            await this.repository.updateSlotStatus(appt.slotId, 'AVAILABLE');
+            slotReleased = true;
+          }
+        } else {
+          await this.repository.updateSlotStatus(appt.slotId, 'AVAILABLE');
+          slotReleased = true;
+        }
       }
       updated = await this.repository.update(appt.id, cancellation);
     }
@@ -1813,10 +1838,21 @@ export class AppointmentService {
 
     if (this.notificationService && patientUserId) {
       try {
+        const apptDateStr =
+          appt.appointmentDate instanceof Date
+            ? appt.appointmentDate.toISOString().split('T')[0]
+            : String(appt.appointmentDate || '').split('T')[0];
+        const formattedTime = appt.startTime ? ` at ${appt.startTime}` : '';
+        const doctorLabel = (appt as any).doctorProfile?.fullName
+          ? `Dr. ${String((appt as any).doctorProfile.fullName).replace(/^Dr\.\s*/i, '').trim()}`
+          : 'your doctor';
+        const pushBody = isDoctor
+          ? `Your appointment with ${doctorLabel} on ${apptDateStr}${formattedTime} has been cancelled due to doctor unavailability. Open CareID to view details or book another appointment.`
+          : `Your appointment on ${apptDateStr}${formattedTime} has been cancelled. Open CareID to view details.`;
         const patNotif = await this.notificationService.createNotification(callerUserId, {
           recipientUserId: patientUserId,
           title: 'Appointment Cancelled',
-          message: `Your appointment ${appt.appointmentNumber} has been cancelled. Reason: ${reasonTrimmed}`,
+          message: pushBody,
           notificationType: 'PATIENT',
           priority: 'HIGH',
           channel: 'IN_APP',
@@ -1825,13 +1861,37 @@ export class AppointmentService {
             appointmentId: appt.id,
             appointmentNumber: appt.appointmentNumber,
             cancellationReason: reasonTrimmed,
-            nonPhiPushBody: 'Your CareID appointment has been cancelled. Open CareID to view details.',
+            cancelledByRole: isDoctor ? 'DOCTOR' : isPatient ? 'PATIENT' : 'STAFF',
+            nonPhiPushBody: pushBody,
           },
         });
         patientNotified = true;
         notificationsSent.push(patNotif?.id || 'PATIENT_CANCELLATION_ALERT');
       } catch (notifyErr: any) {
         this.logger.warn(`Failed to emit cancellation notification for ${appt.id}: ${notifyErr?.message}`);
+      }
+    }
+
+    // Phase 2: When a patient cancels and a slot genuinely becomes bookable,
+    // record an idempotent SLOT_RELEASED_AVAILABLE audit event. CareID has no
+    // waitlist/slot-alert table in schema.prisma, so we never broadcast
+    // unsolicited mass notifications to unrelated patients.
+    if (isPatient && !isDoctor && slotReleased && appt.slotId && this.db && (this.db as any).auditLog?.create) {
+      try {
+        await (this.db as any).auditLog.create({
+          data: {
+            userId: callerUserId,
+            action: 'SLOT_RELEASED_AVAILABLE',
+            details: JSON.stringify({
+              slotId: appt.slotId,
+              appointmentId: appt.id,
+              reason: 'PATIENT_CANCELLED',
+              waitlistSupported: false,
+            }),
+          },
+        });
+      } catch {
+        // Non-blocking audit log
       }
     }
 
@@ -1853,6 +1913,204 @@ export class AppointmentService {
         ...(returnedReferralId ? { returnedReferralId } : {}),
         notificationsSent,
       },
+    };
+  }
+
+  /**
+   * Doctor-owned atomic bulk cancellation for all eligible appointments on a
+   * selected local calendar date (YYYY-MM-DD). Marks matching availability slots
+   * as BLOCKED in the same transaction so no new bookings can slip in, protects
+   * IN_PROGRESS consultations, excludes COMPLETED/CANCELLED/NO_SHOW, and emits
+   * idempotent notifications strictly after commit.
+   */
+  async cancelDayAppointments(
+    callerUserId: string,
+    callerRoles: string[] = [],
+    dto: CancelDayAppointmentsDto,
+  ): Promise<CancelDayAppointmentsResponseDto> {
+    const reasonTrimmed = typeof dto?.cancellationReason === 'string' ? dto.cancellationReason.trim() : '';
+    if (!reasonTrimmed) {
+      throw new BadRequestException('Cancellation reason is required');
+    }
+    const dateStr = typeof dto?.date === 'string' ? dto.date.trim() : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      throw new BadRequestException('date must be in YYYY-MM-DD format');
+    }
+    if (!this.db) {
+      throw new BadRequestException('Database connection unavailable for bulk cancellation');
+    }
+
+    const db: any = this.db;
+    const doctor = await db.doctorProfile.findFirst({
+      where: { userId: callerUserId, isDeleted: false },
+      select: { id: true, userId: true, fullName: true },
+    });
+    const normalizedRoles = (callerRoles || []).map((r) => String(r || '').toUpperCase());
+    const isAdmin = normalizedRoles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'FACILITY_ADMIN'].includes(r));
+    if (!doctor && !isAdmin) {
+      throw new ForbiddenException('Only verified doctors or administrators can cancel day appointments');
+    }
+    if (!doctor) {
+      throw new BadRequestException('Doctor profile not found for authenticated user');
+    }
+
+    const dayStart = new Date(`${dateStr}T00:00:00.000Z`);
+    const dayEnd = new Date(`${dateStr}T23:59:59.999Z`);
+    const facilityFilter = dto.facilityId ? { facilityId: dto.facilityId } : {};
+
+    const appointments = await db.appointment.findMany({
+      where: {
+        doctorProfileId: doctor.id,
+        isDeleted: false,
+        appointmentDate: { gte: dayStart, lte: dayEnd },
+        ...facilityFilter,
+      },
+      include: {
+        patientProfile: { select: { id: true, userId: true } },
+      },
+      orderBy: [{ startTime: 'asc' }, { queueNumber: 'asc' }],
+    });
+
+    const eligibleStatuses = new Set<AppointmentStatus>([
+      AppointmentStatus.SCHEDULED,
+      AppointmentStatus.CONFIRMED,
+      AppointmentStatus.RESCHEDULED,
+    ]);
+    const eligible = appointments.filter((a: any) =>
+      eligibleStatuses.has(String(a.status).toUpperCase() as AppointmentStatus),
+    );
+    const protectedInProgress = appointments.filter((a: any) => String(a.status).toUpperCase() === 'IN_PROGRESS');
+    const skippedCount = appointments.length - eligible.length - protectedInProgress.length;
+
+    if (dto.dryRun === true) {
+      return {
+        date: dateStr,
+        doctorProfileId: doctor.id,
+        facilityId: dto.facilityId ?? null,
+        dryRun: true,
+        eligibleCount: eligible.length,
+        cancelledCount: 0,
+        skippedCount,
+        protectedInProgressCount: protectedInProgress.length,
+        slotsBlockedCount: 0,
+        notificationsQueued: 0,
+        failures: [],
+      };
+    }
+
+    const trimmedRemarks = typeof dto?.remarks === 'string' ? dto.remarks.trim() : '';
+    const now = new Date();
+    let cancelledCount = 0;
+    let slotsBlockedCount = 0;
+
+    await db.$transaction(async (tx: any) => {
+      for (const appt of eligible) {
+        const updatedNotes = trimmedRemarks
+          ? `${appt.notes ? appt.notes + ' | ' : ''}[Bulk Cancellation Remarks: ${trimmedRemarks}]`
+          : appt.notes;
+        const res = await tx.appointment.updateMany({
+          where: {
+            id: appt.id,
+            doctorProfileId: doctor.id,
+            isDeleted: false,
+            status: { in: Array.from(eligibleStatuses) },
+          },
+          data: {
+            status: AppointmentStatus.CANCELLED,
+            cancelledAt: now,
+            cancellationReason: reasonTrimmed,
+            cancelledBy: callerUserId,
+            notes: updatedNotes,
+          },
+        });
+        cancelledCount += Number(res?.count ?? 0);
+      }
+
+      if (tx.generatedSlot?.updateMany) {
+        const slotWhere: any = {
+          slotDate: { gte: dayStart, lte: dayEnd },
+          status: { notIn: ['CANCELLED', 'BLOCKED'] },
+          schedule: {
+            doctorProfileId: doctor.id,
+            ...(dto.facilityId ? { facilityId: dto.facilityId } : {}),
+          },
+        };
+        const slotRes = await tx.generatedSlot.updateMany({
+          where: slotWhere,
+          data: { status: 'BLOCKED' },
+        });
+        slotsBlockedCount = Number(slotRes?.count ?? 0);
+      }
+
+      if (tx.auditLog?.create) {
+        await tx.auditLog.create({
+          data: {
+            userId: callerUserId,
+            action: 'DOCTOR_DAY_CANCELLED',
+            details: JSON.stringify({
+              doctorProfileId: doctor.id,
+              date: dateStr,
+              facilityId: dto.facilityId ?? null,
+              eligibleCount: eligible.length,
+              cancelledCount,
+              protectedInProgressCount: protectedInProgress.length,
+              slotsBlockedCount,
+              reason: reasonTrimmed,
+            }),
+          },
+        });
+      }
+    });
+
+    // Dispatch idempotent notifications strictly AFTER DB commit
+    let notificationsQueued = 0;
+    const failures: string[] = [];
+    if (this.notificationService && eligible.length > 0) {
+      const doctorLabel = doctor.fullName
+        ? `Dr. ${String(doctor.fullName).replace(/^Dr\.\s*/i, '').trim()}`
+        : 'your doctor';
+      const pushBody = `Your appointment on ${dateStr} with ${doctorLabel} has been cancelled because your doctor is unavailable. Please open CareID to reschedule.`;
+
+      for (const appt of eligible) {
+        const recipientUserId = appt.patientProfile?.userId;
+        if (!recipientUserId) continue;
+        try {
+          await this.notificationService.createNotification(callerUserId, {
+            recipientUserId,
+            title: 'Appointment Cancelled — Doctor Unavailable',
+            message: pushBody,
+            notificationType: 'PATIENT',
+            priority: 'HIGH',
+            channel: 'IN_APP',
+            metadata: {
+              eventType: 'APPOINTMENT_BULK_CANCELLED',
+              appointmentId: appt.id,
+              appointmentNumber: appt.appointmentNumber,
+              doctorProfileId: doctor.id,
+              date: dateStr,
+              cancellationReason: reasonTrimmed,
+              nonPhiPushBody: pushBody,
+            },
+          });
+          notificationsQueued++;
+        } catch (err: any) {
+          failures.push(`${appt.id}: ${err?.message || 'Notification dispatch failed'}`);
+        }
+      }
+    }
+
+    return {
+      date: dateStr,
+      doctorProfileId: doctor.id,
+      facilityId: dto.facilityId ?? null,
+      dryRun: false,
+      eligibleCount: eligible.length,
+      cancelledCount,
+      skippedCount,
+      protectedInProgressCount: protectedInProgress.length,
+      slotsBlockedCount,
+      notificationsQueued,
+      failures,
     };
   }
 

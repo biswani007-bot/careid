@@ -78,6 +78,9 @@ describe('GoogleWalletService & Controller (R3)', () => {
       familyMember: {
         findUnique: jest.fn(),
       },
+      appointment: {
+        findFirst: jest.fn(),
+      },
     };
     service = new GoogleWalletService(mockPrisma);
   });
@@ -329,5 +332,161 @@ describe('GoogleWalletService & Controller (R3)', () => {
     const controller = new GoogleWalletController(mockService as any);
     await controller.createSaveLink({ user: { sub: 'sub-user-1' } }, {});
     expect(mockService.createSaveLink).toHaveBeenCalledWith('sub-user-1', {});
+  });
+
+  describe('createAppointmentPassSaveLink', () => {
+    const baseAppointment = {
+      id: '11111111-1111-4111-8111-111111111111',
+      appointmentNumber: 'APT-2026-0009',
+      patientProfileId: 'pat-prof-1',
+      recipientType: 'SELF',
+      familyMemberId: null,
+      petId: null,
+      appointmentDate: new Date('2026-12-29T00:00:00.000Z'),
+      startTime: '15:00',
+      endTime: '16:00',
+      status: 'CONFIRMED',
+      patientProfile: {
+        id: 'pat-prof-1',
+        firstName: 'Aarav',
+        lastName: 'Sharma',
+        patientNumber: 'CID-10001',
+      },
+      familyMember: null,
+      pet: null,
+      doctorProfile: { fullName: 'Dr. Victor Van Doom' },
+      facility: { name: 'CareID Central Clinic' },
+    };
+
+    it('generates signed appointment pass for SELF with deterministic objectId and kiosk QR payload', async () => {
+      process.env.PUBLIC_API_URL = 'https://careapi.vnvision.in/api/v1';
+      mockPrisma.appointment.findFirst.mockResolvedValue(baseAppointment);
+
+      const res = await service.createAppointmentPassSaveLink('user-1', {
+        appointmentId: baseAppointment.id,
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.subjectType).toBe('SELF');
+      expect(res.classId).toBe('3388000000023253229.careid_appointment_pass_v1');
+      expect(res.objectId).toBe(`3388000000023253229.careid_appt_${baseAppointment.id}`);
+      expect(res.saveUrl.startsWith('https://pay.google.com/gp/v/save/')).toBe(true);
+
+      const jwt = res.saveUrl.replace('https://pay.google.com/gp/v/save/', '');
+      const payloadJson = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'));
+      const obj = payloadJson.payload.genericObjects[0];
+      expect(obj.cardTitle.defaultValue.value).toBe('CareID Kiosk Pass');
+      expect(obj.header.defaultValue.value).toBe('Aarav Sharma');
+      expect(obj.subheader.defaultValue.value).toBe('CareID Central Clinic');
+      expect(obj.barcode.type).toBe('QR_CODE');
+      expect(obj.barcode.value).toContain(
+        `https://careapi.vnvision.in/api/v1/qr/public/appointment/appt_v1_${baseAppointment.id}_`,
+      );
+      expect(JSON.stringify(obj)).not.toContain('diagnosis');
+      expect(JSON.stringify(obj)).not.toContain('prescription');
+      expect(JSON.stringify(obj)).not.toContain('private_key');
+    });
+
+    it('uses FAMILY_MEMBER identity strictly and never substitutes booking account holder name', async () => {
+      mockPrisma.appointment.findFirst.mockResolvedValue({
+        ...baseAppointment,
+        recipientType: 'FAMILY_MEMBER',
+        familyMemberId: 'fm-99',
+        familyMember: { id: 'fm-99', fullName: 'Riya Sharma', relationship: 'DAUGHTER' },
+      });
+
+      const res = await service.createAppointmentPassSaveLink('user-1', {
+        appointmentId: baseAppointment.id,
+      });
+
+      expect(res.subjectType).toBe('FAMILY_MEMBER');
+      const jwt = res.saveUrl.replace('https://pay.google.com/gp/v/save/', '');
+      const payloadJson = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'));
+      const obj = payloadJson.payload.genericObjects[0];
+      expect(obj.header.defaultValue.value).toBe('Riya Sharma');
+      expect(JSON.stringify(obj)).not.toContain('Aarav Sharma');
+      expect(JSON.stringify(obj)).not.toContain('CID-10001');
+    });
+
+    it('uses safe Family Member fallback when familyMember record has no fullName (never account holder)', async () => {
+      mockPrisma.appointment.findFirst.mockResolvedValue({
+        ...baseAppointment,
+        recipientType: 'FAMILY_MEMBER',
+        familyMemberId: 'fm-missing-name',
+        familyMember: null,
+      });
+
+      const res = await service.createAppointmentPassSaveLink('user-1', {
+        appointmentId: baseAppointment.id,
+      });
+
+      expect(res.subjectType).toBe('FAMILY_MEMBER');
+      const jwt = res.saveUrl.replace('https://pay.google.com/gp/v/save/', '');
+      const payloadJson = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString('utf8'));
+      expect(payloadJson.payload.genericObjects[0].header.defaultValue.value).toBe('Family Member');
+      expect(JSON.stringify(payloadJson)).not.toContain('Aarav Sharma');
+    });
+
+    it('rejects cross-account appointment with ForbiddenException', async () => {
+      mockPrisma.appointment.findFirst.mockResolvedValue({
+        ...baseAppointment,
+        patientProfileId: 'other-patient-profile',
+      });
+
+      await expect(
+        service.createAppointmentPassSaveLink('user-1', { appointmentId: baseAppointment.id }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('rejects CANCELLED and NO_SHOW appointments with BadRequestException', async () => {
+      mockPrisma.appointment.findFirst.mockResolvedValue({
+        ...baseAppointment,
+        status: 'CANCELLED',
+      });
+      await expect(
+        service.createAppointmentPassSaveLink('user-1', { appointmentId: baseAppointment.id }),
+      ).rejects.toThrow(BadRequestException);
+
+      mockPrisma.appointment.findFirst.mockResolvedValue({
+        ...baseAppointment,
+        status: 'NO_SHOW',
+      });
+      await expect(
+        service.createAppointmentPassSaveLink('user-1', { appointmentId: baseAppointment.id }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('rejects missing/deleted appointment with NotFoundException and missing credentials with ServiceUnavailableException', async () => {
+      mockPrisma.appointment.findFirst.mockResolvedValue(null);
+      await expect(
+        service.createAppointmentPassSaveLink('user-1', { appointmentId: baseAppointment.id }),
+      ).rejects.toThrow(NotFoundException);
+
+      mockPrisma.appointment.findFirst.mockResolvedValue(baseAppointment);
+      mockExistsSync.mockReturnValue(false);
+      await expect(
+        service.createAppointmentPassSaveLink('user-1', { appointmentId: baseAppointment.id }),
+      ).rejects.toThrow(ServiceUnavailableException);
+    });
+
+    it('enforces @Roles(PATIENT) on createAppointmentPassSaveLink controller endpoint', async () => {
+      const roles = Reflect.getMetadata(
+        'roles',
+        GoogleWalletController.prototype.createAppointmentPassSaveLink,
+      );
+      expect(roles).toEqual(['PATIENT']);
+
+      const mockService = {
+        createAppointmentPassSaveLink: jest.fn().mockResolvedValue({ success: true }),
+      };
+      const controller = new GoogleWalletController(mockService as any);
+      await controller.createAppointmentPassSaveLink(
+        { user: { sub: 'sub-user-1' } },
+        { appointmentId: baseAppointment.id },
+      );
+      expect(mockService.createAppointmentPassSaveLink).toHaveBeenCalledWith('sub-user-1', {
+        appointmentId: baseAppointment.id,
+      });
+    });
   });
 });

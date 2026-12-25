@@ -327,53 +327,58 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
             const SizedBox(height: 20),
 
             // Summary Count & + Add Family Member Action
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                if (_loadError == null && _totalActiveMembersCount != null)
-                  Text(
-                    'Total Family Members: $_totalActiveMembersCount',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF28006D),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 10,
+                children: [
+                  if (_loadError == null && _totalActiveMembersCount != null)
+                    Text(
+                      'Total Family Members: $_totalActiveMembersCount',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF28006D),
+                      ),
+                    )
+                  else if (_isLoading)
+                    Text(
+                      'Loading family members...',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xFF494552),
+                      ),
                     ),
-                  )
-                else if (_isLoading)
-                  Text(
-                    'Loading family members...',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: const Color(0xFF494552),
+                  ElevatedButton.icon(
+                    key: const Key('add_family_member_button'),
+                    onPressed: _openAddFamilyMember,
+                    icon: const Icon(Icons.add_rounded, size: 18, color: Colors.white),
+                    label: Text(
+                      'Add Family Member',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF006971),
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
                   ),
-                ElevatedButton.icon(
-                  key: const Key('add_family_member_button'),
-                  onPressed: _openAddFamilyMember,
-                  icon: const Icon(Icons.add_rounded, size: 18, color: Colors.white),
-                  label: Text(
-                    'Add Family Member',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Colors.white,
-                    ),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF006971),
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
 
             const SizedBox(height: 16),
@@ -476,6 +481,11 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
   }
 
   PreferredSizeWidget _buildTopAppBar(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isCompact = screenWidth < 380;
+    final titleFontSize = isCompact ? 16.0 : (screenWidth < 405 ? 17.0 : 18.0);
+    final showInlineBadge = screenWidth >= 390;
+
     return PreferredSize(
       preferredSize: const Size.fromHeight(64),
       child: Container(
@@ -490,14 +500,14 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
         ),
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.symmetric(horizontal: isCompact ? 12 : 16),
             child: Row(
               children: [
                 InkWell(
                   onTap: () => Navigator.of(context).pop(),
                   borderRadius: BorderRadius.circular(9999),
                   child: const Padding(
-                    padding: EdgeInsets.all(8),
+                    padding: EdgeInsets.all(6),
                     child: Icon(
                       Icons.arrow_back_ios_new,
                       size: 18,
@@ -505,34 +515,45 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    'Family Management',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF28006D),
-                      letterSpacing: -0.3,
-                    ),
-                    overflow: TextOverflow.ellipsis,
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Family Management',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: titleFontSize,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF28006D),
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                      if (showInlineBadge) ...[
+                        const SizedBox(width: 6),
+                        Image.asset(
+                          'assets/images/card_id_badge.png',
+                          height: 16,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const SizedBox(),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Image.asset(
-                  'assets/images/card_id_badge.png',
-                  height: 20,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const SizedBox(),
-                ),
-                const Spacer(),
+                const SizedBox(width: 4),
                 const CareIDNotificationButton(),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 GestureDetector(
                   onTap: () => Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
                   child: Container(
-                    width: 38,
-                    height: 38,
+                    width: 36,
+                    height: 36,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
@@ -545,8 +566,8 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                               .instance
                               .currentProfile
                               .avatarAsset,
-                          width: 34,
-                          height: 34,
+                          width: 32,
+                          height: 32,
                           fit: BoxFit.cover,
                         ),
                       ),
@@ -700,13 +721,16 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                         Expanded(
                           child: Text(
                             name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.plusJakartaSans(
-                              fontSize: 18,
+                              fontSize: 17,
                               fontWeight: FontWeight.w700,
                               color: const Color(0xFF0B1C30),
                             ),
                           ),
                         ),
+                        const SizedBox(width: 8),
                         if (member['verified'] == true)
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -884,11 +908,14 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.transparent,
                       shadowColor: Colors.transparent,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                     onPressed: () => _openMemberProfile(member),
                     child: Text(
                       isPending ? 'Resend Invite' : 'View Details',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
@@ -933,6 +960,7 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                   border: Border.all(color: const Color(0xFFCBC4D4)),
                 ),
                 child: IconButton(
+                  tooltip: 'Share & Permissions',
                   padding: EdgeInsets.zero,
                   icon: const Icon(Icons.share_outlined, size: 18, color: Color(0xFF0B1C30)),
                   onPressed: () async {
@@ -956,6 +984,7 @@ class _FamilyMemberListPageState extends State<FamilyMemberListPage> {
                   border: Border.all(color: const Color(0xFFFFDAD6)),
                 ),
                 child: IconButton(
+                  tooltip: isPending ? 'Cancel Invitation' : 'Remove Family Member',
                   padding: EdgeInsets.zero,
                   icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Color(0xFFBA1A1A)),
                   onPressed: () {

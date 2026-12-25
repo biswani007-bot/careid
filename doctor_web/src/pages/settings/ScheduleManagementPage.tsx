@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { scheduleService, ScheduleFullDTO, WorkingHoursItem, GeneratedSlotDTO } from '@/services/scheduleService';
+import { appointmentService } from '@/services/appointmentService';
 import {
   consultationServiceApi,
   ConsultationServiceDTO,
@@ -40,9 +41,86 @@ const formatSchedulingError = (err: any, defaultMsg: string): string => {
   return msg || defaultMsg;
 };
 
+const BULK_CANCEL_REASONS = [
+  'Physician Availability / Emergency',
+  'Emergency Clinical Duty',
+  'Patient Mutual Request',
+  'Clinical Schedule Conflict',
+  'Facility / Equipment Unavailable',
+  'Other Administrative Reason',
+];
+
 export const ScheduleManagementPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
+  const [bulkCancelOpen, setBulkCancelOpen] = useState(false);
+  const [bulkCancelDate, setBulkCancelDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [bulkCancelReason, setBulkCancelReason] = useState(BULK_CANCEL_REASONS[0]);
+  const [bulkCancelRemarks, setBulkCancelRemarks] = useState('');
+  const [bulkCancelPreview, setBulkCancelPreview] = useState<{ eligibleCount: number; protectedInProgressCount: number } | null>(null);
+  const [bulkCancelLoading, setBulkCancelLoading] = useState(false);
+  const [bulkCancelError, setBulkCancelError] = useState<string | null>(null);
+  const [bulkCancelResult, setBulkCancelResult] = useState<{
+    date: string;
+    cancelledCount: number;
+    protectedInProgressCount: number;
+    slotsBlockedCount: number;
+    notificationsQueued: number;
+  } | null>(null);
+
+  const loadBulkCancelPreview = async (targetDate: string) => {
+    setBulkCancelLoading(true);
+    setBulkCancelError(null);
+    setBulkCancelPreview(null);
+    try {
+      const res = await appointmentService.cancelDayAppointments({
+        date: targetDate,
+        cancellationReason: bulkCancelReason,
+        dryRun: true,
+      });
+      setBulkCancelPreview({
+        eligibleCount: res?.eligibleCount ?? 0,
+        protectedInProgressCount: res?.protectedInProgressCount ?? 0,
+      });
+    } catch (err: any) {
+      setBulkCancelError(formatSchedulingError(err, 'Failed to preview eligible appointments.'));
+    } finally {
+      setBulkCancelLoading(false);
+    }
+  };
+
+  const openBulkCancelModal = () => {
+    setBulkCancelResult(null);
+    setBulkCancelError(null);
+    setBulkCancelOpen(true);
+    void loadBulkCancelPreview(bulkCancelDate);
+  };
+
+  const handleConfirmBulkCancel = async () => {
+    setBulkCancelLoading(true);
+    setBulkCancelError(null);
+    try {
+      const res = await appointmentService.cancelDayAppointments({
+        date: bulkCancelDate,
+        cancellationReason: bulkCancelReason,
+        remarks: bulkCancelRemarks.trim() || undefined,
+        dryRun: false,
+      });
+      setBulkCancelResult({
+        date: res?.date ?? bulkCancelDate,
+        cancelledCount: res?.cancelledCount ?? 0,
+        protectedInProgressCount: res?.protectedInProgressCount ?? 0,
+        slotsBlockedCount: res?.slotsBlockedCount ?? 0,
+        notificationsQueued: res?.notificationsQueued ?? 0,
+      });
+      setBulkCancelPreview(null);
+      void refreshSlotsList(schedule?.id);
+    } catch (err: any) {
+      setBulkCancelError(formatSchedulingError(err, 'Failed to cancel appointments for the selected date.'));
+    } finally {
+      setBulkCancelLoading(false);
+    }
+  };
   const [schedule, setSchedule] = useState<ScheduleFullDTO | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -756,6 +834,14 @@ export const ScheduleManagementPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={openBulkCancelModal}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold text-red-700 bg-white border border-red-300 hover:bg-red-50 shadow-sm"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              Cancel Day Appointments
+            </button>
+            <button
+              type="button"
               onClick={openCreateManualModal}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold text-white bg-[#006666] hover:bg-[#005252] shadow-sm"
             >
@@ -1342,6 +1428,118 @@ export const ScheduleManagementPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {bulkCancelOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-red-600 shrink-0" />
+                <h3 className="text-base font-bold text-gray-900">Cancel Day Appointments</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkCancelOpen(false)}
+                className="text-gray-400 hover:text-gray-600"
+                aria-label="Close modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {bulkCancelResult ? (
+              <div className="space-y-3 text-sm text-gray-700">
+                <div className="rounded-lg bg-green-50 border border-green-200 p-3 space-y-1">
+                  <p className="font-semibold text-green-800">Cancellation Summary ({bulkCancelResult.date})</p>
+                  <p>Appointments cancelled: {bulkCancelResult.cancelledCount}</p>
+                  <p>Protected (in progress): {bulkCancelResult.protectedInProgressCount}</p>
+                  <p>Slots blocked: {bulkCancelResult.slotsBlockedCount}</p>
+                  <p>Notifications queued: {bulkCancelResult.notificationsQueued}</p>
+                </div>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setBulkCancelOpen(false)}
+                    className="px-4 py-2 rounded-lg text-sm font-semibold text-white bg-[#006666] hover:bg-[#005252]"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <p className="text-xs text-gray-600">
+                  You&apos;re about to cancel all eligible appointments for this date. Affected patients will be notified.
+                </p>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Date</label>
+                  <input
+                    type="date"
+                    value={bulkCancelDate}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setBulkCancelDate(next);
+                      if (next) void loadBulkCancelPreview(next);
+                    }}
+                    className="w-full text-sm border border-gray-300 rounded-md px-3 py-2"
+                  />
+                </div>
+                {bulkCancelPreview && (
+                  <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-xs space-y-1">
+                    <p className="font-semibold text-red-800">Eligible to cancel: {bulkCancelPreview.eligibleCount}</p>
+                    {bulkCancelPreview.protectedInProgressCount > 0 && (
+                      <p className="text-gray-700">Protected (in progress): {bulkCancelPreview.protectedInProgressCount}</p>
+                    )}
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Cancellation Reason</label>
+                  <select
+                    value={bulkCancelReason}
+                    onChange={(e) => setBulkCancelReason(e.target.value)}
+                    className="w-full text-sm border border-gray-300 rounded-md px-3 py-2"
+                  >
+                    {BULK_CANCEL_REASONS.map((r) => (
+                      <option key={r} value={r}>{r}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Optional Explanation</label>
+                  <textarea
+                    rows={2}
+                    value={bulkCancelRemarks}
+                    onChange={(e) => setBulkCancelRemarks(e.target.value)}
+                    placeholder="Optional note for affected patients"
+                    className="w-full text-sm border border-gray-300 rounded-md px-3 py-2"
+                  />
+                </div>
+                {bulkCancelError && (
+                  <p className="text-xs text-red-600 font-medium">{bulkCancelError}</p>
+                )}
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setBulkCancelOpen(false)}
+                    disabled={bulkCancelLoading}
+                    className="px-3 py-2 rounded-lg text-xs font-semibold border border-gray-300 text-gray-700 hover:bg-gray-50"
+                  >
+                    Keep Appointments
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmBulkCancel}
+                    disabled={bulkCancelLoading || !bulkCancelPreview || bulkCancelPreview.eligibleCount === 0}
+                    className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {bulkCancelLoading ? 'Processing...' : 'Cancel All'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

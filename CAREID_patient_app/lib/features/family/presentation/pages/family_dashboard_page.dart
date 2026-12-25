@@ -97,6 +97,11 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
   }
 
   PreferredSizeWidget _buildTopAppBar(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isCompact = screenWidth < 380;
+    final titleFontSize = isCompact ? 16.0 : (screenWidth < 405 ? 17.0 : 18.0);
+    final showInlineBadge = screenWidth >= 390;
+
     return PreferredSize(
       preferredSize: const Size.fromHeight(64),
       child: Container(
@@ -111,7 +116,7 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
         ),
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: EdgeInsets.symmetric(horizontal: isCompact ? 12 : 16),
             child: Row(
               children: [
                 InkWell(
@@ -124,7 +129,7 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
                   },
                   borderRadius: BorderRadius.circular(9999),
                   child: const Padding(
-                    padding: EdgeInsets.all(8),
+                    padding: EdgeInsets.all(6),
                     child: Icon(
                       Icons.arrow_back_ios_new,
                       size: 18,
@@ -132,34 +137,45 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    'Family Management',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF28006D),
-                      letterSpacing: -0.3,
-                    ),
-                    overflow: TextOverflow.ellipsis,
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Family Management',
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: titleFontSize,
+                            fontWeight: FontWeight.w700,
+                            color: const Color(0xFF28006D),
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                      if (showInlineBadge) ...[
+                        const SizedBox(width: 6),
+                        Image.asset(
+                          'assets/images/card_id_badge.png',
+                          height: 16,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const SizedBox(),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-                const SizedBox(width: 8),
-                Image.asset(
-                  'assets/images/card_id_badge.png',
-                  height: 20,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const SizedBox(),
-                ),
-                const Spacer(),
+                const SizedBox(width: 4),
                 const CareIDNotificationButton(),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 GestureDetector(
                   onTap: () => Navigator.of(context).pushNamed(AppRoutes.smartHealthCard),
                   child: Container(
-                    width: 38,
-                    height: 38,
+                    width: 36,
+                    height: 36,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       border: Border.all(color: const Color(0xFF3F1D8B), width: 2),
@@ -172,8 +188,8 @@ class _FamilyDashboardPageState extends State<FamilyDashboardPage> {
                               .instance
                               .currentProfile
                               .avatarAsset,
-                          width: 34,
-                          height: 34,
+                          width: 32,
+                          height: 32,
                           fit: BoxFit.cover,
                         ),
                       ),

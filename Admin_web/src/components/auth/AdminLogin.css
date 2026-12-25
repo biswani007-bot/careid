@@ -51,9 +51,10 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  width: 123px;
-  height: 69px;
-  margin-bottom: 4px;
+  width: 185px;
+  height: auto;
+  max-height: 152px;
+  margin-bottom: 10px;
 }
 
 .login-logo {

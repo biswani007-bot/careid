@@ -67,7 +67,18 @@ class _MemberPermissionsSharingPageState
   Future<void> _loadExistingConsents() async {
     if (_memberId == null || _memberId!.isEmpty) return;
     final res = await FamilyService.instance.getConsents();
-    if (!mounted || !res.isSuccess || res.data == null) return;
+    if (!mounted) return;
+    if (!res.isSuccess || res.data == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res.errorMessage ?? 'Unable to load current permissions.',
+          ),
+          backgroundColor: const Color(0xFFBA1A1A),
+        ),
+      );
+      return;
+    }
     final memberConsents = res.data!
         .where((c) => c['familyMemberId']?.toString() == _memberId && c['isActive'] == true)
         .toList();
@@ -188,7 +199,7 @@ class _MemberPermissionsSharingPageState
       if (_medicalRecords) 'MEDICAL_RECORDS',
       if (_dentalRecords) 'DENTAL_RECORDS',
       if (_visionRecords) 'VISION_RECORDS',
-      if (_emergencyContact) 'EMERGENCY_CONTACT',
+      if (_emergencyContact) 'EMERGENCY_ACCESS',
     ];
     if (categories.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
