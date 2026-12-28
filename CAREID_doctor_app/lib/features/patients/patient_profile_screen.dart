@@ -1629,91 +1629,20 @@ class _PatientProfileScreenState extends State<PatientProfileScreen> {
           )
         else
           ...filteredRecords.map((rec) {
-            final recId = rec['id']?.toString() ?? '';
-            final title = rec['title']?.toString() ?? 'Clinical Record';
-            final category =
-                rec['category']?.toString() ??
-                rec['recordType']?.toString() ??
-                'GENERAL_MEDICAL';
-            final encounters = rec['encounters'] as List?;
-            String doctorName = 'Not recorded';
-            String facility = 'CareID Facility';
-            if (encounters != null &&
-                encounters.isNotEmpty &&
-                encounters.first is Map) {
-              final enc = encounters.first as Map;
-              if (enc['providerName'] != null &&
-                  enc['providerName'].toString().isNotEmpty) {
-                doctorName = enc['providerName'].toString();
-              }
-              if (enc['facilityName'] != null &&
-                  enc['facilityName'].toString().isNotEmpty) {
-                facility = enc['facilityName'].toString();
-              }
-            } else if (rec['facility'] is Map &&
-                rec['facility']['name'] != null) {
-              facility = rec['facility']['name'].toString();
-            }
-            final dateRaw =
-                rec['recordedAt']?.toString() ??
-                rec['createdAt']?.toString() ??
-                '';
-            final date = dateRaw.length >= 10
-                ? dateRaw.substring(0, 10)
-                : 'Recent';
-            final summary =
-                rec['chiefComplaint']?.toString() ??
-                rec['clinicalNotes']?.toString() ??
-                rec['treatmentPlan']?.toString() ??
-                title;
-            final status = rec['status']?.toString() ?? 'FINAL';
-            final attachments = rec['attachments'] as List?;
-            final hasDoc = attachments != null && attachments.isNotEmpty;
-            String? docUrl;
-            String? mime;
-            String? origName;
-            String? ocrStatus;
-            int? fSize;
-            if (hasDoc && attachments.first is Map) {
-              final att = attachments.first as Map;
-              final rawUrl = att['storageUrl'] ?? att['url'] ?? att['fileUrl'];
-              if (rawUrl != null && rawUrl.toString().isNotEmpty) {
-                final s = rawUrl.toString();
-                if (s.startsWith('http')) {
-                  docUrl = s;
-                } else {
-                  var base = ApiConstants.baseUrl;
-                  if (base.endsWith('/api/v1') && s.startsWith('/api/v1/')) {
-                    base = base.substring(0, base.length - '/api/v1'.length);
-                  }
-                  docUrl = '$base${s.startsWith('/') ? s : '/$s'}';
-                }
-              }
-              mime = att['mimeType']?.toString();
-              origName =
-                  att['originalName']?.toString() ??
-                  att['fileName']?.toString();
-              ocrStatus = att['ocrStatus']?.toString();
-              if (att['fileSize'] is int) fSize = att['fileSize'] as int;
-            }
-
-            final recordItem = MedicalRecordItem(
-              id: recId,
-              patientId: patient.id,
-              patientName: patient.name,
-              title: title,
-              category: category,
-              date: date,
-              doctor: doctorName,
-              facility: facility,
-              summary: summary,
-              flags: [category, status],
-              hasDocument: hasDoc,
-              documentUrl: docUrl,
-              mimeType: mime,
-              originalFileName: origName,
-              fileSize: fSize,
+            final recordItem = MedicalRecordItem.fromApiJson(
+              rec,
+              apiBaseUrl: ApiConstants.baseUrl,
+              fallbackPatientId: patient.id,
+              fallbackPatientName: patient.name,
+              fallbackFacility: 'CareID Facility',
             );
+            final recId = recordItem.id;
+            final title = recordItem.title;
+            final category = recordItem.category;
+            final facility = recordItem.facility;
+            final origName = recordItem.originalFileName;
+            final date = recordItem.date;
+            final ocrStatus = recordItem.ocrStatus;
 
             void openSelectedRecord() {
               if (recId.isEmpty) return;

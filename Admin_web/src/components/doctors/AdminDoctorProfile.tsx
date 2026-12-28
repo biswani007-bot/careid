@@ -53,6 +53,8 @@ import {
   useResetDoctorPasswordMutation,
   useUpdateDoctorProfileMutation,
   useDoctorDocumentsQuery,
+  useDeleteDoctorDocumentMutation,
+  getDoctorDocumentLabel,
   type DoctorItem,
 } from '../../services/doctorService';
 
@@ -80,6 +82,8 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
   const [isSuspendOpen, setIsSuspendOpen] = useState(false);
   const [isResetOpen, setIsResetOpen] = useState(false);
   const [viewingDoc, setViewingDoc] = useState<any | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState<any | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
 
   // Toast State
   const [snackbarMessage, setSnackbarMessage] = useState<string | null>(null);
@@ -94,6 +98,31 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
   const verifyMutation = useVerifyDoctorMutation();
   const resetPasswordMutation = useResetDoctorPasswordMutation();
   const updateProfileMutation = useUpdateDoctorProfileMutation();
+  const deleteDocumentMutation = useDeleteDoctorDocumentMutation();
+
+  const handleConfirmDeleteDocument = async () => {
+    if (!deletingDoc || !doctorId) return;
+    const isVerified = String(deletingDoc.verificationStatus || '').toUpperCase() === 'VERIFIED';
+    if (isVerified && !deleteReason.trim()) {
+      setIsSnackbarError(true);
+      setSnackbarMessage('A deletion reason is required to delete a verified credential document.');
+      return;
+    }
+    try {
+      await deleteDocumentMutation.mutateAsync({
+        doctorId,
+        docId: deletingDoc.id,
+        reason: deleteReason.trim() || undefined,
+      });
+      setIsSnackbarError(false);
+      setSnackbarMessage('Document deleted successfully.');
+      setDeletingDoc(null);
+      setDeleteReason('');
+    } catch (err: any) {
+      setIsSnackbarError(true);
+      setSnackbarMessage(err?.message || 'Failed to delete document.');
+    }
+  };
 
   const handleNavClick = (path: string) => {
     setIsDrawerOpen(false);
@@ -562,13 +591,13 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
 
                     {/* 3-Column Grid */}
                     <div className="doctor-profile-prof-grid" data-node-id="20:3089">
-                      {/* Medical Council Registration */}
+                      {/* License */}
                       <div className="doctor-profile-field-block" data-node-id="20:3090">
                         <span className="doctor-profile-field-caption">
-                          {t('doctors.profile.professionalDetails.medicalCouncilReg', 'Medical Council Registration')}
+                          License
                         </span>
                         <span className="doctor-profile-field-value bold" data-node-id="20:3094">
-                          {doctor.medicalCouncilRegistration || doctor.license || '—'}
+                          {doctor.license || doctor.medicalCouncilRegistration || '—'}
                         </span>
                       </div>
 
@@ -682,6 +711,86 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
                     </div>
                   </div>
 
+                  {/* Card 3B: Professional Credentials (Read-Only — Doctor-managed only) */}
+                  <div className="doctor-profile-card" data-testid="admin-professional-credentials-card">
+                    <div className="doctor-profile-section-heading">
+                      <div className="doctor-profile-section-heading-icon">
+                        <img src={iconDocVerification} alt="" />
+                      </div>
+                      <h3 className="doctor-profile-section-heading-title">
+                        Professional Credentials
+                      </h3>
+                    </div>
+
+                    {/* Row 1 (2 columns): DEA | Personal NPI */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="doctor-profile-field-block">
+                        <span className="doctor-profile-field-caption">DEA</span>
+                        <span className="doctor-profile-field-value">
+                          {doctor.deaLicense || 'Not provided'}
+                        </span>
+                      </div>
+
+                      <div className="doctor-profile-field-block">
+                        <span className="doctor-profile-field-caption">Personal NPI</span>
+                        <span className="doctor-profile-field-value">
+                          {doctor.personalNpi || 'Not provided'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Row 2 (3 columns): License | Issuing Body | License Expiry Date */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
+                      <div className="doctor-profile-field-block">
+                        <span className="doctor-profile-field-caption">License</span>
+                        <span className="doctor-profile-field-value">
+                          {doctor.license || 'Not provided'}
+                        </span>
+                      </div>
+
+                      <div className="doctor-profile-field-block">
+                        <span className="doctor-profile-field-caption">Issuing Body</span>
+                        <span className="doctor-profile-field-value">
+                          {doctor.issuingBody || 'Not provided'}
+                        </span>
+                      </div>
+
+                      <div className="doctor-profile-field-block">
+                        <span className="doctor-profile-field-caption">License Expiry Date</span>
+                        <span className="doctor-profile-field-value">
+                          {doctor.licenseExpiry || 'Not provided'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Row 3 (2 columns): Group NPI | EIN Number */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                      <div className="doctor-profile-field-block">
+                        <span className="doctor-profile-field-caption">Group NPI</span>
+                        <span className="doctor-profile-field-value">
+                          {doctor.groupNpi || 'Not provided'}
+                        </span>
+                      </div>
+
+                      <div className="doctor-profile-field-block">
+                        <span className="doctor-profile-field-caption">EIN Number</span>
+                        <span className="doctor-profile-field-value">
+                          {doctor.einNumber || 'Not provided'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Row 4: Education Credit */}
+                    <div className="mt-4">
+                      <div className="doctor-profile-field-block">
+                        <span className="doctor-profile-field-caption">Education Credit</span>
+                        <span className="doctor-profile-field-value">
+                          {doctor.educationCredit || 'Not provided'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
                   {/* Bento Row: Contact Info & Document Verification */}
                   <div className="doctor-profile-bento-row" data-node-id="20:3083">
                     {/* Card 4: Contact Information (Figma Node 20:3125) */}
@@ -758,18 +867,16 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
                       <div className="doctor-profile-docs-list" data-node-id="20:3165">
                         {attachedDocs && attachedDocs.length > 0 ? (
                           attachedDocs.map((doc: any, idx: number) => {
-                            const docTitle = doc.documentType
-                              ? doc.documentType.replace(/_/g, ' ')
-                              : 'Credential Document';
+                            const docTitle = doc.documentLabel || getDoctorDocumentLabel(doc.documentType);
                             return (
                               <div key={doc.id || idx} className="doctor-profile-doc-item">
                                 <div className="doctor-profile-doc-left">
                                   <div className="doctor-profile-doc-icon">
                                     <img
                                       src={
-                                        doc.documentType === 'GOVERNMENT_ID'
+                                        doc.documentType === 'GOVERNMENT_ID' || doc.documentType === 'NPDB_LETTERS_UPLOAD'
                                           ? iconIdentityDoc
-                                          : doc.documentType === 'AFFILIATION_LETTER'
+                                          : doc.documentType === 'AFFILIATION_LETTER' || doc.documentType === 'LICENSE_UPLOAD'
                                           ? iconAffiliationDoc
                                           : iconMedLicense
                                       }
@@ -785,13 +892,26 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
                                     )}
                                   </div>
                                 </div>
-                                <button
-                                  type="button"
-                                  className="doctor-profile-doc-view-btn"
-                                  onClick={() => setViewingDoc(doc)}
-                                >
-                                  {t('doctors.profile.documentVerification.view', 'View')}
-                                </button>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    className="doctor-profile-doc-view-btn"
+                                    onClick={() => setViewingDoc(doc)}
+                                  >
+                                    {t('doctors.profile.documentVerification.view', 'View')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDeletingDoc(doc);
+                                      setDeleteReason('');
+                                    }}
+                                    className="px-3 py-1.5 rounded-lg border border-[#ffdad6] text-[#ba1a1a] hover:bg-red-50 text-xs font-semibold transition-colors"
+                                    aria-label={`Delete ${docTitle}`}
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
                               </div>
                             );
                           })
@@ -889,6 +1009,52 @@ export const AdminDoctorProfile: React.FC<AdminDoctorProfileProps> = ({
             doctorName={doctor.name}
             onClose={() => setViewingDoc(null)}
           />
+
+          {deletingDoc && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" role="dialog" aria-modal="true">
+              <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl space-y-4">
+                <h3 className="text-lg font-bold text-[#191c1d]">Delete Document?</h3>
+                <p className="text-sm text-[#494552]">
+                  Are you sure you want to delete this uploaded document (<strong>{(deletingDoc.documentType || 'Credential').replace(/_/g, ' ')}</strong>)? This action cannot be undone.
+                </p>
+                {String(deletingDoc.verificationStatus || '').toUpperCase() === 'VERIFIED' && (
+                  <div className="space-y-1.5">
+                    <label className="block text-xs font-semibold text-[#191c1d]">
+                      Deletion Reason (Required for Verified Credential) *
+                    </label>
+                    <textarea
+                      value={deleteReason}
+                      onChange={(e) => setDeleteReason(e.target.value)}
+                      rows={3}
+                      placeholder="Explain why this verified credential document is being removed..."
+                      className="w-full rounded-xl border border-[#cbc4d4] px-3 py-2 text-sm focus:border-[#5b14b8] focus:outline-none"
+                    />
+                  </div>
+                )}
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeletingDoc(null);
+                      setDeleteReason('');
+                    }}
+                    disabled={deleteDocumentMutation.isPending}
+                    className="px-4 py-2 rounded-xl border border-[#cbc4d4] text-sm font-medium text-[#494552] hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmDeleteDocument}
+                    disabled={deleteDocumentMutation.isPending}
+                    className="px-4 py-2 rounded-xl bg-[#ba1a1a] text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-60"
+                  >
+                    {deleteDocumentMutation.isPending ? 'Deleting...' : 'Delete'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </>
       )}
 

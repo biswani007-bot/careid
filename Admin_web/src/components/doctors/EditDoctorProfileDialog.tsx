@@ -1,26 +1,32 @@
-import React, { useEffect, useId, useMemo } from 'react';
+import React, { useEffect, useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { X, FileEdit, AlertCircle, Loader2 } from 'lucide-react';
-import { type DoctorItem, type SpecialtyItem, useSpecialtiesQuery } from '../../services/doctorService';
+import { type DoctorItem } from '../../services/doctorService';
 import { useActiveClinicalPracticeTypesQuery } from '../../services/clinicalPracticeTypeService';
 import './DoctorActionDialogs.css';
 
 const editDoctorSchema = z.object({
   name: z.string().trim().min(2, 'Doctor name is required (at least 2 characters)'),
   clinicalPracticeType: z.string().trim().min(1, 'Clinical practice type is required'),
-  specialty: z.string().trim().min(2, 'Primary specialty is required'),
+  specialty: z.string().trim().optional(),
   subSpecialty: z.string().trim().optional(),
   hospital: z.string().trim().optional(),
   department: z.string().trim().optional(),
   medicalCouncilRegistration: z.string().trim().optional(),
-  licenseExpiry: z.string().trim().optional(),
+  licenseExpiry: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => !v || /^\d{4}-\d{2}-\d{2}$/.test(v), {
+      message: 'Please select a valid date',
+    }),
   experienceYears: z.string().trim().optional(),
-  email: z.string().trim().email('Please enter a valid email address'),
-  phone: z.string().trim().min(6, 'Please enter a valid mobile number'),
-  officeAddress: z.string().trim().optional(),
+  email: z.string().trim().optional(),
+  phone: z.string().trim().optional(),
+  officeAddress: z.string().trim().max(500, 'Office address must not exceed 500 characters').optional(),
 });
 
 export type EditDoctorFormData = z.infer<typeof editDoctorSchema>;
@@ -41,7 +47,6 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
   onSave,
 }) => {
   const { t } = useTranslation();
-  const { data: specialties = [] } = useSpecialtiesQuery();
   const {
     data: practiceTypes = [],
     isLoading: isPracticeTypesLoading,
@@ -64,8 +69,6 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
     register,
     handleSubmit,
     reset,
-    watch,
-    setValue,
     formState: { errors, isSubmitting },
   } = useForm<EditDoctorFormData>({
     resolver: zodResolver(editDoctorSchema),
@@ -85,38 +88,6 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
     },
   });
 
-  const selectedPracticeType = watch('clinicalPracticeType');
-  const filteredSpecialties = useMemo<SpecialtyItem[]>(() => {
-    if (!selectedPracticeType) return specialties;
-    const isVet =
-      selectedPracticeType === 'VETERINARY_MEDICINE' || selectedPracticeType === 'VETERINARY';
-    return (specialties as SpecialtyItem[]).filter((s: SpecialtyItem) => {
-      if (isVet) {
-        return (
-          s.clinicalPracticeType === 'VETERINARY_MEDICINE' ||
-          s.practiceType === 'VETERINARY' ||
-          s.code === 'VETERINARY_MEDICINE' ||
-          /veterinar/i.test(s.name)
-        );
-      }
-      return (
-        s.clinicalPracticeType === 'HUMAN_HEALTHCARE' ||
-        s.practiceType === 'HUMAN' ||
-        (!s.code?.includes('VET') && !/veterinar/i.test(s.name))
-      );
-    });
-  }, [specialties, selectedPracticeType]);
-
-  const currentSpecialty = watch('specialty');
-  useEffect(() => {
-    if (selectedPracticeType && currentSpecialty) {
-      const match = filteredSpecialties.some((s: SpecialtyItem) => s.name === currentSpecialty);
-      if (!match) {
-        setValue('specialty', '');
-      }
-    }
-  }, [selectedPracticeType, filteredSpecialties, currentSpecialty, setValue]);
-
   useEffect(() => {
     if (doctor) {
       let practiceType = 'HUMAN_HEALTHCARE';
@@ -132,6 +103,9 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
         practiceType = 'VETERINARY_MEDICINE';
       }
 
+      const rawExpiry = doctor.licenseExpiry ? String(doctor.licenseExpiry).slice(0, 10) : '';
+      const isoExpiry = /^\d{4}-\d{2}-\d{2}$/.test(rawExpiry) ? rawExpiry : '';
+
       reset({
         name: doctor.name || '',
         clinicalPracticeType: practiceType,
@@ -139,8 +113,8 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
         subSpecialty: doctor.subSpecialty || '',
         hospital: doctor.primaryFacility || doctor.hospital || '',
         department: doctor.department === '—' ? '' : doctor.department || '',
-        medicalCouncilRegistration: doctor.medicalCouncilRegistration || '',
-        licenseExpiry: doctor.licenseExpiry || '',
+        medicalCouncilRegistration: doctor.license || doctor.medicalCouncilRegistration || '',
+        licenseExpiry: isoExpiry,
         experienceYears: doctor.experienceYears ? String(doctor.experienceYears) : '',
         email: doctor.email || '',
         phone: doctor.phone || '',
@@ -176,18 +150,16 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
   };
 
   const onSubmit = (data: EditDoctorFormData) => {
+    // Only send editable fields — non-editable fields (specialty, subSpecialty,
+    // primaryFacility, department, email, phone) are preserved untouched.
     onSave({
       id: doctor.id,
       name: data.name,
       clinicalPracticeType: data.clinicalPracticeType,
-      specialty: data.specialty,
-      subSpecialty: data.subSpecialty,
-      department: data.department,
+      license: data.medicalCouncilRegistration,
       medicalCouncilRegistration: data.medicalCouncilRegistration,
       licenseExpiry: data.licenseExpiry,
       experienceYears: data.experienceYears,
-      email: data.email,
-      phone: data.phone,
       officeAddress: data.officeAddress,
     });
   };
@@ -316,33 +288,17 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
               <label htmlFor={specialtyId} className="doctor-edit-label">
                 Primary Specialty <span className="doctor-edit-required">*</span>
               </label>
-              <select
+              <input
                 id={specialtyId}
-                disabled={isBusy}
-                {...register('specialty')}
-                className={`doctor-edit-input ${errors.specialty ? 'has-error' : ''}`}
-              >
-                <option value="">Select Specialty</option>
-                {doctor.specialty && !filteredSpecialties.some((s: SpecialtyItem) => s.name === doctor.specialty) && (
-                  <option value={doctor.specialty}>{doctor.specialty} (Historical)</option>
-                )}
-                {filteredSpecialties
-                  .filter((s: SpecialtyItem) => s.isActive !== false)
-                  .map((s: SpecialtyItem) => (
-                    <option key={s.id || s.name} value={s.name}>
-                      {s.name}
-                    </option>
-                  ))}
-              </select>
-              {errors.specialty && (
-                <p className="doctor-edit-error-msg">
-                  <AlertCircle size={13} className="shrink-0" />
-                  <span>{errors.specialty.message}</span>
-                </p>
-              )}
+                type="text"
+                value={doctor.specialty || 'Not specified'}
+                disabled
+                readOnly
+                className="doctor-edit-input bg-slate-50 cursor-not-allowed opacity-90 text-slate-700 font-medium"
+              />
             </div>
 
-            {/* ROW 2: Sub-specialty (Left) | Primary Hospital (Right) */}
+            {/* ROW 2: Sub-specialty (Left) | Primary Facility (Right) */}
             <div className="doctor-edit-field">
               <label htmlFor={subSpecialtyId} className="doctor-edit-label">
                 Sub-specialty
@@ -350,10 +306,10 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
               <input
                 id={subSpecialtyId}
                 type="text"
-                placeholder="e.g. Interventional Cardiology"
-                disabled={isBusy}
-                {...register('subSpecialty')}
-                className="doctor-edit-input"
+                value={doctor.subSpecialty || 'Not specified'}
+                disabled
+                readOnly
+                className="doctor-edit-input bg-slate-50 cursor-not-allowed opacity-90 text-slate-700 font-medium"
               />
             </div>
 
@@ -374,7 +330,7 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
               </span>
             </div>
 
-            {/* ROW 3: Department (Left) | Medical Council Registration (Right) */}
+            {/* ROW 3: Department (Left) | License (Right) */}
             <div className="doctor-edit-field">
               <label htmlFor={departmentId} className="doctor-edit-label">
                 Department
@@ -382,21 +338,21 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
               <input
                 id={departmentId}
                 type="text"
-                placeholder="e.g. Cardiovascular Medicine"
-                disabled={isBusy}
-                {...register('department')}
-                className="doctor-edit-input"
+                value={doctor.department && doctor.department !== '—' ? doctor.department : 'Not specified'}
+                disabled
+                readOnly
+                className="doctor-edit-input bg-slate-50 cursor-not-allowed opacity-90 text-slate-700 font-medium"
               />
             </div>
 
             <div className="doctor-edit-field">
               <label htmlFor={regId} className="doctor-edit-label">
-                Medical Council Registration
+                License
               </label>
               <input
                 id={regId}
                 type="text"
-                placeholder="e.g. Reg. 882910-US"
+                placeholder="e.g. MD-119284"
                 disabled={isBusy}
                 {...register('medicalCouncilRegistration')}
                 className="doctor-edit-input"
@@ -410,12 +366,17 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
               </label>
               <input
                 id={expiryId}
-                type="text"
-                placeholder="e.g. Oct 2026"
+                type="date"
                 disabled={isBusy}
                 {...register('licenseExpiry')}
-                className="doctor-edit-input"
+                className={`doctor-edit-input ${errors.licenseExpiry ? 'has-error' : ''}`}
               />
+              {errors.licenseExpiry && (
+                <p className="doctor-edit-error-msg">
+                  <AlertCircle size={13} className="shrink-0" />
+                  <span>{errors.licenseExpiry.message}</span>
+                </p>
+              )}
             </div>
 
             <div className="doctor-edit-field">
@@ -440,17 +401,11 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
               <input
                 id={emailId}
                 type="email"
-                placeholder="e.g. dr.jenkins@hospital.org"
-                disabled={isBusy}
-                {...register('email')}
-                className={`doctor-edit-input ${errors.email ? 'has-error' : ''}`}
+                value={doctor.email || 'Not provided'}
+                disabled
+                readOnly
+                className="doctor-edit-input bg-slate-50 cursor-not-allowed opacity-90 text-slate-700 font-medium"
               />
-              {errors.email && (
-                <p className="doctor-edit-error-msg">
-                  <AlertCircle size={13} className="shrink-0" />
-                  <span>{errors.email.message}</span>
-                </p>
-              )}
             </div>
 
             <div className="doctor-edit-field">
@@ -460,17 +415,11 @@ export const EditDoctorProfileDialog: React.FC<EditDoctorProfileDialogProps> = (
               <input
                 id={phoneId}
                 type="tel"
-                placeholder="e.g. +1 555-019-2834"
-                disabled={isBusy}
-                {...register('phone')}
-                className={`doctor-edit-input ${errors.phone ? 'has-error' : ''}`}
+                value={doctor.phone || 'Not provided'}
+                disabled
+                readOnly
+                className="doctor-edit-input bg-slate-50 cursor-not-allowed opacity-90 text-slate-700 font-medium"
               />
-              {errors.phone && (
-                <p className="doctor-edit-error-msg">
-                  <AlertCircle size={13} className="shrink-0" />
-                  <span>{errors.phone.message}</span>
-                </p>
-              )}
             </div>
 
             {/* ROW 6: Office Address — Full Width */}

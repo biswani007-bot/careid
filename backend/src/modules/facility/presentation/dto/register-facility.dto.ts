@@ -102,6 +102,11 @@ export class RegisterFacilityDto {
   @IsString()
   email?: string;
 
+  @ApiProperty({ example: 'admin@hospital.org', required: false, description: 'Dedicated Facility Admin Login Email for Email OTP login' })
+  @IsOptional()
+  @IsString()
+  adminLoginEmail?: string;
+
   @ApiProperty({ example: 'https://shaukatkhanum.org.pk', required: false })
   @IsOptional()
   @IsString()

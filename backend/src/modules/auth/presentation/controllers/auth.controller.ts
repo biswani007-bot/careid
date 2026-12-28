@@ -126,6 +126,44 @@ export class AuthController {
   }
 
   @HttpCode(HttpStatus.OK)
+  @Post('facility-admin/email-otp/request')
+  @ApiOperation({ summary: 'Request Facility Admin Login Email OTP via Brevo' })
+  @SwaggerResponse({ status: 200, description: 'Facility Admin Email OTP challenge generated', type: RequestEmailOtpResponseDto })
+  async requestFacilityAdminEmailOtp(@Req() req: any, @Body() dto: RequestEmailOtpDto): Promise<RequestEmailOtpResponseDto> {
+    const ipAddress = req.ip || '';
+    return this.authService.requestEmailOtp(
+      { ...dto, purpose: 'FACILITY_ADMIN_LOGIN', role: 'FACILITY_ADMIN' },
+      String(ipAddress),
+    );
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('facility-admin/email-otp/verify')
+  @ApiOperation({ summary: 'Verify Facility Admin Login Email OTP & issue JWT pair' })
+  @SwaggerResponse({ status: 200, description: 'Facility Admin Email OTP verified, JWT pair issued', type: VerifyOtpResponseDto })
+  async verifyFacilityAdminEmailOtp(@Req() req: any, @Body() dto: VerifyEmailOtpDto): Promise<VerifyOtpResponseDto> {
+    const ipAddress = req.ip || '';
+    const userAgent = req.headers['user-agent'] || '';
+    return this.authService.verifyEmailOtp(
+      { ...dto, purpose: 'FACILITY_ADMIN_LOGIN', role: 'FACILITY_ADMIN' },
+      String(ipAddress),
+      String(userAgent),
+    );
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('facility-admin/email-otp/resend')
+  @ApiOperation({ summary: 'Resend Facility Admin Login Email OTP via Brevo' })
+  @SwaggerResponse({ status: 200, description: 'Facility Admin Email OTP resent', type: RequestEmailOtpResponseDto })
+  async resendFacilityAdminEmailOtp(@Req() req: any, @Body() dto: ResendEmailOtpDto): Promise<RequestEmailOtpResponseDto> {
+    const ipAddress = req.ip || '';
+    return this.authService.resendEmailOtp(
+      { ...dto, purpose: 'FACILITY_ADMIN_LOGIN' },
+      String(ipAddress),
+    );
+  }
+
+  @HttpCode(HttpStatus.OK)
   @Post('otp/request')
   @ApiOperation({ summary: 'Request Phone OTP' })
   @SwaggerResponse({ status: 200, description: 'OTP challenge generated', type: RequestOtpResponseDto })

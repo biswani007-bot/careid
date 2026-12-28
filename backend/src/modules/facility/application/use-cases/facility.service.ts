@@ -53,6 +53,7 @@ export class FacilityService {
       phone: f.phone,
       emergencyPhone: f.emergencyPhone || undefined,
       email: f.email || undefined,
+      adminLoginEmail: f.adminLoginEmail || undefined,
       website: f.website || undefined,
       profilePhotoUrl: f.profilePhotoUrl || undefined,
       verificationStatus: f.verificationStatus,
@@ -126,10 +127,105 @@ export class FacilityService {
 
   // ─── Registration & Profile Management ────────────────────────────────────
 
+  private async ensureFacilityAdminUser(rawEmail?: string | null, excludeFacilityId?: string) {
+    const email = (rawEmail || '').trim().toLowerCase();
+    if (!email) return;
+    const prisma = (this.repository as any).db || (this.repository as any).prisma;
+    if (!prisma?.user || !prisma?.role || !prisma?.userRole) return;
+
+    // Prevent two active facilities from sharing the same Facility Admin Login Email.
+    if (prisma.facility?.findFirst) {
+      const conflictFac = await prisma.facility.findFirst({
+        where: {
+          isDeleted: false,
+          adminLoginEmail: { equals: email, mode: 'insensitive' },
+          ...(excludeFacilityId ? { id: { not: excludeFacilityId } } : {}),
+        },
+        select: { id: true, name: true },
+      });
+      if (conflictFac) {
+        throw new ConflictException(
+          `This Facility Admin Login Email is already assigned to facility "${conflictFac.name}".`,
+        );
+      }
+    }
+
+    const execute = async (tx: any) => {
+      // Case-insensitive lookup to prevent duplicate accounts for the same email.
+      let user = await tx.user.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' } },
+      });
+
+      if (user) {
+        const existingRoles = tx.userRole.findMany
+          ? await tx.userRole.findMany({
+              where: { userId: user.id },
+              include: { role: { select: { name: true } } },
+            })
+          : [];
+        const roleNames: string[] = existingRoles
+          .map((ur: any) => String(ur.role?.name || '').toUpperCase())
+          .filter(Boolean);
+
+        if (roleNames.includes('SUPER_ADMIN') || roleNames.includes('ADMIN')) {
+          throw new ConflictException(
+            'This email belongs to a Super Admin/Admin account and cannot be assigned as a Facility Admin login email.',
+          );
+        }
+      } else {
+        user = await tx.user.create({
+          data: {
+            email,
+            phone: `fa:${email}`,
+            status: 'ACTIVE',
+          },
+        });
+      }
+
+      let role = await tx.role.findFirst({ where: { name: 'FACILITY_ADMIN' } });
+      if (!role) {
+        role = await tx.role.create({
+          data: { name: 'FACILITY_ADMIN', description: 'Facility Administrator' },
+        });
+      }
+      const existingRole = await tx.userRole.findFirst({
+        where: { userId: user.id, roleId: role.id },
+      });
+      if (!existingRole) {
+        await tx.userRole.create({
+          data: { userId: user.id, roleId: role.id },
+        });
+      }
+    };
+
+    try {
+      if (typeof prisma.$transaction === 'function') {
+        await prisma.$transaction(execute);
+      } else {
+        await execute(prisma);
+      }
+    } catch (err: any) {
+      if (err instanceof ConflictException) throw err;
+      if (err?.code === 'P2002') {
+        // Concurrent request created the user/role first — retry link check once cleanly.
+        const existing = await prisma.user.findFirst({
+          where: { email: { equals: email, mode: 'insensitive' } },
+        });
+        if (!existing) throw err;
+        return;
+      }
+      this.logger.warn({ msg: 'Facility Admin user provisioning skipped', err });
+    }
+  }
+
   async registerFacility(userId: string, dto: RegisterFacilityDto): Promise<FacilityFullResponseDto> {
     const regDup = await this.repository.findFacilityByRegistrationNumber(dto.registrationNumber);
     if (regDup) {
       throw new ConflictException('Facility registration number already registered');
+    }
+
+    if (dto.adminLoginEmail) {
+      await this.ensureFacilityAdminUser(dto.adminLoginEmail);
     }
 
     const created = await this.repository.createFacility({
@@ -192,6 +288,10 @@ export class FacilityService {
           throw new ForbiddenException('You are not authorized to update details for a facility you are not affiliated with');
         }
       }
+    }
+
+    if (dto.adminLoginEmail !== undefined && dto.adminLoginEmail) {
+      await this.ensureFacilityAdminUser(dto.adminLoginEmail, id);
     }
 
     const updated = await this.repository.updateFacility(id, dto);

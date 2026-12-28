@@ -50,6 +50,22 @@ import { Logger } from 'nestjs-pino';
 import { DoctorPatientAccessService } from '../services/doctor-patient-access.service';
 import { ClinicalSubjectScopeService } from '@common/services/clinical-subject-scope.service';
 
+const DOCTOR_DOCUMENT_LABELS: Record<string, string> = {
+  CERTIFICATION_UPLOAD: 'Certification Upload',
+  NPDB_LETTERS_UPLOAD: 'NPDB Letters Upload',
+  LICENSE_UPLOAD: 'License Upload',
+  MEDICAL_LICENSE: 'Certification Upload',
+  GOVERNMENT_ID: 'NPDB Letters Upload',
+  AFFILIATION_LETTER: 'License Upload',
+  DEGREE_CERTIFICATE: 'Degree Certificate',
+  BOARD_CERTIFICATE: 'Board Certificate',
+};
+
+export function getDoctorDocumentLabel(documentType?: string | null): string {
+  const key = (documentType || '').trim().toUpperCase();
+  return DOCTOR_DOCUMENT_LABELS[key] || key || 'Document';
+}
+
 @Injectable()
 export class DoctorService {
   constructor(
@@ -94,6 +110,14 @@ export class DoctorService {
       servicesOffered: d.servicesOffered || [],
       languagesSpoken: d.languagesSpoken || [],
       emergencyPhone: d.emergencyPhone || undefined,
+      officeAddress: d.officeAddress || undefined,
+      deaLicense: d.deaLicense || undefined,
+      educationCredit: d.educationCredit || undefined,
+      certificationsText: d.certificationsText || undefined,
+      npdbLetters: d.npdbLetters || undefined,
+      personalNpi: d.personalNpi || undefined,
+      groupNpi: d.groupNpi || undefined,
+      einNumber: d.einNumber || undefined,
       isDeleted: d.isDeleted,
       qualifications: d.qualifications?.map((q: any) => ({
         id: q.id,
@@ -123,6 +147,7 @@ export class DoctorService {
       documents: d.documents?.map((doc: any) => ({
         id: doc.id,
         documentType: doc.documentType,
+        documentLabel: getDoctorDocumentLabel(doc.documentType),
         medicalAttachmentId: doc.medicalAttachmentId || undefined,
         verificationStatus: doc.verificationStatus,
         fileName: doc.medicalAttachment?.originalName || doc.fileName || undefined,
@@ -209,6 +234,40 @@ export class DoctorService {
       throw new ConflictException('Medical license number already registered');
     }
 
+    const deaTrimmed = typeof dto.deaLicense === 'string' ? dto.deaLicense.trim() : '';
+    if (!deaTrimmed) {
+      throw new BadRequestException('DEA is required');
+    }
+    const personalNpiRaw = typeof dto.personalNpi === 'string' ? dto.personalNpi.trim() : '';
+    if (!personalNpiRaw) {
+      throw new BadRequestException('Personal NPI is required');
+    }
+    const personalNpiDigits = personalNpiRaw.replace(/\D/g, '');
+    if (personalNpiDigits.length !== 10 || personalNpiRaw.replace(/[\s-]/g, '') !== personalNpiDigits) {
+      throw new BadRequestException('Personal NPI must be a 10-digit number');
+    }
+
+    let normalizedGroupNpi: string | null = null;
+    if (dto.groupNpi !== undefined && dto.groupNpi !== null && String(dto.groupNpi).trim() !== '') {
+      const groupNpiRaw = String(dto.groupNpi).trim();
+      const groupNpiDigits = groupNpiRaw.replace(/\D/g, '');
+      if (groupNpiDigits.length !== 10 || groupNpiRaw.replace(/[\s-]/g, '') !== groupNpiDigits) {
+        throw new BadRequestException('Group NPI must be a 10-digit number');
+      }
+      normalizedGroupNpi = groupNpiDigits;
+    }
+
+    let normalizedEin: string | null = null;
+    if (dto.einNumber !== undefined && dto.einNumber !== null && String(dto.einNumber).trim() !== '') {
+      const cleanedEin = String(dto.einNumber).trim().replace(/\s+/g, '');
+      if (!/^\d{2}-?\d{7}$/.test(cleanedEin)) {
+        throw new BadRequestException('EIN Number must follow XX-XXXXXXX (9 digits) format');
+      }
+      normalizedEin = cleanedEin.includes('-')
+        ? cleanedEin
+        : `${cleanedEin.slice(0, 2)}-${cleanedEin.slice(2)}`;
+    }
+
     const {
       firstName: _firstName,
       lastName: _lastName,
@@ -224,6 +283,10 @@ export class DoctorService {
 
     const created = await this.repository.createDoctor({
       ...doctorDto,
+      deaLicense: deaTrimmed,
+      personalNpi: personalNpiDigits,
+      groupNpi: normalizedGroupNpi,
+      einNumber: normalizedEin,
       registrationExpiryDate:
         (doctorDto as any).registrationExpiryDate || licenseExpiryDate || undefined,
       secondarySpecializations:
@@ -413,6 +476,25 @@ export class DoctorService {
     const doctor = await this.repository.findDoctorById(id);
     if (!doctor) throw new NotFoundException('Doctor profile not found');
 
+    // Enforce strict post-registration credential ownership:
+    // Neither Admin nor callers via PUT /doctors/:id may modify doctor-managed Professional Credentials.
+    const doctorOnlyCredentialFields = [
+      'deaLicense',
+      'educationCredit',
+      'certificationsText',
+      'npdbLetters',
+      'personalNpi',
+      'groupNpi',
+      'einNumber',
+    ];
+    for (const field of doctorOnlyCredentialFields) {
+      if ((dto as any)[field] !== undefined) {
+        throw new ForbiddenException(
+          'Professional credentials can only be updated by the authenticated doctor via PATCH /doctors/me/professional-credentials',
+        );
+      }
+    }
+
     if (caller) {
       const isSuperAdmin = caller.roles?.includes('SUPER_ADMIN');
       const isAdmin = caller.roles?.includes('ADMIN');
@@ -480,7 +562,21 @@ export class DoctorService {
       }
     }
 
-    const updated = await this.repository.updateDoctor(id, dto);
+    const updatePayload: any = { ...dto };
+    if (updatePayload.registrationExpiryDate === undefined && updatePayload.licenseExpiryDate !== undefined) {
+      updatePayload.registrationExpiryDate = updatePayload.licenseExpiryDate;
+    }
+    delete updatePayload.licenseExpiryDate;
+
+    if (updatePayload.officeAddress !== undefined && updatePayload.officeAddress !== null) {
+      const trimmedAddr = String(updatePayload.officeAddress).trim();
+      if (trimmedAddr.length > 500) {
+        throw new BadRequestException('officeAddress must not exceed 500 characters');
+      }
+      updatePayload.officeAddress = trimmedAddr.length > 0 ? trimmedAddr : null;
+    }
+
+    const updated = await this.repository.updateDoctor(id, updatePayload);
 
     await this.repository.createAuditLog({
       doctorProfileId: id,
@@ -488,6 +584,92 @@ export class DoctorService {
       performedBy: caller?.userId,
       details: 'Updated master doctor profile details',
     });
+
+    return this.mapDoctor(updated);
+  }
+
+  async updateMyProfessionalCredentials(
+    userId: string,
+    dto: {
+      deaLicense?: string | null;
+      educationCredit?: string | null;
+      certificationsText?: string | null;
+      npdbLetters?: string | null;
+      personalNpi?: string | null;
+      groupNpi?: string | null;
+      einNumber?: string | null;
+    },
+  ): Promise<DoctorProfileFullResponseDto> {
+    const doctor = await this.repository.findProfileByUserId(userId);
+    if (!doctor) throw new NotFoundException('Doctor profile not found');
+
+    const normalized: Record<string, string | null | undefined> = {};
+    const fieldRules: Array<{ key: keyof typeof dto; label: string; maxLen: number; required?: boolean }> = [
+      { key: 'deaLicense', label: 'DEA', maxLen: 64, required: true },
+      { key: 'personalNpi', label: 'Personal NPI', maxLen: 32, required: true },
+      { key: 'groupNpi', label: 'Group NPI', maxLen: 32 },
+      { key: 'einNumber', label: 'EIN Number', maxLen: 32 },
+      { key: 'educationCredit', label: 'Education Credit', maxLen: 120 },
+      { key: 'certificationsText', label: 'Certifications', maxLen: 1000 },
+      { key: 'npdbLetters', label: 'NPDB: Letters', maxLen: 500 },
+    ];
+    const updatedKeys: string[] = [];
+
+    for (const rule of fieldRules) {
+      if (dto[rule.key] !== undefined) {
+        const raw = dto[rule.key];
+        const trimmed = raw === null ? '' : String(raw).trim();
+        if (rule.required && trimmed.length === 0) {
+          throw new BadRequestException(`${rule.label} is required`);
+        }
+        if (trimmed.length > rule.maxLen) {
+          throw new BadRequestException(`${rule.label} must not exceed ${rule.maxLen} characters`);
+        }
+        normalized[rule.key] = trimmed.length > 0 ? trimmed : null;
+        updatedKeys.push(rule.label);
+      }
+    }
+
+    if (normalized.personalNpi) {
+      const digitsOnly = normalized.personalNpi.replace(/\D/g, '');
+      if (digitsOnly.length !== 10 || normalized.personalNpi.replace(/[\s-]/g, '') !== digitsOnly) {
+        throw new BadRequestException('Personal NPI must be a 10-digit number');
+      }
+      normalized.personalNpi = digitsOnly;
+    }
+
+    if (normalized.groupNpi) {
+      const digitsOnly = normalized.groupNpi.replace(/\D/g, '');
+      if (digitsOnly.length !== 10 || normalized.groupNpi.replace(/[\s-]/g, '') !== digitsOnly) {
+        throw new BadRequestException('Group NPI must be a 10-digit number');
+      }
+      normalized.groupNpi = digitsOnly;
+    }
+
+    if (normalized.einNumber) {
+      const cleaned = normalized.einNumber.replace(/\s+/g, '');
+      if (!/^\d{2}-?\d{7}$/.test(cleaned)) {
+        throw new BadRequestException('EIN Number must follow XX-XXXXXXX (9 digits) format');
+      }
+      normalized.einNumber = cleaned.includes('-')
+        ? cleaned
+        : `${cleaned.slice(0, 2)}-${cleaned.slice(2)}`;
+    }
+
+    const updated = typeof this.repository.updateProfessionalCredentials === 'function'
+      ? await this.repository.updateProfessionalCredentials(doctor.id, normalized)
+      : await this.repository.updateDoctor(doctor.id, normalized);
+
+    // Log ONLY field labels updated — NEVER log sensitive credential values.
+    if (updatedKeys.length > 0) {
+      await this.repository.createHistory(doctor.id, {
+        action: 'PROFESSIONAL_CREDENTIALS_UPDATED',
+        previousStatus: doctor.verificationStatus,
+        newStatus: doctor.verificationStatus,
+        reason: `Updated fields: ${updatedKeys.join(', ')}`,
+        performedBy: userId,
+      });
+    }
 
     return this.mapDoctor(updated);
   }
@@ -801,6 +983,7 @@ export class DoctorService {
     return {
       id: doc.id,
       documentType: doc.documentType,
+      documentLabel: getDoctorDocumentLabel(doc.documentType),
       medicalAttachmentId: doc.medicalAttachmentId || undefined,
       verificationStatus: doc.verificationStatus,
       createdAt: doc.createdAt.toISOString(),
@@ -839,6 +1022,7 @@ export class DoctorService {
       return {
         id: d.id,
         documentType: d.documentType,
+        documentLabel: getDoctorDocumentLabel(d.documentType),
         medicalAttachmentId: d.medicalAttachmentId || undefined,
         verificationStatus: d.verificationStatus,
         fileName,
@@ -873,13 +1057,18 @@ export class DoctorService {
     }
 
     const allowedDocTypes = [
+      // Current canonical Professional Documents (Optional) slots
+      'CERTIFICATION_UPLOAD',
+      'NPDB_LETTERS_UPLOAD',
+      'LICENSE_UPLOAD',
+      // Legacy document types retained for full backward compatibility
       'MEDICAL_LICENSE',
       'DEGREE_CERTIFICATE',
       'GOVERNMENT_ID',
       'BOARD_CERTIFICATE',
       'AFFILIATION_LETTER',
     ];
-    const documentType = (documentTypeInput || 'MEDICAL_LICENSE').trim().toUpperCase();
+    const documentType = (documentTypeInput || 'LICENSE_UPLOAD').trim().toUpperCase();
     if (!allowedDocTypes.includes(documentType)) {
       throw new BadRequestException(`Invalid documentType. Allowed: ${allowedDocTypes.join(', ')}`);
     }
@@ -924,6 +1113,7 @@ export class DoctorService {
     return {
       id: doc.id,
       documentType: doc.documentType,
+      documentLabel: getDoctorDocumentLabel(doc.documentType),
       medicalAttachmentId: doc.medicalAttachmentId || undefined,
       verificationStatus: doc.verificationStatus,
       fileName: safeOriginalName,
@@ -986,6 +1176,120 @@ export class DoctorService {
     }
 
     throw new NotFoundException('Document file not found');
+  }
+
+  async deleteDocument(
+    callerUserId: string,
+    roles: string[],
+    id: string,
+    docId: string,
+    reason?: string,
+  ): Promise<{
+    success: boolean;
+    id: string;
+    doctorProfileId: string;
+    documentType: string;
+    deletedFile: boolean;
+    sharedAttachmentPreserved: boolean;
+  }> {
+    const doctor = await this.repository.findDoctorById(id);
+    if (!doctor) throw new NotFoundException('Doctor profile not found');
+
+    const isAdmin = roles.some((r) => r === 'ADMIN' || r === 'SUPER_ADMIN');
+    if (!isAdmin && doctor.userId !== callerUserId) {
+      throw new ForbiddenException('You can only delete credential documents for your own profile');
+    }
+
+    // Retrieve exact document and verify relationship to the requested doctor
+    let doc: any = null;
+    if (typeof this.repository.findDocumentById === 'function') {
+      doc = await this.repository.findDocumentById(docId);
+    } else {
+      const docs = await this.repository.findDocumentsByDoctorId(id);
+      doc = docs.find((d) => d.id === docId) || null;
+    }
+
+    if (!doc || doc.doctorProfileId !== id) {
+      throw new NotFoundException('Document not found for this doctor profile');
+    }
+
+    const previousStatus = String(doc.verificationStatus || 'PENDING').toUpperCase();
+    const trimmedReason = reason?.trim() || undefined;
+
+    // Verified document protection: only ADMIN/SUPER_ADMIN with an explicit reason
+    if (previousStatus === 'VERIFIED') {
+      if (!isAdmin) {
+        throw new ForbiddenException(
+          'Verified credential documents cannot be deleted directly by a doctor. Please contact an administrator.',
+        );
+      }
+      if (!trimmedReason) {
+        throw new BadRequestException(
+          'A deletion reason is required to delete a verified credential document.',
+        );
+      }
+    }
+
+    // Record audit event (and verification history when deleting a verified credential)
+    await this.repository.createAuditLog({
+      doctorProfileId: id,
+      action: previousStatus === 'VERIFIED' ? 'VERIFIED_DOCUMENT_DELETED' : 'DOCUMENT_DELETED',
+      performedBy: callerUserId,
+      details: `Deleted ${doc.documentType} document (${doc.id}, previousStatus=${previousStatus})${trimmedReason ? ` — Reason: ${trimmedReason}` : ''}`,
+    });
+
+    if (previousStatus === 'VERIFIED') {
+      await this.repository.createHistory(id, {
+        action: 'DOCUMENT_DELETED',
+        previousStatus: doctor.verificationStatus,
+        newStatus: doctor.verificationStatus,
+        reason: `Verified document ${doc.documentType} (${doc.id}) removed by admin: ${trimmedReason}`,
+        performedBy: callerUserId,
+      });
+    }
+
+    // Delete only the DoctorDocument DB row — never delete shared MedicalAttachment rows
+    if (typeof this.repository.deleteDocument === 'function') {
+      await this.repository.deleteDocument(docId);
+    } else {
+      const prisma = (this.repository as any).db;
+      if (prisma?.doctorDocument?.delete) {
+        await prisma.doctorDocument.delete({ where: { id: docId } });
+      }
+    }
+
+    // Safely unlink ONLY the private disk file inside data/uploads/doctor-documents/<doctorId>/<docId>_*
+    let deletedFile = false;
+    const baseRoot = path.resolve(process.cwd(), 'data', 'uploads', 'doctor-documents');
+    const uploadDir = path.resolve(baseRoot, id);
+    if (uploadDir.startsWith(baseRoot + path.sep) && fs.existsSync(uploadDir)) {
+      const matched = fs.readdirSync(uploadDir).filter((f) => f.startsWith(`${docId}_`));
+      for (const fileName of matched) {
+        const candidatePath = path.resolve(uploadDir, fileName);
+        if (candidatePath.startsWith(uploadDir + path.sep)) {
+          try {
+            fs.unlinkSync(candidatePath);
+            deletedFile = true;
+          } catch (unlinkErr) {
+            this.logger.warn({
+              msg: 'Private doctor document file unlink skipped',
+              docId,
+              doctorId: id,
+              err: (unlinkErr as Error)?.message,
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      success: true,
+      id: doc.id,
+      doctorProfileId: id,
+      documentType: doc.documentType,
+      deletedFile,
+      sharedAttachmentPreserved: Boolean(doc.medicalAttachmentId),
+    };
   }
 
   async generateQr(userId: string, id: string): Promise<{ doctorId: string; qrToken: string }> {
@@ -1263,8 +1567,15 @@ export class DoctorService {
       ? mappedPairs.filter((p) => this.isVeterinaryClinicalRecord(p.raw, p.mapped))
       : mappedPairs.filter((p) => !this.isVeterinaryClinicalRecord(p.raw, p.mapped));
 
+    const recordsToMap = scopedPairs.map((p) => p.raw);
+    await this.attachOcrMetadataToRecords(recordsToMap);
+    const enrichedPairs = scopedPairs.map((p) => ({
+      raw: p.raw,
+      mapped: this.mapMedicalRecord(p.raw),
+    }));
+
     if (normalizedCategory) {
-      const filtered = scopedPairs
+      const filtered = enrichedPairs
         .filter((p) => this.matchesCategoryFilter(p.mapped, p.raw, normalizedCategory))
         .map((p) => p.mapped);
       const total = filtered.length;
@@ -1279,7 +1590,7 @@ export class DoctorService {
     const adjustedTotal = Math.max(0, result.total - excludedCount);
 
     return {
-      data: scopedPairs.map((p) => p.mapped),
+      data: enrichedPairs.map((p) => p.mapped),
       meta: buildPaginationMeta(adjustedTotal, page, limit),
     };
   }
@@ -1699,6 +2010,73 @@ export class DoctorService {
     }
   }
 
+  private async attachOcrMetadataToRecords(records: any[], dbOverride?: any): Promise<void> {
+    const db = dbOverride || (this.repository as any)?.db;
+    if (!db?.oCRJob?.findMany || !Array.isArray(records) || records.length === 0) return;
+
+    const attIds = records
+      .flatMap((r: any) => (Array.isArray(r?.attachments) ? r.attachments : []))
+      .map((a: any) => a?.id)
+      .filter((id: any): id is string => typeof id === 'string' && id.length > 0);
+    if (attIds.length === 0) return;
+
+    const jobs = await db.oCRJob.findMany({
+      where: { medicalAttachmentId: { in: attIds }, isDeleted: false },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        pages: { orderBy: { pageNumber: 'asc' } },
+        extractedFields: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+
+    const ocrByAttId = new Map<string, any>();
+    for (const j of jobs || []) {
+      if (!j?.medicalAttachmentId || ocrByAttId.has(j.medicalAttachmentId)) continue;
+      const ocrText = Array.isArray(j.pages)
+        ? j.pages
+            .map((p: any) => (typeof p?.rawText === 'string' ? p.rawText.trim() : ''))
+            .filter(Boolean)
+            .join('\n\n')
+        : '';
+      const extractedFields = Array.isArray(j.extractedFields)
+        ? j.extractedFields.map((f: any) => ({
+            id: f.id,
+            fieldName: String(f.fieldName || ''),
+            fieldValue: String(f.fieldValue ?? ''),
+            confidence: typeof f.confidence === 'number' ? f.confidence : null,
+            validationStatus: f.validationStatus ? String(f.validationStatus) : null,
+            requiresReview: Boolean(f.requiresReview),
+          }))
+        : [];
+      ocrByAttId.set(j.medicalAttachmentId, {
+        ...j,
+        ocrJobId: j.id,
+        ocrStatus: String(j.status || 'COMPLETED'),
+        ocrText: ocrText || null,
+        ocrConfidence: typeof j.overallConfidence === 'number' ? j.overallConfidence : null,
+        ocrDocumentType: j.documentType ? String(j.documentType) : null,
+        extractedFields,
+      });
+    }
+
+    for (const r of records) {
+      let primaryMeta: any = null;
+      for (const a of Array.isArray(r?.attachments) ? r.attachments : []) {
+        const meta = a?.id ? ocrByAttId.get(a.id) : undefined;
+        if (meta) {
+          a.ocrJobs = [meta];
+          a._ocrMeta = meta;
+          if (!primaryMeta) {
+            primaryMeta = meta;
+          }
+        }
+      }
+      if (primaryMeta) {
+        r._ocrMeta = primaryMeta;
+      }
+    }
+  }
+
   private mapMedicalRecord(r: any): MedicalRecordResponseDto {
     const toSafeIso = (d: any, fallback = new Date().toISOString()): string => {
       if (!d) return fallback;
@@ -1760,7 +2138,7 @@ export class DoctorService {
         createdAt: toSafeIso(add.createdAt),
       })),
       attachments: (Array.isArray(r.attachments) ? r.attachments : []).map((a: any) => {
-        const latestOcr = Array.isArray(a.ocrJobs) && a.ocrJobs.length > 0 ? a.ocrJobs[0] : null;
+        const latestOcr = a._ocrMeta || (Array.isArray(a.ocrJobs) && a.ocrJobs.length > 0 ? a.ocrJobs[0] : null);
         return {
           id: a.id,
           medicalRecordId: a.medicalRecordId || undefined,
@@ -1777,14 +2155,27 @@ export class DoctorService {
           isDeleted: Boolean(a.isDeleted),
           virusScanStatus: a.virusScanStatus,
           ...(latestOcr ? {
-            ocrStatus: latestOcr.status,
-            ocrConfidence: latestOcr.overallConfidence ?? undefined,
-            ocrDocumentType: latestOcr.documentType ?? undefined,
+            ocrJobId: latestOcr.ocrJobId || latestOcr.id || undefined,
+            ocrStatus: latestOcr.ocrStatus || latestOcr.status || undefined,
+            ocrText: latestOcr.ocrText || undefined,
+            ocrConfidence: latestOcr.ocrConfidence ?? latestOcr.overallConfidence ?? undefined,
+            ocrDocumentType: latestOcr.ocrDocumentType || latestOcr.documentType || undefined,
+            ocrExtractedFields: Array.isArray(latestOcr.extractedFields)
+              ? latestOcr.extractedFields
+              : undefined,
           } : {}),
           createdAt: toSafeIso(a.createdAt),
           updatedAt: toSafeIso(a.updatedAt),
         };
       }),
+      ocrJobId: r._ocrMeta?.ocrJobId || r._ocrMeta?.id || undefined,
+      ocrStatus: r._ocrMeta?.ocrStatus || r._ocrMeta?.status || undefined,
+      ocrText: r._ocrMeta?.ocrText || undefined,
+      ocrConfidence: r._ocrMeta?.ocrConfidence ?? r._ocrMeta?.overallConfidence ?? undefined,
+      ocrDocumentType: r._ocrMeta?.ocrDocumentType || r._ocrMeta?.documentType || undefined,
+      ocrExtractedFields: Array.isArray(r._ocrMeta?.extractedFields)
+        ? r._ocrMeta.extractedFields
+        : undefined,
       createdAt: toSafeIso(r.createdAt),
       updatedAt: toSafeIso(r.updatedAt),
     };
@@ -2389,6 +2780,9 @@ export class DoctorService {
       include: {
         encounters: true,
         diagnoses: true,
+        vitalSigns: true,
+        procedures: true,
+        addenda: { orderBy: { createdAt: 'asc' } },
         attachments: {
           where: { isDeleted: false, patientProfileId: fm.patientProfileId, familyMemberId: fm.id },
         },
@@ -2402,26 +2796,7 @@ export class DoctorService {
     const total = permittedRows.length;
     const rows = permittedRows.slice((page - 1) * limit, (page - 1) * limit + limit);
 
-    const attIds = (rows || []).flatMap((r: any) => (r.attachments || []).map((a: any) => a.id)).filter(Boolean);
-    const ocrByAttId = new Map<string, any>();
-    if (attIds.length > 0 && db.oCRJob?.findMany) {
-      const jobs = await db.oCRJob.findMany({
-        where: { medicalAttachmentId: { in: attIds }, isDeleted: false },
-        orderBy: { createdAt: 'desc' },
-        select: { id: true, medicalAttachmentId: true, status: true, overallConfidence: true, documentType: true, completedAt: true },
-      });
-      for (const j of jobs || []) {
-        if (j.medicalAttachmentId && !ocrByAttId.has(j.medicalAttachmentId)) {
-          ocrByAttId.set(j.medicalAttachmentId, j);
-        }
-      }
-    }
-    for (const r of rows || []) {
-      for (const a of r.attachments || []) {
-        const job = ocrByAttId.get(a.id);
-        if (job) a.ocrJobs = [job];
-      }
-    }
+    await this.attachOcrMetadataToRecords(rows || [], db);
     return {
       data: (rows || []).map((r: any) => this.mapMedicalRecord(r)),
       meta: { total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) },

@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
+import '../../core/constants/api_constants.dart';
 import '../../core/services/record_view_history_service.dart';
 import '../../core/services/session_service.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/widgets/doctor_avatar_widget.dart';
 import '../../data/mock_data.dart';
 import '../../data/models/clinical_models.dart';
+import '../../data/services/careid_api_services.dart';
 import 'clinical_notes_parser.dart';
+import 'ocr_content_formatter.dart';
 import 'share_record_modal.dart';
 
 /// Medical Record Details Screen
@@ -24,6 +27,10 @@ class MedicalRecordDetailsScreen extends StatefulWidget {
 class _MedicalRecordDetailsScreenState
     extends State<MedicalRecordDetailsScreen> {
   String? _authToken;
+  MedicalRecordItem? _liveRecord;
+  String? _loadedRecordId;
+  bool _isLoadingDetail = false;
+  final Set<String> _expandedRawOcrKeys = <String>{};
 
   @override
   void initState() {
@@ -35,8 +42,64 @@ class _MedicalRecordDetailsScreenState
     });
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final initial = _resolveRecord(context);
+    if (initial != null &&
+        initial.id.isNotEmpty &&
+        _loadedRecordId != initial.id &&
+        !_isLoadingDetail) {
+      _loadedRecordId = initial.id;
+      _fetchFullRecordDetail(initial);
+    }
+  }
+
+  Future<void> _fetchFullRecordDetail(MedicalRecordItem initial) async {
+    if (initial.id.isEmpty) return;
+    setState(() => _isLoadingDetail = true);
+    try {
+      final resp = await DoctorService().getMedicalRecordDetail(initial.id);
+      if (!mounted) return;
+      if (resp.success && resp.data != null && resp.data!.isNotEmpty) {
+        final hydrated = MedicalRecordItem.fromApiJson(
+          resp.data!,
+          apiBaseUrl: ApiConstants.baseUrl,
+          fallbackPatientId: initial.patientId,
+          fallbackPatientName: initial.patientName,
+          fallbackFacility: initial.facility,
+        );
+        setState(() {
+          _liveRecord = hydrated;
+          _isLoadingDetail = false;
+        });
+        return;
+      }
+    } catch (_) {
+      // Keep initial navigation record visible if detail refresh fails.
+    }
+    if (mounted) {
+      setState(() => _isLoadingDetail = false);
+    }
+  }
+
+  String _formatAddedDate(MedicalRecordItem record) {
+    final raw = record.recordedAtRaw;
+    if (raw != null && raw.length >= 16) {
+      final parsed = DateTime.tryParse(raw)?.toLocal();
+      if (parsed != null) {
+        final hh = parsed.hour % 12 == 0 ? 12 : parsed.hour % 12;
+        final mm = parsed.minute.toString().padLeft(2, '0');
+        final ampm = parsed.hour >= 12 ? 'PM' : 'AM';
+        return 'Added on ${record.date}, $hh:$mm $ampm';
+      }
+    }
+    return 'Added on ${record.date}';
+  }
+
   /// Dynamically resolves the MedicalRecordItem from widget prop or ModalRoute argument
   MedicalRecordItem? _resolveRecord(BuildContext context) {
+    if (_liveRecord != null) return _liveRecord!;
     if (widget.recordArg != null) return widget.recordArg!;
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is MedicalRecordItem) return args;
@@ -125,8 +188,12 @@ class _MedicalRecordDetailsScreenState
                             _buildClinicalNotesCard(context, record),
                             const SizedBox(height: 24),
 
+                            // 3b. OCR-Extracted Document Content Card
+                            _buildOcrExtractedTextCard(record),
+                            const SizedBox(height: 24),
+
                             // 4. AI Summary / Extracted Insights (Figma Node 10:2197)
-                            _buildAiInsightsCard(),
+                            _buildAiInsightsCard(record),
                             const SizedBox(height: 24),
 
                             // 5. Related Records / Previous Reports (Figma Node 10:2222)
@@ -536,30 +603,61 @@ class _MedicalRecordDetailsScreenState
           // Tag & Date Row (Node 10:2131)
           Row(
             children: [
-              // "VERIFIED" Badge (Node 10:2132)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF76F1FF),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: const Text(
-                  'VERIFIED',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.6,
-                    color: Color(0xFF006D76),
-                    height: 1.33,
-                  ),
-                ),
+              // Dynamic Verification / OCR Status Badge (Node 10:2132)
+              Builder(
+                builder: (_) {
+                  final ocrUpper = (record.ocrStatus ?? '').toUpperCase();
+                  final isClinicianVerified = record.isVerified == true ||
+                      (record.verificationStatus ?? '').toUpperCase() == 'VERIFIED';
+                  final String badgeLabel;
+                  final Color badgeBg;
+                  final Color badgeText;
+                  if (isClinicianVerified) {
+                    badgeLabel = 'VERIFIED';
+                    badgeBg = const Color(0xFF76F1FF);
+                    badgeText = const Color(0xFF006D76);
+                  } else if (ocrUpper == 'COMPLETED') {
+                    badgeLabel = 'OCR APPROVED';
+                    badgeBg = const Color(0xFFD1FAE5);
+                    badgeText = const Color(0xFF065F46);
+                  } else if (ocrUpper == 'PENDING' || ocrUpper == 'PROCESSING') {
+                    badgeLabel = 'OCR PROCESSING';
+                    badgeBg = const Color(0xFFFFF4E5);
+                    badgeText = const Color(0xFF92400E);
+                  } else if (ocrUpper == 'FAILED') {
+                    badgeLabel = 'OCR FAILED';
+                    badgeBg = const Color(0xFFFFDAD6);
+                    badgeText = const Color(0xFF93000A);
+                  } else {
+                    badgeLabel = (record.status ?? 'UNVERIFIED').toUpperCase();
+                    badgeBg = const Color(0xFFE8DDFF);
+                    badgeText = const Color(0xFF28006D);
+                  }
+                  return Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: badgeBg,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      badgeLabel,
+                      style: TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        color: badgeText,
+                        height: 1.33,
+                      ),
+                    ),
+                  );
+                },
               ),
               const SizedBox(width: 12),
               // Added Date (Node 10:2134)
               Expanded(
                 child: Text(
-                  'Added on ${record.date}, 09:15 AM',
+                  _formatAddedDate(record),
                   style: const TextStyle(
                     fontFamily: 'Plus Jakarta Sans',
                     fontSize: 12,
@@ -737,27 +835,43 @@ class _MedicalRecordDetailsScreenState
             ),
           ),
           const SizedBox(height: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFDAD6),
-              borderRadius: BorderRadius.circular(9999),
-              border: Border.all(
-                color: const Color(0x33BA1A1A), // rgba(186,26,26,0.2)
-                width: 1,
-              ),
-            ),
-            child: Text(
-              record.flags.isNotEmpty ? record.flags.first : 'Hyperlipidemia',
-              style: const TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.5,
-                color: Color(0xFF93000A),
-                height: 1.33,
-              ),
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: (record.diagnoses.isNotEmpty
+                    ? record.diagnoses
+                    : [record.chiefComplaint ?? 'Not recorded'])
+                .map(
+                  (diag) => Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: record.diagnoses.isNotEmpty
+                          ? const Color(0xFFFFDAD6)
+                          : const Color(0xFFEDEEEF),
+                      borderRadius: BorderRadius.circular(9999),
+                      border: Border.all(
+                        color: record.diagnoses.isNotEmpty
+                            ? const Color(0x33BA1A1A)
+                            : const Color(0x33CBC4D4),
+                        width: 1,
+                      ),
+                    ),
+                    child: Text(
+                      diag,
+                      style: TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        letterSpacing: 0.5,
+                        color: record.diagnoses.isNotEmpty
+                            ? const Color(0xFF93000A)
+                            : const Color(0xFF494552),
+                        height: 1.33,
+                      ),
+                    ),
+                  ),
+                )
+                .toList(),
           ),
         ],
       ),
@@ -771,8 +885,12 @@ class _MedicalRecordDetailsScreenState
     BuildContext context,
     MedicalRecordItem record,
   ) {
+    final notesSource = (record.clinicalNotes != null &&
+            record.clinicalNotes!.trim().isNotEmpty)
+        ? record.clinicalNotes!
+        : record.summary;
     final report = ClinicalNotesParser.parse(
-      record.summary,
+      notesSource,
       fallbackTitle: record.title,
       fallbackType: record.category,
       fallbackDate: record.date,
@@ -1323,10 +1441,338 @@ class _MedicalRecordDetailsScreenState
   }
 
   // ==========================================
-  // 4. AI Extracted Insights Card (Figma Node 10:2197)
-  // Sparkles icon, LDL Trend, Critical Values, Medication Match
+  // 3b. OCR-Extracted Document Content Card
   // ==========================================
-  Widget _buildAiInsightsCard() {
+  Widget _buildOcrExtractedTextCard(MedicalRecordItem record) {
+    final ocrAttachments = record.attachments.where((att) {
+      final hasStatus = att['ocrStatus'] != null && att['ocrStatus'].toString().trim().isNotEmpty;
+      final hasText = att['ocrText'] != null && att['ocrText'].toString().trim().isNotEmpty;
+      final hasFields = att['ocrExtractedFields'] is List && (att['ocrExtractedFields'] as List).isNotEmpty;
+      return hasStatus || hasText || hasFields;
+    }).toList();
+
+    final hasTopLevel = (record.ocrStatus != null && record.ocrStatus!.trim().isNotEmpty) ||
+        (record.ocrText != null && record.ocrText!.trim().isNotEmpty) ||
+        record.ocrExtractedFields.isNotEmpty;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(25),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: const Color(0x33CBC4D4),
+          width: 1,
+        ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D000000),
+            offset: Offset(0, 2),
+            blurRadius: 4,
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.document_scanner_outlined,
+                size: 18,
+                color: Color(0xFF28006D),
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'OCR-Extracted Document Text',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF191C1D),
+                    height: 1.5,
+                  ),
+                ),
+              ),
+              if (_isLoadingDetail)
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (ocrAttachments.isNotEmpty)
+            ...ocrAttachments.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final att = entry.value;
+              final key = att['id']?.toString() ?? 'att_$idx';
+              final fileName = att['originalName']?.toString() ??
+                  att['fileName']?.toString() ??
+                  'Attachment ${idx + 1}';
+              final status = att['ocrStatus']?.toString();
+              final rawText = att['ocrText']?.toString();
+              final conf = att['ocrConfidence'] is num
+                  ? (att['ocrConfidence'] as num).toDouble()
+                  : null;
+              final fields = att['ocrExtractedFields'] is List
+                  ? (att['ocrExtractedFields'] as List)
+                      .whereType<Map>()
+                      .map((e) => Map<String, dynamic>.from(e))
+                      .toList()
+                  : const <Map<String, dynamic>>[];
+
+              return Padding(
+                padding: EdgeInsets.only(top: idx == 0 ? 0 : 16),
+                child: _buildOcrAttachmentBlock(
+                  sectionKey: key,
+                  title: ocrAttachments.length > 1 ? fileName : null,
+                  ocrStatus: status,
+                  rawText: rawText,
+                  clinicalNotes: record.clinicalNotes,
+                  confidence: conf,
+                  extractedFields: fields,
+                ),
+              );
+            })
+          else if (hasTopLevel)
+            _buildOcrAttachmentBlock(
+              sectionKey: record.ocrJobId ?? record.id,
+              title: null,
+              ocrStatus: record.ocrStatus,
+              rawText: record.ocrText,
+              clinicalNotes: record.clinicalNotes,
+              confidence: record.ocrConfidence,
+              extractedFields: record.ocrExtractedFields,
+            )
+          else
+            const Text(
+              'OCR text is not available for this document.',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 14,
+                color: Color(0xFF7A7583),
+                height: 1.5,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOcrAttachmentBlock({
+    required String sectionKey,
+    String? title,
+    String? ocrStatus,
+    String? rawText,
+    String? clinicalNotes,
+    double? confidence,
+    List<Map<String, dynamic>> extractedFields = const [],
+  }) {
+    final normalizedStatus = (ocrStatus ?? '').toUpperCase().trim();
+    final trimmedRaw = (rawText ?? '').trim();
+    final isExpanded = _expandedRawOcrKeys.contains(sectionKey);
+    final parsedContent = OcrContentFormatter.parseFromSources(
+      extractedFields: extractedFields,
+      rawOcrText: rawText,
+      rawClinicalNotes: clinicalNotes,
+    );
+
+    Widget statusChip() {
+      if (normalizedStatus.isEmpty) return const SizedBox.shrink();
+      Color bg;
+      Color fg;
+      String label;
+      switch (normalizedStatus) {
+        case 'COMPLETED':
+          bg = const Color(0xFFD1FAE5);
+          fg = const Color(0xFF065F46);
+          label = 'COMPLETED';
+          break;
+        case 'PENDING':
+        case 'PROCESSING':
+          bg = const Color(0xFFFFF4E5);
+          fg = const Color(0xFF92400E);
+          label = normalizedStatus;
+          break;
+        case 'FAILED':
+          bg = const Color(0xFFFFDAD6);
+          fg = const Color(0xFF93000A);
+          label = 'FAILED';
+          break;
+        default:
+          bg = const Color(0xFFEDEEEF);
+          fg = const Color(0xFF494552);
+          label = normalizedStatus;
+      }
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.4,
+            color: fg,
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F9FA),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0x33CBC4D4), width: 1),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (title != null || normalizedStatus.isNotEmpty || confidence != null) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (title != null)
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF28006D),
+                    ),
+                  ),
+                statusChip(),
+                if (confidence != null)
+                  Text(
+                    '${(confidence <= 1 ? confidence * 100 : confidence).toStringAsFixed(0)}% confidence',
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 11,
+                      color: Color(0xFF7A7583),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
+          if (normalizedStatus == 'PENDING' || normalizedStatus == 'PROCESSING')
+            const Text(
+              'OCR extraction is currently in progress. Please check back shortly.',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFF92400E),
+                height: 1.5,
+              ),
+            )
+          else if (normalizedStatus == 'FAILED')
+            const Text(
+              'OCR extraction failed for this document. Please view the original uploaded file above.',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                color: Color(0xFF93000A),
+                height: 1.5,
+              ),
+            )
+          else ...[
+            if (!parsedContent.isEmpty) ...[
+              StructuredOcrContentView(content: parsedContent),
+              if (trimmedRaw.isNotEmpty) const SizedBox(height: 12),
+            ],
+            if (trimmedRaw.isNotEmpty) ...[
+              InkWell(
+                onTap: () {
+                  setState(() {
+                    if (isExpanded) {
+                      _expandedRawOcrKeys.remove(sectionKey);
+                    } else {
+                      _expandedRawOcrKeys.add(sectionKey);
+                    }
+                  });
+                },
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Text(
+                        isExpanded
+                            ? 'Hide Original OCR Text'
+                            : 'View Original OCR Text',
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF5B14B8),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        isExpanded
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: const Color(0xFF5B14B8),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (isExpanded)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0x33CBC4D4), width: 1),
+                  ),
+                  child: SelectableText(
+                    trimmedRaw,
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 13,
+                      color: Color(0xFF494552),
+                      height: 1.55,
+                    ),
+                  ),
+                ),
+            ] else if (parsedContent.isEmpty)
+              const Text(
+                'OCR text is not available for this document.',
+                style: TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13,
+                  color: Color(0xFF7A7583),
+                  height: 1.5,
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // ==========================================
+  // 4. AI Extracted Insights Card (Figma Node 10:2197)
+  // ==========================================
+  Widget _buildAiInsightsCard(MedicalRecordItem record) {
+    final insights = record.aiInsights?.trim();
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(25),
@@ -1342,10 +1788,10 @@ class _MedicalRecordDetailsScreenState
           ),
         ],
       ),
-      child: const Column(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          const Row(
             children: [
               Icon(
                 Icons.auto_awesome_rounded,
@@ -1367,15 +1813,26 @@ class _MedicalRecordDetailsScreenState
               ),
             ],
           ),
-          SizedBox(height: 12),
-          Text(
-            'No AI analysis available for this record.',
-            style: TextStyle(
-              fontFamily: 'Plus Jakarta Sans',
-              fontSize: 14,
-              color: Color(0xFF7A7583),
+          const SizedBox(height: 12),
+          if (insights != null && insights.isNotEmpty)
+            SelectableText(
+              insights,
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 14,
+                color: Color(0xFF494552),
+                height: 1.55,
+              ),
+            )
+          else
+            const Text(
+              'No AI analysis available for this record.',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 14,
+                color: Color(0xFF7A7583),
+              ),
             ),
-          ),
         ],
       ),
     );

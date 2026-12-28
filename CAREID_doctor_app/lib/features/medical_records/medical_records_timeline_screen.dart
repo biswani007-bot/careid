@@ -209,69 +209,13 @@ class _MedicalRecordsTimelineScreenState
       }
 
       final mapped = allDocRecords.map((r) {
-        final id = r['id']?.toString() ?? '';
-        final title = r['title']?.toString() ?? 'Medical Record';
-        final category = r['category']?.toString() ?? r['recordType']?.toString() ?? 'Medical';
-        final dateRaw = r['createdAt']?.toString() ?? r['recordedAt']?.toString() ?? '';
-        final date = dateRaw.length >= 10 ? dateRaw.substring(0, 10) : 'Recent';
-        final summary = r['chiefComplaint']?.toString() ??
-            r['clinicalNotes']?.toString() ??
-            r['treatmentPlan']?.toString() ??
-            'Clinical Consultation Note';
-        final status = r['status']?.toString() ?? 'FINAL';
-        final encounters = r['encounters'] as List?;
-        String doctorName = 'Not recorded';
-        String facilityName = 'Not recorded';
-        if (encounters != null && encounters.isNotEmpty && encounters.first is Map) {
-          final enc = encounters.first as Map;
-          if (enc['providerName'] != null && enc['providerName'].toString().isNotEmpty) {
-            doctorName = enc['providerName'].toString();
-          }
-          if (enc['facilityName'] != null && enc['facilityName'].toString().isNotEmpty) {
-            facilityName = enc['facilityName'].toString();
-          }
-        }
-        final attachments = r['attachments'] as List?;
-        final hasDoc = (attachments != null && attachments.isNotEmpty);
-        String? docUrl;
-        String? mime;
-        String? origName;
-        int? fSize;
-        if (hasDoc && attachments.first is Map) {
-          final att = attachments.first as Map;
-          final rawUrl = att['storageUrl'] ?? att['url'] ?? att['fileUrl'];
-          if (rawUrl != null && rawUrl.toString().isNotEmpty) {
-            final s = rawUrl.toString();
-            if (s.startsWith('http')) {
-              docUrl = s;
-            } else {
-              var base = ApiConstants.baseUrl;
-              if (base.endsWith('/api/v1') && s.startsWith('/api/v1/')) {
-                base = base.substring(0, base.length - '/api/v1'.length);
-              }
-              docUrl = '$base${s.startsWith('/') ? s : '/$s'}';
-            }
-          }
-          mime = att['mimeType']?.toString();
-          origName = att['originalName']?.toString() ?? att['fileName']?.toString();
-          if (att['fileSize'] is int) fSize = att['fileSize'] as int;
-        }
-        return MedicalRecordItem(
-          id: id,
-          patientId: patient.id,
-          patientName: patient.name,
-          title: title,
-          category: category,
-          date: date,
-          doctor: doctorName,
-          facility: facilityName,
-          summary: summary,
-          flags: [category, status],
-          hasDocument: hasDoc,
-          documentUrl: docUrl,
-          mimeType: mime,
-          originalFileName: origName,
-          fileSize: fSize,
+        return MedicalRecordItem.fromApiJson(
+          r,
+          apiBaseUrl: ApiConstants.baseUrl,
+          fallbackPatientId: patient.id,
+          fallbackPatientName: patient.name,
+          fallbackFacility: 'Not recorded',
+          fallbackSummary: 'Clinical Consultation Note',
         );
       }).toList();
 
@@ -996,42 +940,11 @@ class _MedicalRecordsTimelineScreenState
                   // Record Card (Node 10:1949, 10:1987, 10:2025)
                   GestureDetector(
                     onTap: () {
-                      final cat = record.category.toLowerCase();
-                      final targetPatient = patient ??
-                          Patient(
-                            id: record.patientId,
-                            name: record.patientName ?? 'Patient',
-                            age: 0,
-                            gender: 'Unknown',
-                            bloodGroup: '',
-                            careId: record.patientId,
-                          );
-                      final targetArgs = {
-                        'patient': targetPatient,
-                        'patientId': patient?.id ?? record.patientId,
-                        'record': record,
-                        'recordId': record.id,
-                      };
-
-                      if (cat.contains('dental')) {
-                        Navigator.pushNamed(
-                          context,
-                          AppRoutes.dentalRecords,
-                          arguments: targetArgs,
-                        );
-                      } else if (cat.contains('vision')) {
-                        Navigator.pushNamed(
-                          context,
-                          AppRoutes.visionRecords,
-                          arguments: targetArgs,
-                        );
-                      } else {
-                        Navigator.pushNamed(
-                          context,
-                          AppRoutes.medicalRecordDetails,
-                          arguments: record,
-                        );
-                      }
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.medicalRecordDetails,
+                        arguments: record,
+                      );
                     },
                     behavior: HitTestBehavior.opaque,
                     child: Container(

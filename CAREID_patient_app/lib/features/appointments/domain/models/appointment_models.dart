@@ -559,9 +559,10 @@ class Doctor {
         : (_nonEmptyString(json['hospital']) ??
             _nonEmptyString(json['facilityName']) ??
             '');
-    final address = facilityInfo?.displayAddress.isNotEmpty == true
-        ? facilityInfo!.displayAddress
-        : (_nonEmptyString(json['address']) ?? '');
+    final address = _nonEmptyString(json['officeAddress']) ??
+        (facilityInfo?.displayAddress.isNotEmpty == true
+            ? facilityInfo!.displayAddress
+            : (_nonEmptyString(json['address']) ?? ''));
 
     final photoUrl = _nonEmptyString(json['profilePhotoUrl']) ?? '';
     final bio = _nonEmptyString(json['biography']) ??
@@ -611,7 +612,8 @@ class Doctor {
       languages: languages,
       acceptedInsurances: const [],
       copayAmount: '',
-      registrationNumber: _nonEmptyString(json['registrationNumber']),
+      registrationNumber: _nonEmptyString(json['licenseNumber']) ??
+          _nonEmptyString(json['registrationNumber']),
       phone: _nonEmptyString(json['phone']),
       profilePhotoUrl: photoUrl.isNotEmpty ? photoUrl : null,
       facilityId: facilityInfo?.id ?? _nonEmptyString(json['facilityId']),

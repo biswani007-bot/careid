@@ -1,8 +1,8 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { DoctorService } from '../application/use-cases/doctor.service';
 
 describe('Doctor Profile, Facilities, Documents & Credentials Sync', () => {
-  const makeRepo = (overrides: Record<string, any> = {}) => ({
+  const makeRepo = (overrides: Record<string, any> = {}): Record<string, any> => ({
     findProfileByUserId: jest.fn(),
     findDoctorById: jest.fn(),
     updateDoctor: jest.fn(),
@@ -302,6 +302,145 @@ describe('Doctor Profile, Facilities, Documents & Credentials Sync', () => {
           mimetype: 'image/jpeg',
           size: 2 * 1024 * 1024 + 1,
           buffer: jpegBuf,
+        }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('deleteDocument authorization, verified protection, and storage safety', () => {
+    const baseDoctor = {
+      id: 'doc-del-1',
+      userId: 'user-doc-1',
+      verificationStatus: 'PENDING',
+    };
+
+    it('allows owning doctor to delete a PENDING document and writes audit log', async () => {
+      const repo = makeRepo({
+        findDoctorById: jest.fn().mockResolvedValue(baseDoctor),
+        findDocumentById: jest.fn().mockResolvedValue({
+          id: 'docrec-1',
+          doctorProfileId: 'doc-del-1',
+          documentType: 'MEDICAL_LICENSE',
+          verificationStatus: 'PENDING',
+          medicalAttachmentId: null,
+        }),
+        deleteDocument: jest.fn().mockResolvedValue(undefined),
+      });
+      const service = new DoctorService(repo as any, makeQrService() as any, makeLogger() as any);
+
+      const res = await service.deleteDocument('user-doc-1', ['DOCTOR'], 'doc-del-1', 'docrec-1');
+      expect(res.success).toBe(true);
+      expect(res.id).toBe('docrec-1');
+      expect(res.sharedAttachmentPreserved).toBe(false);
+      expect(repo.createAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          doctorProfileId: 'doc-del-1',
+          action: 'DOCUMENT_DELETED',
+          performedBy: 'user-doc-1',
+        }),
+      );
+      expect(repo.deleteDocument).toHaveBeenCalledWith('docrec-1');
+    });
+
+    it('rejects cross-doctor unauthorized deletion with ForbiddenException', async () => {
+      const repo = makeRepo({
+        findDoctorById: jest.fn().mockResolvedValue(baseDoctor),
+        findDocumentById: jest.fn().mockResolvedValue({
+          id: 'docrec-1',
+          doctorProfileId: 'doc-del-1',
+          documentType: 'GOVERNMENT_ID',
+          verificationStatus: 'PENDING',
+        }),
+        deleteDocument: jest.fn(),
+      });
+      const service = new DoctorService(repo as any, makeQrService() as any, makeLogger() as any);
+
+      await expect(
+        service.deleteDocument('other-doctor-user', ['DOCTOR'], 'doc-del-1', 'docrec-1'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(repo.deleteDocument).not.toHaveBeenCalled();
+    });
+
+    it('rejects mismatched doctorId/docId combination with NotFoundException', async () => {
+      const repo = makeRepo({
+        findDoctorById: jest.fn().mockResolvedValue(baseDoctor),
+        findDocumentById: jest.fn().mockResolvedValue({
+          id: 'docrec-other',
+          doctorProfileId: 'different-doctor-id',
+          documentType: 'AFFILIATION_LETTER',
+          verificationStatus: 'PENDING',
+        }),
+        deleteDocument: jest.fn(),
+      });
+      const service = new DoctorService(repo as any, makeQrService() as any, makeLogger() as any);
+
+      await expect(
+        service.deleteDocument('user-doc-1', ['DOCTOR'], 'doc-del-1', 'docrec-other'),
+      ).rejects.toThrow(NotFoundException);
+      expect(repo.deleteDocument).not.toHaveBeenCalled();
+    });
+
+    it('protects VERIFIED documents: blocks doctors, requires reason for admins, and logs history', async () => {
+      const repo = makeRepo({
+        findDoctorById: jest.fn().mockResolvedValue({ ...baseDoctor, verificationStatus: 'VERIFIED' }),
+        findDocumentById: jest.fn().mockResolvedValue({
+          id: 'docrec-ver-1',
+          doctorProfileId: 'doc-del-1',
+          documentType: 'MEDICAL_LICENSE',
+          verificationStatus: 'VERIFIED',
+          medicalAttachmentId: 'shared-att-1',
+        }),
+        deleteDocument: jest.fn().mockResolvedValue(undefined),
+        createHistory: jest.fn().mockResolvedValue({}),
+      });
+      const service = new DoctorService(repo as any, makeQrService() as any, makeLogger() as any);
+
+      await expect(
+        service.deleteDocument('user-doc-1', ['DOCTOR'], 'doc-del-1', 'docrec-ver-1', 'replacing'),
+      ).rejects.toThrow(ForbiddenException);
+
+      await expect(
+        service.deleteDocument('admin-1', ['ADMIN'], 'doc-del-1', 'docrec-ver-1'),
+      ).rejects.toThrow(BadRequestException);
+
+      const res = await service.deleteDocument(
+        'admin-1',
+        ['ADMIN'],
+        'doc-del-1',
+        'docrec-ver-1',
+        'Expired license replaced',
+      );
+      expect(res.success).toBe(true);
+      expect(res.sharedAttachmentPreserved).toBe(true);
+      expect(repo.createAuditLog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'VERIFIED_DOCUMENT_DELETED',
+          performedBy: 'admin-1',
+        }),
+      );
+      expect(repo.createHistory).toHaveBeenCalledWith(
+        'doc-del-1',
+        expect.objectContaining({ action: 'DOCUMENT_DELETED', performedBy: 'admin-1' }),
+      );
+    });
+
+    it('rejects oversized (>10MB) and invalid-format uploads in uploadDocument', async () => {
+      const repo = makeRepo({ findDoctorById: jest.fn().mockResolvedValue(baseDoctor) });
+      const service = new DoctorService(repo as any, makeQrService() as any, makeLogger() as any);
+
+      await expect(
+        service.uploadDocument('user-doc-1', ['DOCTOR'], 'doc-del-1', 'MEDICAL_LICENSE', {
+          originalname: 'huge.pdf',
+          size: 10 * 1024 * 1024 + 1,
+          buffer: Buffer.from('%PDF-1.4 test'),
+        }),
+      ).rejects.toThrow(BadRequestException);
+
+      await expect(
+        service.uploadDocument('user-doc-1', ['DOCTOR'], 'doc-del-1', 'MEDICAL_LICENSE', {
+          originalname: 'script.exe',
+          size: 128,
+          buffer: Buffer.from('not-a-pdf-or-image'),
         }),
       ).rejects.toThrow(BadRequestException);
     });

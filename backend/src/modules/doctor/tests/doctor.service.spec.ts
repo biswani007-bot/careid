@@ -88,6 +88,8 @@ describe('DoctorService', () => {
         medicalCouncil: 'PMDC',
         registrationNumber: 'REG-100',
         licenseNumber: 'LIC-100',
+        deaLicense: 'AB1234567',
+        personalNpi: '1234567890',
       })).rejects.toThrow(ConflictException);
     });
 
@@ -125,6 +127,8 @@ describe('DoctorService', () => {
         medicalCouncil: 'PMDC',
         registrationNumber: 'REG-100',
         licenseNumber: 'LIC-100',
+        deaLicense: 'AB1234567',
+        personalNpi: '1234567890',
       });
 
       expect(result.id).toBe(mockProfileId);

@@ -9,7 +9,7 @@ import { RolesGuard } from '@modules/auth/infrastructure/guards/roles.guard';
 import { Roles } from '@modules/auth/infrastructure/decorators/roles.decorator';
 import { DoctorService } from '../../application/use-cases/doctor.service';
 import {
-  RegisterDoctorDto, AddQualificationDto, AddCertificationDto, AddExperienceDto,
+  RegisterDoctorDto, UpdateProfessionalCredentialsDto, AddQualificationDto, AddCertificationDto, AddExperienceDto,
   AttachDoctorDocumentDto, DoctorActionDto, RenewLicenseDto,
 } from '../dto/register-doctor.dto';
 import {
@@ -95,6 +95,18 @@ export class DoctorPublicMasterDataController {
   ): Promise<DoctorDocumentResponseDto> {
     const verified = await this.doctorService.verifyRegistrationUploadToken(id, regToken);
     return this.doctorService.uploadDocument(verified.userId, ['DOCTOR'], id, documentType, file);
+  }
+
+  @Delete('self-register/:id/documents/:docId')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete a verification document during pending doctor self-registration' })
+  async deleteSelfRegisterDocument(
+    @Param('id') id: string,
+    @Param('docId') docId: string,
+    @Headers('x-registration-token') regToken: string,
+  ): Promise<any> {
+    const verified = await this.doctorService.verifyRegistrationUploadToken(id, regToken);
+    return this.doctorService.deleteDocument(verified.userId, ['DOCTOR'], id, docId);
   }
 
   @Post('self-register/:id/photo')
@@ -206,6 +218,18 @@ export class DoctorController {
   @SwaggerResponse({ status: 200, type: DoctorProfileFullResponseDto })
   async getMyProfile(@Req() req: any): Promise<DoctorProfileFullResponseDto> {
     return this.doctorService.getMyProfile(req.user.userId);
+  }
+
+  @Patch('me/professional-credentials')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Update authenticated doctor professional credentials (doctor-only)' })
+  @SwaggerResponse({ status: 200, type: DoctorProfileFullResponseDto })
+  async updateMyProfessionalCredentials(
+    @Req() req: any,
+    @Body() dto: UpdateProfessionalCredentialsDto,
+  ): Promise<DoctorProfileFullResponseDto> {
+    return this.doctorService.updateMyProfessionalCredentials(req.user.userId, dto);
   }
 
   @Post(['patients', 'patients/register'])
@@ -762,6 +786,30 @@ export class DoctorController {
       'Content-Disposition': `${disposition}; filename="${result.fileName}"`,
     });
     return new StreamableFile(result.buffer);
+  }
+
+  @Delete(':id/documents/:docId')
+  @Roles('DOCTOR', 'VETERINARIAN', 'DOCTOR_VET', 'ADMIN', 'SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete a doctor credential document and its private stored file' })
+  @ApiParam({ name: 'id', description: 'Doctor Profile ID' })
+  @ApiParam({ name: 'docId', description: 'Doctor Document ID' })
+  async deleteDocument(
+    @Req() req: any,
+    @Param('id') id: string,
+    @Param('docId') docId: string,
+    @Body('reason') bodyReason?: string,
+    @Query('reason') queryReason?: string,
+  ): Promise<any> {
+    const callerUserId = req.user?.id || req.user?.userId;
+    const roles: string[] = req.user?.roles || (req.user?.role ? [req.user.role] : []);
+    return this.doctorService.deleteDocument(
+      callerUserId,
+      roles,
+      id,
+      docId,
+      bodyReason || queryReason,
+    );
   }
 
   @Get(':id/history')

@@ -28,6 +28,18 @@ export interface IDoctorRepository {
   findDoctors(includeDeleted?: boolean, page?: number, limit?: number, filterVerified?: boolean, practiceType?: string): Promise<DoctorProfileEntity[]>;
   findPendingDoctors(): Promise<DoctorProfileEntity[]>;
   updateDoctor(id: string, data: any): Promise<DoctorProfileEntity>;
+  updateProfessionalCredentials?(
+    id: string,
+    data: {
+      deaLicense?: string | null;
+      educationCredit?: string | null;
+      certificationsText?: string | null;
+      npdbLetters?: string | null;
+      personalNpi?: string | null;
+      groupNpi?: string | null;
+      einNumber?: string | null;
+    },
+  ): Promise<DoctorProfileEntity>;
   softDeleteDoctor(id: string): Promise<void>;
   searchDoctors(query: string, filterVerified?: boolean, practiceType?: string): Promise<DoctorProfileEntity[]>;
   getVerifiedCategoryCounts(): Promise<{
@@ -44,6 +56,8 @@ export interface IDoctorRepository {
   addExperience(doctorProfileId: string, data: any): Promise<DoctorExperienceEntity>;
   attachDocument(doctorProfileId: string, data: any): Promise<DoctorDocumentEntity>;
   findDocumentsByDoctorId(doctorProfileId: string): Promise<DoctorDocumentEntity[]>;
+  findDocumentById?(docId: string): Promise<DoctorDocumentEntity | null>;
+  deleteDocument?(docId: string): Promise<void>;
 
   findSlotsByDoctorId(doctorProfileId: string): Promise<DoctorScheduleSlotEntity[]>;
 

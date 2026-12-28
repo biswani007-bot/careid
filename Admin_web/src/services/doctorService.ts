@@ -5,6 +5,22 @@ import { apiClient, getApiBaseUrl } from './apiClient';
 import doctorChenImg from '../assets/doctors/doctor-robert-chen.png';
 import doctorJenkinsLargeImg from '../assets/doctors/doctor-sarah-jenkins-large.png';
 
+export const DOCTOR_DOCUMENT_LABELS: Record<string, string> = {
+  CERTIFICATION_UPLOAD: 'Certification Upload',
+  NPDB_LETTERS_UPLOAD: 'NPDB Letters Upload',
+  LICENSE_UPLOAD: 'License Upload',
+  MEDICAL_LICENSE: 'Certification Upload',
+  GOVERNMENT_ID: 'NPDB Letters Upload',
+  AFFILIATION_LETTER: 'License Upload',
+  DEGREE_CERTIFICATE: 'Degree Certificate',
+  BOARD_CERTIFICATE: 'Board Certificate',
+};
+
+export function getDoctorDocumentLabel(documentType?: string | null): string {
+  const key = (documentType || '').trim().toUpperCase();
+  return DOCTOR_DOCUMENT_LABELS[key] || (documentType ? documentType.replace(/_/g, ' ') : 'Credential Document');
+}
+
 export type DoctorStatus = 'Verified' | 'Pending' | 'Suspended';
 
 export interface VerificationTimelineItem {
@@ -52,6 +68,13 @@ export interface DoctorItem {
   lastLogin?: string;
   accountStatus?: 'Active' | 'Suspended';
   npi?: string;
+  deaLicense?: string;
+  educationCredit?: string;
+  certificationsText?: string;
+  npdbLetters?: string;
+  personalNpi?: string;
+  groupNpi?: string;
+  einNumber?: string;
   primaryFacility?: string;
   primaryFacilityId?: string;
   primaryFacilityAssignmentType?: string;
@@ -92,10 +115,22 @@ export interface CreateDoctorPayload {
   email: string;
   phone: string;
   temporaryPassword?: string;
+  deaLicense?: string;
+  educationCredit?: string;
+  certificationsText?: string;
+  npdbLetters?: string;
+  personalNpi?: string;
+  groupNpi?: string;
+  einNumber?: string;
   verificationDocuments?: {
     medicalLicense?: string;
     governmentId?: string;
     affiliationLetter?: string;
+  };
+  verificationDocumentFiles?: {
+    medicalLicense?: File;
+    governmentId?: File;
+    affiliationLetter?: File;
   };
   status?: DoctorStatus;
 }
@@ -155,7 +190,16 @@ export interface BackendDoctor {
   medicalCouncil?: string;
   registrationNumber?: string;
   licenseNumber?: string;
+  registrationExpiryDate?: string;
+  officeAddress?: string;
   providerIdentifier?: string;
+  deaLicense?: string;
+  educationCredit?: string;
+  certificationsText?: string;
+  npdbLetters?: string;
+  personalNpi?: string;
+  groupNpi?: string;
+  einNumber?: string;
   verificationStatus: 'VERIFIED' | 'PENDING' | 'SUSPENDED' | 'REJECTED';
   verificationNotes?: string;
   department?: string;
@@ -327,13 +371,24 @@ export function mapBackendDoctorToItem(d: BackendDoctor, userData?: any): Doctor
     gender: d.gender,
     dob: d.dateOfBirth,
     issuingBody: d.medicalCouncil,
-    medicalCouncilRegistration: d.registrationNumber,
+    licenseExpiry: d.registrationExpiryDate
+      ? String(d.registrationExpiryDate).slice(0, 10)
+      : undefined,
+    officeAddress: d.officeAddress || undefined,
+    medicalCouncilRegistration: d.licenseNumber || d.registrationNumber,
     experienceYears: d.yearsOfExperience !== undefined && d.yearsOfExperience !== null ? `${d.yearsOfExperience} Years` : undefined,
     languagesSpoken: d.languagesSpoken || [],
     professionalSummary: d.professionalSummary || d.biography || undefined,
     biography: d.biography || d.professionalSummary || undefined,
     accountStatus: status === 'Suspended' ? 'Suspended' : 'Active',
     npi: d.providerIdentifier,
+    deaLicense: d.deaLicense || undefined,
+    educationCredit: d.educationCredit || undefined,
+    certificationsText: d.certificationsText || undefined,
+    npdbLetters: d.npdbLetters || undefined,
+    personalNpi: d.personalNpi || undefined,
+    groupNpi: d.groupNpi || undefined,
+    einNumber: d.einNumber || undefined,
     primaryFacility: resolvedFacility.primaryFacilityName,
     primaryFacilityId: resolvedFacility.facilityId,
     primaryFacilityAssignmentType: resolvedFacility.assignmentType,
@@ -781,12 +836,10 @@ export const useUpdateDoctorProfileMutation = () => {
   return useMutation({
     mutationFn: async (updated: Partial<DoctorItem> & { id: string }) => {
       const backendPayload: Record<string, any> = {};
-      if (updated.department) backendPayload.department = updated.department;
-      if (updated.experienceYears) {
+      if (updated.experienceYears !== undefined && updated.experienceYears !== '') {
         const num = parseInt(String(updated.experienceYears).replace(/\D/g, ''), 10);
         if (!isNaN(num)) backendPayload.yearsOfExperience = num;
       }
-      if (updated.specialty) backendPayload.primarySpecialization = updated.specialty;
       if (updated.clinicalPracticeType) {
         backendPayload.clinicalPracticeType =
           updated.clinicalPracticeType === 'VETERINARY'
@@ -795,8 +848,18 @@ export const useUpdateDoctorProfileMutation = () => {
             ? 'HUMAN_HEALTHCARE'
             : updated.clinicalPracticeType;
       }
-      if (updated.name) backendPayload.fullName = updated.name;
-      if (updated.license) backendPayload.licenseNumber = updated.license;
+      if (updated.name?.trim()) backendPayload.fullName = updated.name.trim();
+      const licenseVal = (updated.license ?? updated.medicalCouncilRegistration)?.trim();
+      if (licenseVal) backendPayload.licenseNumber = licenseVal;
+      if (updated.licenseExpiry !== undefined) {
+        const trimmedExpiry = String(updated.licenseExpiry).trim();
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmedExpiry)) {
+          backendPayload.registrationExpiryDate = trimmedExpiry;
+        }
+      }
+      if (updated.officeAddress !== undefined) {
+        backendPayload.officeAddress = String(updated.officeAddress).trim();
+      }
 
       const res = await apiClient.put(`/api/v1/doctors/${updated.id}`, backendPayload);
       return res.data;
@@ -804,6 +867,7 @@ export const useUpdateDoctorProfileMutation = () => {
     onSuccess: (_, variables) => {
       queryClient.invalidateQueries({ queryKey: ['doctors'] });
       queryClient.invalidateQueries({ queryKey: ['doctor', variables.id] });
+      queryClient.refetchQueries({ queryKey: ['doctor', variables.id] });
     },
   });
 };
@@ -949,6 +1013,13 @@ function generateSecureFallbackPassword(): string {
         dateOfBirth: cleanDob,
         yearsOfExperience: yearsExp,
         department: payload.department || payload.hospital || defaultDept,
+        ...(payload.deaLicense?.trim() ? { deaLicense: payload.deaLicense.trim() } : {}),
+        ...(payload.educationCredit?.trim() ? { educationCredit: payload.educationCredit.trim() } : {}),
+        ...(payload.certificationsText?.trim() ? { certificationsText: payload.certificationsText.trim() } : {}),
+        ...(payload.npdbLetters?.trim() ? { npdbLetters: payload.npdbLetters.trim() } : {}),
+        ...(payload.personalNpi?.trim() ? { personalNpi: payload.personalNpi.trim() } : {}),
+        ...(payload.groupNpi?.trim() ? { groupNpi: payload.groupNpi.trim() } : {}),
+        ...(payload.einNumber?.trim() ? { einNumber: payload.einNumber.trim() } : {}),
       };
 
       const res = await apiClient.post<any>('/api/v1/admin/users', adminUserDto);
@@ -978,6 +1049,39 @@ function generateSecureFallbackPassword(): string {
         }
       }
 
+      // Upload actual verification document files via POST /api/v1/doctors/:id/documents/upload
+      const uploadedDocuments: any[] = [];
+      const documentUploadErrors: string[] = [];
+      if (payload.verificationDocumentFiles && doctorId) {
+        const docEntries: Array<{ type: string; file?: File }> = [
+          { type: 'CERTIFICATION_UPLOAD', file: payload.verificationDocumentFiles.medicalLicense },
+          { type: 'NPDB_LETTERS_UPLOAD', file: payload.verificationDocumentFiles.governmentId },
+          { type: 'LICENSE_UPLOAD', file: payload.verificationDocumentFiles.affiliationLetter },
+        ];
+        for (const entry of docEntries) {
+          if (!entry.file) continue;
+          try {
+            const formData = new FormData();
+            formData.append('documentType', entry.type);
+            formData.append('file', entry.file);
+            const uploadRes = await apiClient.postForm<any>(
+              `/api/v1/doctors/${doctorId}/documents/upload`,
+              formData,
+            );
+            if (!uploadRes?.success) {
+              const msg = Array.isArray(uploadRes?.message)
+                ? uploadRes.message.join('; ')
+                : (uploadRes?.message || `Failed to upload ${entry.type}`);
+              documentUploadErrors.push(msg);
+            } else if (uploadRes.data) {
+              uploadedDocuments.push(uploadRes.data);
+            }
+          } catch (docErr: any) {
+            documentUploadErrors.push(docErr?.message || `Failed to upload ${entry.type}`);
+          }
+        }
+      }
+
       // Hospital / Facility Assignment via verified POST /api/v1/facilities/:facilityId/assign-doctor
       const targetFacilityId = payload.facilityId || (payload.hospital && payload.hospital.includes('-') && payload.hospital.length > 10 ? payload.hospital : undefined);
       let facilityAssignmentSuccess = false;
@@ -1004,6 +1108,8 @@ function generateSecureFallbackPassword(): string {
       return {
         ...doctorProfile,
         id: doctorId,
+        uploadedDocuments,
+        documentUploadErrors,
         facilityAssignmentSuccess,
         facilityAssignmentError,
       };
@@ -1352,6 +1458,40 @@ export const useUploadDoctorPhotoMutation = () => {
     },
     onSuccess: (_, vars) => {
       queryClient.invalidateQueries({ queryKey: ['doctors'] });
+      queryClient.invalidateQueries({ queryKey: ['doctor', vars.doctorId] });
+    },
+  });
+};
+
+/**
+ * Delete a doctor credential document and its private stored file.
+ * Endpoint: DELETE /api/v1/doctors/:doctorId/documents/:docId
+ */
+export const useDeleteDoctorDocumentMutation = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      doctorId,
+      docId,
+      reason,
+    }: {
+      doctorId: string;
+      docId: string;
+      reason?: string;
+    }) => {
+      const qs = reason && reason.trim()
+        ? `?reason=${encodeURIComponent(reason.trim())}`
+        : '';
+      const res = await apiClient.del<any>(
+        `/api/v1/doctors/${encodeURIComponent(doctorId)}/documents/${encodeURIComponent(docId)}${qs}`,
+      );
+      if (!res?.success && res?.message) {
+        throw new Error(Array.isArray(res.message) ? res.message.join('; ') : res.message);
+      }
+      return res.data;
+    },
+    onSuccess: (_, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['doctor-documents', vars.doctorId] });
       queryClient.invalidateQueries({ queryKey: ['doctor', vars.doctorId] });
     },
   });

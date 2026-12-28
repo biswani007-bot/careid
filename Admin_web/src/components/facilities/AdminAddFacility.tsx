@@ -78,6 +78,7 @@ const addFacilitySchema = z.object({
   mainTelephone: z.string().trim().min(7, 'Facility main telephone is required'),
   emergencyTelephone: z.string().trim().optional(),
   administrativeEmail: z.string().trim().email('Please enter a valid official administrative email'),
+  adminLoginEmail: z.string().trim().email('Please enter a valid Facility Admin Login Email'),
   billingContact: z.string().trim().optional(),
   timezone: z.string().default('UTC'),
   billingCurrency: z.string().default('USD'),
@@ -183,6 +184,7 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
       mainTelephone: '',
       emergencyTelephone: '',
       administrativeEmail: '',
+      adminLoginEmail: '',
       billingContact: '',
       timezone: 'UTC',
       billingCurrency: 'USD',
@@ -1052,6 +1054,28 @@ export const AdminAddFacility: React.FC<AdminAddFacilityProps> = ({
                       <p className="facility-field-error">
                         <AlertCircle size={13} className="shrink-0" />
                         <span>{errors.administrativeEmail.message}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Facility Admin Login Email * */}
+                  <div className="facility-field-group">
+                    <label htmlFor="create-adminLoginEmail" className="facility-field-label">
+                      Facility Admin Login Email{' '}
+                      <span className="facility-field-required">*</span>
+                    </label>
+                    <input
+                      id="create-adminLoginEmail"
+                      type="email"
+                      placeholder="facility.admin@hospital.org"
+                      disabled={isBusy}
+                      {...register('adminLoginEmail')}
+                      className={`facility-input ${errors.adminLoginEmail ? 'has-error' : ''}`}
+                    />
+                    {errors.adminLoginEmail && (
+                      <p className="facility-field-error">
+                        <AlertCircle size={13} className="shrink-0" />
+                        <span>{errors.adminLoginEmail.message}</span>
                       </p>
                     )}
                   </div>

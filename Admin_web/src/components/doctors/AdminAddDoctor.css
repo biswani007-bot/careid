@@ -400,6 +400,35 @@
   background-color: rgba(0, 106, 96, 0.04);
 }
 
+.add-doctor-doc-remove-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  border: 1px solid rgba(186, 26, 26, 0.18);
+  background-color: #fef2f2;
+  color: #ba1a1a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.add-doctor-doc-remove-btn:hover {
+  background-color: #fee2e2;
+  border-color: rgba(186, 26, 26, 0.4);
+  color: #93000a;
+}
+
+.add-doctor-doc-remove-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(40, 0, 109, 0.35);
+}
+
 .add-doctor-doc-icon {
   width: 25px;
   height: 25px;

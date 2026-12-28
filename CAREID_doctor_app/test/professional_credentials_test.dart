@@ -1,252 +1,148 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:careid_doctor/data/models/api_models.dart';
 import 'package:careid_doctor/features/profile_settings/professional_credentials_screen.dart';
-import 'package:careid_doctor/core/routes/app_routes.dart';
 
 void main() {
-  Widget createTestWidget({
-    String? deaLicense,
-    String? educationCredits,
-    String? certifications,
-    String? npdbStatus,
-    String? npiNumber,
-    String? einNumber,
-    String? lastSyncTime,
-  }) {
-    return MaterialApp(
-      routes: {
-        AppRoutes.professionalCredentials: (context) =>
-            const ProfessionalCredentialsScreen(),
-        AppRoutes.doctorProfile: (context) =>
-            const Scaffold(body: Text('Doctor Profile Screen')),
-        AppRoutes.dashboard: (context) =>
-            const Scaffold(body: Text('Dashboard Screen')),
-        AppRoutes.patientDirectory: (context) =>
-            const Scaffold(body: Text('Patient Directory Screen')),
-        AppRoutes.appointmentsOverview: (context) =>
-            const Scaffold(body: Text('Appointments Overview Screen')),
-        AppRoutes.medicalRecords: (context) =>
-            const Scaffold(body: Text('Medical Records Screen')),
-        AppRoutes.cameraPermission: (context) =>
-            const Scaffold(body: Text('Camera Permission Screen')),
-      },
-      home: ProfessionalCredentialsScreen(
-        deaLicense: deaLicense,
-        educationCredits: educationCredits,
-        certifications: certifications,
-        npdbStatus: npdbStatus,
-        npiNumber: npiNumber,
-        einNumber: einNumber,
-        lastSyncTime: lastSyncTime,
-      ),
-    );
-  }
-
-  group(
-    'ProfessionalCredentialsScreen - Figma Node 10:8170 Visual Verification',
-    () {
-      testWidgets('renders all core UI elements matching Figma node 10:8170', (
-        WidgetTester tester,
-      ) async {
-        tester.view.physicalSize = const Size(427, 1800);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(() {
-          tester.view.resetPhysicalSize();
-          tester.view.resetDevicePixelRatio();
-        });
-
-        await tester.pumpWidget(createTestWidget());
-        await tester.pumpAndSettle();
-
-        // 1. Top AppBar (Node 10:8213)
-        expect(find.byIcon(Icons.arrow_back_rounded), findsOneWidget);
-        expect(find.byType(Image), findsWidgets);
-
-        // 2. Header Section: Title & Subtitle (Node 10:8224)
-        expect(find.text('Professional Credentials'), findsOneWidget);
-        expect(
-          find.text('Review your active medical licenses and IDs'),
-          findsOneWidget,
-        );
-
-        // 3. 2x3 Bento Grid Credential Cards (Node 10:8233)
-        // DEA License Card
-        expect(find.text('DEA License'), findsOneWidget);
-        expect(find.text('Not provided'), findsNWidgets(5));
-
-        // Education Credit Card
-        expect(find.text('Education Credit'), findsOneWidget);
-
-        // Certifications Card
-        expect(find.text('Certifications'), findsOneWidget);
-
-        // NPDB: Letters Card
-        expect(find.text('NPDB: Letters'), findsOneWidget);
-        expect(find.text('Not verified'), findsOneWidget);
-
-        // Personal NPI Card
-        expect(find.text('Personal NPI'), findsOneWidget);
-
-        // EIN Number Card
-        expect(find.text('EIN Number'), findsOneWidget);
-
-        // 4. Identity Verification Card (Node 10:8288)
-        expect(find.text('Identity Verification'), findsOneWidget);
-        expect(find.text('License Verification'), findsOneWidget);
-        expect(find.text('Identity & Council Check'), findsOneWidget);
-
-        // 5. Footer Verification Status & Sync (Node 10:8309)
-        expect(
-          find.text('Verification Status: Pending Review'),
-          findsOneWidget,
-        );
-        expect(find.text('Status: Unverified'), findsOneWidget);
-
-        // 6. Action Button (Node 10:8200)
-        expect(find.text('Update Credentials'), findsOneWidget);
-
-        // 7. Floating Bottom Navigation Shell (Node 10:8173)
-        expect(find.text('Home'), findsOneWidget);
-        expect(find.text('Patients'), findsOneWidget);
-        expect(find.text('Schedule'), findsOneWidget);
-        expect(find.text('Profile'), findsOneWidget);
+  group('Professional Credentials (USA) — Mandatory & Optional Structure', () {
+    test('DoctorProfile.fromJson parses all credentials including groupNpi and keeps DEA separate from License', () {
+      final profile = DoctorProfile.fromJson({
+        'id': 'doc-1',
+        'userId': 'user-1',
+        'fullName': 'Dr. Test',
+        'primarySpecialization': 'Cardiology',
+        'verificationStatus': 'VERIFIED',
+        'deaLicense': 'AB1234567',
+        'licenseNumber': 'LIC-9988',
+        'medicalCouncil': 'State Medical Board',
+        'registrationExpiryDate': '2029-12-31',
+        'personalNpi': '1234567890',
+        'groupNpi': '0987654321',
+        'einNumber': '12-3456789',
+        'educationCredit': '50 CME',
       });
 
-      testWidgets('supports custom credential data injection', (
-        WidgetTester tester,
-      ) async {
-        tester.view.physicalSize = const Size(427, 1800);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(() {
-          tester.view.resetPhysicalSize();
-          tester.view.resetDevicePixelRatio();
-        });
+      expect(profile.deaLicense, 'AB1234567');
+      expect(profile.licenseNumber, 'LIC-9988');
+      expect(profile.deaLicense, isNot(equals(profile.licenseNumber)));
+      expect(profile.medicalCouncil, 'State Medical Board');
+      expect(profile.registrationExpiryDate, '2029-12-31');
+      expect(profile.personalNpi, '1234567890');
+      expect(profile.groupNpi, '0987654321');
+      expect(profile.einNumber, '12-3456789');
+      expect(profile.educationCredit, '50 CME');
+    });
 
-        await tester.pumpWidget(
-          createTestWidget(
-            deaLicense: 'Active: DL998877',
-            educationCredits: '24 Credits YTD',
-            certifications: 'Board Certified FACC',
-            npdbStatus: 'Verified Clean',
+    test('DoctorDocumentItem.displayLabel maps all 6 legacy and new document types consistently', () {
+      DoctorDocumentItem item(String type, {String? label}) => DoctorDocumentItem.fromJson({
+            'id': 'd1',
+            'documentType': type,
+            'documentLabel': label,
+            'verificationStatus': 'PENDING',
+          });
+
+      expect(item('CERTIFICATION_UPLOAD').displayLabel, 'Certification Upload');
+      expect(item('NPDB_LETTERS_UPLOAD').displayLabel, 'NPDB Letters Upload');
+      expect(item('LICENSE_UPLOAD').displayLabel, 'License Upload');
+      expect(item('MEDICAL_LICENSE').displayLabel, 'Certification Upload');
+      expect(item('GOVERNMENT_ID').displayLabel, 'NPDB Letters Upload');
+      expect(item('AFFILIATION_LETTER').displayLabel, 'License Upload');
+      expect(item('CUSTOM_TYPE', label: 'Backend Label').displayLabel, 'Backend Label');
+    });
+
+    testWidgets('displays separated Mandatory and Optional sections with updated labels, masks sensitive IDs, and reveals on tap', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(393, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ProfessionalCredentialsScreen(
+            deaLicense: 'AB1234567',
+            educationCredits: '50 CME',
             npiNumber: '1234567890',
             einNumber: '12-3456789',
-            lastSyncTime: 'Last sync: Oct 31, 2026 at 12:00 PM',
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pump();
 
-        expect(find.text('Active: DL998877'), findsOneWidget);
-        expect(find.text('24 Credits YTD'), findsOneWidget);
-        expect(find.text('Board Certified FACC'), findsOneWidget);
-        expect(find.text('Verified Clean'), findsOneWidget);
-        expect(find.text('1234567890'), findsOneWidget);
-        expect(find.text('12-3456789'), findsOneWidget);
-        expect(
-          find.text('Last sync: Oct 31, 2026 at 12:00 PM'),
-          findsOneWidget,
-        );
-      });
+      // Single main heading only — no Mandatory/Optional subheadings
+      expect(find.text('Professional Credentials'), findsOneWidget);
+      expect(find.text('Mandatory Professional Credentials'), findsNothing);
+      expect(find.text('Optional Professional Credentials'), findsNothing);
+      expect(find.text('Optional Credentials'), findsNothing);
 
-      testWidgets('tapping Update Credentials opens bottom sheet modal', (
-        WidgetTester tester,
-      ) async {
-        tester.view.physicalSize = const Size(427, 1800);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(() {
-          tester.view.resetPhysicalSize();
-          tester.view.resetDevicePixelRatio();
-        });
+      // Exact 8 fields in order inside the single section
+      expect(find.text('DEA'), findsOneWidget);
+      expect(find.text('DEA License'), findsNothing);
+      expect(find.text('License'), findsOneWidget);
+      expect(find.text('Personal NPI'), findsOneWidget);
+      expect(find.text('Issuing Body'), findsOneWidget);
+      expect(find.text('License Expiry Date'), findsOneWidget);
+      expect(find.text('Group NPI'), findsOneWidget);
+      expect(find.text('EIN Number'), findsOneWidget);
+      expect(find.text('Education Credit'), findsOneWidget);
 
-        await tester.pumpWidget(createTestWidget());
-        await tester.pumpAndSettle();
+      // Verify exact 4-row order:
+      // Row 1: DEA | Personal NPI
+      // Row 2: License | Issuing Body | License Expiry Date (2+1 on 393px narrow mobile)
+      // Row 3: Group NPI | EIN Number
+      // Row 4: Education Credit
+      final deaPos = tester.getTopLeft(find.text('DEA'));
+      final npiPos = tester.getTopLeft(find.text('Personal NPI'));
+      final licPos = tester.getTopLeft(find.text('License'));
+      final issPos = tester.getTopLeft(find.text('Issuing Body'));
+      final expPos = tester.getTopLeft(find.text('License Expiry Date'));
+      final grpPos = tester.getTopLeft(find.text('Group NPI'));
+      final einPos = tester.getTopLeft(find.text('EIN Number'));
+      final eduPos = tester.getTopLeft(find.text('Education Credit'));
 
-        final updateBtn = find.text('Update Credentials');
-        expect(updateBtn, findsOneWidget);
+      expect(deaPos.dx < npiPos.dx && (deaPos.dy - npiPos.dy).abs() < 20, isTrue);
+      expect(licPos.dy > deaPos.dy && licPos.dx < issPos.dx && (licPos.dy - issPos.dy).abs() < 20, isTrue);
+      expect(expPos.dy >= licPos.dy, isTrue);
+      expect(grpPos.dy > expPos.dy && grpPos.dx < einPos.dx && (grpPos.dy - einPos.dy).abs() < 20, isTrue);
+      expect(eduPos.dy > grpPos.dy, isTrue);
 
-        await tester.ensureVisible(updateBtn);
-        await tester.pumpAndSettle();
-        await tester.tap(updateBtn);
-        await tester.pumpAndSettle();
+      // Sensitive identifiers masked initially
+      expect(find.text('AB1234567'), findsNothing);
+      expect(find.text('1234567890'), findsNothing);
+      expect(find.text('12-3456789'), findsNothing);
 
-        // Modal bottom sheet should be visible
-        expect(find.text('Update Clinical Credentials'), findsOneWidget);
-        expect(find.text('Upload Document'), findsOneWidget);
-        expect(find.text('Cancel'), findsOneWidget);
+      // Reveal DEA on tap
+      await tester.tap(find.byKey(const Key('reveal_deaLicense')));
+      await tester.pump();
+      expect(find.text('AB1234567'), findsOneWidget);
 
-        // Close modal
-        await tester.tap(find.text('Cancel'));
-        await tester.pumpAndSettle();
+      // Reveal Personal NPI on tap
+      await tester.tap(find.byKey(const Key('reveal_personalNpi')));
+      await tester.pump();
+      expect(find.text('1234567890'), findsOneWidget);
 
-        expect(find.text('Update Clinical Credentials'), findsNothing);
-      });
+      // Reveal EIN Number on tap
+      await tester.tap(find.byKey(const Key('reveal_einNumber')));
+      await tester.pump();
+      expect(find.text('12-3456789'), findsOneWidget);
 
-      testWidgets('tapping back button pops navigation', (
-        WidgetTester tester,
-      ) async {
-        tester.view.physicalSize = const Size(427, 1800);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(() {
-          tester.view.resetPhysicalSize();
-          tester.view.resetDevicePixelRatio();
-        });
+      expect(tester.takeException(), isNull);
+    });
 
-        await tester.pumpWidget(
-          MaterialApp(
-            initialRoute: AppRoutes.doctorProfile,
-            routes: {
-              AppRoutes.doctorProfile: (context) => Scaffold(
-                body: Center(
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.pushNamed(
-                        context,
-                        AppRoutes.professionalCredentials,
-                      );
-                    },
-                    child: const Text('Go to Credentials'),
-                  ),
-                ),
-              ),
-              AppRoutes.professionalCredentials: (context) =>
-                  const ProfessionalCredentialsScreen(),
-            },
-          ),
-        );
-        await tester.pumpAndSettle();
+    testWidgets('shows Not provided when values are empty and keeps removed cards hidden', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
 
-        // Navigate to Professional Credentials
-        await tester.tap(find.text('Go to Credentials'));
-        await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ProfessionalCredentialsScreen(),
+        ),
+      );
+      await tester.pump();
 
-        expect(find.text('Professional Credentials'), findsOneWidget);
-
-        // Tap back button
-        await tester.tap(find.byIcon(Icons.arrow_back_rounded));
-        await tester.pumpAndSettle();
-
-        // Should be back at Doctor Profile
-        expect(find.text('Go to Credentials'), findsOneWidget);
-        expect(find.text('Professional Credentials'), findsNothing);
-      });
-
-      testWidgets('tapping bottom nav items triggers navigation', (
-        WidgetTester tester,
-      ) async {
-        tester.view.physicalSize = const Size(427, 1800);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(() {
-          tester.view.resetPhysicalSize();
-          tester.view.resetDevicePixelRatio();
-        });
-
-        await tester.pumpWidget(createTestWidget());
-        await tester.pumpAndSettle();
-
-        // Tap Patients
-        await tester.tap(find.text('Patients'));
-        await tester.pumpAndSettle();
-        expect(find.text('Patient Directory Screen'), findsOneWidget);
-      });
-    },
-  );
+      expect(find.text('Not provided'), findsNWidgets(8));
+      expect(find.text('Identity Verification'), findsNothing);
+      expect(find.text('License Verification'), findsNothing);
+      expect(find.text('Identity & Council Check'), findsNothing);
+      expect(find.text('Pending Review'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
 }

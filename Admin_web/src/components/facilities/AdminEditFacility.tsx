@@ -73,6 +73,7 @@ const editFacilitySchema = z.object({
   mainTelephone: z.string().trim().min(7, 'Facility main telephone is required'),
   emergencyTelephone: z.string().trim().optional(),
   administrativeEmail: z.string().trim().email('Please enter a valid official administrative email'),
+  adminLoginEmail: z.string().trim().email('Please enter a valid Facility Admin Login Email'),
   medicalEmail: z.string().trim().optional(),
   timezone: z.string().default('UTC'),
   billingCurrency: z.string().default('USD'),
@@ -275,6 +276,7 @@ export const AdminEditFacility: React.FC<AdminEditFacilityProps> = ({
       mainTelephone: '',
       emergencyTelephone: '',
       administrativeEmail: '',
+      adminLoginEmail: '',
       medicalEmail: '',
       timezone: 'UTC',
       billingCurrency: 'USD',
@@ -310,6 +312,7 @@ export const AdminEditFacility: React.FC<AdminEditFacilityProps> = ({
         mainTelephone: facility.mainTelephone || '',
         emergencyTelephone: facility.emergencyTelephone || '+1 (212) 659-9911',
         administrativeEmail: facility.administrativeEmail || '',
+        adminLoginEmail: facility.adminLoginEmail || '',
         medicalEmail: 'interventional@mountsinai.careid.org',
         timezone: facility.timezone || 'UTC',
         billingCurrency: facility.billingCurrency || 'USD',
@@ -1068,6 +1071,29 @@ export const AdminEditFacility: React.FC<AdminEditFacilityProps> = ({
                         {errors.administrativeEmail && (
                           <span className="facility-edit-field-error">
                             {errors.administrativeEmail.message}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="facility-edit-field-group">
+                        <label htmlFor="edit-adminLoginEmail" className="facility-edit-field-label">
+                          Facility Admin Login Email{' '}
+                          <span className="facility-edit-required">*</span>
+                        </label>
+                        <div className="facility-edit-input-wrap">
+                          <input
+                            id="edit-adminLoginEmail"
+                            type="email"
+                            {...register('adminLoginEmail')}
+                            className={`facility-edit-input font-mono ${
+                              errors.adminLoginEmail ? 'is-error' : ''
+                            }`}
+                            placeholder="facility.admin@hospital.org"
+                          />
+                        </div>
+                        {errors.adminLoginEmail && (
+                          <span className="facility-edit-field-error">
+                            {errors.adminLoginEmail.message}
                           </span>
                         )}
                       </div>

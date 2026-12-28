@@ -131,6 +131,13 @@ class DoctorProfile {
   final List<Map<String, dynamic>> certifications;
   final String? profilePhotoUrl;
   final String? createdAt;
+  final String? deaLicense;
+  final String? educationCredit;
+  final String? certificationsText;
+  final String? npdbLetters;
+  final String? personalNpi;
+  final String? groupNpi;
+  final String? einNumber;
 
   DoctorProfile({
     required this.id,
@@ -159,6 +166,13 @@ class DoctorProfile {
     this.certifications = const [],
     this.profilePhotoUrl,
     this.createdAt,
+    this.deaLicense,
+    this.educationCredit,
+    this.certificationsText,
+    this.npdbLetters,
+    this.personalNpi,
+    this.groupNpi,
+    this.einNumber,
   });
 
   String? _extractFacilityName(Map<String, dynamic> f) {
@@ -235,6 +249,13 @@ class DoctorProfile {
           [],
       profilePhotoUrl: json['profilePhotoUrl']?.toString() ?? json['photoUrl']?.toString(),
       createdAt: json['createdAt'],
+      deaLicense: json['deaLicense']?.toString(),
+      educationCredit: json['educationCredit']?.toString(),
+      certificationsText: json['certificationsText']?.toString(),
+      npdbLetters: json['npdbLetters']?.toString(),
+      personalNpi: json['personalNpi']?.toString(),
+      groupNpi: json['groupNpi']?.toString(),
+      einNumber: json['einNumber']?.toString(),
     );
   }
 }
@@ -242,6 +263,7 @@ class DoctorProfile {
 class DoctorDocumentItem {
   final String id;
   final String documentType;
+  final String? documentLabel;
   final String? medicalAttachmentId;
   final String verificationStatus;
   final String? fileName;
@@ -253,6 +275,7 @@ class DoctorDocumentItem {
   DoctorDocumentItem({
     required this.id,
     required this.documentType,
+    this.documentLabel,
     this.medicalAttachmentId,
     required this.verificationStatus,
     this.fileName,
@@ -262,10 +285,34 @@ class DoctorDocumentItem {
     this.createdAt,
   });
 
+  String get displayLabel {
+    if (documentLabel != null && documentLabel!.trim().isNotEmpty) {
+      return documentLabel!.trim();
+    }
+    switch (documentType.toUpperCase()) {
+      case 'CERTIFICATION_UPLOAD':
+      case 'MEDICAL_LICENSE':
+        return 'Certification Upload';
+      case 'NPDB_LETTERS_UPLOAD':
+      case 'GOVERNMENT_ID':
+        return 'NPDB Letters Upload';
+      case 'LICENSE_UPLOAD':
+      case 'AFFILIATION_LETTER':
+        return 'License Upload';
+      case 'DEGREE_CERTIFICATE':
+        return 'Degree Certificate';
+      case 'BOARD_CERTIFICATE':
+        return 'Board Certificate';
+      default:
+        return documentType.replaceAll('_', ' ');
+    }
+  }
+
   factory DoctorDocumentItem.fromJson(Map<String, dynamic> json) {
     return DoctorDocumentItem(
       id: json['id'] ?? '',
       documentType: json['documentType'] ?? 'DOCUMENT',
+      documentLabel: json['documentLabel']?.toString(),
       medicalAttachmentId: json['medicalAttachmentId'],
       verificationStatus: json['verificationStatus'] ?? 'PENDING',
       fileName: json['fileName'],
@@ -1052,6 +1099,7 @@ class OcrJobItem {
   final String status;
   final double? overallConfidence;
   final String? confidenceLevel;
+  final String? rawText;
   final List<OcrExtractedField> extractedFields;
   final String? createdAt;
 
@@ -1062,6 +1110,7 @@ class OcrJobItem {
     required this.status,
     this.overallConfidence,
     this.confidenceLevel,
+    this.rawText,
     this.extractedFields = const [],
     this.createdAt,
   });
@@ -1078,6 +1127,7 @@ class OcrJobItem {
       status: json['status'] ?? 'COMPLETED',
       overallConfidence: (json['overallConfidence'] as num?)?.toDouble(),
       confidenceLevel: json['confidenceLevel'],
+      rawText: json['rawText']?.toString() ?? json['ocrText']?.toString(),
       extractedFields: fields,
       createdAt: json['createdAt'],
     );
@@ -1374,6 +1424,18 @@ class MedicalRecordModel {
   final String? diagnosis;
   final String? icd10Code;
   final String? notes;
+  final String? chiefComplaint;
+  final String? clinicalNotes;
+  final String? treatmentPlan;
+  final String? followUpInstructions;
+  final bool? isVerified;
+  final String? verificationStatus;
+  final String? ocrJobId;
+  final String? ocrStatus;
+  final String? ocrText;
+  final double? ocrConfidence;
+  final String? ocrDocumentType;
+  final List<OcrExtractedField> ocrExtractedFields;
   final String status;
   final String? recordedAt;
   final String? createdAt;
@@ -1395,6 +1457,18 @@ class MedicalRecordModel {
     this.diagnosis,
     this.icd10Code,
     this.notes,
+    this.chiefComplaint,
+    this.clinicalNotes,
+    this.treatmentPlan,
+    this.followUpInstructions,
+    this.isVerified,
+    this.verificationStatus,
+    this.ocrJobId,
+    this.ocrStatus,
+    this.ocrText,
+    this.ocrConfidence,
+    this.ocrDocumentType,
+    this.ocrExtractedFields = const [],
     required this.status,
     this.recordedAt,
     this.createdAt,
@@ -1416,6 +1490,15 @@ class MedicalRecordModel {
     if (rawAddenda is List) {
       parsedAddenda = rawAddenda
           .map((a) => MedicalRecordAddendumModel.fromJson(a as Map<String, dynamic>))
+          .toList();
+    }
+
+    var rawOcrFields = json['ocrExtractedFields'];
+    List<OcrExtractedField> parsedOcrFields = [];
+    if (rawOcrFields is List) {
+      parsedOcrFields = rawOcrFields
+          .whereType<Map<String, dynamic>>()
+          .map((f) => OcrExtractedField.fromJson(f))
           .toList();
     }
 
@@ -1442,6 +1525,18 @@ class MedicalRecordModel {
       diagnosis: json['diagnosis']?.toString(),
       icd10Code: json['icd10Code']?.toString(),
       notes: json['notes']?.toString(),
+      chiefComplaint: json['chiefComplaint']?.toString(),
+      clinicalNotes: json['clinicalNotes']?.toString(),
+      treatmentPlan: json['treatmentPlan']?.toString(),
+      followUpInstructions: json['followUpInstructions']?.toString(),
+      isVerified: json['isVerified'] is bool ? json['isVerified'] as bool : null,
+      verificationStatus: json['verificationStatus']?.toString(),
+      ocrJobId: json['ocrJobId']?.toString(),
+      ocrStatus: json['ocrStatus']?.toString(),
+      ocrText: json['ocrText']?.toString(),
+      ocrConfidence: (json['ocrConfidence'] as num?)?.toDouble(),
+      ocrDocumentType: json['ocrDocumentType']?.toString(),
+      ocrExtractedFields: parsedOcrFields,
       status: json['status']?.toString() ?? 'ACTIVE',
       recordedAt: json['recordedAt']?.toString() ?? json['recordDate']?.toString(),
       createdAt: json['createdAt']?.toString(),
@@ -1481,6 +1576,12 @@ class AttachmentModel {
   final String s3Key;
   final String? downloadUrl;
   final String? uploadedAt;
+  final String? ocrJobId;
+  final String? ocrStatus;
+  final String? ocrText;
+  final double? ocrConfidence;
+  final String? ocrDocumentType;
+  final List<OcrExtractedField> ocrExtractedFields;
 
   AttachmentModel({
     required this.id,
@@ -1492,9 +1593,20 @@ class AttachmentModel {
     required this.s3Key,
     this.downloadUrl,
     this.uploadedAt,
+    this.ocrJobId,
+    this.ocrStatus,
+    this.ocrText,
+    this.ocrConfidence,
+    this.ocrDocumentType,
+    this.ocrExtractedFields = const [],
   });
 
   factory AttachmentModel.fromJson(Map<String, dynamic> json) {
+    final fields = (json['ocrExtractedFields'] as List<dynamic>?)
+            ?.whereType<Map<String, dynamic>>()
+            .map((e) => OcrExtractedField.fromJson(e))
+            .toList() ??
+        [];
     return AttachmentModel(
       id: json['id']?.toString() ?? '',
       medicalRecordId: json['medicalRecordId']?.toString(),
@@ -1505,6 +1617,12 @@ class AttachmentModel {
       s3Key: json['s3Key']?.toString() ?? json['storageKey']?.toString() ?? json['url']?.toString() ?? '',
       downloadUrl: json['downloadUrl']?.toString() ?? json['url']?.toString() ?? json['storageUrl']?.toString(),
       uploadedAt: json['uploadedAt']?.toString() ?? json['createdAt']?.toString(),
+      ocrJobId: json['ocrJobId']?.toString(),
+      ocrStatus: json['ocrStatus']?.toString(),
+      ocrText: json['ocrText']?.toString(),
+      ocrConfidence: (json['ocrConfidence'] as num?)?.toDouble(),
+      ocrDocumentType: json['ocrDocumentType']?.toString(),
+      ocrExtractedFields: fields,
     );
   }
 }

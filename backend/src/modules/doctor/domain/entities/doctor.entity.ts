@@ -30,6 +30,14 @@ export class DoctorProfileEntity {
   servicesOffered!: string[];
   languagesSpoken!: string[];
   emergencyPhone?: string | null;
+  officeAddress?: string | null;
+  deaLicense?: string | null;
+  educationCredit?: string | null;
+  certificationsText?: string | null;
+  npdbLetters?: string | null;
+  personalNpi?: string | null;
+  groupNpi?: string | null;
+  einNumber?: string | null;
   isDeleted!: boolean;
   deletedAt?: Date | null;
   createdAt!: Date;

@@ -31,6 +31,7 @@ export class ExperienceResponseDto {
 export class DoctorDocumentResponseDto {
   @ApiProperty() id!: string;
   @ApiProperty() documentType!: string;
+  @ApiProperty({ nullable: true, required: false }) documentLabel?: string;
   @ApiProperty({ nullable: true }) medicalAttachmentId?: string;
   @ApiProperty() verificationStatus!: string;
   @ApiProperty({ nullable: true }) fileName?: string;
@@ -72,6 +73,14 @@ export class DoctorProfileFullResponseDto {
   @ApiProperty({ type: [String] }) servicesOffered!: string[];
   @ApiProperty({ type: [String] }) languagesSpoken!: string[];
   @ApiProperty({ nullable: true }) emergencyPhone?: string;
+  @ApiProperty({ nullable: true, required: false }) officeAddress?: string;
+  @ApiProperty({ nullable: true, required: false }) deaLicense?: string;
+  @ApiProperty({ nullable: true, required: false }) educationCredit?: string;
+  @ApiProperty({ nullable: true, required: false }) certificationsText?: string;
+  @ApiProperty({ nullable: true, required: false }) npdbLetters?: string;
+  @ApiProperty({ nullable: true, required: false }) personalNpi?: string;
+  @ApiProperty({ nullable: true, required: false }) groupNpi?: string;
+  @ApiProperty({ nullable: true, required: false }) einNumber?: string;
   @ApiProperty() isDeleted!: boolean;
   @ApiProperty({ type: [QualificationResponseDto] }) qualifications!: QualificationResponseDto[];
   @ApiProperty({ type: [CertificationResponseDto] }) certifications!: CertificationResponseDto[];

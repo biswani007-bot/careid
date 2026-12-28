@@ -102,6 +102,7 @@ class ApiConstants {
   // 05. Doctor Portal
   static const String doctors = '/doctors';
   static const String doctorsMe = '/doctors/me';
+  static const String doctorsMeProfessionalCredentials = '/doctors/me/professional-credentials';
   static const String doctorsMeConsultationServices = '/doctors/me/consultation-services';
   static String doctorConsultationServiceById(String serviceId) => '/doctors/me/consultation-services/$serviceId';
   static String doctorConsultationServiceStatus(String serviceId) => '/doctors/me/consultation-services/$serviceId/status';
@@ -118,12 +119,16 @@ class ApiConstants {
   static String doctorSlots(String id) => '/doctors/$id/slots';
   static String doctorDocuments(String id) => '/doctors/$id/documents';
   static String doctorDocumentUpload(String id) => '/doctors/$id/documents/upload';
+  static String doctorDocumentById(String id, String docId) =>
+      '/doctors/$id/documents/$docId';
   static String doctorDocumentFile(String id, String docId, {bool download = false}) =>
       '/doctors/$id/documents/$docId/file${download ? '?download=1' : ''}';
   static String doctorCredentialUpdateRequest(String id) =>
       '/doctors/$id/credential-update-request';
   static String selfRegisterDocumentUpload(String id) =>
       '/doctors/self-register/$id/documents/upload';
+  static String selfRegisterDocumentById(String id, String docId) =>
+      '/doctors/self-register/$id/documents/$docId';
   static String selfRegisterPhoto(String id) =>
       '/doctors/self-register/$id/photo';
   static String doctorHistory(String id) => '/doctors/$id/history';

@@ -265,6 +265,35 @@ class DoctorService {
     return profile;
   }
 
+  /// Updates the authenticated doctor's own 6 USA Professional Credentials.
+  /// Passing empty string `""` clears an optional field.
+  /// Omitted keys are preserved unchanged on the backend.
+  Future<DoctorProfile> updateMyProfessionalCredentials({
+    String? deaLicense,
+    String? educationCredit,
+    String? certificationsText,
+    String? npdbLetters,
+    String? personalNpi,
+    String? groupNpi,
+    String? einNumber,
+  }) async {
+    final body = <String, dynamic>{
+      if (deaLicense != null) 'deaLicense': deaLicense.trim(),
+      if (educationCredit != null) 'educationCredit': educationCredit.trim(),
+      if (certificationsText != null) 'certificationsText': certificationsText.trim(),
+      if (npdbLetters != null) 'npdbLetters': npdbLetters.trim(),
+      if (personalNpi != null) 'personalNpi': personalNpi.trim(),
+      if (groupNpi != null) 'groupNpi': groupNpi.trim(),
+      if (einNumber != null) 'einNumber': einNumber.trim(),
+    };
+    final response = await _client.patch<DoctorProfile>(
+      ApiConstants.doctorsMeProfessionalCredentials,
+      body: body,
+      fromJsonT: (json) => DoctorProfile.fromJson(json as Map<String, dynamic>),
+    );
+    return response.data!;
+  }
+
   Future<DoctorProfile> getDoctorById(String id) async {
     final response = await _client.get<DoctorProfile>(
       ApiConstants.doctorById(id),
@@ -513,6 +542,66 @@ class DoctorService {
     return DoctorDocumentItem.fromJson(data);
   }
 
+  /// Delete a verification document during pending doctor self-registration.
+  /// DELETE /api/v1/doctors/self-register/:id/documents/:docId
+  Future<void> deleteRegistrationDocument({
+    required String doctorId,
+    required String registrationUploadToken,
+    required String docId,
+  }) async {
+    final uri = Uri.parse(
+      '${ApiConstants.baseUrl}/doctors/self-register/$doctorId/documents/$docId',
+    );
+    final response = await http.delete(
+      uri,
+      headers: {
+        'x-registration-token': registrationUploadToken,
+      },
+    ).timeout(const Duration(seconds: 20));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      String errMsg = 'Delete failed (HTTP ${response.statusCode})';
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic> && decoded['message'] != null) {
+          errMsg = decoded['message'].toString();
+        }
+      } catch (_) {}
+      throw Exception(errMsg);
+    }
+  }
+
+  /// Delete an authenticated doctor credential document.
+  /// DELETE /api/v1/doctors/:id/documents/:docId
+  Future<void> deleteDocument({
+    required String doctorId,
+    required String docId,
+    String? reason,
+  }) async {
+    final token = await _session.getAccessToken();
+    final query = (reason != null && reason.trim().isNotEmpty)
+        ? '?reason=${Uri.encodeQueryComponent(reason.trim())}'
+        : '';
+    final uri = Uri.parse(
+      '${ApiConstants.baseUrl}/doctors/$doctorId/documents/$docId$query',
+    );
+    final response = await http.delete(
+      uri,
+      headers: {
+        if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      },
+    ).timeout(const Duration(seconds: 20));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      String errMsg = 'Delete failed (HTTP ${response.statusCode})';
+      try {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map<String, dynamic> && decoded['message'] != null) {
+          errMsg = decoded['message'].toString();
+        }
+      } catch (_) {}
+      throw Exception(errMsg);
+    }
+  }
+
   /// Upload profile photo during pending doctor self-registration.
   /// POST /api/v1/doctors/self-register/:id/photo
   Future<DoctorProfile> uploadRegistrationPhoto({
@@ -597,24 +686,25 @@ class DoctorService {
 
   /// Fetch authenticated doctor credential document bytes for preview or download.
   /// GET /api/v1/doctors/:id/documents/:docId/file
+  /// Uses [_client.getRawUrl] so the access token is attached and automatically
+  /// refreshed once on HTTP 401 without weakening backend authorization.
   Future<({Uint8List bytes, String mimeType})> fetchDocumentFileBytes({
     required String doctorId,
     required String docId,
     bool download = false,
   }) async {
-    final token = await _session.getAccessToken();
     final query = download ? '?download=1' : '';
-    final uri = Uri.parse(
-      '${ApiConstants.baseUrl}/doctors/$doctorId/documents/$docId/file$query',
-    );
-    final response = await http
-        .get(
-          uri,
-          headers: {
-            if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-          },
-        )
-        .timeout(const Duration(seconds: 30));
+    final path = ApiConstants.doctorDocumentFile(doctorId, docId, download: download);
+    final url = path.contains('?') || query.isEmpty
+        ? '${ApiConstants.baseUrl}$path'
+        : '${ApiConstants.baseUrl}$path$query';
+    final response = await _client.getRawUrl(url, requiresAuth: true);
+    if (response.statusCode == 401) {
+      throw Exception('Session expired. Please sign in again to view this document (HTTP 401).');
+    }
+    if (response.statusCode == 403) {
+      throw Exception('You do not have permission to view this document (HTTP 403).');
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('Failed to load credential document (HTTP ${response.statusCode})');
     }
@@ -979,6 +1069,15 @@ class DoctorService {
       },
       pageSize: pageSize,
       maxPages: maxPages,
+    );
+  }
+
+  /// Fetches full authorized medical record detail (including OCR text,
+  /// structured extracted fields, and per-attachment OCR metadata).
+  Future<ApiResponse<Map<String, dynamic>>> getMedicalRecordDetail(String recordId) async {
+    return _client.get<Map<String, dynamic>>(
+      ApiConstants.medicalRecordById(recordId),
+      fromJsonT: (json) => json is Map<String, dynamic> ? json : <String, dynamic>{},
     );
   }
 

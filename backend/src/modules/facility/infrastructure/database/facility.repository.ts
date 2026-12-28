@@ -43,6 +43,7 @@ export class FacilityRepository implements IFacilityRepository {
         phone: data.phone,
         emergencyPhone: data.emergencyPhone || null,
         email: data.email || null,
+        adminLoginEmail: data.adminLoginEmail ? String(data.adminLoginEmail).trim().toLowerCase() || null : null,
         website: data.website || null,
         profilePhotoUrl: data.profilePhotoUrl || null,
         verificationStatus: 'PENDING',
@@ -128,6 +129,10 @@ export class FacilityRepository implements IFacilityRepository {
         district: data.district || undefined,
         state: data.state || undefined,
         country: data.country || undefined,
+        adminLoginEmail:
+          data.adminLoginEmail !== undefined
+            ? (String(data.adminLoginEmail ?? '').trim().toLowerCase() || null)
+            : undefined,
         pinCode: data.pinCode || undefined,
         latitude: data.latitude ?? undefined,
         longitude: data.longitude ?? undefined,

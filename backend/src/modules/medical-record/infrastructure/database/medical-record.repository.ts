@@ -910,8 +910,44 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
 
   async findOcrMetadataForAttachmentIds(
     attachmentIds: string[],
-  ): Promise<Map<string, { ocrJobId: string; ocrStatus: string; ocrText: string | null }>> {
-    const map = new Map<string, { ocrJobId: string; ocrStatus: string; ocrText: string | null }>();
+  ): Promise<
+    Map<
+      string,
+      {
+        ocrJobId: string;
+        ocrStatus: string;
+        ocrText: string | null;
+        ocrConfidence: number | null;
+        ocrDocumentType: string | null;
+        extractedFields: Array<{
+          id: string;
+          fieldName: string;
+          fieldValue: string;
+          confidence: number | null;
+          validationStatus: string | null;
+          requiresReview: boolean;
+        }>;
+      }
+    >
+  > {
+    const map = new Map<
+      string,
+      {
+        ocrJobId: string;
+        ocrStatus: string;
+        ocrText: string | null;
+        ocrConfidence: number | null;
+        ocrDocumentType: string | null;
+        extractedFields: Array<{
+          id: string;
+          fieldName: string;
+          fieldValue: string;
+          confidence: number | null;
+          validationStatus: string | null;
+          requiresReview: boolean;
+        }>;
+      }
+    >();
     if (!attachmentIds || attachmentIds.length === 0) return map;
     const jobs = await this.db.oCRJob.findMany({
       where: {
@@ -920,6 +956,7 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
       },
       include: {
         pages: { orderBy: { pageNumber: 'asc' } },
+        extractedFields: { orderBy: { createdAt: 'asc' } },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -931,10 +968,23 @@ export class MedicalRecordRepository implements IMedicalRecordRepository {
             .filter(Boolean)
             .join('\n\n')
         : '';
+      const extractedFields = Array.isArray(j.extractedFields)
+        ? j.extractedFields.map((f: any) => ({
+            id: f.id,
+            fieldName: String(f.fieldName || ''),
+            fieldValue: String(f.fieldValue ?? ''),
+            confidence: typeof f.confidence === 'number' ? f.confidence : null,
+            validationStatus: f.validationStatus ? String(f.validationStatus) : null,
+            requiresReview: Boolean(f.requiresReview),
+          }))
+        : [];
       map.set(j.medicalAttachmentId, {
         ocrJobId: j.id,
         ocrStatus: String(j.status || 'COMPLETED'),
         ocrText: pagesText || null,
+        ocrConfidence: typeof j.overallConfidence === 'number' ? j.overallConfidence : null,
+        ocrDocumentType: j.documentType ? String(j.documentType) : null,
+        extractedFields,
       });
     }
     return map;

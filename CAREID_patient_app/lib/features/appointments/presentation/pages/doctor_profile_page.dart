@@ -821,8 +821,8 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
                     Expanded(
                       child: Text(
                         (_doctor.registrationNumber ?? '').trim().isNotEmpty
-                            ? 'Reg. #${_doctor.registrationNumber!.trim()} • CareID Verified'
-                            : 'Registration number not provided',
+                            ? 'License: ${_doctor.registrationNumber!.trim()} • CareID Verified'
+                            : 'License not provided',
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 12,
                           color: const Color(0xFF494552),
@@ -1103,9 +1103,11 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
           body: _doctor.clinic.trim().isNotEmpty
               ? _doctor.clinic.trim()
               : 'Affiliation not provided',
-          sub: _doctor.yearsExperience > 0
-              ? '${_doctor.yearsExperience} Years Experience'
-              : 'Experience not specified',
+          sub: _doctor.address.trim().isNotEmpty
+              ? _doctor.address.trim()
+              : (_doctor.yearsExperience > 0
+                  ? '${_doctor.yearsExperience} Years Experience'
+                  : 'Experience not specified'),
           subColor: const Color(0xFF00696B),
         ),
         const SizedBox(height: 12),

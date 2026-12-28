@@ -88,6 +88,7 @@ export class FacilityFullResponseDto {
   @ApiProperty() phone!: string;
   @ApiProperty({ nullable: true }) emergencyPhone?: string;
   @ApiProperty({ nullable: true }) email?: string;
+  @ApiProperty({ nullable: true, required: false }) adminLoginEmail?: string;
   @ApiProperty({ nullable: true }) website?: string;
   @ApiProperty({ nullable: true }) profilePhotoUrl?: string;
   @ApiProperty() verificationStatus!: string;

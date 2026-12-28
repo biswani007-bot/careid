@@ -915,6 +915,7 @@ model Facility {
   phone                     String
   emergencyPhone            String?                    @map("emergency_phone")
   email                     String?
+  adminLoginEmail           String?                    @unique @map("admin_login_email")
   website                   String?
   profilePhotoUrl           String?                    @map("profile_photo_url")
   verificationStatus        FacilityVerificationStatus @default(PENDING) @map("verification_status")
@@ -1038,6 +1039,14 @@ model DoctorProfile {
   servicesOffered          String[]                 @map("services_offered")
   languagesSpoken          String[]                 @map("languages_spoken")
   emergencyPhone           String?                  @map("emergency_phone")
+  officeAddress            String?                  @map("office_address")
+  deaLicense               String?                  @map("dea_license")
+  educationCredit          String?                  @map("education_credit")
+  certificationsText       String?                  @map("certifications_text")
+  npdbLetters              String?                  @map("npdb_letters")
+  personalNpi              String?                  @map("personal_npi")
+  groupNpi                 String?                  @map("group_npi")
+  einNumber                String?                  @map("ein_number")
   isDeleted                Boolean                  @default(false) @map("is_deleted")
   deletedAt                DateTime?                @map("deleted_at")
   createdAt                DateTime                 @default(now()) @map("created_at")
@@ -4742,4 +4751,43 @@ model SmartQueuePredictionAudit {
 
   @@index([scopeKey, createdAt])
   @@map("smartqueue_prediction_audits")
+}
+
+model SupportTicket {
+  id           String               @id @default(uuid())
+  ticketNumber String               @unique @map("ticket_number")
+  userId       String               @map("user_id")
+  userEmail    String?              @map("user_email")
+  userName     String?              @map("user_name")
+  subject      String
+  description  String               @db.Text
+  category     String               @default("GENERAL")
+  priority     String               @default("MEDIUM")
+  status       String               @default("OPEN")
+  assignedTo   String?              @map("assigned_to")
+  createdAt    DateTime             @default(now()) @map("created_at")
+  updatedAt    DateTime             @updatedAt @map("updated_at")
+
+  replies      SupportTicketReply[]
+
+  @@index([userId, createdAt])
+  @@index([status])
+  @@index([priority])
+  @@index([category])
+  @@map("support_tickets")
+}
+
+model SupportTicketReply {
+  id        String        @id @default(uuid())
+  ticketId  String        @map("ticket_id")
+  userId    String        @map("user_id")
+  userRole  String?       @map("user_role")
+  message   String        @db.Text
+  createdAt DateTime      @default(now()) @map("created_at")
+
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@index([userId])
+  @@map("support_ticket_replies")
 }

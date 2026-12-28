@@ -172,7 +172,7 @@ export class AuthService {
     const genericMessage = 'If eligible, a 6-digit verification code has been sent to the email address.';
     let user: any = await this.authRepository.findUserByEmail(email);
 
-    if (purpose === 'LOGIN' || purpose === 'DOCTOR_LOGIN') {
+    if (purpose === 'LOGIN' || purpose === 'DOCTOR_LOGIN' || purpose === 'FACILITY_ADMIN_LOGIN') {
       if (!user) {
         return { challengeId: crypto.randomUUID(), message: genericMessage };
       }
@@ -186,6 +186,12 @@ export class AuthService {
       if (
         purpose === 'DOCTOR_LOGIN' &&
         !roles.some((r) => r === 'DOCTOR' || r === 'VETERINARIAN')
+      ) {
+        return { challengeId: crypto.randomUUID(), message: genericMessage };
+      }
+      if (
+        purpose === 'FACILITY_ADMIN_LOGIN' &&
+        !roles.some((r) => r === 'FACILITY_ADMIN')
       ) {
         return { challengeId: crypto.randomUUID(), message: genericMessage };
       }
@@ -263,6 +269,12 @@ export class AuthService {
       const roles = await this.authRepository.findUserRoles(otpRecord.userId);
       if (!roles.some((r) => r === 'DOCTOR' || r === 'VETERINARIAN')) {
         throw new ForbiddenException('Doctor account required');
+      }
+    }
+    if (dto.purpose === 'FACILITY_ADMIN_LOGIN') {
+      const roles = await this.authRepository.findUserRoles(otpRecord.userId);
+      if (!roles.some((r) => r === 'FACILITY_ADMIN')) {
+        throw new ForbiddenException('Facility Admin account required');
       }
     }
 
@@ -343,6 +355,12 @@ export class AuthService {
       !roles.some((r) => r === 'DOCTOR' || r === 'VETERINARIAN')
     ) {
       throw new ForbiddenException('Doctor account required');
+    }
+    if (
+      dto.purpose === 'FACILITY_ADMIN_LOGIN' &&
+      !roles.some((r) => r === 'FACILITY_ADMIN')
+    ) {
+      throw new ForbiddenException('Facility Admin account required');
     }
 
     await this.authRepository.markOtpVerified(otpRecord.id);

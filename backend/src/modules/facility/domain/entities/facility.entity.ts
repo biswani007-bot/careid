@@ -19,6 +19,7 @@ export class FacilityEntity {
   phone!: string;
   emergencyPhone?: string | null;
   email?: string | null;
+  adminLoginEmail?: string | null;
   website?: string | null;
   profilePhotoUrl?: string | null;
   verificationStatus!: string;

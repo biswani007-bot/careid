@@ -10,6 +10,7 @@ import {
   Check,
   HelpCircle,
   Settings,
+  X,
 } from 'lucide-react';
 
 // Styling
@@ -91,13 +92,31 @@ const addDoctorSchema = z.object({
   lastName: z.string().min(2, 'Last name is required (minimum 2 characters)'),
   gender: z.string().min(1, 'Please select a gender'),
   dob: z.string().min(1, 'Date of birth is required'),
-  license: z.string().min(3, 'Medical license number is required'),
-  issuingBody: z.string().min(2, 'Issuing body is required'),
-  licenseExpiry: z.string().min(1, 'License expiry date is required'),
+  license: z.string().min(3, 'License is required'),
+  issuingBody: z.string().optional(),
+  licenseExpiry: z.string().optional(),
   experienceYears: z.string().min(1, 'Years of experience is required'),
   clinicalPracticeType: z.string().min(1, 'Please select a Clinical Practice Type'),
   specialty: z.string().min(1, 'Primary specialty is required'),
   subSpecialty: z.string().optional(),
+  deaLicense: z.string().trim().min(1, 'DEA is required'),
+  educationCredit: z.string().optional(),
+  certificationsText: z.string().optional(),
+  npdbLetters: z.string().optional(),
+  personalNpi: z
+    .string()
+    .trim()
+    .min(1, 'Personal NPI is required')
+    .refine((val) => /^\d{10}$/.test(val.replace(/[\s-]/g, '')), {
+      message: 'Personal NPI must be a 10-digit number',
+    }),
+  groupNpi: z
+    .string()
+    .optional()
+    .refine((val) => !val || val.trim() === '' || /^\d{10}$/.test(val.replace(/[\s-]/g, '')), {
+      message: 'Group NPI must be a 10-digit number',
+    }),
+  einNumber: z.string().optional(),
   hospital: z.string().min(1, 'Primary hospital is required'),
   department: z.string().min(2, 'Department is required'),
   officeNumber: z.string().min(1, 'Office number is required'),
@@ -148,6 +167,11 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
     medicalLicense?: string;
     governmentId?: string;
     affiliationLetter?: string;
+  }>({});
+  const [docFiles, setDocFiles] = useState<{
+    medicalLicense?: File;
+    governmentId?: File;
+    affiliationLetter?: File;
   }>({});
 
   // Feedback Snackbar & Success Modal
@@ -210,6 +234,13 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
       clinicalPracticeType: 'HUMAN_HEALTHCARE',
       specialty: '',
       subSpecialty: '',
+      deaLicense: '',
+      educationCredit: '',
+      certificationsText: '',
+      npdbLetters: '',
+      personalNpi: '',
+      groupNpi: '',
+      einNumber: '',
       hospital: '',
       department: '',
       officeNumber: '',
@@ -324,8 +355,46 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
   ) => {
     const file = e.target.files?.[0];
     if (file) {
+      const allowedMimeTypes = ['application/pdf', 'image/jpeg', 'image/png'];
+      const allowedExtensions = /\.(pdf|jpe?g|png)$/i;
+      if (!allowedMimeTypes.includes(file.type) && !allowedExtensions.test(file.name)) {
+        setIsSnackbarError(true);
+        setSnackbarMessage('Only PDF, JPG, or PNG files are supported.');
+        e.target.value = '';
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        setIsSnackbarError(true);
+        setSnackbarMessage('File exceeds maximum size of 10MB.');
+        e.target.value = '';
+        return;
+      }
+      setIsSnackbarError(false);
+      setDocFiles((prev) => ({ ...prev, [type]: file }));
       setUploadedDocs((prev) => ({ ...prev, [type]: file.name }));
-      setSnackbarMessage(`Attached ${file.name}`);
+      setSnackbarMessage(`Selected ${file.name}`);
+    }
+  };
+
+  const handleRemoveDoc = (
+    type: 'medicalLicense' | 'governmentId' | 'affiliationLetter',
+    inputRef: React.RefObject<HTMLInputElement | null>,
+    e: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDocFiles((prev) => {
+      const next = { ...prev };
+      delete next[type];
+      return next;
+    });
+    setUploadedDocs((prev) => {
+      const next = { ...prev };
+      delete next[type];
+      return next;
+    });
+    if (inputRef.current) {
+      inputRef.current.value = '';
     }
   };
 
@@ -360,13 +429,25 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
         email: data.email,
         phone: data.phone,
         temporaryPassword: data.temporaryPassword,
+        deaLicense: data.deaLicense?.trim() || undefined,
+        educationCredit: data.educationCredit?.trim() || undefined,
+        certificationsText: data.certificationsText?.trim() || undefined,
+        npdbLetters: data.npdbLetters?.trim() || undefined,
+        personalNpi: data.personalNpi?.trim() || undefined,
+        groupNpi: data.groupNpi?.trim() || undefined,
+        einNumber: data.einNumber?.trim() || undefined,
         verificationDocuments: uploadedDocs,
+        verificationDocumentFiles: docFiles,
         status: 'Pending',
       };
 
       const result = await addDoctorMutation.mutateAsync(payload);
       setIsSnackbarError(false);
       let successMsg = `Dr. ${data.firstName} ${data.lastName} successfully registered in Master Registry.`;
+      const docErrors: string[] = result?.documentUploadErrors || [];
+      if (docErrors.length > 0) {
+        successMsg += ` (Document upload notice: ${docErrors.join('; ')})`;
+      }
       if (result?.facilityAssignmentSuccess && selectedFacility?.name) {
         successMsg += ` Assigned to ${selectedFacility.name}.`;
       } else if (result?.facilityAssignmentError) {
@@ -673,68 +754,6 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
               </div>
 
               <div className="add-doctor-grid-2" data-node-id="20:2596">
-                {/* Medical License Number */}
-                <div className="add-doctor-field-group" data-node-id="20:2597">
-                  <label className="add-doctor-label" htmlFor="license">
-                    {t('doctors.addDoctor.fields.license', 'Medical License Number')}
-                    <span className="req">*</span>
-                  </label>
-                  <input
-                    id="license"
-                    type="text"
-                    {...register('license')}
-                    className={`add-doctor-input ${errors.license ? 'error' : ''}`}
-                    placeholder="e.g. MD-119284"
-                    data-node-id="20:2598"
-                  />
-                  {errors.license && (
-                    <span className="add-doctor-error-msg">
-                      {errors.license.message}
-                    </span>
-                  )}
-                </div>
-
-                {/* Issuing Body */}
-                <div className="add-doctor-field-group" data-node-id="20:2600">
-                  <label className="add-doctor-label" htmlFor="issuingBody">
-                    {t('doctors.addDoctor.fields.issuingBody', 'Issuing Body')}
-                    <span className="req">*</span>
-                  </label>
-                  <input
-                    id="issuingBody"
-                    type="text"
-                    {...register('issuingBody')}
-                    className={`add-doctor-input ${errors.issuingBody ? 'error' : ''}`}
-                    placeholder="e.g. State Medical Board"
-                    data-node-id="20:2601"
-                  />
-                  {errors.issuingBody && (
-                    <span className="add-doctor-error-msg">
-                      {errors.issuingBody.message}
-                    </span>
-                  )}
-                </div>
-
-                {/* License Expiry Date */}
-                <div className="add-doctor-field-group" data-node-id="20:2603">
-                  <label className="add-doctor-label" htmlFor="licenseExpiry">
-                    {t('doctors.addDoctor.fields.licenseExpiry', 'License Expiry Date')}
-                    <span className="req">*</span>
-                  </label>
-                  <input
-                    id="licenseExpiry"
-                    type="date"
-                    {...register('licenseExpiry')}
-                    className={`add-doctor-input ${errors.licenseExpiry ? 'error' : ''}`}
-                    data-node-id="20:2604"
-                  />
-                  {errors.licenseExpiry && (
-                    <span className="add-doctor-error-msg">
-                      {errors.licenseExpiry.message}
-                    </span>
-                  )}
-                </div>
-
                 {/* Experience (Years) */}
                 <div className="add-doctor-field-group" data-node-id="20:2616">
                   <label className="add-doctor-label" htmlFor="experienceYears">
@@ -848,6 +867,175 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
                     className="add-doctor-input"
                     placeholder="e.g. Interventional Cardiology, Pediatric Oncology"
                     data-node-id="20:2632"
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* ------------------------------------------------------------------
+                SECTION 2B: PROFESSIONAL CREDENTIALS
+                ------------------------------------------------------------------ */}
+            <section className="add-doctor-section" data-testid="professional-credentials-section">
+              <div className="add-doctor-section-header">
+                <div className="add-doctor-section-title-wrap">
+                  <div className="add-doctor-section-icon">
+                    <img src={secVerification} alt="" />
+                  </div>
+                  <h2 className="add-doctor-section-title">
+                    Professional Credentials
+                  </h2>
+                </div>
+              </div>
+
+              {/* Row 1 (2 columns): DEA * | Personal NPI * */}
+              <div className="add-doctor-grid-2">
+                <div className="add-doctor-field-group">
+                  <label className="add-doctor-label" htmlFor="deaLicense">
+                    DEA
+                    <span className="req">*</span>
+                  </label>
+                  <input
+                    id="deaLicense"
+                    type="text"
+                    {...register('deaLicense')}
+                    className={`add-doctor-input ${errors.deaLicense ? 'error' : ''}`}
+                    placeholder="e.g. AB1234567"
+                  />
+                  {errors.deaLicense && (
+                    <span className="add-doctor-error-msg">
+                      {errors.deaLicense.message}
+                    </span>
+                  )}
+                </div>
+
+                <div className="add-doctor-field-group">
+                  <label className="add-doctor-label" htmlFor="personalNpi">
+                    Personal NPI
+                    <span className="req">*</span>
+                  </label>
+                  <input
+                    id="personalNpi"
+                    type="text"
+                    inputMode="numeric"
+                    {...register('personalNpi')}
+                    className={`add-doctor-input ${errors.personalNpi ? 'error' : ''}`}
+                    placeholder="10-digit NPI"
+                  />
+                  {errors.personalNpi && (
+                    <span className="add-doctor-error-msg">
+                      {errors.personalNpi.message}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Row 2 (3 columns): License * | Issuing Body | License Expiry Date */}
+              <div className="add-doctor-grid-3 mt-4">
+                <div className="add-doctor-field-group" data-node-id="20:2597">
+                  <label className="add-doctor-label" htmlFor="license">
+                    License
+                    <span className="req">*</span>
+                  </label>
+                  <input
+                    id="license"
+                    type="text"
+                    {...register('license')}
+                    className={`add-doctor-input ${errors.license ? 'error' : ''}`}
+                    placeholder="e.g. MD-119284"
+                    data-node-id="20:2598"
+                  />
+                  {errors.license && (
+                    <span className="add-doctor-error-msg">
+                      {errors.license.message}
+                    </span>
+                  )}
+                </div>
+
+                <div className="add-doctor-field-group" data-node-id="20:2600">
+                  <label className="add-doctor-label" htmlFor="issuingBody">
+                    {t('doctors.addDoctor.fields.issuingBody', 'Issuing Body')}
+                  </label>
+                  <input
+                    id="issuingBody"
+                    type="text"
+                    {...register('issuingBody')}
+                    className={`add-doctor-input ${errors.issuingBody ? 'error' : ''}`}
+                    placeholder="e.g. State Medical Board (Optional)"
+                    data-node-id="20:2601"
+                  />
+                  {errors.issuingBody && (
+                    <span className="add-doctor-error-msg">
+                      {errors.issuingBody.message}
+                    </span>
+                  )}
+                </div>
+
+                <div className="add-doctor-field-group" data-node-id="20:2603">
+                  <label className="add-doctor-label" htmlFor="licenseExpiry">
+                    {t('doctors.addDoctor.fields.licenseExpiry', 'License Expiry Date')}
+                  </label>
+                  <input
+                    id="licenseExpiry"
+                    type="date"
+                    {...register('licenseExpiry')}
+                    className={`add-doctor-input ${errors.licenseExpiry ? 'error' : ''}`}
+                    data-node-id="20:2604"
+                  />
+                  {errors.licenseExpiry && (
+                    <span className="add-doctor-error-msg">
+                      {errors.licenseExpiry.message}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Row 3 (2 columns): Group NPI | EIN Number */}
+              <div className="add-doctor-grid-2 mt-4">
+                <div className="add-doctor-field-group">
+                  <label className="add-doctor-label" htmlFor="groupNpi">
+                    Group NPI
+                  </label>
+                  <input
+                    id="groupNpi"
+                    type="text"
+                    inputMode="numeric"
+                    {...register('groupNpi')}
+                    className={`add-doctor-input ${errors.groupNpi ? 'error' : ''}`}
+                    placeholder="10-digit Group NPI (Optional)"
+                  />
+                  {errors.groupNpi && (
+                    <span className="add-doctor-error-msg">
+                      {errors.groupNpi.message}
+                    </span>
+                  )}
+                </div>
+
+                <div className="add-doctor-field-group">
+                  <label className="add-doctor-label" htmlFor="einNumber">
+                    EIN Number
+                  </label>
+                  <input
+                    id="einNumber"
+                    type="text"
+                    {...register('einNumber')}
+                    className="add-doctor-input"
+                    placeholder="XX-XXXXXXX (Optional)"
+                  />
+                </div>
+              </div>
+
+              {/* Row 4: Education Credit */}
+              <div className="mt-4">
+                <div className="add-doctor-field-group">
+                  <label className="add-doctor-label" htmlFor="educationCredit">
+                    Education Credit
+                  </label>
+                  <input
+                    id="educationCredit"
+                    type="text"
+                    {...register('educationCredit')}
+                    className="add-doctor-input"
+                    placeholder="e.g. 50 CME (Optional)"
                   />
                 </div>
               </div>
@@ -982,38 +1170,46 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
                     <img src={secVerification} alt="" />
                   </div>
                   <h2 className="add-doctor-section-title" data-node-id="20:2660">
-                    {t('doctors.addDoctor.sections.documents', 'Verification Documents')}
+                    Professional Documents (Optional)
                   </h2>
                 </div>
                 <p className="add-doctor-section-subtitle" data-node-id="20:2662">
-                  {t(
-                    'doctors.addDoctor.documentsSubtitle',
-                    'Upload necessary documentation for compliance.'
-                  )}
+                  Upload professional documents if available. All three uploads are optional and can be added later.
                 </p>
               </div>
 
               <div className="add-doctor-docs-grid" data-node-id="20:2663">
-                {/* Document 1: Medical License */}
+                {/* Document 1: Certification Upload (Optional) */}
                 <input
                   type="file"
                   ref={medLicenseInputRef}
-                  accept=".pdf"
+                  accept=".pdf,.jpg,.jpeg,.png,image/jpeg,image/png,application/pdf"
                   style={{ display: 'none' }}
                   onChange={(e) => handleDocChange('medicalLicense', e)}
                 />
                 <div
-                  className={`add-doctor-doc-card ${
+                  className={`add-doctor-doc-card relative ${
                     uploadedDocs.medicalLicense ? 'has-file' : ''
                   }`}
                   onClick={() => medLicenseInputRef.current?.click()}
                   data-node-id="20:2664"
                 >
+                  {uploadedDocs.medicalLicense && (
+                    <button
+                      type="button"
+                      aria-label="Remove Certification Upload"
+                      title="Remove document"
+                      onClick={(e) => handleRemoveDoc('medicalLicense', medLicenseInputRef, e)}
+                      className="add-doctor-doc-remove-btn"
+                    >
+                      <X size={14} strokeWidth={2.25} aria-hidden="true" />
+                    </button>
+                  )}
                   <div className="add-doctor-doc-icon" data-node-id="20:2665">
                     <img src={docMedicalLicense} alt="" />
                   </div>
                   <h3 className="add-doctor-doc-title" data-node-id="20:2668">
-                    {t('doctors.addDoctor.docs.medicalLicense', 'Medical License')}
+                    Certification Upload (Optional)
                   </h3>
                   <span className="add-doctor-doc-subtitle" data-node-id="20:2670">
                     {uploadedDocs.medicalLicense ? (
@@ -1021,31 +1217,42 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
                         ✓ {uploadedDocs.medicalLicense}
                       </span>
                     ) : (
-                      'PDF, max 5MB'
+                      'PDF or Image, max 10MB'
                     )}
                   </span>
                 </div>
 
-                {/* Document 2: Government ID */}
+                {/* Document 2: NPDB Letters Upload (Optional) */}
                 <input
                   type="file"
                   ref={govIdInputRef}
-                  accept=".pdf, image/*"
+                  accept=".pdf,.jpg,.jpeg,.png,image/jpeg,image/png,application/pdf"
                   style={{ display: 'none' }}
                   onChange={(e) => handleDocChange('governmentId', e)}
                 />
                 <div
-                  className={`add-doctor-doc-card ${
+                  className={`add-doctor-doc-card relative ${
                     uploadedDocs.governmentId ? 'has-file' : ''
                   }`}
                   onClick={() => govIdInputRef.current?.click()}
                   data-node-id="20:2675"
                 >
+                  {uploadedDocs.governmentId && (
+                    <button
+                      type="button"
+                      aria-label="Remove NPDB Letters Upload"
+                      title="Remove document"
+                      onClick={(e) => handleRemoveDoc('governmentId', govIdInputRef, e)}
+                      className="add-doctor-doc-remove-btn"
+                    >
+                      <X size={14} strokeWidth={2.25} aria-hidden="true" />
+                    </button>
+                  )}
                   <div className="add-doctor-doc-icon" data-node-id="20:2676">
                     <img src={docGovernmentId} alt="" />
                   </div>
                   <h3 className="add-doctor-doc-title" data-node-id="20:2679">
-                    {t('doctors.addDoctor.docs.govId', 'Government ID')}
+                    NPDB Letters Upload (Optional)
                   </h3>
                   <span className="add-doctor-doc-subtitle" data-node-id="20:2681">
                     {uploadedDocs.governmentId ? (
@@ -1053,31 +1260,42 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
                         ✓ {uploadedDocs.governmentId}
                       </span>
                     ) : (
-                      'PDF or Image'
+                      'PDF or Image, max 10MB'
                     )}
                   </span>
                 </div>
 
-                {/* Document 3: Affiliation Letter */}
+                {/* Document 3: License Upload (Optional) */}
                 <input
                   type="file"
                   ref={affLetterInputRef}
-                  accept=".pdf"
+                  accept=".pdf,.jpg,.jpeg,.png,image/jpeg,image/png,application/pdf"
                   style={{ display: 'none' }}
                   onChange={(e) => handleDocChange('affiliationLetter', e)}
                 />
                 <div
-                  className={`add-doctor-doc-card ${
+                  className={`add-doctor-doc-card relative ${
                     uploadedDocs.affiliationLetter ? 'has-file' : ''
                   }`}
                   onClick={() => affLetterInputRef.current?.click()}
                   data-node-id="20:2686"
                 >
+                  {uploadedDocs.affiliationLetter && (
+                    <button
+                      type="button"
+                      aria-label="Remove License Upload"
+                      title="Remove document"
+                      onClick={(e) => handleRemoveDoc('affiliationLetter', affLetterInputRef, e)}
+                      className="add-doctor-doc-remove-btn"
+                    >
+                      <X size={14} strokeWidth={2.25} aria-hidden="true" />
+                    </button>
+                  )}
                   <div className="add-doctor-doc-icon" data-node-id="20:2687">
                     <img src={docAffiliationLetter} alt="" />
                   </div>
                   <h3 className="add-doctor-doc-title" data-node-id="20:2690">
-                    {t('doctors.addDoctor.docs.affiliation', 'Affiliation Letter')}
+                    License Upload (Optional)
                   </h3>
                   <span className="add-doctor-doc-subtitle" data-node-id="20:2692">
                     {uploadedDocs.affiliationLetter ? (
@@ -1085,7 +1303,7 @@ export const AdminAddDoctor: React.FC<AdminAddDoctorProps> = ({
                         ✓ {uploadedDocs.affiliationLetter}
                       </span>
                     ) : (
-                      'PDF, max 5MB'
+                      'PDF or Image, max 10MB'
                     )}
                   </span>
                 </div>

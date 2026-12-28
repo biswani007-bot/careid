@@ -507,6 +507,11 @@ export class MedicalRecordService {
       ocrJobId: r._ocrMeta?.ocrJobId || undefined,
       ocrStatus: r._ocrMeta?.ocrStatus || undefined,
       ocrText: r._ocrMeta?.ocrText || undefined,
+      ocrConfidence: r._ocrMeta?.ocrConfidence ?? undefined,
+      ocrDocumentType: r._ocrMeta?.ocrDocumentType || undefined,
+      ocrExtractedFields: Array.isArray(r._ocrMeta?.extractedFields)
+        ? r._ocrMeta.extractedFields
+        : undefined,
       isFavorite: isFav,
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
@@ -533,6 +538,18 @@ export class MedicalRecordService {
       version: a.version,
       isDeleted: a.isDeleted,
       virusScanStatus: a.virusScanStatus,
+      ...(a._ocrMeta
+        ? {
+            ocrJobId: a._ocrMeta.ocrJobId || undefined,
+            ocrStatus: a._ocrMeta.ocrStatus || undefined,
+            ocrText: a._ocrMeta.ocrText || undefined,
+            ocrConfidence: a._ocrMeta.ocrConfidence ?? undefined,
+            ocrDocumentType: a._ocrMeta.ocrDocumentType || undefined,
+            ocrExtractedFields: Array.isArray(a._ocrMeta.extractedFields)
+              ? a._ocrMeta.extractedFields
+              : undefined,
+          }
+        : {}),
       createdAt: a.createdAt.toISOString(),
       updatedAt: a.updatedAt.toISOString(),
     };
@@ -874,6 +891,7 @@ export class MedicalRecordService {
     }
 
     if (isAdmin) {
+      await this.attachOcrMetadata([record]);
       return this.mapRecord(record, false);
     }
 
@@ -904,6 +922,7 @@ export class MedicalRecordService {
               : 'MEDICAL_RECORDS';
         await this.scopeService.verifyFamilyMemberCategoryAccess(record.familyMemberId, consentCat);
       }
+      await this.attachOcrMetadata([record]);
       return this.mapRecord(record, false);
     }
 
@@ -931,16 +950,31 @@ export class MedicalRecordService {
       .map((a: any) => a?.id)
       .filter((id: any): id is string => typeof id === 'string' && id.length > 0);
     if (attachmentIds.length === 0) return;
-    const ocrMap: Map<string, { ocrJobId: string; ocrStatus: string; ocrText: string | null }> =
-      await (this.repository as any).findOcrMetadataForAttachmentIds(attachmentIds);
+    const ocrMap: Map<
+      string,
+      {
+        ocrJobId: string;
+        ocrStatus: string;
+        ocrText: string | null;
+        ocrConfidence?: number | null;
+        ocrDocumentType?: string | null;
+        extractedFields?: any[];
+      }
+    > = await (this.repository as any).findOcrMetadataForAttachmentIds(attachmentIds);
     for (const r of records) {
       const atts = Array.isArray(r?.attachments) ? r.attachments : [];
+      let primaryMeta: any = null;
       for (const a of atts) {
         const meta = a?.id ? ocrMap.get(a.id) : undefined;
         if (meta) {
-          r._ocrMeta = meta;
-          break;
+          a._ocrMeta = meta;
+          if (!primaryMeta) {
+            primaryMeta = meta;
+          }
         }
+      }
+      if (primaryMeta) {
+        r._ocrMeta = primaryMeta;
       }
     }
   }

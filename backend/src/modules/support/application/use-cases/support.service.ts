@@ -11,7 +11,7 @@ export class SupportService {
   ) {}
 
   private isStaffOrAdmin(roles: string[]): boolean {
-    return roles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'STAFF', 'FACILITY_ADMIN'].includes(r.toUpperCase()));
+    return roles.some((r) => ['ADMIN', 'SUPER_ADMIN', 'STAFF'].includes(r.toUpperCase()));
   }
 
   private mapToResponseDto(ticket: SupportTicket): SupportTicketResponseDto {
@@ -39,8 +39,7 @@ export class SupportService {
       })),
       createdAt: safeIso(ticket.createdAt),
       updatedAt: safeIso(ticket.updatedAt),
-      isDemonstrationStorage: true,
-      storageNotice: 'Operating on staging demonstration persistence. Dedicated PostgreSQL schema migration pending approval.',
+      isDemonstrationStorage: false,
     };
   }
 

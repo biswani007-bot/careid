@@ -26,6 +26,13 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
   final _licenseExpiryCtrl = TextEditingController();
   final _experienceCtrl = TextEditingController();
   final _subSpecialtyCtrl = TextEditingController();
+  final _deaLicenseCtrl = TextEditingController();
+  final _educationCreditCtrl = TextEditingController();
+  final _certificationsCtrl = TextEditingController();
+  final _npdbLettersCtrl = TextEditingController();
+  final _personalNpiCtrl = TextEditingController();
+  final _groupNpiCtrl = TextEditingController();
+  final _einNumberCtrl = TextEditingController();
   final _departmentCtrl = TextEditingController();
   final _officeNumberCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
@@ -60,6 +67,7 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
   final Map<String, ({String name, Uint8List bytes})> _selectedDocs = {};
   final Map<String, String> _docUploadState = {};
   final Map<String, String> _docUploadErrors = {};
+  final Map<String, String> _uploadedDocIds = {};
   String? _registeredDoctorId;
   String? _registrationUploadToken;
   bool _photoUploaded = false;
@@ -77,6 +85,13 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
     _licenseExpiryCtrl.dispose();
     _experienceCtrl.dispose();
     _subSpecialtyCtrl.dispose();
+    _deaLicenseCtrl.dispose();
+    _educationCreditCtrl.dispose();
+    _certificationsCtrl.dispose();
+    _npdbLettersCtrl.dispose();
+    _personalNpiCtrl.dispose();
+    _groupNpiCtrl.dispose();
+    _einNumberCtrl.dispose();
     _departmentCtrl.dispose();
     _officeNumberCtrl.dispose();
     _emailCtrl.dispose();
@@ -191,7 +206,7 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
       _docUploadErrors.remove(key);
     });
     try {
-      await DoctorService().uploadRegistrationDocument(
+      final uploaded = await DoctorService().uploadRegistrationDocument(
         doctorId: doctorId,
         registrationUploadToken: token,
         documentType: key,
@@ -199,7 +214,12 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
         bytes: doc.bytes,
       );
       if (!mounted) return true;
-      setState(() => _docUploadState[key] = 'uploaded');
+      setState(() {
+        _docUploadState[key] = 'uploaded';
+        if (uploaded.id.isNotEmpty) {
+          _uploadedDocIds[key] = uploaded.id;
+        }
+      });
       return true;
     } catch (e) {
       if (!mounted) return false;
@@ -240,6 +260,18 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
             'additionalSpecializations': [_additionalSpecialty],
           if (_subSpecialtyCtrl.text.trim().isNotEmpty)
             'subSpecialty': _subSpecialtyCtrl.text.trim(),
+          'deaLicense': _deaLicenseCtrl.text.trim(),
+          if (_educationCreditCtrl.text.trim().isNotEmpty)
+            'educationCredit': _educationCreditCtrl.text.trim(),
+          if (_certificationsCtrl.text.trim().isNotEmpty)
+            'certificationsText': _certificationsCtrl.text.trim(),
+          if (_npdbLettersCtrl.text.trim().isNotEmpty)
+            'npdbLetters': _npdbLettersCtrl.text.trim(),
+          'personalNpi': _personalNpiCtrl.text.trim(),
+          if (_groupNpiCtrl.text.trim().isNotEmpty)
+            'groupNpi': _groupNpiCtrl.text.trim(),
+          if (_einNumberCtrl.text.trim().isNotEmpty)
+            'einNumber': _einNumberCtrl.text.trim(),
           if (_primaryFacilityId != null) 'primaryFacilityId': _primaryFacilityId,
           'department': _departmentCtrl.text.trim(),
           'officeNumber': _officeNumberCtrl.text.trim(),
@@ -497,61 +529,6 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
 
                 _sectionTitle('3. Professional Details'),
                 TextFormField(
-                  controller: _licenseCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Medical License Number *',
-                    border: OutlineInputBorder(),
-                  ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _issuingBodyCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Issuing Body *',
-                    border: OutlineInputBorder(),
-                  ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Required' : null,
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  key: const Key('license_expiry_field'),
-                  controller: _licenseExpiryCtrl,
-                  readOnly: true,
-                  onTap: () async {
-                    final now = DateTime.now();
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: DateTime(now.year + 1, now.month, now.day),
-                      firstDate: DateTime(now.year - 10),
-                      lastDate: DateTime(2100),
-                    );
-                    if (picked != null) {
-                      _licenseExpiryCtrl.text =
-                          '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
-                    }
-                  },
-                  decoration: const InputDecoration(
-                    labelText: 'License Expiry Date (YYYY-MM-DD) *',
-                    border: OutlineInputBorder(),
-                    suffixIcon: Icon(Icons.calendar_today),
-                  ),
-                  validator: (v) {
-                    if (v == null || v.trim().isEmpty) return 'Required';
-                    final parsed = DateTime.tryParse(v.trim());
-                    if (parsed == null) return 'Invalid date format (YYYY-MM-DD)';
-                    final today = DateTime.now();
-                    final todayOnly = DateTime(today.year, today.month, today.day);
-                    if (parsed.isBefore(todayOnly)) {
-                      return 'Medical license is expired';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
                   controller: _experienceCtrl,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
@@ -670,10 +647,182 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                _sectionTitle('5. Verification Documents'),
-                _docPickerRow('Medical License (PDF, max 5MB)', 'MEDICAL_LICENSE'),
-                _docPickerRow('Government ID (PDF/Image)', 'GOVERNMENT_ID'),
-                _docPickerRow('Affiliation Letter (PDF, max 5MB)', 'AFFILIATION_LETTER'),
+                _sectionTitle('Professional Credentials'),
+                // Row 1 (2 columns): DEA * | Personal NPI *
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _deaLicenseCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'DEA *',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (v) =>
+                            (v == null || v.trim().isEmpty) ? 'DEA is required' : null,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _personalNpiCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Personal NPI *',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (v) {
+                          final t = (v ?? '').trim();
+                          if (t.isEmpty) return 'Personal NPI is required';
+                          final digits = t.replaceAll(RegExp(r'\D'), '');
+                          if (digits.length != 10 || t.replaceAll(RegExp(r'[\s-]'), '') != digits) {
+                            return 'Personal NPI must be 10 digits';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                // Row 2 (3 columns on wide screens, readable stack on narrow screens)
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final licenseField = TextFormField(
+                      controller: _licenseCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'License *',
+                        border: OutlineInputBorder(),
+                      ),
+                      validator: (v) =>
+                          (v == null || v.trim().isEmpty) ? 'License is required' : null,
+                    );
+                    final issuingField = TextFormField(
+                      controller: _issuingBodyCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Issuing Body',
+                        border: OutlineInputBorder(),
+                      ),
+                    );
+                    final expiryField = TextFormField(
+                      key: const Key('license_expiry_field'),
+                      controller: _licenseExpiryCtrl,
+                      readOnly: true,
+                      onTap: () async {
+                        final now = DateTime.now();
+                        final existing = DateTime.tryParse(_licenseExpiryCtrl.text.trim());
+                        final picked = await showDatePicker(
+                          context: context,
+                          initialDate: existing ?? DateTime(now.year + 1, now.month, now.day),
+                          firstDate: DateTime(now.year - 10),
+                          lastDate: DateTime(2100),
+                        );
+                        if (picked != null) {
+                          _licenseExpiryCtrl.text =
+                              '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+                        }
+                      },
+                      decoration: const InputDecoration(
+                        labelText: 'License Expiry Date (YYYY-MM-DD)',
+                        border: OutlineInputBorder(),
+                        suffixIcon: Icon(Icons.calendar_today),
+                      ),
+                      validator: (v) {
+                        if (v == null || v.trim().isEmpty) return null;
+                        final parsed = DateTime.tryParse(v.trim());
+                        if (parsed == null) return 'Invalid date format (YYYY-MM-DD)';
+                        final today = DateTime.now();
+                        final todayOnly = DateTime(today.year, today.month, today.day);
+                        if (parsed.isBefore(todayOnly)) {
+                          return 'License is expired';
+                        }
+                        return null;
+                      },
+                    );
+
+                    if (constraints.maxWidth >= 580) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: licenseField),
+                          const SizedBox(width: 12),
+                          Expanded(child: issuingField),
+                          const SizedBox(width: 12),
+                          Expanded(child: expiryField),
+                        ],
+                      );
+                    }
+                    return Column(
+                      children: [
+                        licenseField,
+                        const SizedBox(height: 12),
+                        issuingField,
+                        const SizedBox(height: 12),
+                        expiryField,
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                // Row 3 (2 columns): Group NPI | EIN Number
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _groupNpiCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Group NPI',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (v) {
+                          final t = (v ?? '').trim();
+                          if (t.isEmpty) return null;
+                          final digits = t.replaceAll(RegExp(r'\D'), '');
+                          if (digits.length != 10 || t.replaceAll(RegExp(r'[\s-]'), '') != digits) {
+                            return 'Group NPI must be 10 digits';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _einNumberCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'EIN Number',
+                          border: OutlineInputBorder(),
+                        ),
+                        validator: (v) {
+                          final t = (v ?? '').trim().replaceAll(RegExp(r'\s+'), '');
+                          if (t.isEmpty) return null;
+                          if (!RegExp(r'^\d{2}-?\d{7}$').hasMatch(t)) {
+                            return 'EIN Number must be XX-XXXXXXX';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                // Row 4: Education Credit
+                TextFormField(
+                  controller: _educationCreditCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Education Credit',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 20),
+
+                _sectionTitle('Professional Documents (Optional)'),
+                _docPickerRow('Certification Upload (Optional — PDF/Image, max 10MB)', 'CERTIFICATION_UPLOAD'),
+                _docPickerRow('NPDB Letters Upload (Optional — PDF/Image, max 10MB)', 'NPDB_LETTERS_UPLOAD'),
+                _docPickerRow('License Upload (Optional — PDF/Image, max 10MB)', 'LICENSE_UPLOAD'),
                 const SizedBox(height: 12),
 
                 CheckboxListTile(
@@ -729,35 +878,124 @@ class _DoctorRegistrationScreenState extends State<DoctorRegistrationScreen> {
     );
   }
 
+  Future<void> _removeDocument(String key) async {
+    final uploadedDocId = _uploadedDocIds[key];
+    final isUploaded = _docUploadState[key] == 'uploaded' && uploadedDocId != null;
+
+    if (!isUploaded) {
+      setState(() {
+        _selectedDocs.remove(key);
+        _docUploadState.remove(key);
+        _docUploadErrors.remove(key);
+      });
+      return;
+    }
+
+    final doctorId = _registeredDoctorId;
+    final token = _registrationUploadToken;
+    if (doctorId == null || token == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Delete Document?'),
+        content: const Text(
+          'Are you sure you want to delete this uploaded document? This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, true),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFFBA1A1A)),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _docUploadState[key] = 'deleting';
+      _docUploadErrors.remove(key);
+    });
+    try {
+      await DoctorService().deleteRegistrationDocument(
+        doctorId: doctorId,
+        registrationUploadToken: token,
+        docId: uploadedDocId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _selectedDocs.remove(key);
+        _docUploadState.remove(key);
+        _docUploadErrors.remove(key);
+        _uploadedDocIds.remove(key);
+      });
+      _showSnack('Document deleted successfully.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _docUploadState[key] = 'uploaded';
+        _docUploadErrors[key] = e.toString().replaceFirst('Exception: ', '');
+      });
+      _showSnack('Failed to delete document: ${e.toString().replaceFirst('Exception: ', '')}', isError: true);
+    }
+  }
+
   Widget _docPickerRow(String label, String key) {
     final doc = _selectedDocs[key];
     final state = _docUploadState[key];
     final err = _docUploadErrors[key];
+    final isBusy = state == 'uploading' || state == 'deleting';
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          OutlinedButton.icon(
-            onPressed: state == 'uploading' ? null : () => _pickDocument(key),
-            icon: Icon(
-              state == 'uploaded'
-                  ? Icons.check_circle_outline
-                  : state == 'failed'
-                  ? Icons.error_outline
-                  : Icons.upload_file_rounded,
-              color: state == 'uploaded'
-                  ? const Color(0xFF006971)
-                  : state == 'failed'
-                  ? const Color(0xFFBA1A1A)
-                  : null,
-            ),
-            label: Text(
-              doc != null ? '$label: ${doc.name}' : label,
-              overflow: TextOverflow.ellipsis,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: isBusy ? null : () => _pickDocument(key),
+                  icon: Icon(
+                    state == 'uploaded'
+                        ? Icons.check_circle_outline
+                        : state == 'failed'
+                        ? Icons.error_outline
+                        : Icons.upload_file_rounded,
+                    color: state == 'uploaded'
+                        ? const Color(0xFF006971)
+                        : state == 'failed'
+                        ? const Color(0xFFBA1A1A)
+                        : null,
+                  ),
+                  label: Text(
+                    doc != null ? '$label: ${doc.name}' : label,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              if (doc != null) ...[
+                const SizedBox(width: 6),
+                IconButton(
+                  key: Key('remove_doc_$key'),
+                  tooltip: 'Remove document',
+                  onPressed: isBusy ? null : () => _removeDocument(key),
+                  icon: isBusy && state == 'deleting'
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.close_rounded, color: Color(0xFFBA1A1A)),
+                ),
+              ],
+            ],
           ),
-          if (state == 'uploading')
+          if (state == 'uploading' || state == 'deleting')
             const Padding(
               padding: EdgeInsets.only(top: 4),
               child: LinearProgressIndicator(minHeight: 2),

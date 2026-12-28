@@ -343,6 +343,12 @@ export class AdminRepository implements IAdminRepository {
             servicesOffered: data.servicesOffered || [],
             languagesSpoken: data.languagesSpoken || [],
             emergencyPhone: data.emergencyPhone || null,
+            deaLicense: data.deaLicense ? String(data.deaLicense).trim() || null : null,
+            educationCredit: data.educationCredit ? String(data.educationCredit).trim() || null : null,
+            certificationsText: data.certificationsText ? String(data.certificationsText).trim() || null : null,
+            npdbLetters: data.npdbLetters ? String(data.npdbLetters).trim() || null : null,
+            personalNpi: data.personalNpi ? String(data.personalNpi).trim() || null : null,
+            einNumber: data.einNumber ? String(data.einNumber).trim() || null : null,
           },
         });
 
@@ -539,6 +545,12 @@ export class AdminRepository implements IAdminRepository {
             servicesOffered: data.servicesOffered || [],
             languagesSpoken: data.languagesSpoken || [],
             emergencyPhone: data.emergencyPhone || null,
+            deaLicense: data.deaLicense ? String(data.deaLicense).trim() || null : null,
+            educationCredit: data.educationCredit ? String(data.educationCredit).trim() || null : null,
+            certificationsText: data.certificationsText ? String(data.certificationsText).trim() || null : null,
+            npdbLetters: data.npdbLetters ? String(data.npdbLetters).trim() || null : null,
+            personalNpi: data.personalNpi ? String(data.personalNpi).trim() || null : null,
+            einNumber: data.einNumber ? String(data.einNumber).trim() || null : null,
           },
         });
         doctorProfileId = doc.id;
@@ -581,6 +593,12 @@ export class AdminRepository implements IAdminRepository {
           verificationStatus: createdDoctorProfile.verificationStatus,
           yearsOfExperience: createdDoctorProfile.yearsOfExperience,
           department: createdDoctorProfile.department || undefined,
+          deaLicense: createdDoctorProfile.deaLicense || undefined,
+          educationCredit: createdDoctorProfile.educationCredit || undefined,
+          certificationsText: createdDoctorProfile.certificationsText || undefined,
+          npdbLetters: createdDoctorProfile.npdbLetters || undefined,
+          personalNpi: createdDoctorProfile.personalNpi || undefined,
+          einNumber: createdDoctorProfile.einNumber || undefined,
           createdAt: createdDoctorProfile.createdAt,
           updatedAt: createdDoctorProfile.updatedAt,
         } : undefined,

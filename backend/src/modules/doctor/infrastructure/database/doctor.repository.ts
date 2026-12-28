@@ -81,6 +81,14 @@ export class DoctorRepository implements IDoctorRepository {
         servicesOffered: data.servicesOffered || [],
         languagesSpoken: data.languagesSpoken || [],
         emergencyPhone: data.emergencyPhone || null,
+        officeAddress: data.officeAddress ? String(data.officeAddress).trim() || null : null,
+        deaLicense: data.deaLicense ? String(data.deaLicense).trim() || null : null,
+        educationCredit: data.educationCredit ? String(data.educationCredit).trim() || null : null,
+        certificationsText: data.certificationsText ? String(data.certificationsText).trim() || null : null,
+        npdbLetters: data.npdbLetters ? String(data.npdbLetters).trim() || null : null,
+        personalNpi: data.personalNpi ? String(data.personalNpi).trim() || null : null,
+        groupNpi: data.groupNpi ? String(data.groupNpi).trim() || null : null,
+        einNumber: data.einNumber ? String(data.einNumber).trim() || null : null,
       },
       include: {
         qualifications: true,
@@ -256,13 +264,23 @@ export class DoctorRepository implements IDoctorRepository {
         yearsOfExperience: data.yearsOfExperience ?? undefined,
         primarySpecialization: data.primarySpecialization || undefined,
         secondarySpecializations: data.secondarySpecializations || undefined,
+        clinicalPracticeType: data.clinicalPracticeType || undefined,
         medicalCouncil: data.medicalCouncil || undefined,
         registrationNumber: data.registrationNumber || undefined,
         licenseNumber: data.licenseNumber || undefined,
         registrationState: data.registrationState || undefined,
         registrationCountry: data.registrationCountry || undefined,
         registrationIssueDate: data.registrationIssueDate ? new Date(data.registrationIssueDate) : undefined,
-        registrationExpiryDate: data.registrationExpiryDate ? new Date(data.registrationExpiryDate) : undefined,
+        registrationExpiryDate:
+          data.registrationExpiryDate !== undefined
+            ? (data.registrationExpiryDate
+                ? new Date(
+                    /^\d{4}-\d{2}-\d{2}$/.test(String(data.registrationExpiryDate).trim())
+                      ? `${String(data.registrationExpiryDate).trim()}T00:00:00.000Z`
+                      : data.registrationExpiryDate,
+                  )
+                : null)
+            : undefined,
         verificationStatus: data.verificationStatus as any || undefined,
         verificationNotes: data.verificationNotes || undefined,
         verifiedBy: data.verifiedBy || undefined,
@@ -273,9 +291,64 @@ export class DoctorRepository implements IDoctorRepository {
         servicesOffered: data.servicesOffered || undefined,
         languagesSpoken: data.languagesSpoken || undefined,
         emergencyPhone: data.emergencyPhone || undefined,
+        officeAddress:
+          data.officeAddress !== undefined
+            ? (String(data.officeAddress ?? '').trim() || null)
+            : undefined,
         isDeleted: data.isDeleted ?? undefined,
         deletedAt: data.deletedAt || undefined,
       },
+      include: {
+        user: { select: { status: true } },
+        qualifications: true,
+        certifications: true,
+        experiences: true,
+        documents: { include: { medicalAttachment: true } },
+        facilities: {
+          where: { isActive: true },
+          include: {
+            facility: { select: { id: true, name: true, facilityType: true, facilityCode: true, city: true, state: true } },
+            department: { select: { id: true, name: true } },
+          },
+        },
+        history: { orderBy: { createdAt: 'desc' } },
+      },
+    })) as unknown as DoctorProfileEntity;
+  }
+
+  async updateProfessionalCredentials(
+    id: string,
+    data: {
+      deaLicense?: string | null;
+      educationCredit?: string | null;
+      certificationsText?: string | null;
+      npdbLetters?: string | null;
+      personalNpi?: string | null;
+      groupNpi?: string | null;
+      einNumber?: string | null;
+    },
+  ): Promise<DoctorProfileEntity> {
+    const updateData: Record<string, string | null> = {};
+    const keys: Array<keyof typeof data> = [
+      'deaLicense',
+      'educationCredit',
+      'certificationsText',
+      'npdbLetters',
+      'personalNpi',
+      'groupNpi',
+      'einNumber',
+    ];
+    for (const key of keys) {
+      if (data[key] !== undefined) {
+        const raw = data[key];
+        const trimmed = raw === null ? '' : String(raw).trim();
+        updateData[key] = trimmed.length > 0 ? trimmed : null;
+      }
+    }
+
+    return (await this.db.doctorProfile.update({
+      where: { id },
+      data: updateData,
       include: {
         user: { select: { status: true } },
         qualifications: true,
@@ -381,6 +454,19 @@ export class DoctorRepository implements IDoctorRepository {
       include: { medicalAttachment: true },
       orderBy: { createdAt: 'desc' },
     })) as unknown as DoctorDocumentEntity[];
+  }
+
+  async findDocumentById(docId: string): Promise<DoctorDocumentEntity | null> {
+    return (await this.db.doctorDocument.findUnique({
+      where: { id: docId },
+      include: { medicalAttachment: true },
+    })) as unknown as DoctorDocumentEntity | null;
+  }
+
+  async deleteDocument(docId: string): Promise<void> {
+    await this.db.doctorDocument.delete({
+      where: { id: docId },
+    });
   }
 
   async assignPrimaryFacility(doctorId: string, facilityId: string): Promise<void> {

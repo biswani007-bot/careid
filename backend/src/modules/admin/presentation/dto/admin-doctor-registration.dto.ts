@@ -181,6 +181,36 @@ export class AdminRegisterDoctorDto {
   @IsOptional()
   @IsString()
   emergencyPhone?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  deaLicense?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  educationCredit?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  certificationsText?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  npdbLetters?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  personalNpi?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  einNumber?: string;
 }
 
 export class AdminDoctorUserSummaryDto {

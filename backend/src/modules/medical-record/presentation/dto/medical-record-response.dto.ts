@@ -20,6 +20,12 @@ export class MedicalAttachmentResponseDto {
   @ApiProperty() version!: number;
   @ApiProperty() isDeleted!: boolean;
   @ApiProperty() virusScanStatus!: string;
+  @ApiProperty({ nullable: true, required: false }) ocrJobId?: string;
+  @ApiProperty({ nullable: true, required: false }) ocrStatus?: string;
+  @ApiProperty({ nullable: true, required: false }) ocrText?: string;
+  @ApiProperty({ nullable: true, required: false }) ocrConfidence?: number;
+  @ApiProperty({ nullable: true, required: false }) ocrDocumentType?: string;
+  @ApiProperty({ type: [Object], required: false }) ocrExtractedFields?: any[];
   @ApiProperty() createdAt!: string;
   @ApiProperty() updatedAt!: string;
 }
@@ -71,6 +77,9 @@ export class MedicalRecordResponseDto {
   @ApiProperty({ nullable: true, required: false }) ocrJobId?: string;
   @ApiProperty({ nullable: true, required: false }) ocrStatus?: string;
   @ApiProperty({ nullable: true, required: false }) ocrText?: string;
+  @ApiProperty({ nullable: true, required: false }) ocrConfidence?: number;
+  @ApiProperty({ nullable: true, required: false }) ocrDocumentType?: string;
+  @ApiProperty({ type: [Object], required: false }) ocrExtractedFields?: any[];
   @ApiProperty({ type: [MedicalRecordAddendumResponseDto], required: false }) addenda?: MedicalRecordAddendumResponseDto[];
   @ApiProperty({ example: false, required: false }) isFavorite?: boolean;
   @ApiProperty() createdAt!: string;

@@ -70,6 +70,7 @@ export interface FacilityItem {
   mainTelephone: string;
   emergencyTelephone?: string;
   administrativeEmail: string;
+  adminLoginEmail?: string;
   billingContact?: string;
   timezone?: string;
   billingCurrency?: string;
@@ -116,6 +117,7 @@ export interface CreateFacilityPayload {
   mainTelephone: string;
   emergencyTelephone?: string;
   administrativeEmail: string;
+  adminLoginEmail?: string;
   billingContact?: string;
   timezone?: string;
   billingCurrency?: string;
@@ -188,6 +190,7 @@ export interface BackendFacility {
   phone?: string;
   emergencyPhone?: string;
   email?: string;
+  adminLoginEmail?: string;
   website?: string;
   profilePhotoUrl?: string;
   verificationStatus: 'VERIFIED' | 'PENDING' | 'SUSPENDED' | 'REJECTED';
@@ -340,6 +343,7 @@ export function mapBackendFacilityToItem(
     mainTelephone: bf.phone || '—',
     emergencyTelephone: bf.emergencyPhone || '',
     administrativeEmail: bf.email || '—',
+    adminLoginEmail: bf.adminLoginEmail || '',
     billingContact: '',
     timezone: bf.timezone || 'UTC',
     billingCurrency: (bf as any).billingCurrency || 'USD',
@@ -496,6 +500,9 @@ export const facilityService = {
       phone: payload.mainTelephone.trim(),
       emergencyPhone: payload.emergencyTelephone?.trim() || undefined,
       email: payload.administrativeEmail.trim().toLowerCase(),
+      ...(payload.adminLoginEmail?.trim()
+        ? { adminLoginEmail: payload.adminLoginEmail.trim().toLowerCase() }
+        : {}),
       timezone: payload.timezone || 'UTC',
       billingCurrency: payload.billingCurrency || 'USD',
       unconfiguredPricingPolicy: payload.unconfiguredPricingPolicy || 'REQUIRE_EXPLICIT_PRICE',
@@ -517,6 +524,9 @@ export const facilityService = {
     if (updates.mainTelephone) backendPayload.phone = updates.mainTelephone.trim();
     if (updates.emergencyTelephone) backendPayload.emergencyPhone = updates.emergencyTelephone.trim();
     if (updates.administrativeEmail) backendPayload.email = updates.administrativeEmail.trim().toLowerCase();
+    if (updates.adminLoginEmail !== undefined) {
+      backendPayload.adminLoginEmail = updates.adminLoginEmail.trim().toLowerCase();
+    }
     if (updates.streetAddress1) backendPayload.streetAddress = updates.streetAddress1.trim();
     if (updates.city) backendPayload.city = updates.city.trim();
     if (updates.state) backendPayload.state = updates.state.trim().toUpperCase();

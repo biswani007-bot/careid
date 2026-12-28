@@ -3,6 +3,17 @@ import { BrowserRouter, Routes, Route, Navigate, useNavigate, useLocation, Outle
 import { AuthProvider, ProtectedRoute, PublicRoute, useAuth } from './context/AuthContext';
 import { BrandingProvider } from './context/BrandingContext';
 import AdminLogin from './components/auth/AdminLogin';
+import FacilityAdminLogin from './components/facility-admin/FacilityAdminLogin';
+import FacilityAdminLayout from './components/facility-admin/FacilityAdminLayout';
+import {
+  FacilityAdminDashboardPage,
+  FacilityAdminDoctorsPage,
+  FacilityAdminDoctorDetailPage,
+  FacilityAdminAppointmentsPage,
+  FacilityAdminPatientsPage,
+  FacilityAdminFacilityPage,
+  FacilityAdminSimplePage,
+} from './components/facility-admin/FacilityAdminPages';
 import AdminDashboard from './components/dashboard/AdminDashboard';
 import AdminUserDirectory from './components/users/AdminUserDirectory';
 import AdminUserDetails from './components/users/AdminUserDetails';
@@ -876,6 +887,24 @@ export const App: React.FC = () => {
           {/* Public Login Routes */}
           <Route path="/" element={<LoginPage />} />
           <Route path="/admin/login" element={<Navigate to="/" replace />} />
+          <Route path="/facility-admin/login" element={<FacilityAdminLogin />} />
+
+          {/* Dedicated Facility Admin Routes (completely separate from Super Admin & Doctor Panel) */}
+          <Route path="/facility-admin" element={<FacilityAdminLayout />}>
+            <Route index element={<Navigate to="/facility-admin/dashboard" replace />} />
+            <Route path="dashboard" element={<FacilityAdminDashboardPage />} />
+            <Route path="patients" element={<FacilityAdminPatientsPage section="details" />} />
+            <Route path="patients/health-records" element={<FacilityAdminPatientsPage section="records" />} />
+            <Route path="patients/consultations" element={<FacilityAdminPatientsPage section="consultations" />} />
+            <Route path="patients/prescriptions" element={<FacilityAdminPatientsPage section="prescriptions" />} />
+            <Route path="doctors" element={<FacilityAdminDoctorsPage />} />
+            <Route path="doctors/:doctorId" element={<FacilityAdminDoctorDetailPage />} />
+            <Route path="appointments" element={<FacilityAdminAppointmentsPage />} />
+            <Route path="facility" element={<FacilityAdminFacilityPage />} />
+            <Route path="chat" element={<FacilityAdminSimplePage page="chat" />} />
+            <Route path="profile" element={<FacilityAdminSimplePage page="profile" />} />
+            <Route path="support" element={<FacilityAdminSimplePage page="support" />} />
+          </Route>
 
           {/* Protected Admin Routes */}
           <Route element={<AdminProtectedLayout />}>

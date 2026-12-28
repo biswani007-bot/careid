@@ -187,6 +187,83 @@ export class RegisterDoctorDto {
   @IsOptional()
   @IsString()
   emergencyPhone?: string;
+
+  @ApiProperty({ example: '1190 5th Ave, Suite 400, New York, NY 10029', required: false })
+  @IsOptional()
+  @IsString()
+  officeAddress?: string;
+
+  @ApiProperty({ description: 'DEA number (separate from License)' })
+  @IsNotEmpty({ message: 'DEA is required' })
+  @IsString()
+  deaLicense!: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  educationCredit?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  certificationsText?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  npdbLetters?: string;
+
+  @ApiProperty({ description: '10-digit Personal NPI' })
+  @IsNotEmpty({ message: 'Personal NPI is required' })
+  @IsString()
+  personalNpi!: string;
+
+  @ApiProperty({ required: false, description: 'Optional 10-digit Group NPI' })
+  @IsOptional()
+  @IsString()
+  groupNpi?: string;
+
+  @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
+  einNumber?: string;
+}
+
+export class UpdateProfessionalCredentialsDto {
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  deaLicense?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  educationCredit?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  certificationsText?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  npdbLetters?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  personalNpi?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  groupNpi?: string | null;
+
+  @ApiProperty({ required: false, nullable: true })
+  @IsOptional()
+  @IsString()
+  einNumber?: string | null;
 }
 
 export class AddQualificationDto {
@@ -261,7 +338,19 @@ export class AddExperienceDto {
 }
 
 export class AttachDoctorDocumentDto {
-  @ApiProperty({ example: 'MEDICAL_LICENSE', enum: ['MEDICAL_LICENSE', 'DEGREE_CERTIFICATE', 'GOVERNMENT_ID', 'BOARD_CERTIFICATE'] })
+  @ApiProperty({
+    example: 'CERTIFICATION_UPLOAD',
+    enum: [
+      'CERTIFICATION_UPLOAD',
+      'NPDB_LETTERS_UPLOAD',
+      'LICENSE_UPLOAD',
+      'MEDICAL_LICENSE',
+      'DEGREE_CERTIFICATE',
+      'GOVERNMENT_ID',
+      'BOARD_CERTIFICATE',
+      'AFFILIATION_LETTER',
+    ],
+  })
   @IsNotEmpty()
   @IsString()
   documentType!: string;
