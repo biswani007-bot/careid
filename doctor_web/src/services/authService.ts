@@ -45,6 +45,7 @@ export interface ChallengeSessionData {
   requestedAt: number;
   channel?: 'phone' | 'email';
   email?: string;
+  accountType?: 'doctor' | 'facility_admin';
 }
 
 export interface AuthMeData {

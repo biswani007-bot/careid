@@ -15,6 +15,10 @@ import {
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 import { authService } from '@/services/authService';
+import {
+  facilityAdminApi,
+  saveFacilityAdminSession,
+} from '@/services/facilityAdminService';
 import { ApiError } from '@/services/apiClient';
 import { useAuth } from '@/context/AuthContext';
 import { AUTH_UI_CONFIG } from '@/config/authUiConfig';
@@ -75,9 +79,13 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     maskedPhone?: string;
     channel?: 'phone' | 'email';
     email?: string;
+    accountType?: 'doctor' | 'facility_admin';
   } | null;
 
   const storedChallenge = authService.getChallengeData();
+  const [accountType, setAccountType] = useState<'doctor' | 'facility_admin'>(
+    locationState?.accountType || storedChallenge?.accountType || 'doctor'
+  );
   const [challengeId, setChallengeId] = useState<string>(
     locationState?.challengeId || storedChallenge?.challengeId || ''
   );
@@ -205,7 +213,8 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     }
   };
 
-  // Step 1a: Request Doctor Email OTP handler (/auth/login with email OTP)
+  // Step 1a: Request Email OTP handler (/auth/login with email OTP)
+  // Branches strictly by accountType: Doctor -> existing Doctor OTP API, Facility Admin -> Facility Admin OTP API
   const handleRequestEmailOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingRef.current || isLoading) return;
@@ -223,7 +232,10 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     setIsLoading(true);
 
     try {
-      const result = await authService.requestDoctorEmailOtp(cleanEmail);
+      const result =
+        accountType === 'facility_admin'
+          ? await facilityAdminApi.requestEmailOtp(cleanEmail)
+          : await authService.requestDoctorEmailOtp(cleanEmail);
       const masked = authService.maskEmailAddress(cleanEmail);
       authService.saveChallengeData({
         challengeId: result.challengeId,
@@ -232,6 +244,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
         requestedAt: Date.now(),
         channel: 'email',
         email: cleanEmail,
+        accountType,
       });
       setChallengeId(result.challengeId);
       setMaskedPhone(masked);
@@ -242,6 +255,7 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
           email: cleanEmail,
           channel: 'email',
           maskedPhone: masked,
+          accountType,
         },
       });
     } catch (err: unknown) {
@@ -407,8 +421,34 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     try {
       const activeChannel = locationState?.channel || authService.getChallengeData()?.channel || 'phone';
       const activeEmail = locationState?.email || authService.getChallengeData()?.email || email.trim().toLowerCase();
+      const activeAccountType =
+        locationState?.accountType || authService.getChallengeData()?.accountType || 'doctor';
 
-      // 1. Submit OTP verification to backend
+      if (activeChannel === 'email' && activeAccountType === 'facility_admin') {
+        const faResult = await facilityAdminApi.verifyEmailOtp(activeChallengeId, activeEmail, otpCode);
+        const roles = Array.isArray(faResult?.user?.roles) ? faResult.user.roles : [];
+        if (!faResult?.accessToken || !roles.includes('FACILITY_ADMIN')) {
+          throw new Error('This account does not have an active FACILITY_ADMIN role.');
+        }
+
+        saveFacilityAdminSession({
+          accessToken: faResult.accessToken,
+          refreshToken: faResult.refreshToken,
+          user: {
+            id: faResult.user.id,
+            email: faResult.user.email || activeEmail,
+            roles,
+          },
+        });
+
+        authService.clearChallengeData();
+        setChallengeId('');
+        setOtpDigits(['', '', '', '', '', '']);
+        navigate('/facility-admin/dashboard', { replace: true });
+        return;
+      }
+
+      // 1. Submit OTP verification to backend (Doctor OTP flow — unchanged)
       const tokens =
         activeChannel === 'email'
           ? await authService.verifyDoctorEmailOtp(activeChallengeId, activeEmail, otpCode)
@@ -496,6 +536,8 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     const activeChallengeId = challengeId || authService.getChallengeData()?.challengeId;
     const activeChannel = locationState?.channel || authService.getChallengeData()?.channel || 'phone';
     const activeEmail = locationState?.email || authService.getChallengeData()?.email || email.trim().toLowerCase();
+    const activeAccountType =
+      locationState?.accountType || authService.getChallengeData()?.accountType || 'doctor';
     const phone =
       locationState?.phone ||
       authService.getChallengeData()?.phone ||
@@ -508,7 +550,9 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
         try {
           const result =
             activeChannel === 'email'
-              ? await authService.resendDoctorEmailOtp(activeChallengeId, activeEmail)
+              ? activeAccountType === 'facility_admin'
+                ? await facilityAdminApi.resendEmailOtp(activeChallengeId, activeEmail)
+                : await authService.resendDoctorEmailOtp(activeChallengeId, activeEmail)
               : await authService.resendPhoneOtp(activeChallengeId);
           if (result.challengeId) {
             setChallengeId(result.challengeId);
@@ -532,7 +576,10 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
           return;
         } catch (resendErr) {
           if (activeChannel === 'email' && activeEmail) {
-            const fresh = await authService.requestDoctorEmailOtp(activeEmail);
+            const fresh =
+              activeAccountType === 'facility_admin'
+                ? await facilityAdminApi.requestEmailOtp(activeEmail)
+                : await authService.requestDoctorEmailOtp(activeEmail);
             setChallengeId(fresh.challengeId);
             const existing = authService.getChallengeData();
             if (existing) {
@@ -643,8 +690,12 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
           navigate('/auth/reset-password', { state: { email: identifier } });
         }, 1200);
       }
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Failed to process account recovery. Please verify your credentials.');
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Failed to process account recovery. Please verify your credentials.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -672,8 +723,10 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
       setTimeout(() => {
         navigate('/auth/login');
       }, 1500);
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Failed to update password. Please try again.');
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to update password. Please try again.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -714,8 +767,10 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
       setTimeout(() => {
         navigate('/auth/login');
       }, 1800);
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Failed to submit registration. Please verify details.');
+    } catch (err: unknown) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to submit registration. Please verify details.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -733,7 +788,9 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
     ? 'Submit your medical credentials for registry verification and clinical onboarding.'
     : loginMode === 'email'
     ? emailAuthMethod === 'otp'
-      ? 'Enter your registered clinical email address to receive a 6-digit verification code.'
+      ? accountType === 'facility_admin'
+        ? 'Enter your assigned Facility Admin email address to receive a 6-digit verification code.'
+        : 'Enter your registered clinical email address to receive a 6-digit verification code.'
       : 'Sign in with your email and password to access your clinical workspace.'
     : subtitle;
 
@@ -1096,8 +1153,44 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
               </div>
             </div>
           ) : loginMode === 'email' ? (
-            /* Email & Password Login Form Fields */
+            /* Email OTP / Password Login Form Fields */
             <>
+              {/* Account Type Selector (Default: Doctor) */}
+              {emailAuthMethod === 'otp' && (
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-[14px] bg-[#f3efff] border border-[#e5dafc]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountType('doctor');
+                      setErrorMessage(null);
+                    }}
+                    className={cn(
+                      'py-2 px-3 rounded-[10px] text-xs sm:text-sm font-semibold transition-all cursor-pointer',
+                      accountType === 'doctor'
+                        ? 'bg-white text-[#5b14b8] shadow-sm'
+                        : 'text-[#494552] hover:text-[#28006d]'
+                    )}
+                  >
+                    Doctor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAccountType('facility_admin');
+                      setErrorMessage(null);
+                    }}
+                    className={cn(
+                      'py-2 px-3 rounded-[10px] text-xs sm:text-sm font-semibold transition-all cursor-pointer',
+                      accountType === 'facility_admin'
+                        ? 'bg-white text-[#5b14b8] shadow-sm'
+                        : 'text-[#494552] hover:text-[#28006d]'
+                    )}
+                  >
+                    Facility Admin
+                  </button>
+                </div>
+              )}
+
               {/* Email Address Input */}
               <div className="space-y-2">
                 <label
@@ -1128,7 +1221,11 @@ export const AuthPlaceholder: React.FC<AuthPlaceholderProps> = ({
                       setEmail(e.target.value);
                       if (errorMessage) setErrorMessage(null);
                     }}
-                    placeholder="doctor@hospital.org"
+                    placeholder={
+                      accountType === 'facility_admin'
+                        ? 'admin@facility.org'
+                        : 'doctor@hospital.org'
+                    }
                     className="w-full h-full pl-11 pr-4 rounded-[16px] bg-transparent text-base text-[#191c1d] placeholder:text-[#cbc4d4] outline-none font-sans"
                   />
                 </div>

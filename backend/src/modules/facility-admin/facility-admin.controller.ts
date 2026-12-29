@@ -7,10 +7,12 @@ import {
   Query,
   Body,
   Req,
+  Res,
   UseGuards,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { AuthGuard } from '@nestjs/passport';
 import { RolesGuard } from '@modules/auth/infrastructure/guards/roles.guard';
@@ -103,18 +105,59 @@ export class FacilityAdminController {
     return this.service.getPatients(req.user?.userId || req.user?.id, search);
   }
 
+  @Get('patients/subjects')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List facility-scoped main patients, family members, and pets for selectors' })
+  getPatientSubjects(@Req() req: any, @Query('search') search?: string) {
+    return this.service.getPatientSubjects(req.user?.userId || req.user?.id, search);
+  }
+
+  @Get('patients/:subjectType/:subjectId/photo')
+  @ApiOperation({ summary: 'Stream facility-scoped patient, family member, or pet profile photo' })
+  async getSubjectPhoto(
+    @Req() req: any,
+    @Res() res: Response,
+    @Param('subjectType') subjectType: string,
+    @Param('subjectId') subjectId: string,
+  ) {
+    const normalized =
+      subjectType === 'FAMILY_MEMBER' || subjectType === 'PET' ? subjectType : 'MAIN_PATIENT';
+    const { buffer, contentType } = await this.service.getSubjectPhoto(
+      req.user?.userId || req.user?.id,
+      normalized,
+      subjectId,
+    );
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buffer);
+  }
+
   @Get('patients/:patientId')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Get facility-scoped patient detail' })
-  getPatientDetail(@Req() req: any, @Param('patientId') patientId: string) {
-    return this.service.getPatientDetail(req.user?.userId || req.user?.id, patientId);
+  @ApiOperation({ summary: 'Get facility-scoped patient, family member, or pet detail' })
+  getPatientDetail(
+    @Req() req: any,
+    @Param('patientId') patientId: string,
+    @Query('subjectType') subjectType?: string,
+  ) {
+    const normalized =
+      subjectType === 'FAMILY_MEMBER' || subjectType === 'PET' ? subjectType : 'MAIN_PATIENT';
+    return this.service.getPatientDetail(req.user?.userId || req.user?.id, patientId, normalized);
   }
 
   @Get('health-records')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'List health records for patients associated with the assigned facility' })
-  getHealthRecords(@Req() req: any) {
-    return this.service.getHealthRecords(req.user?.userId || req.user?.id);
+  @ApiOperation({ summary: 'List health records strictly isolated to the selected subject within facility scope' })
+  getHealthRecords(
+    @Req() req: any,
+    @Query('subjectType') subjectType?: string,
+    @Query('subjectId') subjectId?: string,
+  ) {
+    const normalized =
+      subjectType === 'MAIN_PATIENT' || subjectType === 'FAMILY_MEMBER' || subjectType === 'PET'
+        ? subjectType
+        : undefined;
+    return this.service.getHealthRecords(req.user?.userId || req.user?.id, normalized, subjectId);
   }
 
   @Get('consultations')

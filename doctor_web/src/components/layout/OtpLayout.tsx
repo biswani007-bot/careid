@@ -2,6 +2,10 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { ArrowRight, ShieldCheck, AlertCircle, CheckCircle2, Loader2, ArrowLeft } from 'lucide-react';
 import { authService } from '@/services/authService';
+import {
+  facilityAdminApi,
+  saveFacilityAdminSession,
+} from '@/services/facilityAdminService';
 import { useAuth } from '@/context/AuthContext';
 import { ApiError } from '@/services/apiClient';
 import careidCardLogo from '@/assets/branding/careid-card-logo.png';
@@ -25,6 +29,7 @@ export const OtpLayout: React.FC = () => {
     maskedPhone: string;
     channel?: 'phone' | 'email';
     email?: string;
+    accountType?: 'doctor' | 'facility_admin';
   } | null>(() => {
     const stateData = location.state as {
       challengeId?: string;
@@ -32,6 +37,7 @@ export const OtpLayout: React.FC = () => {
       maskedPhone?: string;
       channel?: 'phone' | 'email';
       email?: string;
+      accountType?: 'doctor' | 'facility_admin';
     } | null;
     if (stateData?.challengeId) {
       const ch: 'phone' | 'email' =
@@ -47,6 +53,7 @@ export const OtpLayout: React.FC = () => {
             : authService.maskPhoneNumber(stateData.phone || '')),
         channel: ch,
         email: emailVal,
+        accountType: stateData.accountType || 'doctor',
       };
     }
     const sessionData = authService.getChallengeData();
@@ -63,6 +70,7 @@ export const OtpLayout: React.FC = () => {
             : authService.maskPhoneNumber(sessionData.phone || '')),
         channel: ch,
         email: sessionData.email,
+        accountType: sessionData.accountType || 'doctor',
       };
     }
     return null;
@@ -144,6 +152,8 @@ export const OtpLayout: React.FC = () => {
       sessionChallenge?.channel ||
       (challenge?.email || sessionChallenge?.email ? 'email' : 'phone');
     const activeEmail = (challenge?.email || sessionChallenge?.email || '').trim().toLowerCase();
+    const activeAccountType: 'doctor' | 'facility_admin' =
+      challenge?.accountType || sessionChallenge?.accountType || 'doctor';
     const phone =
       challenge?.phone ||
       sessionChallenge?.phone ||
@@ -158,7 +168,9 @@ export const OtpLayout: React.FC = () => {
         try {
           const result =
             activeChannel === 'email'
-              ? await authService.resendDoctorEmailOtp(activeChallengeId, activeEmail)
+              ? activeAccountType === 'facility_admin'
+                ? await facilityAdminApi.resendEmailOtp(activeChallengeId, activeEmail)
+                : await authService.resendDoctorEmailOtp(activeChallengeId, activeEmail)
               : await authService.resendPhoneOtp(activeChallengeId);
           // Update challenge if a new challengeId was issued
           if (result.challengeId && result.challengeId !== activeChallengeId) {
@@ -173,6 +185,7 @@ export const OtpLayout: React.FC = () => {
               maskedPhone: masked,
               channel: activeChannel,
               email: activeEmail || undefined,
+              accountType: activeAccountType,
             };
             setChallenge(updatedChallenge);
             authService.saveChallengeData({
@@ -182,6 +195,7 @@ export const OtpLayout: React.FC = () => {
               requestedAt: Date.now(),
               channel: activeChannel,
               email: activeEmail || undefined,
+              accountType: activeAccountType,
             });
           }
 
@@ -196,7 +210,10 @@ export const OtpLayout: React.FC = () => {
           return;
         } catch (resendErr) {
           if (activeChannel === 'email' && activeEmail) {
-            const freshEmailResult = await authService.requestDoctorEmailOtp(activeEmail);
+            const freshEmailResult =
+              activeAccountType === 'facility_admin'
+                ? await facilityAdminApi.requestEmailOtp(activeEmail)
+                : await authService.requestDoctorEmailOtp(activeEmail);
             const masked = authService.maskEmailAddress(activeEmail);
             const updatedChallenge = {
               challengeId: freshEmailResult.challengeId,
@@ -204,6 +221,7 @@ export const OtpLayout: React.FC = () => {
               maskedPhone: masked,
               channel: 'email' as const,
               email: activeEmail,
+              accountType: activeAccountType,
             };
             setChallenge(updatedChallenge);
             authService.saveChallengeData({
@@ -213,6 +231,7 @@ export const OtpLayout: React.FC = () => {
               requestedAt: Date.now(),
               channel: 'email',
               email: activeEmail,
+              accountType: activeAccountType,
             });
             setCountdown(30);
             setSuccessMessage('A new verification code has been dispatched to your email address.');
@@ -233,7 +252,10 @@ export const OtpLayout: React.FC = () => {
           setErrorMessage('No email address found. Please return to login and enter your registered email.');
           return;
         }
-        const freshEmailResult = await authService.requestDoctorEmailOtp(activeEmail);
+        const freshEmailResult =
+          activeAccountType === 'facility_admin'
+            ? await facilityAdminApi.requestEmailOtp(activeEmail)
+            : await authService.requestDoctorEmailOtp(activeEmail);
         const masked = authService.maskEmailAddress(activeEmail);
         const updatedChallenge = {
           challengeId: freshEmailResult.challengeId,
@@ -241,6 +263,7 @@ export const OtpLayout: React.FC = () => {
           maskedPhone: masked,
           channel: 'email' as const,
           email: activeEmail,
+          accountType: activeAccountType,
         };
         setChallenge(updatedChallenge);
         authService.saveChallengeData({
@@ -250,6 +273,7 @@ export const OtpLayout: React.FC = () => {
           requestedAt: Date.now(),
           channel: 'email',
           email: activeEmail,
+          accountType: activeAccountType,
         });
         setCountdown(30);
         setSuccessMessage('A new verification code has been dispatched to your email address.');
@@ -319,11 +343,41 @@ export const OtpLayout: React.FC = () => {
       sessionChallenge?.channel ||
       (challenge?.email || sessionChallenge?.email ? 'email' : 'phone');
     const activeEmail = (challenge?.email || sessionChallenge?.email || '').trim().toLowerCase();
+    const activeAccountType: 'doctor' | 'facility_admin' =
+      challenge?.accountType || sessionChallenge?.accountType || 'doctor';
 
     isSubmittingRef.current = true;
     setIsVerifying(true);
 
     try {
+      if (activeChannel === 'email' && activeAccountType === 'facility_admin') {
+        const faResult = await facilityAdminApi.verifyEmailOtp(
+          activeChallengeId,
+          activeEmail,
+          otpCode
+        );
+        const roles = Array.isArray(faResult?.user?.roles) ? faResult.user.roles : [];
+        if (!faResult?.accessToken || !roles.includes('FACILITY_ADMIN')) {
+          throw new Error('This account does not have an active FACILITY_ADMIN role.');
+        }
+
+        saveFacilityAdminSession({
+          accessToken: faResult.accessToken,
+          refreshToken: faResult.refreshToken,
+          user: {
+            id: faResult.user.id,
+            email: faResult.user.email || activeEmail,
+            roles,
+          },
+        });
+
+        authService.clearChallengeData();
+        setChallenge(null);
+        setOtpValues(['', '', '', '', '', '']);
+        navigate('/facility-admin/dashboard', { replace: true });
+        return;
+      }
+
       const tokens =
         activeChannel === 'email'
           ? await authService.verifyDoctorEmailOtp(activeChallengeId, activeEmail, otpCode)

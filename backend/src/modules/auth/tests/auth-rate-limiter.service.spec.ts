@@ -56,6 +56,38 @@ describe('AuthRateLimiterService', () => {
     });
   });
 
+  describe('checkEmailOtpLimit', () => {
+    it('should throw 429 with email-specific message when email limit is exceeded (max 3 per 10 minutes)', () => {
+      const email = 'CareIDFacility@Gmail.com';
+      rateLimiter.checkEmailOtpLimit('192.168.1.10', email, 'FACILITY_ADMIN_LOGIN');
+      rateLimiter.checkEmailOtpLimit('192.168.1.11', 'careidfacility@gmail.com', 'FACILITY_ADMIN_LOGIN');
+      rateLimiter.checkEmailOtpLimit('192.168.1.12', '  careidfacility@gmail.com  ', 'FACILITY_ADMIN_LOGIN');
+
+      try {
+        rateLimiter.checkEmailOtpLimit('192.168.1.13', 'careidfacility@gmail.com', 'FACILITY_ADMIN_LOGIN');
+        fail('Expected HttpException to be thrown');
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(HttpException);
+        expect(err.getStatus()).toBe(HttpStatus.TOO_MANY_REQUESTS);
+        expect(err.message).toBe(
+          'Too many OTP requests for this email address. Please wait before requesting another code.',
+        );
+      }
+    });
+
+    it('should isolate email OTP rate limits by purpose', () => {
+      const email = 'user@example.com';
+      rateLimiter.checkEmailOtpLimit('10.0.1.1', email, 'DOCTOR_LOGIN');
+      rateLimiter.checkEmailOtpLimit('10.0.1.2', email, 'DOCTOR_LOGIN');
+      rateLimiter.checkEmailOtpLimit('10.0.1.3', email, 'DOCTOR_LOGIN');
+
+      // FACILITY_ADMIN_LOGIN bucket for the same email should remain independent
+      expect(() => {
+        rateLimiter.checkEmailOtpLimit('10.0.1.4', email, 'FACILITY_ADMIN_LOGIN');
+      }).not.toThrow();
+    });
+  });
+
   describe('checkResendOtpCooldown', () => {
     it('should allow first resend and enforce 60-second cooldown for subsequent immediate call', () => {
       const challengeId = 'chal-100';

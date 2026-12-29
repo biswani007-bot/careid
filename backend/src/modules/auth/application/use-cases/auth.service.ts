@@ -167,7 +167,7 @@ export class AuthService {
   ): Promise<RequestEmailOtpResponseDto> {
     const email = dto.email.trim().toLowerCase();
     const purpose = dto.purpose;
-    this.rateLimiter.checkRequestOtpLimit(ipAddress, `email:${email}`);
+    this.rateLimiter.checkEmailOtpLimit(ipAddress, email, purpose);
 
     const genericMessage = 'If eligible, a 6-digit verification code has been sent to the email address.';
     let user: any = await this.authRepository.findUserByEmail(email);

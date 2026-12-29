@@ -72,6 +72,18 @@ import { PlaceholderPage } from '@/pages/PlaceholderPage';
 import { AuthPlaceholder } from '@/pages/auth/AuthPlaceholder';
 import { FoundationPage } from '@/pages/FoundationPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
+import { getFacilityAdminToken } from '@/services/facilityAdminService';
+import FacilityAdminLayout from '@/components/facility-admin/FacilityAdminLayout';
+import {
+  FacilityAdminDashboardPage,
+  FacilityAdminDoctorsPage,
+  FacilityAdminDoctorDetailPage,
+  FacilityAdminAppointmentsPage,
+  FacilityAdminPatientsPage,
+  FacilityAdminPatientProfilePage,
+  FacilityAdminFacilityPage,
+  FacilityAdminSimplePage,
+} from '@/components/facility-admin/FacilityAdminPages';
 
 const RootRedirect: React.FC = () => {
   const { user, isAuthenticated, isInitializing } = useAuth();
@@ -89,6 +101,9 @@ const RootRedirect: React.FC = () => {
   }
 
   if (!isAuthenticated) {
+    if (getFacilityAdminToken()) {
+      return <Navigate to="/facility-admin/dashboard" replace />;
+    }
     return <Navigate to="/auth/login" state={{ from: location }} replace />;
   }
 
@@ -118,6 +133,10 @@ const PublicAuthRoute: React.FC<{ children: React.ReactNode }> = ({ children }) 
       return <Navigate to="/veterinary/dashboard" replace />;
     }
     return <Navigate to="/dashboard" replace />;
+  }
+
+  if (getFacilityAdminToken()) {
+    return <Navigate to="/facility-admin/dashboard" replace />;
   }
 
   return <>{children}</>;
@@ -706,6 +725,76 @@ const router = createBrowserRouter([
       {
         path: '/settings/ehr',
         element: <EhrIntegrationPage />,
+      },
+    ],
+  },
+
+  // Redirect legacy /facility-admin/login to unified login URL
+  {
+    path: '/facility-admin/login',
+    element: <Navigate to="/auth/login" replace />,
+  },
+
+  // Facility Admin Panel (strictly isolated via careid_fa_token)
+  {
+    path: '/facility-admin',
+    element: <FacilityAdminLayout />,
+    children: [
+      {
+        path: '',
+        element: <Navigate to="/facility-admin/dashboard" replace />,
+      },
+      {
+        path: 'dashboard',
+        element: <FacilityAdminDashboardPage />,
+      },
+      {
+        path: 'patients',
+        element: <FacilityAdminPatientsPage section="details" />,
+      },
+      {
+        path: 'patients/:subjectType/:patientId',
+        element: <FacilityAdminPatientProfilePage />,
+      },
+      {
+        path: 'patients/health-records',
+        element: <FacilityAdminPatientsPage section="records" />,
+      },
+      {
+        path: 'patients/consultations',
+        element: <FacilityAdminPatientsPage section="consultations" />,
+      },
+      {
+        path: 'patients/prescriptions',
+        element: <FacilityAdminPatientsPage section="prescriptions" />,
+      },
+      {
+        path: 'doctors',
+        element: <FacilityAdminDoctorsPage />,
+      },
+      {
+        path: 'doctors/:doctorId',
+        element: <FacilityAdminDoctorDetailPage />,
+      },
+      {
+        path: 'appointments',
+        element: <FacilityAdminAppointmentsPage />,
+      },
+      {
+        path: 'facility',
+        element: <FacilityAdminFacilityPage />,
+      },
+      {
+        path: 'chat',
+        element: <FacilityAdminSimplePage page="chat" />,
+      },
+      {
+        path: 'profile',
+        element: <FacilityAdminSimplePage page="profile" />,
+      },
+      {
+        path: 'support',
+        element: <FacilityAdminSimplePage page="support" />,
       },
     ],
   },

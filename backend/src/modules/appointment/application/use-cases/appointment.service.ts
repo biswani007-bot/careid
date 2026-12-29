@@ -923,6 +923,24 @@ export class AppointmentService {
       }
     }
 
+    // Inherit doctor's verified active PRIMARY facility if no facility was explicitly supplied
+    // (from request DTO, room, treatment offer, or schedule). Never overwrites an explicit facilityId
+    // and leaves independent doctors with null.
+    if (!resolvedFacilityId && this.db && (this.db as any).doctorFacility?.findFirst) {
+      const primaryFacilityMapping = await (this.db as any).doctorFacility.findFirst({
+        where: {
+          doctorId: dto.doctorProfileId,
+          isActive: true,
+          assignmentType: 'PRIMARY',
+          facility: { isDeleted: false },
+        },
+        select: { facilityId: true },
+      });
+      if (primaryFacilityMapping?.facilityId) {
+        resolvedFacilityId = primaryFacilityMapping.facilityId;
+      }
+    }
+
     try {
       const appointmentNumber = await this.repository.generateNextAppointmentNumber();
 

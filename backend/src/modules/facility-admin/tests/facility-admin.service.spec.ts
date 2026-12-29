@@ -95,14 +95,27 @@ describe('FacilityAdminService — RBAC & Facility Isolation', () => {
   });
 
   it('computes real facility-scoped dashboard stats from database appointments', async () => {
-    const today = new Date();
-    const todayUtc = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), 10));
+    const chicagoTodayStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Chicago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+    const todayInFacilityTz = new Date(`${chicagoTodayStr}T10:00:00.000Z`);
     const prisma = makePrismaMock({
+      doctorFacility: {
+        count: jest.fn().mockResolvedValue(2),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([
+          { doctor: { id: 'd1', fullName: 'Dr. One', providerIdentifier: 'D1', primarySpecialization: 'Cardiology', clinicalPracticeType: 'HUMAN_HEALTHCARE', profilePhotoUrl: null, verificationStatus: 'VERIFIED' } },
+          { doctor: { id: 'd2', fullName: 'Dr. Two', providerIdentifier: 'D2', primarySpecialization: 'Internal Medicine', clinicalPracticeType: 'HUMAN_HEALTHCARE', profilePhotoUrl: null, verificationStatus: 'VERIFIED' } },
+        ]),
+      },
       appointment: {
         findMany: jest.fn().mockResolvedValue([
-          { id: 'a1', patientProfileId: 'p1', doctorProfileId: 'd1', appointmentDate: todayUtc, status: 'COMPLETED' },
-          { id: 'a2', patientProfileId: 'p2', doctorProfileId: 'd1', appointmentDate: todayUtc, status: 'CONFIRMED' },
-          { id: 'a3', patientProfileId: 'p1', doctorProfileId: 'd2', appointmentDate: todayUtc, status: 'CANCELLED' },
+          { id: 'a1', patientProfileId: 'p1', doctorProfileId: 'd1', appointmentDate: todayInFacilityTz, status: 'COMPLETED' },
+          { id: 'a2', patientProfileId: 'p2', doctorProfileId: 'd1', appointmentDate: todayInFacilityTz, status: 'CONFIRMED' },
+          { id: 'a3', patientProfileId: 'p1', doctorProfileId: 'd2', appointmentDate: todayInFacilityTz, status: 'CANCELLED' },
         ]),
         count: jest.fn().mockResolvedValue(3),
       },
@@ -217,5 +230,300 @@ describe('FacilityAdminService — RBAC & Facility Isolation', () => {
     const svc = new FacilityAdminService(prisma as any, supportMock);
     await expect(svc.replySupportTicket('user-fa-1', 'tkt-1', 'hello')).rejects.toThrow(NotFoundException);
     expect(supportMock.addReply).not.toHaveBeenCalled();
+  });
+
+  it('includes both HUMAN and VETERINARY mapped doctors and NULL-facility appointments while excluding other facilities and soft-deleted rows', async () => {
+    const findManyAppts = jest.fn().mockResolvedValue([
+      {
+        id: 'a-metro',
+        patientProfileId: 'p1',
+        doctorProfileId: 'doc-human',
+        appointmentDate: new Date('2026-12-28T00:00:00.000Z'),
+        status: 'COMPLETED',
+      },
+      {
+        id: 'a-null-vet',
+        patientProfileId: 'p2',
+        doctorProfileId: 'doc-vet',
+        appointmentDate: new Date('2026-12-28T00:00:00.000Z'),
+        status: 'SCHEDULED',
+      },
+    ]);
+    const prisma = makePrismaMock({
+      facility: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'fac-a',
+          name: 'Metro General Hospital',
+          facilityCode: 'FAC-METRO-001',
+          timezone: 'America/New_York',
+          verificationStatus: 'VERIFIED',
+          adminLoginEmail: 'admin@alpha.org',
+          isDeleted: false,
+        }),
+      },
+      doctorFacility: {
+        count: jest.fn().mockResolvedValue(2),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([
+          {
+            doctor: {
+              id: 'doc-human',
+              fullName: 'Dr. Human',
+              providerIdentifier: 'DOC-1',
+              primarySpecialization: 'Cardiology',
+              clinicalPracticeType: 'HUMAN_HEALTHCARE',
+              profilePhotoUrl: null,
+              verificationStatus: 'VERIFIED',
+            },
+          },
+          {
+            doctor: {
+              id: 'doc-vet',
+              fullName: 'Dr. Vet',
+              providerIdentifier: 'DOC-2',
+              primarySpecialization: 'Veterinary Medicine',
+              clinicalPracticeType: 'VETERINARY_MEDICINE',
+              profilePhotoUrl: null,
+              verificationStatus: 'VERIFIED',
+            },
+          },
+        ]),
+      },
+      appointment: {
+        findMany: findManyAppts,
+        count: jest.fn().mockResolvedValue(2),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      pet: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'pet-1', name: 'Rrrr' }]),
+      },
+    });
+
+    const svc = new FacilityAdminService(prisma as any);
+    const res = await svc.getDashboard('user-fa-1');
+
+    // Verify shared scope filter enforces isDeleted=false and OR([facilityId, {facilityId:null, doctorProfileId in mapped}])
+    expect(findManyAppts).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          isDeleted: false,
+          OR: [
+            { facilityId: 'fac-a' },
+            { facilityId: null, doctorProfileId: { in: ['doc-human', 'doc-vet'] } },
+          ],
+        },
+      }),
+    );
+
+    // Recent appointments sorted by createdAt desc + deterministic id desc
+    expect(findManyAppts).toHaveBeenCalledWith(
+      expect.objectContaining({
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      }),
+    );
+
+    expect(res.facility.timezone).toBe('America/New_York');
+    expect(res.stats.totalMappedDoctors).toBe(2);
+    expect(res.stats.totalAppointments).toBe(2);
+    expect(res.stats.completedAppointments).toBe(1);
+    expect(res.stats.totalPatients).toBe(2);
+    expect(res.doctorActivity).toHaveLength(2);
+    expect(res.doctorActivity.find((d) => d.doctorId === 'doc-vet')?.clinicalPracticeType).toBe('VETERINARY_MEDICINE');
+    expect(res.doctorActivity.find((d) => d.doctorId === 'doc-vet')?.totalAppointments).toBe(1);
+  });
+
+  it('computes facility timezone today boundaries correctly for America/New_York vs UTC', () => {
+    const prisma = makePrismaMock();
+    const svc = new FacilityAdminService(prisma as any);
+    // 2026-12-29 04:00:00 UTC is 2026-12-28 23:00:00 EST (America/New_York)
+    const refUtc = new Date('2026-12-29T04:00:00.000Z');
+    const ny = (svc as any).getFacilityTodayBounds('America/New_York', refUtc);
+    const utc = (svc as any).getFacilityTodayBounds('UTC', refUtc);
+    expect(ny.todayKey).toBe('2026-12-28');
+    expect(utc.todayKey).toBe('2026-12-29');
+    expect(ny.start.toISOString()).toBe('2026-12-28T00:00:00.000Z');
+    expect(ny.end.toISOString()).toBe('2026-12-29T00:00:00.000Z');
+  });
+
+  it('deduplicates appointments and keeps facility isolation when mappedDoctorIds is empty', async () => {
+    const findManyAppts = jest.fn().mockResolvedValue([
+      {
+        id: 'dup-1',
+        patientProfileId: 'p1',
+        doctorProfileId: 'd1',
+        appointmentDate: new Date('2026-12-28T00:00:00.000Z'),
+        status: 'IN_PROGRESS',
+      },
+      {
+        id: 'dup-1',
+        patientProfileId: 'p1',
+        doctorProfileId: 'd1',
+        appointmentDate: new Date('2026-12-28T00:00:00.000Z'),
+        status: 'IN_PROGRESS',
+      },
+    ]);
+    const prisma = makePrismaMock({
+      doctorFacility: {
+        count: jest.fn().mockResolvedValue(0),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      appointment: {
+        findMany: findManyAppts,
+        count: jest.fn().mockResolvedValue(0),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+    });
+    const svc = new FacilityAdminService(prisma as any);
+    const res = await svc.getDashboard('user-fa-1');
+
+    expect(findManyAppts).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { isDeleted: false, OR: [{ facilityId: 'fac-a' }] },
+      }),
+    );
+    expect(res.stats.totalAppointments).toBe(1);
+    expect(res.stats.inProgressAppointments).toBe(1);
+  });
+
+  it('returns authenticated Facility Admin photo URLs for local patient/family/pet photos and preserves external URLs', async () => {
+    const prisma = makePrismaMock({
+      doctorFacility: {
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([{ doctorId: 'd1' }]),
+      },
+      appointment: {
+        findMany: jest.fn().mockResolvedValue([{ patientProfileId: 'p1' }]),
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue({ id: 'a1' }),
+      },
+      patientProfile: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'p1',
+            userId: 'u1',
+            patientNumber: 'PAT-1',
+            firstName: 'John',
+            lastName: 'Smith',
+            gender: 'MALE',
+            dateOfBirth: new Date('1990-01-01T00:00:00.000Z'),
+            bloodGroup: 'O+',
+            photoUrl: '/api/v1/patients/me/photo/file/patient-p1-123.png',
+            photoKey: 'uploads/photos/patient-p1-123.png',
+            createdAt: new Date('2026-01-01T00:00:00.000Z'),
+            user: { email: 'john@example.com', phone: '+15550001' },
+            familyMembers: [
+              { id: 'fm1', fullName: 'Jane Smith', relationship: 'SPOUSE', phone: '+15550002', dateOfBirth: null, photoKey: 'fm1-uuid.jpg', status: 'ACTIVE' },
+            ],
+          },
+          {
+            id: 'p2',
+            userId: 'u2',
+            patientNumber: 'PAT-2',
+            firstName: 'Alex',
+            lastName: 'Morgan',
+            gender: 'FEMALE',
+            dateOfBirth: null,
+            bloodGroup: null,
+            photoUrl: 'https://images.unsplash.com/photo-1234',
+            photoKey: 'alex.jpg',
+            createdAt: new Date('2026-01-01T00:00:00.000Z'),
+            user: { email: 'alex@example.com', phone: '+15550003' },
+            familyMembers: [],
+          },
+        ]),
+      },
+      pet: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'pet1', ownerUserId: 'u1', name: 'Rex', species: 'Dog', breed: 'Labrador', gender: 'M', age: 3, dob: null, photoKey: null },
+        ]),
+      },
+    });
+    const svc = new FacilityAdminService(prisma as any);
+    const patients = await svc.getPatients('user-fa-1');
+
+    expect(patients[0].photoUrl).toBe('/api/v1/facility-admin/patients/MAIN_PATIENT/p1/photo');
+    expect(patients[0].familyMembers[0].photoUrl).toBe('/api/v1/facility-admin/patients/FAMILY_MEMBER/fm1/photo');
+    expect(patients[0].pets[0].photoUrl).toBeNull();
+    expect(patients[1].photoUrl).toBe('https://images.unsplash.com/photo-1234');
+  });
+
+  it('rejects cross-facility subject photo requests', async () => {
+    const prisma = makePrismaMock({
+      doctorFacility: {
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([{ doctorId: 'd1' }]),
+      },
+      appointment: {
+        findMany: jest.fn().mockResolvedValue([{ patientProfileId: 'p1' }]),
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+    });
+    const svc = new FacilityAdminService(prisma as any);
+    await expect(svc.getSubjectPhoto('user-fa-1', 'MAIN_PATIENT', 'other-fac-patient')).rejects.toThrow(NotFoundException);
+  });
+
+  it('maps health records into hierarchical categories and strictly isolates main patient records', async () => {
+    const medFindMany = jest.fn().mockResolvedValue([
+      { id: 'm1', title: 'Annual Physical', sourceType: 'Uploaded by Patient', status: 'FINAL', createdAt: new Date('2026-12-10T00:00:00.000Z') },
+    ]);
+    const prisma = makePrismaMock({
+      doctorFacility: {
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([{ doctorId: 'd1' }]),
+      },
+      appointment: {
+        findMany: jest.fn().mockResolvedValue([{ patientProfileId: 'p1' }]),
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue({ id: 'a1' }),
+      },
+      patientProfile: {
+        findUnique: jest.fn().mockResolvedValue({ firstName: 'John', lastName: 'Smith' }),
+      },
+      medicalRecord: { findMany: medFindMany },
+      laboratoryReport: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'l1', laboratoryName: 'Quest Diagnostics', specimenType: 'Blood', sourceType: 'LAB', status: 'FINAL', reportedDate: new Date('2026-12-11T00:00:00.000Z'), createdAt: new Date('2026-12-11T00:00:00.000Z') },
+        ]),
+      },
+      prescription: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'r1', title: 'Amoxicillin 500mg', diagnosis: 'Infection', status: 'ACTIVE', prescribedAt: new Date('2026-12-12T00:00:00.000Z'), createdAt: new Date('2026-12-12T00:00:00.000Z') },
+        ]),
+      },
+      vaccinationRecord: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'v1', doseNumber: 1, status: 'COMPLETED', facilityName: 'Metro', administeredDate: new Date('2026-12-13T00:00:00.000Z'), createdAt: new Date('2026-12-13T00:00:00.000Z'), vaccine: { name: 'Influenza' } },
+        ]),
+      },
+      dentalRecord: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'd1', procedureName: 'Scaling', toothNumber: '14', status: 'COMPLETED', treatmentDate: new Date('2026-12-14T00:00:00.000Z'), createdAt: new Date('2026-12-14T00:00:00.000Z') },
+        ]),
+      },
+      visionRecord: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'vr1', clinicalNotes: '20/20', recommendations: 'Annual checkup', status: 'FINAL', examinationDate: new Date('2026-12-15T00:00:00.000Z'), createdAt: new Date('2026-12-15T00:00:00.000Z') },
+        ]),
+      },
+    });
+    const svc = new FacilityAdminService(prisma as any);
+    const records = await svc.getHealthRecords('user-fa-1', 'MAIN_PATIENT', 'p1');
+
+    expect(medFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { patientProfileId: 'p1', familyMemberId: null, petId: null, isDeleted: false },
+      }),
+    );
+    expect(records).toHaveLength(6);
+    expect(records.some((r: any) => r.category === 'MEDICAL' && r.subcategory === 'LAB_REPORT')).toBe(true);
+    expect(records.some((r: any) => r.category === 'MEDICAL' && r.subcategory === 'PRESCRIPTION')).toBe(true);
+    expect(records.some((r: any) => r.category === 'MEDICAL' && r.subcategory === 'IMMUNIZATION')).toBe(true);
+    expect(records.some((r: any) => r.category === 'DENTAL')).toBe(true);
+    expect(records.some((r: any) => r.category === 'VISION')).toBe(true);
   });
 });

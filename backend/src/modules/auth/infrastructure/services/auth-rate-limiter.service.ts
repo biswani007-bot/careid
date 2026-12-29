@@ -118,8 +118,53 @@ export class AuthRateLimiterService {
 
     // Check Phone limit
     if (phone && !isSyntheticSandbox) {
+      if (phone.startsWith('email:')) {
+        const normalizedEmail = phone.slice('email:'.length).trim().toLowerCase();
+        const emailKey = `email_request:${normalizedEmail}`;
+        this.enforceSlidingWindow(
+          emailKey,
+          this.phoneOtpRequestPolicy,
+          now,
+          'Too many OTP requests for this email address. Please wait before requesting another code.',
+        );
+        return;
+      }
       const phoneKey = `phone_request:${phone}`;
       this.enforceSlidingWindow(phoneKey, this.phoneOtpRequestPolicy, now, 'Too many OTP requests for this phone number. Please wait before requesting another code.');
+    }
+  }
+
+  /**
+   * Enforces IP and purpose-scoped Email rate limits for Email OTP requests.
+   * Uses normalized lowercase email keys isolated by OTP purpose.
+   * Throws 429 Too Many Requests with an email-specific message if exceeded.
+   */
+  checkEmailOtpLimit(ipAddress?: string, email?: string, purpose?: string): void {
+    const now = Date.now();
+    const clientIp = this.resolveClientIp(ipAddress);
+
+    // Check IP limit (shared policy: max 10 requests per 15 minutes)
+    const ipKey = `ip_request:${clientIp}`;
+    this.enforceSlidingWindow(
+      ipKey,
+      this.ipOtpRequestPolicy,
+      now,
+      'Too many OTP requests from this IP address. Please try again later.',
+    );
+
+    // Check normalized, purpose-scoped Email limit (max 3 requests per 10 minutes)
+    if (email && email.trim() !== '') {
+      const normalizedEmail = email.trim().toLowerCase();
+      const normalizedPurpose = purpose?.trim().toUpperCase();
+      const emailKey = normalizedPurpose
+        ? `email_request:${normalizedPurpose}:${normalizedEmail}`
+        : `email_request:${normalizedEmail}`;
+      this.enforceSlidingWindow(
+        emailKey,
+        this.phoneOtpRequestPolicy,
+        now,
+        'Too many OTP requests for this email address. Please wait before requesting another code.',
+      );
     }
   }
 
