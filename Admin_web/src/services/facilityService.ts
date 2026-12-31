@@ -875,11 +875,24 @@ export const useFacilityDepartmentsQuery = (facilityId: string) => {
 
 export type FacilityMemberRole = 'MAIN_FACILITY_ADMIN' | 'FACILITY_MANAGER';
 
+export interface FacilityCustomRoleItem {
+  id: string;
+  name: string;
+  code: string;
+  description: string;
+  permissions: string[];
+  isSystem: boolean;
+  isProtected: boolean;
+  isActive: boolean;
+}
+
 export interface FacilityMemberItem {
   id: string;
   facilityId: string;
   userId: string;
   facilityRole: FacilityMemberRole;
+  customRoleId?: string | null;
+  customRoleName?: string | null;
   isActive: boolean;
   isLegacyPrimary?: boolean;
   createdAt: string;
@@ -914,6 +927,7 @@ export interface AddFacilityMemberPayload {
   phone: string;
   email: string;
   facilityRole: FacilityMemberRole;
+  customRoleId?: string | null;
 }
 
 export const useCreateFacilityRoomMutation = (facilityId: string) => {
@@ -944,6 +958,9 @@ export const addFacilityMemberApi = async (
         fd.append('phone', payload.phone);
         fd.append('email', payload.email);
         fd.append('facilityRole', payload.facilityRole);
+        if (payload.customRoleId) {
+          fd.append('customRoleId', payload.customRoleId);
+        }
         fd.append('file', file);
         return fd;
       })()
@@ -953,6 +970,17 @@ export const addFacilityMemberApi = async (
     throw new Error('Failed to create facility role account.');
   }
   return res.data;
+};
+
+export const getFacilityRolesApi = async (
+  facilityId: string,
+): Promise<{ facilityId: string; facilityName: string; roles: FacilityCustomRoleItem[] }> => {
+  const res = await apiClient.get<{
+    facilityId: string;
+    facilityName: string;
+    roles: FacilityCustomRoleItem[];
+  }>(`/api/v1/facilities/${encodeURIComponent(facilityId)}/roles`);
+  return res.data ?? { facilityId, facilityName: '', roles: [] };
 };
 
 export const getFacilityMembersApi = async (

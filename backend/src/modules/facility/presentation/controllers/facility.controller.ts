@@ -297,6 +297,15 @@ export class FacilityController {
     return this.facilityService.uploadFacilityMedia(id, file, userId);
   }
 
+  @Get(':id/roles')
+  @Roles('SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List active dynamic facility roles for a specific facility (Super Admin only)' })
+  @ApiParam({ name: 'id', description: 'Facility Profile ID' })
+  async listFacilityRoles(@Param('id') id: string) {
+    return this.facilityService.listFacilityRoles(id);
+  }
+
   @Get(':id/members')
   @Roles('SUPER_ADMIN')
   @HttpCode(HttpStatus.OK)

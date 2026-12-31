@@ -78,7 +78,6 @@ export const FACILITY_MODULE_KEYS = [
   'OFFICE_CHAT',
   'OPENDENTAL',
   'SUPPORT',
-  'PROFILE',
 ] as const;
 
 export type FacilityModuleKey = (typeof FACILITY_MODULE_KEYS)[number];
@@ -99,7 +98,6 @@ export const FACILITY_MODULES_META: ReadonlyArray<{
   { key: 'OFFICE_CHAT', label: 'Office Chat' },
   { key: 'OPENDENTAL', label: 'OpenDental' },
   { key: 'SUPPORT', label: 'Support' },
-  { key: 'PROFILE', label: 'Profile' },
 ];
 
 export interface FacilityCustomRoleItem {
@@ -122,6 +120,31 @@ export interface RbacRolesResponse {
   facilityName: string;
   availableModules: ReadonlyArray<{ key: FacilityModuleKey; label: string }>;
   roles: FacilityCustomRoleItem[];
+}
+
+export interface RbacRoleMemberItem {
+  id: string;
+  userId: string;
+  fullName?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  status?: string;
+  isActive: boolean;
+  isLegacyPrimary?: boolean;
+  customRoleId: string;
+  customRoleName: string;
+  avatarUrl?: string | null;
+}
+
+export interface RbacRoleMembersResponse {
+  role: {
+    id: string;
+    name: string;
+    code: string;
+    isProtected: boolean;
+  };
+  totalCount: number;
+  members: RbacRoleMemberItem[];
 }
 
 export interface RbacManagerItem {
@@ -1197,6 +1220,11 @@ export const facilityAdminApi = {
       {
         method: 'DELETE',
       },
+    ),
+
+  getRbacRoleMembers: (roleId: string) =>
+    faFetch<RbacRoleMembersResponse>(
+      `/api/v1/facility-admin/rbac/roles/${encodeURIComponent(roleId)}/members`,
     ),
 };
 

@@ -144,12 +144,13 @@ describe('Facility Admin Dynamic Roles & RBAC', () => {
     return { service, openDentalService, memberships, customRoles, auditLogs };
   }
 
-  it('Main Facility Admin always receives all 13 module permissions even with empty array', async () => {
+  it('Main Facility Admin always receives all 12 configurable module permissions even with empty array', async () => {
     const { service } = makeHarness();
     const me = await service.getMe('u-main');
     expect(me.user.facilityRole).toBe('MAIN_FACILITY_ADMIN');
     expect(me.user.permissions).toEqual([...FACILITY_MODULE_KEYS]);
-    expect(me.user.permissions).toHaveLength(13);
+    expect(me.user.permissions).toHaveLength(12);
+    expect((me.user.permissions as string[])).not.toContain('PROFILE');
   });
 
   it('New Facility Manager has no optional module access and receives 403 on module APIs', async () => {
@@ -171,7 +172,8 @@ describe('Facility Admin Dynamic Roles & RBAC', () => {
 
     const listInit = await service.getRbacRoles('u-main');
     expect(listInit.roles.map((r: any) => r.code)).toEqual(['MAIN_FACILITY_ADMIN', 'FACILITY_MANAGER']);
-    expect(listInit.availableModules).toHaveLength(13);
+    expect(listInit.availableModules).toHaveLength(12);
+    expect(listInit.availableModules.some((m: any) => m.key === 'PROFILE')).toBe(false);
 
     const mgrRole = listInit.roles.find((r: any) => r.code === 'FACILITY_MANAGER');
     expect(mgrRole.isSystem).toBe(false);
@@ -229,5 +231,84 @@ describe('Facility Admin Dynamic Roles & RBAC', () => {
     expect(mgr2Ctx.facilityId).toBe('fac-1');
 
     await expect(openDentalService.resolveAuthorizedFacility('u-mgr1', ['FACILITY_ADMIN'])).rejects.toThrow(ForbiddenException);
+  });
+
+  it('blocks Facility Manager, Receptionist, and custom roles containing "Admin" in name from all RBAC APIs', async () => {
+    const { service, memberships } = makeHarness();
+    const rolesInit = await service.getRbacRoles('u-main');
+    const receptionist = await service.createRbacRole('u-main', { name: 'Receptionist' });
+    const subAdmin = await service.createRbacRole('u-main', { name: 'Sub Admin' });
+
+    // Assign mgr1 -> Receptionist, mgr2 -> Sub Admin (even with inconsistent facilityRole)
+    memberships.find((m) => m.id === 'm-mgr1')!.customRoleId = receptionist.id;
+    const m2 = memberships.find((m) => m.id === 'm-mgr2')!;
+    m2.customRoleId = subAdmin.id;
+    m2.facilityRole = 'MAIN_FACILITY_ADMIN';
+
+    const meRec = await service.getMe('u-mgr1');
+    const meSub = await service.getMe('u-mgr2');
+    expect(meRec.user.facilityRole).toBe('FACILITY_MANAGER');
+    expect(meSub.user.facilityRole).toBe('FACILITY_MANAGER');
+
+    const anyRoleId = rolesInit.roles.find((r: any) => r.code === 'FACILITY_MANAGER').id;
+    for (const uid of ['u-mgr1', 'u-mgr2']) {
+      await expect(service.getRbacRoles(uid)).rejects.toThrow(ForbiddenException);
+      await expect(service.createRbacRole(uid, { name: 'Unauthorized Role' })).rejects.toThrow(ForbiddenException);
+      await expect(service.updateRbacRolePermissions(uid, anyRoleId, ['DASHBOARD'])).rejects.toThrow(ForbiddenException);
+      await expect(service.deleteRbacRole(uid, anyRoleId)).rejects.toThrow(ForbiddenException);
+      await expect(service.listMyFacilityMembers(uid)).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.addMyFacilityMember(uid, {
+          fullName: 'X',
+          phone: '+15550009999',
+          email: 'x@fac1.test',
+          facilityRole: 'FACILITY_MANAGER',
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(service.getRbacRoleMembers(uid, anyRoleId)).rejects.toThrow(ForbiddenException);
+    }
+  });
+
+  it('getRbacRoleMembers returns role-filtered members, includes legacy MAIN_FACILITY_ADMIN, and rejects cross-facility/missing roles', async () => {
+    const { service, memberships } = makeHarness();
+    const rolesInit = await service.getRbacRoles('u-main');
+    const mainRole = rolesInit.roles.find((r: any) => r.code === 'MAIN_FACILITY_ADMIN');
+    const receptionist = await service.createRbacRole('u-main', { name: 'Receptionist' });
+    const accountant = await service.createRbacRole('u-main', { name: 'Accountant' });
+
+    memberships.find((m) => m.id === 'm-mgr1')!.customRoleId = receptionist.id;
+
+    // Receptionist returns only mgr1
+    const recRes = await service.getRbacRoleMembers('u-main', receptionist.id);
+    expect(recRes.totalCount).toBe(1);
+    expect(recRes.members[0].email).toBe('mgr1@fac1.test');
+    expect(recRes.members[0].customRoleName).toBe('Receptionist');
+
+    // Accountant (zero members) returns empty array
+    const accRes = await service.getRbacRoleMembers('u-main', accountant.id);
+    expect(accRes.totalCount).toBe(0);
+    expect(accRes.members).toEqual([]);
+
+    // Main Facility Admin includes m-main even with customRoleId = null
+    const mainRes = await service.getRbacRoleMembers('u-main', mainRole.id);
+    expect(mainRes.members.some((m: any) => m.email === 'main@fac1.test')).toBe(true);
+
+    // Invalid / cross-facility role ID rejected with NotFoundException
+    await expect(service.getRbacRoleMembers('u-main', 'role-does-not-exist')).rejects.toThrow(NotFoundException);
+  });
+
+  it('keeps own Profile accessible regardless of role permissions and ignores legacy PROFILE key safely', async () => {
+    const { service, memberships } = makeHarness();
+    const accountant = await service.createRbacRole('u-main', { name: 'Accountant' });
+
+    // Legacy DB row containing PROFILE alongside DASHBOARD keeps DASHBOARD without error
+    const updated = await service.updateRbacRolePermissions('u-main', accountant.id, ['DASHBOARD', 'PROFILE']);
+    expect(updated.permissions).toEqual(['DASHBOARD']);
+
+    // Facility Manager with zero configurable permissions can still access own profile
+    memberships.find((m) => m.id === 'm-mgr1')!.permissions = [];
+    const meMgr = await service.getMe('u-mgr1');
+    expect(meMgr.user.id).toBe('u-mgr1');
+    expect(meMgr.user.permissions).toEqual([]);
   });
 });

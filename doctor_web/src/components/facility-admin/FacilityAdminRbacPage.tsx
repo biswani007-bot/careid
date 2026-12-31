@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   Trash2,
   UserPlus,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -19,6 +20,7 @@ import {
   type RbacRolesResponse,
 } from '@/services/facilityAdminService';
 import { FacilityAdminAddRoleModal } from './FacilityAdminAddRoleModal';
+import { FacilityRoleMembersModal } from './FacilityRoleMembersModal';
 import { useFacilityAdminAccess } from './FacilityAdminAccessContext';
 
 export const FacilityAdminRbacPage: React.FC = () => {
@@ -49,6 +51,9 @@ export const FacilityAdminRbacPage: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<FacilityCustomRoleItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteErr, setDeleteErr] = useState('');
+
+  // Role members popup state
+  const [viewingMembersRole, setViewingMembersRole] = useState<FacilityCustomRoleItem | null>(null);
 
   const loadRoles = useCallback(async () => {
     setLoading(true);
@@ -171,6 +176,10 @@ export const FacilityAdminRbacPage: React.FC = () => {
     }
   };
 
+  if (!isMainFacilityAdmin) {
+    return null;
+  }
+
   return (
     <div className="space-y-5 max-w-6xl mx-auto">
       {/* Header */}
@@ -258,89 +267,187 @@ export const FacilityAdminRbacPage: React.FC = () => {
             No roles match your search.
           </div>
         ) : (
-          <div className="overflow-auto max-h-[460px]">
-            <table className="w-full text-sm">
-              <thead className="sticky top-0 z-10 bg-[#f9f7fc] text-[#60596c] uppercase text-[11px] border-b border-[#e8e4ef]">
-                <tr>
-                  <th className="px-4 py-2.5 text-left font-semibold">Role Name</th>
-                  <th className="px-4 py-2.5 text-left font-semibold">Description</th>
-                  <th className="px-4 py-2.5 text-center font-semibold">Members</th>
-                  <th className="px-4 py-2.5 text-left font-semibold">Access Status</th>
-                  <th className="px-4 py-2.5 text-right font-semibold">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#f1edf7]">
-                {filteredRoles.map((role) => (
-                  <tr key={role.id} className="hover:bg-[#faf8ff] transition-colors">
-                    <td className="px-4 py-2.5 font-semibold text-[#191c1d] whitespace-nowrap">
-                      <span className="inline-flex items-center gap-1.5">
+          <>
+            {/* Desktop & Tablet Table */}
+            <div className="hidden md:block overflow-y-auto max-h-[460px]">
+              <table className="w-full table-fixed text-sm">
+                <thead className="sticky top-0 z-10 bg-[#f9f7fc] text-[#60596c] uppercase text-[11px] border-b border-[#e8e4ef]">
+                  <tr>
+                    <th className="w-[22%] px-4 py-3 text-left font-semibold">Role Name</th>
+                    <th className="w-[28%] px-4 py-3 text-left font-semibold">Description</th>
+                    <th className="w-[12%] px-3 py-3 text-center font-semibold">Members</th>
+                    <th className="w-[16%] px-3 py-3 text-left font-semibold">Access Status</th>
+                    <th className="w-[22%] px-4 py-3 text-right font-semibold">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#f1edf7]">
+                  {filteredRoles.map((role) => (
+                    <tr key={role.id} className="hover:bg-[#faf8ff] transition-colors">
+                      <td className="px-4 py-3 font-semibold text-[#191c1d] align-middle">
+                        <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                          {role.isProtected && (
+                            <ShieldCheck size={14} className="text-[#5b14b8] shrink-0" />
+                          )}
+                          <span className="truncate" title={role.name}>
+                            {role.name}
+                          </span>
+                        </span>
+                      </td>
+                      <td
+                        className="px-4 py-3 text-xs text-[#60596c] align-middle leading-snug break-words"
+                        title={role.isProtected ? 'Full Access' : role.description || 'Custom Permissions'}
+                      >
+                        <span className="line-clamp-2">
+                          {role.isProtected
+                            ? 'Full Access'
+                            : role.description || 'Custom Permissions'}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-center align-middle">
+                        <button
+                          type="button"
+                          onClick={() => setViewingMembersRole(role)}
+                          title={`View members assigned to ${role.name}`}
+                          aria-label={`View ${role.memberCount} members assigned to ${role.name}`}
+                          className="inline-flex items-center justify-center gap-1.5 min-w-[48px] px-2.5 py-1 rounded-lg border border-[#d8cef0] bg-[#f6f3fb] text-xs font-semibold text-[#5b14b8] hover:bg-[#ede6ff] hover:border-[#b9a1f2] active:bg-[#e2d6ff] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 cursor-pointer transition-all"
+                        >
+                          <Users size={13} className="shrink-0" />
+                          <span className="tabular-nums">{role.memberCount}</span>
+                        </button>
+                      </td>
+                      <td className="px-3 py-3 align-middle whitespace-nowrap">
+                        {role.isProtected ? (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#f3efff] text-[#5b14b8] border border-[#e5dafc]">
+                            Protected
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            Active ({role.permissions.length}/{modules.length})
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right align-middle whitespace-nowrap">
+                        {role.isProtected ? (
+                          <span className="text-xs font-medium text-[#7a7583]">
+                            Not Editable
+                          </span>
+                        ) : (
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openManagePermissions(role)}
+                              className="px-3 py-1.5 rounded-lg bg-[#5b14b8] text-white text-xs font-semibold hover:bg-[#491096] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 transition-all"
+                            >
+                              Manage Permission
+                            </button>
+                            {!role.isSystem && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setDeleteErr('');
+                                  setDeleteTarget(role);
+                                }}
+                                title={
+                                  role.memberCount > 0
+                                    ? `Cannot delete: ${role.memberCount} active member(s) assigned`
+                                    : `Delete role ${role.name}`
+                                }
+                                className="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-1 transition-colors"
+                                aria-label={`Delete ${role.name}`}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card List */}
+            <div className="md:hidden divide-y divide-[#f1edf7] max-h-[520px] overflow-y-auto">
+              {filteredRoles.map((role) => (
+                <div key={role.id} className="p-4 space-y-3 hover:bg-[#faf8ff] transition-colors">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-sm text-[#191c1d] flex items-center gap-1.5">
                         {role.isProtected && (
                           <ShieldCheck size={14} className="text-[#5b14b8] shrink-0" />
                         )}
-                        {role.name}
+                        <span className="break-words">{role.name}</span>
+                      </div>
+                      <p className="text-xs text-[#60596c] mt-0.5 leading-snug">
+                        {role.isProtected
+                          ? 'Full Access'
+                          : role.description || 'Custom Permissions'}
+                      </p>
+                    </div>
+                    {role.isProtected ? (
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#f3efff] text-[#5b14b8] border border-[#e5dafc] shrink-0">
+                        Protected
                       </span>
-                    </td>
-                    <td className="px-4 py-2.5 text-xs text-[#60596c] max-w-xs truncate" title={role.description}>
-                      {role.isProtected
-                        ? 'Full Access'
-                        : role.description || 'Custom Permissions'}
-                    </td>
-                    <td className="px-4 py-2.5 text-center">
-                      <span className="inline-flex items-center justify-center min-w-[26px] px-2 py-0.5 rounded-full text-xs font-semibold bg-[#f4f1f9] text-[#494552]">
-                        {role.memberCount}
+                    ) : (
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                        Active ({role.permissions.length}/{modules.length})
                       </span>
-                    </td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                      {role.isProtected ? (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#f3efff] text-[#5b14b8] border border-[#e5dafc]">
-                          Protected
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          Active ({role.permissions.length}/{modules.length})
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                      {role.isProtected ? (
-                        <span className="text-xs font-medium text-[#7a7583]">
-                          Not Editable
-                        </span>
-                      ) : (
-                        <div className="inline-flex items-center gap-1.5">
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setViewingMembersRole(role)}
+                      title={`View members assigned to ${role.name}`}
+                      aria-label={`View ${role.memberCount} members assigned to ${role.name}`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#d8cef0] bg-[#f6f3fb] text-xs font-semibold text-[#5b14b8] hover:bg-[#ede6ff] hover:border-[#b9a1f2] active:bg-[#e2d6ff] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 cursor-pointer transition-all"
+                    >
+                      <Users size={13} className="shrink-0" />
+                      <span className="tabular-nums">
+                        {role.memberCount} {role.memberCount === 1 ? 'Member' : 'Members'}
+                      </span>
+                    </button>
+
+                    {role.isProtected ? (
+                      <span className="text-xs font-medium text-[#7a7583]">
+                        Not Editable
+                      </span>
+                    ) : (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openManagePermissions(role)}
+                          className="px-3 py-1.5 rounded-lg bg-[#5b14b8] text-white text-xs font-semibold hover:bg-[#491096] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 transition-all"
+                        >
+                          Manage Permission
+                        </button>
+                        {!role.isSystem && (
                           <button
                             type="button"
-                            onClick={() => openManagePermissions(role)}
-                            className="px-3 py-1.5 rounded-lg bg-[#5b14b8] text-white text-xs font-semibold hover:bg-[#491096] transition-colors"
+                            onClick={() => {
+                              setDeleteErr('');
+                              setDeleteTarget(role);
+                            }}
+                            title={
+                              role.memberCount > 0
+                                ? `Cannot delete: ${role.memberCount} active member(s) assigned`
+                                : `Delete role ${role.name}`
+                            }
+                            className="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-1 transition-colors"
+                            aria-label={`Delete ${role.name}`}
                           >
-                            Manage Permission
+                            <Trash2 size={14} />
                           </button>
-                          {!role.isSystem && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setDeleteErr('');
-                                setDeleteTarget(role);
-                              }}
-                              title={
-                                role.memberCount > 0
-                                  ? `Cannot delete: ${role.memberCount} active member(s) assigned`
-                                  : `Delete role ${role.name}`
-                              }
-                              className="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 transition-colors"
-                              aria-label={`Delete ${role.name}`}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </div>
 
@@ -561,6 +668,13 @@ export const FacilityAdminRbacPage: React.FC = () => {
             setSuccessMsg(successText);
             void loadRoles();
           }}
+        />
+      )}
+      {/* Role Members Profile Popup */}
+      {isMainFacilityAdmin && (
+        <FacilityRoleMembersModal
+          role={viewingMembersRole}
+          onClose={() => setViewingMembersRole(null)}
         />
       )}
     </div>

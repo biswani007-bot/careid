@@ -435,6 +435,29 @@ export class FacilityAdminController {
     return this.service.deleteRbacRole(req.user?.userId || req.user?.id, roleId);
   }
 
+  @Get('rbac/roles/:roleId/members')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List members assigned to a specific facility role (Main Facility Admin only)' })
+  getRbacRoleMembers(@Req() req: any, @Param('roleId') roleId: string) {
+    return this.service.getRbacRoleMembers(req.user?.userId || req.user?.id, roleId);
+  }
+
+  @Get('rbac/members/:memberUserId/photo')
+  @ApiOperation({ summary: 'Stream a facility role member profile photo (Main Facility Admin only)' })
+  async getRbacMemberPhoto(
+    @Req() req: any,
+    @Res() res: Response,
+    @Param('memberUserId') memberUserId: string,
+  ) {
+    const { buffer, contentType } = await this.service.getRbacMemberPhotoFile(
+      req.user?.userId || req.user?.id,
+      memberUserId,
+    );
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buffer);
+  }
+
   // ─── Office Chat ──────────────────────────────────────────────────────────
 
   @Get('chat/conversations')

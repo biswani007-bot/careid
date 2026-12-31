@@ -255,4 +255,35 @@ describe('FacilityService — Add Facility Admin / Facility Manager (Super Admin
     await expect(service.getFacilityMemberAvatarFile('fac-1', 'u-other-fa')).rejects.toThrow(NotFoundException);
     await expect(service.getFacilityMemberAvatarFile('fac-missing', 'u-other-fa')).rejects.toThrow(NotFoundException);
   });
+
+  it('listFacilityRoles returns only active roles for the requested facility and ensures protected MAIN_FACILITY_ADMIN', async () => {
+    const customRoles: any[] = [
+      { id: 'r-rec', facilityId: 'fac-1', name: 'Receptionist', code: 'RECEPTIONIST', description: 'Front desk', permissions: ['APPOINTMENTS'], isSystem: false, isProtected: false, isActive: true },
+      { id: 'r-old', facilityId: 'fac-1', name: 'Old Role', code: 'OLD_ROLE', description: 'Inactive', permissions: [], isSystem: false, isProtected: false, isActive: false },
+      { id: 'r-fac2', facilityId: 'fac-2', name: 'Clinic Cashier', code: 'CLINIC_CASHIER', description: 'Other fac', permissions: [], isSystem: false, isProtected: false, isActive: true },
+    ];
+    const prisma: any = {
+      facility: {
+        findFirst: jest.fn(async ({ where }: any) => (where.id === 'fac-1' ? { id: 'fac-1', name: 'Metro General', facilityCode: 'FAC-1' } : null)),
+      },
+      facilityCustomRole: {
+        findFirst: jest.fn(async ({ where }: any) =>
+          customRoles.find((r) => r.facilityId === where.facilityId && r.code === where.code) || null,
+        ),
+        create: jest.fn(async ({ data }: any) => {
+          const row = { id: `r-${customRoles.length + 1}`, ...data };
+          customRoles.unshift(row);
+          return row;
+        }),
+        findMany: jest.fn(async ({ where }: any) =>
+          customRoles.filter((r) => r.facilityId === where.facilityId && r.isActive === where.isActive),
+        ),
+      },
+    };
+    const svc = new FacilityService({ db: prisma } as any, {} as any, { info: jest.fn(), warn: jest.fn(), error: jest.fn() } as any);
+    const res = await svc.listFacilityRoles('fac-1');
+    expect(res.roles.map((r: any) => r.code)).toEqual(['MAIN_FACILITY_ADMIN', 'RECEPTIONIST']);
+    expect(res.roles.find((r: any) => r.code === 'MAIN_FACILITY_ADMIN')?.isProtected).toBe(true);
+    await expect(svc.listFacilityRoles('fac-missing')).rejects.toThrow(NotFoundException);
+  });
 });

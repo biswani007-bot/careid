@@ -91,15 +91,20 @@ export class FacilityAdminService {
       });
       if (membership?.facility) {
         facility = membership.facility;
+        const customRole = membership.customRole;
+        const isAuthoritativeCustomNonMain =
+          Boolean(customRole) &&
+          customRole.code !== 'MAIN_FACILITY_ADMIN' &&
+          !customRole.isProtected;
         facilityRole =
-          membership.facilityRole === 'FACILITY_MANAGER'
+          membership.facilityRole === 'FACILITY_MANAGER' || isAuthoritativeCustomNonMain
             ? 'FACILITY_MANAGER'
             : 'MAIN_FACILITY_ADMIN';
         customRoleId = membership.customRoleId || null;
-        customRoleName = membership.customRole?.name || null;
+        customRoleName = customRole?.name || null;
         rawPermissions =
-          membership.customRole && membership.customRole.isActive
-            ? membership.customRole.permissions
+          customRole && customRole.isActive
+            ? customRole.permissions
             : membership.permissions;
       }
     }
@@ -3326,7 +3331,13 @@ export class FacilityAdminService {
     }
     const validSet = new Set<string>(FACILITY_MODULE_KEYS);
     for (const item of rawPermissions) {
-      if (typeof item !== 'string' || !validSet.has(item.trim().toUpperCase())) {
+      if (typeof item !== 'string') {
+        throw new BadRequestException(`Invalid module permission key: ${String(item)}`);
+      }
+      const upper = item.trim().toUpperCase();
+      // Safely ignore legacy always-enabled PROFILE key without rejecting updates
+      if (upper === 'PROFILE') continue;
+      if (!validSet.has(upper)) {
         throw new BadRequestException(`Invalid module permission key: ${String(item)}`);
       }
     }
@@ -3613,7 +3624,13 @@ export class FacilityAdminService {
     }
     const validSet = new Set<string>(FACILITY_MODULE_KEYS);
     for (const item of rawPermissions) {
-      if (typeof item !== 'string' || !validSet.has(item.trim().toUpperCase())) {
+      if (typeof item !== 'string') {
+        throw new BadRequestException(`Invalid module permission key: ${String(item)}`);
+      }
+      const upper = item.trim().toUpperCase();
+      // Safely ignore legacy always-enabled PROFILE key without rejecting updates
+      if (upper === 'PROFILE') continue;
+      if (!validSet.has(upper)) {
         throw new BadRequestException(`Invalid module permission key: ${String(item)}`);
       }
     }
@@ -3700,6 +3717,184 @@ export class FacilityAdminService {
     });
 
     return { deleted: true, id: role.id };
+  }
+
+  async getRbacRoleMembers(userId: string, roleId: string) {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+
+    const role = await (this.prisma as any).facilityCustomRole.findFirst({
+      where: { id: roleId, facilityId: facility.id, isActive: true },
+    });
+    if (!role) {
+      throw new NotFoundException('Role not found in your facility.');
+    }
+
+    const isMainRole = role.code === 'MAIN_FACILITY_ADMIN' || Boolean(role.isProtected);
+
+    const memberships = await (this.prisma as any).facilityMembership.findMany({
+      where: {
+        facilityId: facility.id,
+        isActive: true,
+        ...(isMainRole
+          ? {
+              OR: [
+                { customRoleId: role.id },
+                { customRoleId: null, facilityRole: 'MAIN_FACILITY_ADMIN' },
+              ],
+            }
+          : { customRoleId: role.id }),
+      },
+      include: {
+        customRole: { select: { id: true, name: true, code: true } },
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            status: true,
+            avatarKey: true,
+            avatarUrl: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const buildAvatarUrl = (u: any): string | null => {
+      if (u?.avatarKey && u?.id) {
+        return `/api/v1/facility-admin/rbac/members/${encodeURIComponent(u.id)}/photo`;
+      }
+      if (typeof u?.avatarUrl === 'string' && /^https:\/\//i.test(u.avatarUrl)) {
+        return u.avatarUrl;
+      }
+      return null;
+    };
+
+    const members = memberships.map((m: any) => ({
+      id: m.id,
+      userId: m.user?.id || m.userId,
+      fullName: m.user?.fullName || null,
+      email: m.user?.email || null,
+      phone: m.user?.phone || null,
+      status: m.user?.status || 'ACTIVE',
+      isActive: Boolean(m.isActive),
+      isLegacyPrimary: false,
+      customRoleId: m.customRoleId || role.id,
+      customRoleName: m.customRole?.name || role.name,
+      avatarUrl: buildAvatarUrl(m.user),
+    }));
+
+    // Include legacy first Facility Admin from Facility.adminLoginEmail for MAIN_FACILITY_ADMIN if absent
+    if (isMainRole && facility.adminLoginEmail) {
+      const legacyEmail = String(facility.adminLoginEmail).trim().toLowerCase();
+      const exists = members.some(
+        (m: any) => String(m.email || '').trim().toLowerCase() === legacyEmail,
+      );
+      if (!exists) {
+        const legacyUser = await this.prisma.user.findFirst({
+          where: { email: { equals: legacyEmail, mode: 'insensitive' } },
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            status: true,
+            avatarKey: true,
+            avatarUrl: true,
+          },
+        });
+        if (legacyUser) {
+          members.unshift({
+            id: `legacy-${facility.id}-${legacyUser.id}`,
+            userId: legacyUser.id,
+            fullName: (legacyUser as any).fullName || null,
+            email: legacyUser.email || null,
+            phone: legacyUser.phone || null,
+            status: legacyUser.status || 'ACTIVE',
+            isActive: legacyUser.status === 'ACTIVE',
+            isLegacyPrimary: true,
+            customRoleId: role.id,
+            customRoleName: role.name,
+            avatarUrl: buildAvatarUrl(legacyUser),
+          });
+        }
+      }
+    }
+
+    return {
+      role: {
+        id: role.id,
+        name: role.name,
+        code: role.code,
+        isProtected: Boolean(role.isProtected),
+      },
+      totalCount: members.length,
+      members,
+    };
+  }
+
+  async getRbacMemberPhotoFile(
+    userId: string,
+    memberUserId: string,
+  ): Promise<{ buffer: Buffer; contentType: string }> {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+
+    const membership = await (this.prisma as any).facilityMembership.findFirst({
+      where: {
+        facilityId: facility.id,
+        userId: memberUserId,
+        isActive: true,
+      },
+      include: {
+        user: { select: { id: true, avatarKey: true } },
+      },
+    });
+
+    let avatarKey = membership?.user?.avatarKey || null;
+
+    if (!membership && facility.adminLoginEmail) {
+      const legacyUser = await this.prisma.user.findFirst({
+        where: {
+          id: memberUserId,
+          email: { equals: String(facility.adminLoginEmail).trim(), mode: 'insensitive' },
+        },
+        select: { id: true, avatarKey: true },
+      });
+      if (!legacyUser) {
+        throw new NotFoundException('Member not found in your facility.');
+      }
+      avatarKey = (legacyUser as any).avatarKey || null;
+    } else if (!membership) {
+      throw new NotFoundException('Member not found in your facility.');
+    }
+
+    const safeName = avatarKey ? path.basename(String(avatarKey)) : '';
+    if (!safeName) {
+      throw new NotFoundException('Profile photo not found.');
+    }
+
+    const photosDir = path.resolve(process.cwd(), 'data', 'uploads', 'photos');
+    const fullPath = path.join(photosDir, safeName);
+    if (!fullPath.startsWith(photosDir + path.sep)) {
+      throw new NotFoundException('Profile photo not found.');
+    }
+
+    try {
+      const buffer = await fs.readFile(fullPath);
+      const ext = path.extname(safeName).toLowerCase();
+      const contentType =
+        ext === '.png'
+          ? 'image/png'
+          : ext === '.webp'
+          ? 'image/webp'
+          : 'image/jpeg';
+      return { buffer, contentType };
+    } catch {
+      throw new NotFoundException('Profile photo file not found.');
+    }
   }
 
   // ─── Office Chat (reuses existing Conversation & DirectMessage tables) ───

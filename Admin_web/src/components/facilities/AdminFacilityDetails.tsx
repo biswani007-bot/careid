@@ -1624,7 +1624,8 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
                                     color: isMain ? '#28006d' : '#006a60',
                                   }}
                                 >
-                                  {isMain ? 'Main Facility Admin' : 'Facility Manager'}
+                                  {member.customRoleName ||
+                                    (isMain ? 'Main Facility Admin' : 'Facility Manager')}
                                 </span>
                               </div>
                               <div style={{ marginTop: '5px', display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '11px', color: '#494552' }}>

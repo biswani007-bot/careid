@@ -13,7 +13,6 @@ export const FACILITY_MODULE_KEYS = [
   'OFFICE_CHAT',
   'OPENDENTAL',
   'SUPPORT',
-  'PROFILE',
 ] as const;
 
 export type FacilityModuleKey = (typeof FACILITY_MODULE_KEYS)[number];
@@ -34,7 +33,6 @@ export const FACILITY_MODULES_META: ReadonlyArray<{
   { key: 'OFFICE_CHAT', label: 'Office Chat' },
   { key: 'OPENDENTAL', label: 'OpenDental' },
   { key: 'SUPPORT', label: 'Support' },
-  { key: 'PROFILE', label: 'Profile' },
 ];
 
 const VALID_MODULE_KEY_SET = new Set<string>(FACILITY_MODULE_KEYS);

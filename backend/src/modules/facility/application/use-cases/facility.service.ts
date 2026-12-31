@@ -270,6 +270,71 @@ export class FacilityService {
     return null;
   }
 
+  async listFacilityRoles(facilityId: string) {
+    const prisma = (this.repository as any).db || (this.repository as any).prisma;
+    const facility = await prisma.facility.findFirst({
+      where: { id: facilityId, isDeleted: false },
+      select: { id: true, name: true, facilityCode: true },
+    });
+    if (!facility) {
+      throw new NotFoundException('Facility not found');
+    }
+
+    // Ensure protected MAIN_FACILITY_ADMIN database role exists for this facility
+    if (prisma.facilityCustomRole?.findFirst) {
+      const existingMain = await prisma.facilityCustomRole.findFirst({
+        where: { facilityId: facility.id, code: 'MAIN_FACILITY_ADMIN' },
+      });
+      if (!existingMain) {
+        await prisma.facilityCustomRole.create({
+          data: {
+            facilityId: facility.id,
+            name: 'Main Facility Admin',
+            code: 'MAIN_FACILITY_ADMIN',
+            description: 'Full unrestricted access to all facility modules and role management.',
+            permissions: [
+              'DASHBOARD',
+              'PATIENTS',
+              'PATIENT_DETAILS',
+              'HEALTH_RECORDS',
+              'CONSULTATIONS',
+              'PRESCRIPTIONS',
+              'DOCTOR_MANAGEMENT',
+              'APPOINTMENTS',
+              'FACILITY_MANAGEMENT',
+              'OFFICE_CHAT',
+              'OPENDENTAL',
+              'SUPPORT',
+            ],
+            isSystem: true,
+            isProtected: true,
+            isActive: true,
+          },
+        });
+      }
+    }
+
+    const rows = await prisma.facilityCustomRole.findMany({
+      where: { facilityId: facility.id, isActive: true },
+      orderBy: [{ isProtected: 'desc' }, { isSystem: 'desc' }, { createdAt: 'asc' }],
+    });
+
+    return {
+      facilityId: facility.id,
+      facilityName: facility.name,
+      roles: rows.map((r: any) => ({
+        id: r.id,
+        name: r.name,
+        code: r.code,
+        description: r.description || '',
+        permissions: Array.isArray(r.permissions) ? r.permissions : [],
+        isSystem: Boolean(r.isSystem),
+        isProtected: Boolean(r.isProtected),
+        isActive: Boolean(r.isActive),
+      })),
+    };
+  }
+
   async listFacilityMembers(facilityId: string) {
     const prisma = (this.repository as any).db || (this.repository as any).prisma;
     const facility = await prisma.facility.findFirst({
@@ -284,6 +349,9 @@ export class FacilityService {
       where: { facilityId: facility.id, isActive: true },
       orderBy: [{ createdAt: 'asc' }],
       include: {
+        customRole: {
+          select: { id: true, name: true, code: true },
+        },
         user: {
           select: {
             id: true,
@@ -303,6 +371,12 @@ export class FacilityService {
       facilityId: r.facilityId,
       userId: r.userId,
       facilityRole: r.facilityRole,
+      customRoleId: r.customRoleId || null,
+      customRoleName:
+        r.customRole?.name ||
+        (r.facilityRole === 'MAIN_FACILITY_ADMIN'
+          ? 'Main Facility Admin'
+          : 'Facility Manager'),
       isActive: r.isActive,
       isLegacyPrimary: false,
       createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt || ''),

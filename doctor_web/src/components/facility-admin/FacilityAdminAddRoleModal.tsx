@@ -11,6 +11,7 @@ import {
   Upload,
   Trash2,
   UserRound,
+  Search,
 } from 'lucide-react';
 import {
   facilityAdminApi,
@@ -39,6 +40,7 @@ export const FacilityAdminAddRoleModal: React.FC<FacilityAdminAddRoleModalProps>
   } | null>(null);
   const [dynamicRoles, setDynamicRoles] = useState<FacilityCustomRoleItem[]>([]);
   const [rolesLoading, setRolesLoading] = useState(false);
+  const [roleSearch, setRoleSearch] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -77,6 +79,21 @@ export const FacilityAdminAddRoleModal: React.FC<FacilityAdminAddRoleModalProps>
     };
   }, [isOpen]);
 
+  const filteredSortedRoles = React.useMemo(() => {
+    const q = roleSearch.trim().toLowerCase();
+    const activeOnly = dynamicRoles.filter((r) => r.isActive);
+    const filtered = q
+      ? activeOnly.filter((r) => r.name.toLowerCase().includes(q))
+      : activeOnly;
+    return [...filtered].sort((a, b) => {
+      const aMain = a.code === 'MAIN_FACILITY_ADMIN' || a.isProtected;
+      const bMain = b.code === 'MAIN_FACILITY_ADMIN' || b.isProtected;
+      if (aMain && !bMain) return -1;
+      if (!aMain && bMain) return 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+    });
+  }, [dynamicRoles, roleSearch]);
+
   if (!isOpen) return null;
 
   const clearPhoto = () => {
@@ -110,6 +127,7 @@ export const FacilityAdminAddRoleModal: React.FC<FacilityAdminAddRoleModalProps>
     setStep('role');
     setSelectedRole(null);
     setSelectedRoleMeta(null);
+    setRoleSearch('');
     setFullName('');
     setPhone('');
     setEmail('');
@@ -173,7 +191,11 @@ export const FacilityAdminAddRoleModal: React.FC<FacilityAdminAddRoleModalProps>
 
   return (
     <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl border border-[#e8e4ef] shadow-2xl w-full max-w-lg overflow-hidden">
+      <div
+        className={`bg-white rounded-2xl border border-[#e8e4ef] shadow-2xl w-full max-h-[90vh] flex flex-col overflow-hidden ${
+          step === 'role' ? 'max-w-2xl' : 'max-w-lg'
+        }`}
+      >
         <div className="px-5 py-4 border-b border-[#f1edf7] bg-[#faf8ff] flex items-center justify-between gap-3">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-[#191c1d]">
@@ -194,20 +216,45 @@ export const FacilityAdminAddRoleModal: React.FC<FacilityAdminAddRoleModalProps>
           </button>
         </div>
 
-        <div className="p-5">
+        <div className="p-5 flex-1 min-h-0 flex flex-col overflow-hidden">
           {step === 'role' ? (
-            <div className="space-y-3">
+            <div className="flex flex-col gap-3 flex-1 min-h-0">
               <p className="text-xs sm:text-sm text-[#494552]">
                 Select the role to assign for <strong>{facilityName}</strong>:
               </p>
+
+              {/* Search input */}
+              <div className="relative">
+                <Search
+                  size={15}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[#9c95a8] pointer-events-none"
+                />
+                <input
+                  type="text"
+                  value={roleSearch}
+                  onChange={(e) => setRoleSearch(e.target.value)}
+                  placeholder="Search roles..."
+                  aria-label="Search roles"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl border border-[#d6cfe3] bg-white text-xs sm:text-sm text-[#191c1d] placeholder:text-[#9c95a8] focus:outline-none focus:border-[#5b14b8] focus:ring-2 focus:ring-[#5b14b8]/10"
+                />
+              </div>
+
               {rolesLoading ? (
                 <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#7a7583]">
                   <Loader2 size={15} className="animate-spin text-[#5b14b8]" />
                   Loading available facility roles...
                 </div>
-              ) : dynamicRoles.length > 0 ? (
-                <div className="space-y-2.5 max-h-[320px] overflow-y-auto pr-1">
-                  {dynamicRoles.map((r) => {
+              ) : dynamicRoles.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[#7a7583]">
+                  No active facility roles found. Create a role in Role-Based Access first.
+                </div>
+              ) : filteredSortedRoles.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[#7a7583]">
+                  No roles match &ldquo;{roleSearch.trim()}&rdquo;.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[460px] overflow-y-auto pr-1 content-start">
+                  {filteredSortedRoles.map((r) => {
                     const isMain = r.code === 'MAIN_FACILITY_ADMIN' || r.isProtected;
                     const Icon = isMain ? ShieldCheck : UserCog;
                     return (
@@ -220,21 +267,21 @@ export const FacilityAdminAddRoleModal: React.FC<FacilityAdminAddRoleModalProps>
                           setErr('');
                           setStep('form');
                         }}
-                        className="w-full text-left flex items-start gap-3.5 p-3.5 rounded-xl border border-[#e5dafc] bg-white hover:bg-[#faf8ff] hover:border-[#5b14b8] transition-all"
+                        className="w-full h-full min-h-[82px] text-left flex items-start gap-3 p-3.5 rounded-xl border border-[#e5dafc] bg-white hover:bg-[#faf8ff] hover:border-[#5b14b8] transition-all"
                       >
                         <span className="w-9 h-9 rounded-xl bg-[#f3efff] text-[#5b14b8] flex items-center justify-center shrink-0">
                           <Icon size={18} />
                         </span>
-                        <div className="min-w-0">
-                          <div className="text-sm font-bold text-[#191c1d] flex items-center gap-2">
-                            <span className="truncate">{r.name}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-bold text-[#191c1d] flex flex-wrap items-center gap-1.5">
+                            <span className="break-words">{r.name}</span>
                             {isMain && (
                               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#f3efff] text-[#5b14b8] border border-[#e5dafc]">
                                 Protected
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-[#60596c] mt-0.5">
+                          <div className="text-xs text-[#60596c] mt-0.5 leading-snug">
                             {isMain
                               ? 'Full facility administration permissions equal to your account.'
                               : r.description || 'Custom facility role with configurable permissions.'}
@@ -244,13 +291,9 @@ export const FacilityAdminAddRoleModal: React.FC<FacilityAdminAddRoleModalProps>
                     );
                   })}
                 </div>
-              ) : (
-                <div className="py-6 text-center text-xs text-[#7a7583]">
-                  No active facility roles found. Create a role in Role-Based Access first.
-                </div>
               )}
 
-              <div className="flex justify-end pt-2">
+              <div className="flex justify-end pt-1 shrink-0">
                 <button
                   type="button"
                   onClick={resetAndClose}
