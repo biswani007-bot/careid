@@ -60,6 +60,7 @@ import { SupportCenterPage } from '@/pages/settings/SupportCenterPage';
 import { ScheduleManagementPage } from '@/pages/settings/ScheduleManagementPage';
 import { LiveQueuePage } from '@/pages/schedule/LiveQueuePage';
 import { EhrIntegrationPage } from '@/pages/settings/EhrIntegrationPage';
+import { OpenDentalSettingsPanel } from '@/components/ehr/OpenDentalSettingsPanel';
 import { FacilityManagementPage } from '@/pages/facilities/FacilityManagementPage';
 import { OfficeChatConsolePage } from '@/pages/communication/OfficeChatConsolePage';
 import { ClinicalOutcomesPage } from '@/pages/reports/ClinicalOutcomesPage';
@@ -74,6 +75,8 @@ import { FoundationPage } from '@/pages/FoundationPage';
 import { NotFoundPage } from '@/pages/NotFoundPage';
 import { getFacilityAdminToken } from '@/services/facilityAdminService';
 import FacilityAdminLayout from '@/components/facility-admin/FacilityAdminLayout';
+import { FacilityAdminPermissionGuard } from '@/components/facility-admin/FacilityAdminAccessContext';
+import { FacilityAdminRbacPage } from '@/components/facility-admin/FacilityAdminRbacPage';
 import {
   FacilityAdminDashboardPage,
   FacilityAdminDoctorsPage,
@@ -726,6 +729,14 @@ const router = createBrowserRouter([
         path: '/settings/ehr',
         element: <EhrIntegrationPage />,
       },
+      {
+        path: '/settings/ehr/opendental',
+        element: (
+          <div className="p-4 sm:p-6 lg:p-8">
+            <OpenDentalSettingsPanel mode="doctor" />
+          </div>
+        ),
+      },
     ],
   },
 
@@ -746,47 +757,91 @@ const router = createBrowserRouter([
       },
       {
         path: 'dashboard',
-        element: <FacilityAdminDashboardPage />,
+        element: (
+          <FacilityAdminPermissionGuard module="DASHBOARD">
+            <FacilityAdminDashboardPage />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'patients',
-        element: <FacilityAdminPatientsPage section="details" />,
+        element: (
+          <FacilityAdminPermissionGuard module={['PATIENTS', 'PATIENT_DETAILS']}>
+            <FacilityAdminPatientsPage section="details" />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'patients/:subjectType/:patientId',
-        element: <FacilityAdminPatientProfilePage />,
+        element: (
+          <FacilityAdminPermissionGuard module={['PATIENTS', 'PATIENT_DETAILS']}>
+            <FacilityAdminPatientProfilePage />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'patients/health-records',
-        element: <FacilityAdminPatientsPage section="records" />,
+        element: (
+          <FacilityAdminPermissionGuard module="HEALTH_RECORDS">
+            <FacilityAdminPatientsPage section="records" />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'patients/consultations',
-        element: <FacilityAdminPatientsPage section="consultations" />,
+        element: (
+          <FacilityAdminPermissionGuard module="CONSULTATIONS">
+            <FacilityAdminPatientsPage section="consultations" />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'patients/prescriptions',
-        element: <FacilityAdminPatientsPage section="prescriptions" />,
+        element: (
+          <FacilityAdminPermissionGuard module="PRESCRIPTIONS">
+            <FacilityAdminPatientsPage section="prescriptions" />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'doctors',
-        element: <FacilityAdminDoctorsPage />,
+        element: (
+          <FacilityAdminPermissionGuard module="DOCTOR_MANAGEMENT">
+            <FacilityAdminDoctorsPage />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'doctors/:doctorId',
-        element: <FacilityAdminDoctorDetailPage />,
+        element: (
+          <FacilityAdminPermissionGuard module="DOCTOR_MANAGEMENT">
+            <FacilityAdminDoctorDetailPage />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'appointments',
-        element: <FacilityAdminAppointmentsPage />,
+        element: (
+          <FacilityAdminPermissionGuard module="APPOINTMENTS">
+            <FacilityAdminAppointmentsPage />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'facility',
-        element: <FacilityAdminFacilityPage />,
+        element: (
+          <FacilityAdminPermissionGuard module="FACILITY_MANAGEMENT">
+            <FacilityAdminFacilityPage />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'chat',
-        element: <FacilityAdminSimplePage page="chat" />,
+        element: (
+          <FacilityAdminPermissionGuard module="OFFICE_CHAT">
+            <FacilityAdminSimplePage page="chat" />
+          </FacilityAdminPermissionGuard>
+        ),
       },
       {
         path: 'profile',
@@ -794,7 +849,27 @@ const router = createBrowserRouter([
       },
       {
         path: 'support',
-        element: <FacilityAdminSimplePage page="support" />,
+        element: (
+          <FacilityAdminPermissionGuard module="SUPPORT">
+            <FacilityAdminSimplePage page="support" />
+          </FacilityAdminPermissionGuard>
+        ),
+      },
+      {
+        path: 'settings/ehr/opendental',
+        element: (
+          <FacilityAdminPermissionGuard module="OPENDENTAL">
+            <OpenDentalSettingsPanel mode="facility-admin" />
+          </FacilityAdminPermissionGuard>
+        ),
+      },
+      {
+        path: 'settings/rbac',
+        element: (
+          <FacilityAdminPermissionGuard mainAdminOnly>
+            <FacilityAdminRbacPage />
+          </FacilityAdminPermissionGuard>
+        ),
       },
     ],
   },

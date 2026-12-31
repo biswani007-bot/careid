@@ -1494,5 +1494,100 @@ describe('DoctorService', () => {
         await expect(service.createPatientVitals(mockUserId, 'patient-uuid-1', {})).rejects.toThrow(BadRequestException);
       });
     });
+
+    describe('primary facility gallery (patient read-only)', () => {
+      it('returns only active PRIMARY facility non-deleted gallery images and hides storageKey', async () => {
+        const mockPrisma = {
+          doctorFacility: {
+            findFirst: jest.fn().mockResolvedValue({
+              facilityId: 'fac-primary',
+              facility: { name: 'Metro General Hospital' },
+            }),
+          },
+          facilityImage: {
+            findMany: jest.fn().mockResolvedValue([
+              { id: 'img-1', caption: 'Main Lobby', mimeType: 'image/jpeg', sortOrder: 0 },
+              { id: 'img-2', caption: null, mimeType: 'image/png', sortOrder: 1 },
+            ]),
+          },
+        };
+        (mockRepo as any).db = mockPrisma;
+
+        const res = await service.getPrimaryFacilityGallery('doc-1');
+
+        expect(mockPrisma.doctorFacility.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: {
+              doctorId: 'doc-1',
+              assignmentType: 'PRIMARY',
+              isActive: true,
+              facility: { isDeleted: false },
+            },
+          }),
+        );
+        expect(mockPrisma.facilityImage.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { facilityId: 'fac-primary', isDeleted: false },
+          }),
+        );
+        expect(res.facilityId).toBe('fac-primary');
+        expect(res.facilityName).toBe('Metro General Hospital');
+        expect(res.images).toHaveLength(2);
+        expect(res.images[0]).toEqual({
+          id: 'img-1',
+          caption: 'Main Lobby',
+          mimeType: 'image/jpeg',
+          sortOrder: 0,
+          url: '/api/v1/doctors/doc-1/primary-facility-gallery/img-1/file',
+        });
+        expect((res.images[0] as any).storageKey).toBeUndefined();
+      });
+
+      it('returns empty list when doctor has no active PRIMARY facility (never falls back to secondary)', async () => {
+        const mockPrisma = {
+          doctorFacility: {
+            findFirst: jest.fn().mockResolvedValue(null),
+          },
+          facilityImage: {
+            findMany: jest.fn(),
+          },
+        };
+        (mockRepo as any).db = mockPrisma;
+
+        const res = await service.getPrimaryFacilityGallery('doc-no-primary');
+
+        expect(res).toEqual({ facilityId: null, facilityName: null, images: [] });
+        expect(mockPrisma.facilityImage.findMany).not.toHaveBeenCalled();
+      });
+
+      it('rejects streaming an image that belongs to a secondary or unrelated facility', async () => {
+        const mockPrisma = {
+          doctorFacility: {
+            findFirst: jest.fn().mockResolvedValue({
+              facilityId: 'fac-primary',
+              facility: { name: 'Metro General Hospital' },
+            }),
+          },
+          facilityImage: {
+            findFirst: jest.fn().mockResolvedValue(null),
+          },
+        };
+        (mockRepo as any).db = mockPrisma;
+
+        await expect(
+          service.servePrimaryFacilityGalleryImage('doc-1', 'img-from-secondary', {}),
+        ).rejects.toThrow(NotFoundException);
+
+        expect(mockPrisma.facilityImage.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: {
+              id: 'img-from-secondary',
+              facilityId: 'fac-primary',
+              isDeleted: false,
+            },
+          }),
+        );
+      });
+    });
   });
 });

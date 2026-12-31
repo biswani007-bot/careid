@@ -4627,4 +4627,135 @@ export class DoctorService {
     }
     return this.repository.upsertDoctorRating(doctorProfileId, patient.id, rating);
   }
+
+  // ─── Primary Facility Gallery (Read-Only for Patient App) ─────────────────
+
+  private async resolvePrimaryFacility(
+    doctorProfileId: string,
+  ): Promise<{ facilityId: string; facilityName: string | null } | null> {
+    const prisma = (this.repository as any).db || (this.repository as any).prisma;
+    if (!prisma?.doctorFacility?.findFirst) {
+      return null;
+    }
+
+    const mapping = await prisma.doctorFacility.findFirst({
+      where: {
+        doctorId: doctorProfileId,
+        assignmentType: 'PRIMARY',
+        isActive: true,
+        facility: { isDeleted: false },
+      },
+      select: {
+        facilityId: true,
+        facility: { select: { name: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    if (!mapping?.facilityId) {
+      return null;
+    }
+    return {
+      facilityId: mapping.facilityId,
+      facilityName: mapping.facility?.name || null,
+    };
+  }
+
+  async getPrimaryFacilityGallery(doctorProfileId: string): Promise<{
+    facilityId: string | null;
+    facilityName: string | null;
+    images: Array<{
+      id: string;
+      caption: string | null;
+      mimeType: string;
+      sortOrder: number;
+      url: string;
+    }>;
+  }> {
+    const primary = await this.resolvePrimaryFacility(doctorProfileId);
+    if (!primary) {
+      return { facilityId: null, facilityName: null, images: [] };
+    }
+
+    const prisma = (this.repository as any).db || (this.repository as any).prisma;
+    if (!prisma?.facilityImage?.findMany) {
+      return { facilityId: primary.facilityId, facilityName: primary.facilityName, images: [] };
+    }
+
+    const rows = await prisma.facilityImage.findMany({
+      where: { facilityId: primary.facilityId, isDeleted: false },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      select: {
+        id: true,
+        caption: true,
+        mimeType: true,
+        sortOrder: true,
+      },
+    });
+
+    return {
+      facilityId: primary.facilityId,
+      facilityName: primary.facilityName,
+      images: (rows || []).map((img: any) => ({
+        id: img.id,
+        caption: img.caption || null,
+        mimeType: img.mimeType || 'image/jpeg',
+        sortOrder: img.sortOrder ?? 0,
+        url: `/api/v1/doctors/${encodeURIComponent(doctorProfileId)}/primary-facility-gallery/${encodeURIComponent(img.id)}/file`,
+      })),
+    };
+  }
+
+  async servePrimaryFacilityGalleryImage(
+    doctorProfileId: string,
+    imageId: string,
+    res: any,
+  ): Promise<void> {
+    const primary = await this.resolvePrimaryFacility(doctorProfileId);
+    if (!primary) {
+      throw new NotFoundException('Primary facility gallery image not found');
+    }
+
+    const prisma = (this.repository as any).db || (this.repository as any).prisma;
+    const img = prisma?.facilityImage?.findFirst
+      ? await prisma.facilityImage.findFirst({
+          where: {
+            id: imageId,
+            facilityId: primary.facilityId,
+            isDeleted: false,
+          },
+          select: { id: true, storageKey: true, mimeType: true },
+        })
+      : null;
+
+    if (!img?.storageKey) {
+      throw new NotFoundException('Primary facility gallery image not found');
+    }
+
+    const safeName = path.basename(String(img.storageKey).trim());
+    if (!safeName || !/^[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(safeName)) {
+      throw new NotFoundException('Primary facility gallery image unavailable');
+    }
+
+    const galleryDir = path.resolve(process.cwd(), 'data', 'uploads', 'facilities', 'gallery');
+    const fullPath = path.join(galleryDir, safeName);
+    if (!fullPath.startsWith(galleryDir + path.sep) || !fs.existsSync(fullPath)) {
+      throw new NotFoundException('Primary facility gallery image file not found');
+    }
+
+    const ext = path.extname(safeName).toLowerCase();
+    const mimeTypes: Record<string, string> = {
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+    };
+    const contentType = img.mimeType || mimeTypes[ext] || 'image/jpeg';
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+
+    fs.createReadStream(fullPath).pipe(res);
+  }
 }

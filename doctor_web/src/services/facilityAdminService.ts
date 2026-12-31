@@ -19,31 +19,183 @@ export interface FacilityAdminSession {
   };
 }
 
+export interface FacilityImageItem {
+  id: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  caption?: string | null;
+  sortOrder: number;
+  createdAt: string;
+  url: string;
+}
+
+export interface FacilityUploadImagesResult {
+  uploaded: FacilityImageItem[];
+  failed: Array<{ fileName: string; reason: string }>;
+}
+
 export interface FacilitySummary {
   id: string;
   name: string;
   facilityCode: string;
-  legalName?: string;
+  legalName?: string | null;
+  registrationNumber?: string | null;
   facilityType?: string;
+  ownershipType?: string;
+  buildingName?: string | null;
   phone?: string;
-  emergencyPhone?: string;
-  email?: string;
-  website?: string;
+  emergencyPhone?: string | null;
+  email?: string | null;
+  website?: string | null;
   streetAddress?: string;
   city?: string;
+  district?: string | null;
   state?: string;
   country?: string;
-  pinCode?: string;
+  pinCode?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   timezone?: string;
   billingCurrency?: string;
+  profilePhotoUrl?: string | null;
   verificationStatus?: string;
+  updatedAt?: string | null;
+}
+
+export type FacilityMemberRole = 'MAIN_FACILITY_ADMIN' | 'FACILITY_MANAGER';
+
+export const FACILITY_MODULE_KEYS = [
+  'DASHBOARD',
+  'PATIENTS',
+  'PATIENT_DETAILS',
+  'HEALTH_RECORDS',
+  'CONSULTATIONS',
+  'PRESCRIPTIONS',
+  'DOCTOR_MANAGEMENT',
+  'APPOINTMENTS',
+  'FACILITY_MANAGEMENT',
+  'OFFICE_CHAT',
+  'OPENDENTAL',
+  'SUPPORT',
+  'PROFILE',
+] as const;
+
+export type FacilityModuleKey = (typeof FACILITY_MODULE_KEYS)[number];
+
+export const FACILITY_MODULES_META: ReadonlyArray<{
+  key: FacilityModuleKey;
+  label: string;
+}> = [
+  { key: 'DASHBOARD', label: 'Dashboard' },
+  { key: 'PATIENTS', label: 'Patients' },
+  { key: 'PATIENT_DETAILS', label: 'Patient Details' },
+  { key: 'HEALTH_RECORDS', label: 'Health Records' },
+  { key: 'CONSULTATIONS', label: 'Consultations' },
+  { key: 'PRESCRIPTIONS', label: 'Prescriptions' },
+  { key: 'DOCTOR_MANAGEMENT', label: 'Doctor Management' },
+  { key: 'APPOINTMENTS', label: 'Appointments' },
+  { key: 'FACILITY_MANAGEMENT', label: 'Facility Management' },
+  { key: 'OFFICE_CHAT', label: 'Office Chat' },
+  { key: 'OPENDENTAL', label: 'OpenDental' },
+  { key: 'SUPPORT', label: 'Support' },
+  { key: 'PROFILE', label: 'Profile' },
+];
+
+export interface FacilityCustomRoleItem {
+  id: string;
+  facilityId: string;
+  name: string;
+  code: string;
+  description: string;
+  permissions: FacilityModuleKey[];
+  isSystem: boolean;
+  isProtected: boolean;
+  isActive: boolean;
+  memberCount: number;
+  accessStatus: 'Protected' | 'Active';
+  createdAt?: string;
+}
+
+export interface RbacRolesResponse {
+  facilityId: string;
+  facilityName: string;
+  availableModules: ReadonlyArray<{ key: FacilityModuleKey; label: string }>;
+  roles: FacilityCustomRoleItem[];
+}
+
+export interface RbacManagerItem {
+  id: string;
+  facilityId: string;
+  userId: string;
+  facilityRole: FacilityMemberRole;
+  permissions: FacilityModuleKey[];
+  isActive: boolean;
+  user: {
+    id: string;
+    fullName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    status?: string;
+  };
+}
+
+export interface RbacMembersResponse {
+  facilityId: string;
+  facilityName: string;
+  availableModules: ReadonlyArray<{ key: FacilityModuleKey; label: string }>;
+  managers: RbacManagerItem[];
+}
+
+export function hasFacilityModuleAccess(
+  me: FacilityAdminMe | undefined,
+  required: FacilityModuleKey | FacilityModuleKey[],
+): boolean {
+  if (!me?.user) return false;
+  if (me.user.facilityRole === 'MAIN_FACILITY_ADMIN') return true;
+  const perms = Array.isArray(me.user.permissions) ? me.user.permissions : [];
+  const reqList = Array.isArray(required) ? required : [required];
+  return reqList.some((k) => perms.includes(k));
+}
+
+export interface FacilityMemberItem {
+  id: string;
+  facilityId: string;
+  userId: string;
+  facilityRole: FacilityMemberRole;
+  isActive: boolean;
+  createdAt: string;
+  user: {
+    id: string;
+    fullName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    status?: string;
+  };
+}
+
+export interface AddFacilityMemberPayload {
+  fullName: string;
+  phone: string;
+  email: string;
+  facilityRole: FacilityMemberRole;
+  customRoleId?: string | null;
 }
 
 export interface FacilityAdminMe {
   user: {
     id: string;
+    fullName?: string | null;
     email?: string;
-    roles: string[];
+    phone?: string;
+    status?: string;
+    role?: string;
+    facilityRole?: FacilityMemberRole;
+    customRoleId?: string | null;
+    customRoleName?: string | null;
+    permissions?: FacilityModuleKey[];
+    roles?: string[];
+    avatarUrl?: string | null;
   };
   facility: FacilitySummary | null;
 }
@@ -96,6 +248,7 @@ export interface FacilityDoctor {
   profilePhotoUrl?: string | null;
   specialty: string;
   subSpecialty?: string;
+  department?: string | null;
   licenseNumber?: string;
   issuingBody?: string;
   licenseExpiryDate?: string;
@@ -287,8 +440,28 @@ export interface FacilityPatientDetail {
   }>;
 }
 
-export type HealthRecordCategory = 'ALL' | 'MEDICAL' | 'DENTAL' | 'VISION' | 'OTHER';
-export type HealthRecordSubcategory = 'ALL' | 'LAB_REPORT' | 'PRESCRIPTION' | 'IMMUNIZATION' | 'GENERAL';
+export interface FacilityHealthRecordAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  url: string;
+}
+
+export interface FacilityHealthRecordDetail {
+  id: string;
+  title: string;
+  category: 'MEDICAL' | 'DENTAL' | 'VISION';
+  subcategory: 'LAB_REPORT' | 'PRESCRIPTION' | 'IMMUNIZATION' | null;
+  status: string;
+  recordDate: string;
+  sourceType: string;
+  attachments: FacilityHealthRecordAttachment[];
+  ocrText: string | null;
+  structuredContent: Record<string, unknown> | null;
+}
+
+export type HealthRecordCategory = 'ALL' | 'MEDICAL' | 'DENTAL' | 'VISION';
+export type HealthRecordSubcategory = 'ALL' | 'LAB_REPORT' | 'PRESCRIPTION' | 'IMMUNIZATION';
 
 export interface FacilityListRow {
   id: string;
@@ -303,8 +476,8 @@ export interface FacilityListRow {
   email?: string | null;
   phone?: string | null;
   photoUrl?: string | null;
-  category?: 'MEDICAL' | 'DENTAL' | 'VISION' | 'OTHER';
-  subcategory?: 'LAB_REPORT' | 'PRESCRIPTION' | 'IMMUNIZATION' | 'GENERAL';
+  category?: 'MEDICAL' | 'DENTAL' | 'VISION';
+  subcategory?: 'LAB_REPORT' | 'PRESCRIPTION' | 'IMMUNIZATION' | null;
   recordType?: string;
   sourceType?: string;
   recordDate?: string;
@@ -403,6 +576,26 @@ function redirectToFacilityAdminLogin(): void {
 let activeRefreshPromise: Promise<string | null> | null = null;
 
 /**
+ * Checks whether a JWT access token is expired or within `skewMs` (default 30s) of expiry.
+ * Used ONLY as a refresh-timing hint — never trusted for authorization decisions.
+ */
+function isFacilityAdminTokenExpiringSoon(token: string, skewMs = 30_000): boolean {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3 || !parts[1]) return true;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded)) as { exp?: unknown };
+    if (typeof payload?.exp !== 'number' || !Number.isFinite(payload.exp)) {
+      return true;
+    }
+    return Date.now() >= payload.exp * 1000 - skewMs;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Single-flight refresh for the Facility Admin access token.
  * Reads `careid_fa_refresh`, calls POST /api/v1/auth/token/refresh,
  * rotates stored tokens under `careid_fa_token` / `careid_fa_refresh`,
@@ -487,6 +680,38 @@ export function resolveFacilityAssetUrl(raw?: string | null): string | null {
   return null;
 }
 
+export async function fetchProtectedFacilityFileBlob(
+  rawUrl: string,
+  hasRetried = false,
+): Promise<{ url: string; mimeType: string } | null> {
+  const resolved = resolveFacilityAssetUrl(rawUrl);
+  if (!resolved) return null;
+  const token = getFacilityAdminToken();
+  if (!token) return null;
+
+  const res = await fetch(resolved, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+
+  if (res.status === 401 && !hasRetried) {
+    const newAccessToken = await refreshFacilityAdminAccessToken();
+    if (newAccessToken) {
+      return fetchProtectedFacilityFileBlob(rawUrl, true);
+    }
+    clearFacilityAdminSession();
+    redirectToFacilityAdminLogin();
+    return null;
+  }
+
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  if (!blob || blob.size === 0) return null;
+  return {
+    url: URL.createObjectURL(blob),
+    mimeType: blob.type || res.headers.get('content-type') || 'application/octet-stream',
+  };
+}
+
 /**
  * Fetches a protected Facility Admin image URL with the isolated Bearer token
  * and returns a Blob object URL. Caller must revoke the URL on cleanup.
@@ -521,13 +746,34 @@ export async function fetchProtectedFacilityImage(
   return URL.createObjectURL(blob);
 }
 
-async function faFetch<T>(
+export async function faFetch<T>(
   path: string,
   options: RequestInit = {},
   useAuth = true,
   hasRetried = false,
 ): Promise<T> {
-  const token = useAuth ? getFacilityAdminToken() : null;
+  let token = useAuth ? getFacilityAdminToken() : null;
+
+  // Proactively refresh access token if missing or within 30s of expiry
+  // so concurrent requests share one refresh without triggering initial 401s.
+  if (useAuth && !hasRetried && (!token || isFacilityAdminTokenExpiringSoon(token))) {
+    try {
+      const refreshed = await refreshFacilityAdminAccessToken();
+      if (refreshed) {
+        token = refreshed;
+      } else {
+        clearFacilityAdminSession();
+        redirectToFacilityAdminLogin();
+        throw new Error('Session expired. Please sign in again.');
+      }
+    } catch (err) {
+      // Preserve session on temporary network errors; only rethrow session-expired errors.
+      if (err instanceof Error && err.message === 'Session expired. Please sign in again.') {
+        throw err;
+      }
+    }
+  }
+
   const res = await fetch(`${getApiBaseUrl()}${path}`, {
     ...options,
     headers: {
@@ -612,6 +858,87 @@ export const facilityAdminApi = {
 
   // Facility-scoped data
   getMe: () => faFetch<FacilityAdminMe>('/api/v1/facility-admin/me'),
+  updateMe: (payload: { fullName?: string; phone?: string }) =>
+    faFetch<FacilityAdminMe>('/api/v1/facility-admin/me', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  uploadMyAvatar: async (file: File, hasRetried = false): Promise<{ avatarUrl: string }> => {
+    let token = getFacilityAdminToken();
+    if (!token || isFacilityAdminTokenExpiringSoon(token)) {
+      const refreshed = await refreshFacilityAdminAccessToken().catch(() => null);
+      if (refreshed) token = refreshed;
+      else if (!token) {
+        clearFacilityAdminSession();
+        redirectToFacilityAdminLogin();
+        throw new Error('Session expired. Please sign in again.');
+      }
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/facility-admin/me/photo`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    if (res.status === 401 && !hasRetried) {
+      const next = await refreshFacilityAdminAccessToken();
+      if (next) return facilityAdminApi.uploadMyAvatar(file, true);
+      clearFacilityAdminSession();
+      redirectToFacilityAdminLogin();
+      throw new Error('Session expired. Please sign in again.');
+    }
+    const raw = (await res.json().catch(() => null)) as {
+      data?: { avatarUrl?: string };
+      avatarUrl?: string;
+      message?: string | string[];
+      error?: string;
+    } | null;
+    if (!res.ok) {
+      const msg = (raw && (raw.message || raw.error)) || `Upload failed (HTTP ${res.status})`;
+      throw new Error(Array.isArray(msg) ? msg.join(', ') : String(msg));
+    }
+    const payload = raw?.data !== undefined ? raw.data : raw;
+    return { avatarUrl: String(payload?.avatarUrl || '/api/v1/facility-admin/me/photo') };
+  },
+  uploadFacilityLogo: async (file: File, hasRetried = false): Promise<{ profilePhotoUrl: string }> => {
+    let token = getFacilityAdminToken();
+    if (!token || isFacilityAdminTokenExpiringSoon(token)) {
+      const refreshed = await refreshFacilityAdminAccessToken().catch(() => null);
+      if (refreshed) token = refreshed;
+      else if (!token) {
+        clearFacilityAdminSession();
+        redirectToFacilityAdminLogin();
+        throw new Error('Session expired. Please sign in again.');
+      }
+    }
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/facility-admin/facility/logo`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    if (res.status === 401 && !hasRetried) {
+      const next = await refreshFacilityAdminAccessToken();
+      if (next) return facilityAdminApi.uploadFacilityLogo(file, true);
+      clearFacilityAdminSession();
+      redirectToFacilityAdminLogin();
+      throw new Error('Session expired. Please sign in again.');
+    }
+    const raw = (await res.json().catch(() => null)) as {
+      data?: { profilePhotoUrl?: string };
+      profilePhotoUrl?: string;
+      message?: string | string[];
+      error?: string;
+    } | null;
+    if (!res.ok) {
+      const msg = (raw && (raw.message || raw.error)) || `Upload failed (HTTP ${res.status})`;
+      throw new Error(Array.isArray(msg) ? msg.join(', ') : String(msg));
+    }
+    const payload = raw?.data !== undefined ? raw.data : raw;
+    return { profilePhotoUrl: String(payload?.profilePhotoUrl || '/api/v1/facility-admin/facility/logo') };
+  },
   getDashboard: () => faFetch<FacilityAdminDashboard>('/api/v1/facility-admin/dashboard'),
   getDoctors: (search = '') =>
     faFetch<FacilityDoctor[]>(
@@ -662,6 +989,14 @@ export const facilityAdminApi = {
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return faFetch<FacilityListRow[]>(`/api/v1/facility-admin/health-records${suffix}`);
   },
+  getHealthRecordDetail: (
+    recordId: string,
+    subjectType: SubjectType,
+    subjectId: string,
+  ) =>
+    faFetch<FacilityHealthRecordDetail>(
+      `/api/v1/facility-admin/health-records/${encodeURIComponent(recordId)}/detail?subjectType=${encodeURIComponent(subjectType)}&subjectId=${encodeURIComponent(subjectId)}`,
+    ),
   getConsultations: () => faFetch<FacilityListRow[]>('/api/v1/facility-admin/consultations'),
   getPrescriptions: () => faFetch<FacilityListRow[]>('/api/v1/facility-admin/prescriptions'),
   getOwnFacility: () => faFetch<FacilitySummary>('/api/v1/facility-admin/facility'),
@@ -670,6 +1005,123 @@ export const facilityAdminApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+  getFacilityImages: async (): Promise<FacilityImageItem[]> => {
+    const res = await faFetch<unknown>('/api/v1/facility-admin/facility/images');
+    return Array.isArray(res) ? (res as FacilityImageItem[]) : [];
+  },
+  uploadFacilityImages: async (
+    files: File[],
+    caption?: string,
+    hasRetried = false,
+  ): Promise<FacilityUploadImagesResult> => {
+    const token = getFacilityAdminToken();
+    if (!token) {
+      clearFacilityAdminSession();
+      redirectToFacilityAdminLogin();
+      throw new Error('Unauthorized');
+    }
+    const formData = new FormData();
+    for (const file of files) {
+      formData.append('files', file);
+    }
+    if (caption && caption.trim()) {
+      formData.append('caption', caption.trim());
+    }
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/facility-admin/facility/images`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: formData,
+    });
+    if (res.status === 401 && !hasRetried) {
+      const next = await refreshFacilityAdminAccessToken();
+      if (next) {
+        return facilityAdminApi.uploadFacilityImages(files, caption, true);
+      }
+      clearFacilityAdminSession();
+      redirectToFacilityAdminLogin();
+      throw new Error('Unauthorized');
+    }
+    const raw = (await res.json().catch(() => null)) as {
+      data?: Partial<FacilityUploadImagesResult>;
+      uploaded?: FacilityImageItem[];
+      failed?: Array<{ fileName: string; reason: string }>;
+      message?: string | string[];
+      error?: string;
+    } | null;
+    if (!res.ok) {
+      const msg =
+        (raw && (raw.message || raw.error)) ||
+        `Upload failed (HTTP ${res.status})`;
+      throw new Error(Array.isArray(msg) ? msg.join(', ') : String(msg));
+    }
+    const payload = raw?.data !== undefined ? raw.data : raw;
+    return {
+      uploaded: Array.isArray(payload?.uploaded) ? payload.uploaded : [],
+      failed: Array.isArray(payload?.failed) ? payload.failed : [],
+    };
+  },
+  deleteFacilityImage: (imageId: string) =>
+    faFetch<{ success: boolean; id: string }>(
+      `/api/v1/facility-admin/facility/images/${encodeURIComponent(imageId)}`,
+      { method: 'DELETE' },
+    ),
+  getFacilityMembers: () =>
+    faFetch<{ facilityId: string; members: FacilityMemberItem[] }>(
+      '/api/v1/facility-admin/facility/members',
+    ),
+  addFacilityMember: async (
+    payload: AddFacilityMemberPayload,
+    file?: File | null,
+    hasRetried = false,
+  ): Promise<FacilityMemberItem> => {
+    if (!file) {
+      return faFetch<FacilityMemberItem>('/api/v1/facility-admin/facility/members', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    }
+    let token = getFacilityAdminToken();
+    if (!token || isFacilityAdminTokenExpiringSoon(token)) {
+      const refreshed = await refreshFacilityAdminAccessToken().catch(() => null);
+      if (refreshed) token = refreshed;
+      else if (!token) {
+        clearFacilityAdminSession();
+        redirectToFacilityAdminLogin();
+        throw new Error('Session expired. Please sign in again.');
+      }
+    }
+    const fd = new FormData();
+    fd.append('fullName', payload.fullName);
+    fd.append('phone', payload.phone);
+    fd.append('email', payload.email);
+    fd.append('facilityRole', payload.facilityRole);
+    if (payload.customRoleId) {
+      fd.append('customRoleId', payload.customRoleId);
+    }
+    fd.append('file', file);
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/facility-admin/facility/members`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: fd,
+    });
+    if (res.status === 401 && !hasRetried) {
+      const next = await refreshFacilityAdminAccessToken();
+      if (next) return facilityAdminApi.addFacilityMember(payload, file, true);
+      clearFacilityAdminSession();
+      redirectToFacilityAdminLogin();
+      throw new Error('Session expired. Please sign in again.');
+    }
+    const raw = (await res.json().catch(() => null)) as {
+      data?: FacilityMemberItem;
+      message?: string | string[];
+      error?: string;
+    } | null;
+    if (!res.ok) {
+      const msg = (raw && (raw.message || raw.error)) || `Request failed (HTTP ${res.status})`;
+      throw new Error(Array.isArray(msg) ? msg.join(', ') : String(msg));
+    }
+    return (raw?.data !== undefined ? raw.data : raw) as FacilityMemberItem;
+  },
 
   // Office Chat
   getChatConversations: () =>
@@ -706,6 +1158,44 @@ export const facilityAdminApi = {
       {
         method: 'POST',
         body: JSON.stringify({ message }),
+      },
+    ),
+
+  getRbacMembers: () =>
+    faFetch<RbacMembersResponse>('/api/v1/facility-admin/rbac/members'),
+
+  updateRbacMemberPermissions: (memberId: string, permissions: FacilityModuleKey[]) =>
+    faFetch<RbacManagerItem>(
+      `/api/v1/facility-admin/rbac/members/${encodeURIComponent(memberId)}/permissions`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ permissions }),
+      },
+    ),
+
+  getRbacRoles: () =>
+    faFetch<RbacRolesResponse>('/api/v1/facility-admin/rbac/roles'),
+
+  createRbacRole: (payload: { name: string; description?: string }) =>
+    faFetch<FacilityCustomRoleItem>('/api/v1/facility-admin/rbac/roles', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateRbacRolePermissions: (roleId: string, permissions: FacilityModuleKey[]) =>
+    faFetch<FacilityCustomRoleItem>(
+      `/api/v1/facility-admin/rbac/roles/${encodeURIComponent(roleId)}/permissions`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ permissions }),
+      },
+    ),
+
+  deleteRbacRole: (roleId: string) =>
+    faFetch<{ deleted: boolean; id: string }>(
+      `/api/v1/facility-admin/rbac/roles/${encodeURIComponent(roleId)}`,
+      {
+        method: 'DELETE',
       },
     ),
 };

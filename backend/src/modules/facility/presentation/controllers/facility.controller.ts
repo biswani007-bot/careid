@@ -12,6 +12,7 @@ import { FacilityService } from '../../application/use-cases/facility.service';
 import {
   RegisterFacilityDto, CreateDepartmentDto, CreateRoomDto, AddFacilityLicenseDto,
   AddFacilityAccreditationDto, AttachFacilityDocumentDto, AssignDoctorToFacilityDto, FacilityActionDto,
+  AddFacilityMemberDto,
 } from '../dto/register-facility.dto';
 import {
   FacilityFullResponseDto, FullDepartmentResponseDto, RoomResponseDto,
@@ -294,6 +295,47 @@ export class FacilityController {
   ): Promise<any> {
     const userId = req.user?.id || req.user?.userId;
     return this.facilityService.uploadFacilityMedia(id, file, userId);
+  }
+
+  @Get(':id/members')
+  @Roles('SUPER_ADMIN')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'List Main Facility Admin and Facility Manager memberships for a facility' })
+  @ApiParam({ name: 'id', description: 'Facility Profile ID' })
+  async listFacilityMembers(@Param('id') id: string) {
+    return this.facilityService.listFacilityMembers(id);
+  }
+
+  @Get(':id/members/:userId/photo')
+  @Roles('SUPER_ADMIN')
+  @ApiOperation({ summary: 'Stream a facility member personal profile avatar (Super Admin only)' })
+  @ApiParam({ name: 'id', description: 'Facility Profile ID' })
+  @ApiParam({ name: 'userId', description: 'Member User ID' })
+  async getFacilityMemberAvatar(
+    @Param('id') id: string,
+    @Param('userId') userId: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, contentType } = await this.facilityService.getFacilityMemberAvatarFile(id, userId);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buffer);
+  }
+
+  @Post(':id/members')
+  @Roles('SUPER_ADMIN')
+  @HttpCode(HttpStatus.CREATED)
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 5 * 1024 * 1024, files: 1 } }))
+  @ApiOperation({ summary: 'Add a Main Facility Admin or Facility Manager account to a facility (Super Admin only)' })
+  @ApiParam({ name: 'id', description: 'Facility Profile ID' })
+  async addFacilityMember(
+    @Param('id') id: string,
+    @Body() dto: AddFacilityMemberDto,
+    @Req() req: any,
+    @UploadedFile() file?: { originalname?: string; mimetype?: string; size?: number; buffer?: Buffer },
+  ) {
+    const actorUserId = req.user?.id || req.user?.userId;
+    return this.facilityService.addFacilityMember(id, dto, actorUserId, file);
   }
 
   @Get(':id/media/:mediaId')

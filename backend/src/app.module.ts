@@ -12,6 +12,7 @@ import { PatientModule } from '@modules/patient/patient.module';
 import { DoctorModule } from '@modules/doctor/doctor.module';
 import { FacilityModule } from '@modules/facility/facility.module';
 import { FacilityAdminModule } from '@modules/facility-admin/facility-admin.module';
+import { OpenDentalModule } from '@modules/opendental/opendental.module';
 import { HealthCardModule } from '@modules/health-card/health-card.module';
 import { GoogleWalletModule } from '@modules/wallet/google-wallet.module';
 import { AppointmentModule } from '@modules/appointment/appointment.module';
@@ -101,6 +102,7 @@ import { MessagingModule } from '@modules/messaging/messaging.module';
     DoctorModule,
     FacilityModule,
     FacilityAdminModule,
+    OpenDentalModule,
     HealthCardModule,
     GoogleWalletModule,
     AppointmentModule,

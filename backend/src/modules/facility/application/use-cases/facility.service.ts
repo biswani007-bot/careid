@@ -7,6 +7,7 @@ import { IFacilityRepository } from '../../domain/repositories/facility.reposito
 import {
   RegisterFacilityDto, CreateDepartmentDto, CreateRoomDto, AddFacilityLicenseDto,
   AddFacilityAccreditationDto, AttachFacilityDocumentDto, AssignDoctorToFacilityDto, FacilityActionDto,
+  AddFacilityMemberDto,
 } from '../../presentation/dto/register-facility.dto';
 import {
   FacilityFullResponseDto, FullDepartmentResponseDto, RoomResponseDto,
@@ -252,6 +253,481 @@ export class FacilityService {
     });
 
     return this.mapFacility(created);
+  }
+
+  // ─── Multi-Admin / Facility Manager Memberships (Super Admin Only) ────────
+
+  private buildFacilityMemberAvatarUrl(
+    facilityId: string,
+    user: { id?: string; avatarKey?: string | null; avatarUrl?: string | null },
+  ): string | null {
+    if (!user?.id) return null;
+    if (user.avatarKey) {
+      return `/api/v1/facilities/${encodeURIComponent(facilityId)}/members/${encodeURIComponent(user.id)}/photo`;
+    }
+    const raw = typeof user.avatarUrl === 'string' ? user.avatarUrl.trim() : '';
+    if (raw && /^https?:\/\//i.test(raw)) return raw;
+    return null;
+  }
+
+  async listFacilityMembers(facilityId: string) {
+    const prisma = (this.repository as any).db || (this.repository as any).prisma;
+    const facility = await prisma.facility.findFirst({
+      where: { id: facilityId, isDeleted: false },
+      select: { id: true, name: true, facilityCode: true, adminLoginEmail: true },
+    });
+    if (!facility) {
+      throw new NotFoundException('Facility not found');
+    }
+
+    const rows = await prisma.facilityMembership.findMany({
+      where: { facilityId: facility.id, isActive: true },
+      orderBy: [{ createdAt: 'asc' }],
+      include: {
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            status: true,
+            avatarKey: true,
+            avatarUrl: true,
+          },
+        },
+      },
+    });
+
+    const mapped = rows.map((r: any) => ({
+      id: r.id,
+      facilityId: r.facilityId,
+      userId: r.userId,
+      facilityRole: r.facilityRole,
+      isActive: r.isActive,
+      isLegacyPrimary: false,
+      createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : String(r.createdAt || ''),
+      user: {
+        id: r.user?.id,
+        fullName: r.user?.fullName || null,
+        email: r.user?.email || null,
+        phone: r.user?.phone || null,
+        status: r.user?.status || 'ACTIVE',
+        avatarUrl: this.buildFacilityMemberAvatarUrl(facility.id, r.user || {}),
+      },
+    }));
+
+    // Include legacy first Facility Admin from Facility.adminLoginEmail if not already in memberships
+    const legacyEmail = String(facility.adminLoginEmail || '').trim().toLowerCase();
+    if (legacyEmail) {
+      const alreadyIncluded = mapped.some(
+        (m: any) => String(m.user?.email || '').trim().toLowerCase() === legacyEmail,
+      );
+      if (!alreadyIncluded) {
+        const legacyUser = await prisma.user.findFirst({
+          where: { email: { equals: legacyEmail, mode: 'insensitive' } },
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            status: true,
+            avatarKey: true,
+            avatarUrl: true,
+            createdAt: true,
+          },
+        });
+        if (legacyUser) {
+          mapped.unshift({
+            id: `legacy-${facility.id}-${legacyUser.id}`,
+            facilityId: facility.id,
+            userId: legacyUser.id,
+            facilityRole: 'MAIN_FACILITY_ADMIN',
+            isActive: legacyUser.status === 'ACTIVE',
+            isLegacyPrimary: true,
+            createdAt:
+              legacyUser.createdAt instanceof Date
+                ? legacyUser.createdAt.toISOString()
+                : String(legacyUser.createdAt || ''),
+            user: {
+              id: legacyUser.id,
+              fullName: legacyUser.fullName || null,
+              email: legacyUser.email || legacyEmail,
+              phone: legacyUser.phone || null,
+              status: legacyUser.status || 'ACTIVE',
+              avatarUrl: this.buildFacilityMemberAvatarUrl(facility.id, legacyUser),
+            },
+          });
+        }
+      }
+    }
+
+    return {
+      facilityId: facility.id,
+      facilityName: facility.name,
+      facilityCode: facility.facilityCode,
+      members: mapped,
+    };
+  }
+
+  async getFacilityMemberAvatarFile(
+    facilityId: string,
+    memberUserId: string,
+  ): Promise<{ buffer: Buffer; contentType: string }> {
+    const prisma = (this.repository as any).db || (this.repository as any).prisma;
+    const facility = await prisma.facility.findFirst({
+      where: { id: facilityId, isDeleted: false },
+      select: { id: true, adminLoginEmail: true },
+    });
+    if (!facility) {
+      throw new NotFoundException('Facility not found');
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: memberUserId },
+      select: { id: true, email: true, avatarKey: true },
+    });
+    if (!user) {
+      throw new NotFoundException('Member not found');
+    }
+
+    // Verify member belongs to THIS exact facility (active membership OR legacy primary email)
+    const membership = await prisma.facilityMembership.findFirst({
+      where: { facilityId: facility.id, userId: user.id, isActive: true },
+      select: { id: true },
+    });
+    const legacyEmail = String(facility.adminLoginEmail || '').trim().toLowerCase();
+    const isLegacyMember =
+      Boolean(legacyEmail) && String(user.email || '').trim().toLowerCase() === legacyEmail;
+
+    if (!membership && !isLegacyMember) {
+      throw new NotFoundException('Member does not belong to this facility');
+    }
+
+    const rawKey = String(user.avatarKey || '').trim();
+    if (!rawKey) {
+      throw new NotFoundException('Member avatar not found');
+    }
+
+    const safeName = path.basename(rawKey);
+    if (!safeName || !/^[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(safeName)) {
+      throw new NotFoundException('Member avatar unavailable');
+    }
+
+    const photosDir = path.resolve(process.cwd(), 'data', 'uploads', 'photos');
+    const fullPath = path.join(photosDir, safeName);
+    if (!fullPath.startsWith(photosDir + path.sep)) {
+      throw new NotFoundException('Member avatar unavailable');
+    }
+
+    const ext = path.extname(safeName).toLowerCase();
+    const contentType =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+
+    try {
+      const buffer = await fs.promises.readFile(fullPath);
+      return { buffer, contentType };
+    } catch {
+      throw new NotFoundException('Member avatar file not found');
+    }
+  }
+
+  private detectAllowedProfileImageType(
+    buffer: Buffer,
+    mimeType?: string,
+    originalName?: string,
+  ): { ext: string; contentType: string } | null {
+    const ext = path.extname(originalName || '').toLowerCase();
+    const mime = String(mimeType || '').toLowerCase().trim();
+
+    const isJpeg = buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    const isPng =
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a;
+    const isWebp =
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+    if (isJpeg && (mime === 'image/jpeg' || mime === 'image/jpg' || ext === '.jpg' || ext === '.jpeg')) {
+      return { ext: 'jpg', contentType: 'image/jpeg' };
+    }
+    if (isPng && (mime === 'image/png' || ext === '.png')) {
+      return { ext: 'png', contentType: 'image/png' };
+    }
+    if (isWebp && (mime === 'image/webp' || ext === '.webp')) {
+      return { ext: 'webp', contentType: 'image/webp' };
+    }
+    return null;
+  }
+
+  async addFacilityMember(
+    facilityId: string,
+    dto: AddFacilityMemberDto,
+    actorUserId: string,
+    file?: { originalname?: string; mimetype?: string; size?: number; buffer?: Buffer },
+  ) {
+    const prisma = (this.repository as any).db || (this.repository as any).prisma;
+    const facility = await prisma.facility.findFirst({
+      where: { id: facilityId, isDeleted: false },
+      select: { id: true, name: true, facilityCode: true, adminLoginEmail: true },
+    });
+    if (!facility) {
+      throw new NotFoundException('Facility not found');
+    }
+
+    const fullName = String(dto.fullName || '').trim();
+    const email = String(dto.email || '').trim().toLowerCase();
+    const phone = String(dto.phone || '').trim();
+    let facilityRole = dto.facilityRole;
+    const requestedCustomRoleId =
+      typeof dto.customRoleId === 'string' && dto.customRoleId.trim()
+        ? dto.customRoleId.trim()
+        : null;
+    let resolvedCustomRole: any = null;
+
+    if (requestedCustomRoleId) {
+      if (!prisma.facilityCustomRole?.findFirst) {
+        throw new BadRequestException('Custom roles are not available.');
+      }
+      resolvedCustomRole = await prisma.facilityCustomRole.findFirst({
+        where: {
+          id: requestedCustomRoleId,
+          facilityId: facility.id,
+          isActive: true,
+        },
+      });
+      if (!resolvedCustomRole) {
+        throw new BadRequestException(
+          'Selected role does not exist or does not belong to this facility.',
+        );
+      }
+      facilityRole =
+        resolvedCustomRole.code === 'MAIN_FACILITY_ADMIN'
+          ? 'MAIN_FACILITY_ADMIN'
+          : 'FACILITY_MANAGER';
+    }
+
+    if (!fullName || fullName.length > 150) {
+      throw new BadRequestException('Full name is required (max 150 characters).');
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new BadRequestException('Please enter a valid login email address.');
+    }
+    if (!phone || !/^[+0-9()\s-]{6,25}$/.test(phone)) {
+      throw new BadRequestException('Please enter a valid phone number.');
+    }
+    if (facilityRole !== 'MAIN_FACILITY_ADMIN' && facilityRole !== 'FACILITY_MANAGER') {
+      throw new BadRequestException('Only MAIN_FACILITY_ADMIN and FACILITY_MANAGER roles are allowed.');
+    }
+
+    // Validate optional profile picture BEFORE creating user/membership
+    let validatedImage: { ext: string; buffer: Buffer } | null = null;
+    if (file !== undefined && file !== null) {
+      if (!file.buffer || file.buffer.length === 0) {
+        throw new BadRequestException('Selected profile picture is empty.');
+      }
+      if (file.buffer.length > 5 * 1024 * 1024) {
+        throw new BadRequestException('Profile picture must be 5 MB or smaller.');
+      }
+      const detected = this.detectAllowedProfileImageType(file.buffer, file.mimetype, file.originalname);
+      if (!detected) {
+        throw new BadRequestException('Unsupported profile picture format. Allowed: JPG, JPEG, PNG, WebP.');
+      }
+      validatedImage = { ext: detected.ext, buffer: file.buffer };
+    }
+
+    // Ensure email is not already the primary adminLoginEmail of another facility
+    const otherAdminFac = await prisma.facility.findFirst({
+      where: {
+        isDeleted: false,
+        id: { not: facility.id },
+        adminLoginEmail: { equals: email, mode: 'insensitive' },
+      },
+      select: { id: true, name: true },
+    });
+    if (otherAdminFac) {
+      throw new ConflictException(
+        `This email is already assigned as the primary admin of facility "${otherAdminFac.name}".`,
+      );
+    }
+
+    const result = await prisma.$transaction(async (tx: any) => {
+      let user = await tx.user.findFirst({
+        where: { email: { equals: email, mode: 'insensitive' } },
+      });
+
+      if (user) {
+        const existingRoles = await tx.userRole.findMany({
+          where: { userId: user.id },
+          include: { role: { select: { name: true } } },
+        });
+        const roleNames: string[] = existingRoles
+          .map((ur: any) => String(ur.role?.name || '').toUpperCase())
+          .filter(Boolean);
+        if (roleNames.includes('SUPER_ADMIN') || roleNames.includes('ADMIN')) {
+          throw new ConflictException(
+            'This email belongs to a Super Admin or Admin account and cannot be assigned a facility role.',
+          );
+        }
+
+        // Prevent duplicate membership in this facility
+        const existingSameFac = await tx.facilityMembership.findFirst({
+          where: { facilityId: facility.id, userId: user.id, isActive: true },
+        });
+        if (existingSameFac) {
+          throw new ConflictException(
+            'This user already has an active role at this facility.',
+          );
+        }
+
+        // Prevent cross-facility assignment conflict
+        const existingOtherFac = await tx.facilityMembership.findFirst({
+          where: { facilityId: { not: facility.id }, userId: user.id, isActive: true },
+          include: { facility: { select: { name: true } } },
+        });
+        if (existingOtherFac) {
+          throw new ConflictException(
+            `This user is already assigned to facility "${existingOtherFac.facility?.name || 'another facility'}".`,
+          );
+        }
+
+        // Preserve existing user fields & roles; fill fullName only if currently empty
+        if (!user.fullName && fullName) {
+          user = await tx.user.update({
+            where: { id: user.id },
+            data: { fullName },
+          });
+        }
+      } else {
+        const phoneConflict = await tx.user.findUnique({
+          where: { phone },
+          select: { id: true },
+        });
+        if (phoneConflict) {
+          throw new ConflictException('This phone number is already registered to another account.');
+        }
+
+        user = await tx.user.create({
+          data: {
+            fullName,
+            email,
+            phone,
+            status: 'ACTIVE',
+          },
+        });
+      }
+
+      // Ensure FACILITY_ADMIN role is attached so user can sign in via existing email OTP login
+      let role = await tx.role.findFirst({ where: { name: 'FACILITY_ADMIN' } });
+      if (!role) {
+        role = await tx.role.create({
+          data: { name: 'FACILITY_ADMIN', description: 'Facility Administrator' },
+        });
+      }
+      const existingRole = await tx.userRole.findFirst({
+        where: { userId: user.id, roleId: role.id },
+      });
+      if (!existingRole) {
+        await tx.userRole.create({
+          data: { userId: user.id, roleId: role.id },
+        });
+      }
+
+      // Create/reactivate FacilityMembership WITHOUT touching Facility.adminLoginEmail
+      const membershipData = {
+        facilityRole,
+        ...(resolvedCustomRole
+          ? {
+              customRoleId: resolvedCustomRole.id,
+              permissions: Array.isArray(resolvedCustomRole.permissions)
+                ? resolvedCustomRole.permissions
+                : [],
+            }
+          : {}),
+        isActive: true,
+        assignedBy: actorUserId,
+      };
+      const membership = await tx.facilityMembership.upsert({
+        where: {
+          facilityId_userId: { facilityId: facility.id, userId: user.id },
+        },
+        create: {
+          facilityId: facility.id,
+          userId: user.id,
+          ...membershipData,
+        },
+        update: membershipData,
+      });
+
+      return { user, membership };
+    });
+
+    // Store optional personal avatar against the User record ONLY (never Facility logo or gallery)
+    if (validatedImage) {
+      const photosDir = path.resolve(process.cwd(), 'data', 'uploads', 'photos');
+      await fs.promises.mkdir(photosDir, { recursive: true });
+      const safeName = `fa-admin-${result.user.id}-${crypto.randomUUID()}.${validatedImage.ext}`;
+      const fullPath = path.join(photosDir, safeName);
+      if (!fullPath.startsWith(photosDir + path.sep)) {
+        throw new BadRequestException('Invalid profile photo storage path.');
+      }
+      await fs.promises.writeFile(fullPath, validatedImage.buffer);
+      const oldKey = result.user.avatarKey ? path.basename(String(result.user.avatarKey)) : '';
+      try {
+        result.user = await prisma.user.update({
+          where: { id: result.user.id },
+          data: {
+            avatarKey: safeName,
+            avatarUrl: '/api/v1/facility-admin/me/photo',
+          },
+        });
+      } catch (err) {
+        await fs.promises.unlink(fullPath).catch(() => undefined);
+        throw err;
+      }
+      if (oldKey && oldKey.startsWith('fa-admin-')) {
+        const oldPath = path.join(photosDir, oldKey);
+        if (oldPath.startsWith(photosDir + path.sep)) {
+          await fs.promises.unlink(oldPath).catch(() => undefined);
+        }
+      }
+    }
+
+    await this.repository.createAuditLog({
+      facilityId: facility.id,
+      action: 'FACILITY_MEMBER_ADDED',
+      performedBy: actorUserId,
+      details: `Added ${facilityRole} account (${email})`,
+    });
+
+    return {
+      id: result.membership.id,
+      facilityId: facility.id,
+      facilityName: facility.name,
+      facilityCode: facility.facilityCode,
+      userId: result.user.id,
+      facilityRole: result.membership.facilityRole,
+      isActive: result.membership.isActive,
+      createdAt:
+        result.membership.createdAt instanceof Date
+          ? result.membership.createdAt.toISOString()
+          : String(result.membership.createdAt || ''),
+      user: {
+        id: result.user.id,
+        fullName: result.user.fullName || null,
+        email: result.user.email,
+        phone: result.user.phone,
+        status: result.user.status,
+        avatarUrl: result.user.avatarKey ? '/api/v1/facility-admin/me/photo' : result.user.avatarUrl || null,
+      },
+    };
   }
 
   async getFacilities(page = 1, limit = 50): Promise<FacilityFullResponseDto[]> {

@@ -1,4 +1,4 @@
-import React, { useState, useId } from 'react';
+import React, { useState, useId, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useForm } from 'react-hook-form';
@@ -57,8 +57,11 @@ import {
   useFacilityRoomsQuery,
   useFacilityDepartmentsQuery,
   useCreateFacilityRoomMutation,
+  getFacilityMembersApi,
+  fetchAdminProtectedImage,
 } from '../../services/facilityService';
-import type { MappedDoctor, CreateFacilityRoomPayload } from '../../services/facilityService';
+import { AdminAddRoleModal } from './AdminAddRoleModal';
+import type { MappedDoctor, CreateFacilityRoomPayload, FacilityMemberItem } from '../../services/facilityService';
 import { useDoctorsQuery } from '../../services/doctorService';
 import type { DoctorItem } from '../../services/doctorService';
 
@@ -81,6 +84,63 @@ const editFacilitySchema = z.object({
 });
 
 type EditFacilityFormValues = z.infer<typeof editFacilitySchema>;
+
+const MemberAvatar: React.FC<{ name: string; avatarUrl?: string | null }> = ({ name, avatarUrl }) => {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let created: string | null = null;
+    setFailed(false);
+    setBlobUrl(null);
+    if (!avatarUrl) return undefined;
+    if (/^https?:\/\//i.test(avatarUrl) && !avatarUrl.includes('/api/v1/facilities/')) {
+      setBlobUrl(avatarUrl);
+      return undefined;
+    }
+    fetchAdminProtectedImage(avatarUrl)
+      .then((url) => {
+        if (!active) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        created = url;
+        setBlobUrl(url);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [avatarUrl]);
+
+  const initials = (name || 'FA')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((n) => n[0])
+    .join('')
+    .substring(0, 2)
+    .toUpperCase();
+
+  if (blobUrl && !failed) {
+    return (
+      <img
+        src={blobUrl}
+        alt={name}
+        className="w-10 h-10 rounded-full object-cover border border-[#e1e2e4] shrink-0"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  return (
+    <div className="facility-admin-avatar" style={{ width: 40, height: 40, fontSize: 13, flexShrink: 0 }}>
+      {initials}
+    </div>
+  );
+};
 
 export interface AdminFacilityDetailsProps {
   onNavigate?: (path: string) => void;
@@ -111,6 +171,10 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
   const [selectedPrivilege, setSelectedPrivilege] = useState<'Verified & Active' | 'Pending Credential' | 'Dual-Privilege'>('Verified & Active');
 
   // Assign Admin Form Local State
+  const [isAddRoleModalOpen, setIsAddRoleModalOpen] = useState(false);
+  const [facilityMembers, setFacilityMembers] = useState<FacilityMemberItem[]>([]);
+  const [membersLoading, setMembersLoading] = useState(false);
+  const [membersError, setMembersError] = useState<string | null>(null);
   const [newAdminName, setNewAdminName] = useState<string>('');
   const [newAdminEmail, setNewAdminEmail] = useState<string>('');
 
@@ -137,6 +201,25 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
   const { data: facility, isLoading, isError } = useFacilityQuery(facilityId || '');
   const { data: doctorsData } = useDoctorsQuery();
   const doctorDirectory: DoctorItem[] = doctorsData?.doctors || [];
+
+  const refreshFacilityMembers = useCallback(async () => {
+    const targetId = facility?.id;
+    if (!targetId) return;
+    setMembersLoading(true);
+    setMembersError(null);
+    try {
+      const res = await getFacilityMembersApi(targetId);
+      setFacilityMembers(Array.isArray(res?.members) ? res.members : []);
+    } catch (err: any) {
+      setMembersError(err?.message || 'Unable to load facility accounts.');
+    } finally {
+      setMembersLoading(false);
+    }
+  }, [facility?.id]);
+
+  useEffect(() => {
+    void refreshFacilityMembers();
+  }, [refreshFacilityMembers]);
 
   // Facility Rooms & Departments Live Queries
   const { data: facilityRooms = [], isLoading: isLoadingRooms } = useFacilityRoomsQuery(facilityId || '');
@@ -688,6 +771,16 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
                 >
                   <ShieldCheck size={15} />
                   <span>{t('facilities.details.assignAdmin', 'Assign Admin')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  id="btn-add-role"
+                  onClick={() => setIsAddRoleModalOpen(true)}
+                  className="facility-btn-action-assignadmin"
+                >
+                  <UserPlus size={15} />
+                  <span>Add Role</span>
                 </button>
 
                 {facility.status === 'Pending Review' && (
@@ -1444,53 +1537,112 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
 
             {/* Right Column (4-col width on desktop) */}
             <div className="facility-details-col-right">
-              {/* CARD 1: Facility Administrator (Governance ID Card) */}
+              {/* CARD 1: Facility Admin & Governance */}
               <aside className="facility-admin-card" aria-label="Facility Governance Officer">
                 <div className="facility-admin-accent-bar" />
                 <div className="facility-admin-card-inner">
                   <div className="facility-admin-card-header">
                     <span className="facility-admin-card-label">
-                      {t('facilities.details.governance.officerLabel', 'FACILITY GOVERNANCE OFFICER')}
+                      {t('facilities.details.governance.officerLabel', 'FACILITY ADMIN & GOVERNANCE')}
                     </span>
                     <span className="facility-admin-auth-badge">
-                      {t('facilities.details.governance.activeAuth', 'Active & Authenticated')}
+                      {facilityMembers.length > 0
+                        ? `${facilityMembers.length} ${facilityMembers.length === 1 ? 'Account' : 'Accounts'}`
+                        : t('facilities.details.governance.activeAuth', 'Active & Authenticated')}
                     </span>
                   </div>
 
-                  <div className="facility-admin-profile-row">
-                    <div className="facility-admin-avatar">
-                      {facility.initialAdmin
-                        ? facility.initialAdmin
-                            .split(' ')
-                            .map((n) => n[0])
-                            .join('')
-                            .substring(0, 2)
-                            .toUpperCase()
-                        : 'ER'}
+                  {membersLoading ? (
+                    <div className="text-xs text-[#7a7583] py-4 text-center">
+                      Loading facility accounts...
                     </div>
-                    <div className="facility-admin-details">
-                      <span className="facility-admin-name">
-                        {facility.initialAdmin || 'Elena Rostova, MHA'}
-                      </span>
-                      <span className="facility-admin-role">Chief Operating Officer & Administrator</span>
-                      <span className="facility-admin-date">
-                        {t('facilities.details.governance.assignedBy', 'Assigned by Super Admin')}
-                      </span>
+                  ) : membersError ? (
+                    <div className="text-xs text-[#b91c1c] bg-[#fef2f2] border border-[#fecaca] rounded-lg px-3 py-2 my-2">
+                      {membersError}
                     </div>
-                  </div>
-
-                  <div className="facility-admin-contacts">
-                    <div className="facility-admin-contact-item">
-                      <Mail size={14} className="text-[#28006d]" />
-                      <span className="font-mono font-medium">
-                        {facility.adminEmail || facility.administrativeEmail}
-                      </span>
+                  ) : facilityMembers.length === 0 ? (
+                    <div className="facility-admin-profile-row">
+                      <MemberAvatar name={facility.initialAdmin || 'Facility Admin'} />
+                      <div className="facility-admin-details">
+                        <span className="facility-admin-name">
+                          {facility.initialAdmin || 'Primary Facility Admin'}
+                        </span>
+                        <span className="facility-admin-role">Main Facility Admin</span>
+                        <span className="facility-admin-date">
+                          {facility.adminLoginEmail || facility.adminEmail || facility.administrativeEmail}
+                        </span>
+                      </div>
                     </div>
-                    <div className="facility-admin-contact-item">
-                      <Phone size={14} className="text-[#006a60]" />
-                      <span>{facility.mainTelephone} • Ext. 4012</span>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '12px' }}>
+                      {facilityMembers.map((member) => {
+                        const displayName = member.user.fullName?.trim() || member.user.email || 'Facility Member';
+                        const isMain = member.facilityRole === 'MAIN_FACILITY_ADMIN';
+                        const statusText = (member.user.status || (member.isActive ? 'ACTIVE' : 'INACTIVE')).toUpperCase();
+                        const isActiveStatus = statusText === 'ACTIVE';
+                        return (
+                          <div
+                            key={member.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: '10px',
+                              padding: '10px',
+                              borderRadius: '10px',
+                              border: '1px solid #eceaf2',
+                              backgroundColor: '#faf9fc',
+                            }}
+                          >
+                            <MemberAvatar name={displayName} avatarUrl={member.user.avatarUrl} />
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' }}>
+                                <span style={{ fontSize: '13px', fontWeight: 700, color: '#1b1626', overflowWrap: 'anywhere' }}>
+                                  {displayName}
+                                </span>
+                                <span
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                    padding: '2px 7px',
+                                    borderRadius: '999px',
+                                    backgroundColor: isActiveStatus ? '#ecfdf5' : '#f3f4f6',
+                                    color: isActiveStatus ? '#047857' : '#6b7280',
+                                    border: `1px solid ${isActiveStatus ? '#a7f3d0' : '#e5e7eb'}`,
+                                  }}
+                                >
+                                  {isActiveStatus ? 'Active' : 'Inactive'}
+                                </span>
+                              </div>
+                              <div style={{ marginTop: '3px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                <span
+                                  style={{
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                    padding: '2px 7px',
+                                    borderRadius: '999px',
+                                    backgroundColor: isMain ? 'rgba(40, 0, 109, 0.08)' : 'rgba(0, 106, 96, 0.09)',
+                                    color: isMain ? '#28006d' : '#006a60',
+                                  }}
+                                >
+                                  {isMain ? 'Main Facility Admin' : 'Facility Manager'}
+                                </span>
+                              </div>
+                              <div style={{ marginTop: '5px', display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '11px', color: '#494552' }}>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', overflowWrap: 'anywhere' }}>
+                                  <Mail size={12} className="text-[#28006d]" style={{ flexShrink: 0 }} />
+                                  <span>{member.user.email || '—'}</span>
+                                </span>
+                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                                  <Phone size={12} className="text-[#006a60]" style={{ flexShrink: 0 }} />
+                                  <span>{member.user.phone || '—'}</span>
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  </div>
+                  )}
 
                   <button
                     type="button"
@@ -2549,6 +2701,16 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
           </div>
         </div>
       )}
+      <AdminAddRoleModal
+        isOpen={isAddRoleModalOpen}
+        facilityId={facility.id}
+        facilityName={facility.legalName}
+        onClose={() => setIsAddRoleModalOpen(false)}
+        onSuccess={(msg) => {
+          setToastMessage(msg);
+          void refreshFacilityMembers();
+        }}
+      />
     </div>
   );
 };

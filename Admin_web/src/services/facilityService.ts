@@ -1,5 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiClient } from './apiClient';
+import { apiClient, getStoredAccessToken } from './apiClient';
 
 export type FacilityStatus = 'Active' | 'Pending Review' | 'Draft / Staging';
 
@@ -873,6 +873,49 @@ export const useFacilityDepartmentsQuery = (facilityId: string) => {
   });
 };
 
+export type FacilityMemberRole = 'MAIN_FACILITY_ADMIN' | 'FACILITY_MANAGER';
+
+export interface FacilityMemberItem {
+  id: string;
+  facilityId: string;
+  userId: string;
+  facilityRole: FacilityMemberRole;
+  isActive: boolean;
+  isLegacyPrimary?: boolean;
+  createdAt: string;
+  user: {
+    id: string;
+    fullName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+    status?: string;
+    avatarUrl?: string | null;
+  };
+}
+
+export const fetchAdminProtectedImage = async (rawPath: string): Promise<string> => {
+  const apiBase = (import.meta.env.VITE_API_BASE_URL || 'https://careapi.vnvision.in').replace(/\/+$/, '');
+  const url = /^https?:\/\//i.test(rawPath)
+    ? rawPath
+    : `${apiBase}${rawPath.startsWith('/') ? '' : '/'}${rawPath}`;
+  const token = getStoredAccessToken();
+  const res = await fetch(url, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+};
+
+export interface AddFacilityMemberPayload {
+  fullName: string;
+  phone: string;
+  email: string;
+  facilityRole: FacilityMemberRole;
+}
+
 export const useCreateFacilityRoomMutation = (facilityId: string) => {
   const queryClient = useQueryClient();
 
@@ -886,4 +929,37 @@ export const useCreateFacilityRoomMutation = (facilityId: string) => {
       queryClient.invalidateQueries({ queryKey: ['facility-statistics'] });
     },
   });
+};
+
+export const addFacilityMemberApi = async (
+  facilityId: string,
+  payload: AddFacilityMemberPayload,
+  file?: File | null,
+): Promise<FacilityMemberItem> => {
+  const endpoint = `/api/v1/facilities/${encodeURIComponent(facilityId)}/members`;
+  const body: AddFacilityMemberPayload | FormData = file
+    ? (() => {
+        const fd = new FormData();
+        fd.append('fullName', payload.fullName);
+        fd.append('phone', payload.phone);
+        fd.append('email', payload.email);
+        fd.append('facilityRole', payload.facilityRole);
+        fd.append('file', file);
+        return fd;
+      })()
+    : payload;
+  const res = await apiClient.post<FacilityMemberItem>(endpoint, body);
+  if (!res.data) {
+    throw new Error('Failed to create facility role account.');
+  }
+  return res.data;
+};
+
+export const getFacilityMembersApi = async (
+  facilityId: string,
+): Promise<{ facilityId: string; members: FacilityMemberItem[] }> => {
+  const res = await apiClient.get<{ facilityId: string; members: FacilityMemberItem[] }>(
+    `/api/v1/facilities/${encodeURIComponent(facilityId)}/members`,
+  );
+  return res.data ?? { facilityId, members: [] };
 };

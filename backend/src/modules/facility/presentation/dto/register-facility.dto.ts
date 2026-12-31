@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString, IsOptional, IsNumber, IsBoolean, IsArray, IsDateString, Min } from 'class-validator';
+import { IsNotEmpty, IsString, IsOptional, IsNumber, IsBoolean, IsArray, IsDateString, Min, IsEmail, IsIn, MaxLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class RegisterFacilityDto {
@@ -116,6 +116,35 @@ export class RegisterFacilityDto {
   @IsOptional()
   @IsString()
   profilePhotoUrl?: string;
+}
+
+export class AddFacilityMemberDto {
+  @ApiProperty({ example: 'Alice Johnson' })
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(150)
+  fullName!: string;
+
+  @ApiProperty({ example: '+1 555 010 2020' })
+  @IsNotEmpty()
+  @IsString()
+  @MaxLength(30)
+  phone!: string;
+
+  @ApiProperty({ example: 'manager@facility.org' })
+  @IsNotEmpty()
+  @IsEmail()
+  email!: string;
+
+  @ApiProperty({ enum: ['MAIN_FACILITY_ADMIN', 'FACILITY_MANAGER'] })
+  @IsNotEmpty()
+  @IsIn(['MAIN_FACILITY_ADMIN', 'FACILITY_MANAGER'])
+  facilityRole!: 'MAIN_FACILITY_ADMIN' | 'FACILITY_MANAGER';
+
+  @ApiProperty({ required: false, description: 'Optional custom facility role ID (must belong to same facility)' })
+  @IsOptional()
+  @IsString()
+  customRoleId?: string;
 }
 
 export class CreateDepartmentDto {

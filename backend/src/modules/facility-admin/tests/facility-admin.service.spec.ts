@@ -526,4 +526,441 @@ describe('FacilityAdminService — RBAC & Facility Isolation', () => {
     expect(records.some((r: any) => r.category === 'DENTAL')).toBe(true);
     expect(records.some((r: any) => r.category === 'VISION')).toBe(true);
   });
+
+  it('classifies OCR/structured medical_records into DENTAL and VISION with only the 3 valid subcategories', async () => {
+    const prisma = makePrismaMock({
+      doctorFacility: {
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([{ doctorId: 'd1' }]),
+      },
+      appointment: {
+        findMany: jest.fn().mockResolvedValue([{ patientProfileId: 'p1' }]),
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue({ id: 'a1' }),
+      },
+      patientProfile: {
+        findUnique: jest.fn().mockResolvedValue({ firstName: 'John', lastName: 'Smith' }),
+      },
+      medicalRecord: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'den-ocr',
+            title: 'Clinical Dental Record',
+            sourceType: 'Uploaded via OCR',
+            chiefComplaint: 'Tooth #3, Tooth #30, Tooth #14',
+            clinicalNotes: JSON.stringify({ documentType: 'Lab Report' }),
+            status: 'FINAL',
+            createdAt: new Date('2026-12-10T00:00:00.000Z'),
+          },
+          {
+            id: 'vis-ocr',
+            title: 'Clinical Optometric Record',
+            sourceType: 'Uploaded via OCR',
+            chiefComplaint: 'Optometry Report',
+            clinicalNotes: JSON.stringify({ documentType: 'Vision Record' }),
+            status: 'FINAL',
+            createdAt: new Date('2026-12-11T00:00:00.000Z'),
+          },
+          {
+            id: 'med-plain',
+            title: 'Annual Checkup',
+            sourceType: 'Uploaded by Patient',
+            chiefComplaint: null,
+            clinicalNotes: null,
+            status: 'FINAL',
+            createdAt: new Date('2026-12-12T00:00:00.000Z'),
+          },
+        ]),
+      },
+    });
+    const svc = new FacilityAdminService(prisma as any);
+    const records = await svc.getHealthRecords('user-fa-1', 'MAIN_PATIENT', 'p1');
+
+    const den = records.find((r: any) => r.id === 'den-ocr');
+    const vis = records.find((r: any) => r.id === 'vis-ocr');
+    const med = records.find((r: any) => r.id === 'med-plain');
+
+    expect(den?.category).toBe('DENTAL');
+    expect(den?.subcategory).toBe('LAB_REPORT');
+    expect(vis?.category).toBe('VISION');
+    expect(vis?.subcategory).toBeNull();
+    expect(med?.category).toBe('MEDICAL');
+    expect(med?.subcategory).toBeNull();
+  });
+
+  it('classifies Clinical Optometric Record (PT-1797512079836 shape) as VISION/LAB_REPORT using ocr.facilityName and ocr.attendingDoctor', async () => {
+    const prisma = makePrismaMock({
+      doctorFacility: {
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([{ doctorId: 'd1' }]),
+      },
+      appointment: {
+        findMany: jest.fn().mockResolvedValue([{ patientProfileId: 'p1' }]),
+        count: jest.fn().mockResolvedValue(1),
+        findFirst: jest.fn().mockResolvedValue({ id: 'a1' }),
+      },
+      patientProfile: {
+        findUnique: jest.fn().mockResolvedValue({ firstName: 'Biswaswagat', lastName: 'Pradhan' }),
+      },
+      medicalRecord: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: '6c2204e6-144f-47ee-8901-a3b5db483bc2',
+            title: 'Clinical Optometric Record',
+            sourceType: 'Uploaded via OCR',
+            chiefComplaint: null,
+            clinicalNotes: JSON.stringify({
+              schemaVersion: 'careid.ocr.v1',
+              documentType: 'Lab Report',
+              selectedSubCategory: 'Lab Report',
+              attendingDoctor: 'Dr. Samantha Reed, OD',
+              facilityName: 'Alliance Eye & Vision Care',
+            }),
+            status: 'FINAL',
+            createdAt: new Date('2026-12-18T13:03:59.829Z'),
+          },
+          {
+            id: 'den-dds',
+            title: 'Oral Report',
+            sourceType: 'Uploaded via OCR',
+            chiefComplaint: null,
+            clinicalNotes: JSON.stringify({
+              documentType: 'Lab Report',
+              attendingDoctor: 'Dr. Maya Lin, DDS',
+              facilityName: 'Alliance Dental Care',
+            }),
+            status: 'FINAL',
+            createdAt: new Date('2026-12-18T13:05:59.679Z'),
+          },
+          {
+            id: 'explicit-med',
+            title: 'Explicit Medical Record',
+            sourceType: 'Uploaded via OCR',
+            chiefComplaint: null,
+            clinicalNotes: JSON.stringify({
+              category: 'MEDICAL',
+              documentType: 'Clinical Consultation',
+              attendingDoctor: 'Dr. Samantha Reed, OD',
+              facilityName: 'Alliance Eye & Vision Care',
+            }),
+            status: 'FINAL',
+            createdAt: new Date('2026-12-18T13:00:00.000Z'),
+          },
+          {
+            id: 'ordinary-med',
+            title: 'Annual Cardiology Note',
+            sourceType: 'Uploaded by Patient',
+            chiefComplaint: 'Essential Hypertension',
+            clinicalNotes: JSON.stringify({
+              documentType: 'Clinical Consultation',
+              attendingDoctor: 'Dr. Aris Thorne, MD, FACC',
+              facilityName: 'Alliance Health Medical Center',
+            }),
+            status: 'FINAL',
+            createdAt: new Date('2026-12-20T03:45:56.284Z'),
+          },
+        ]),
+      },
+    });
+    const svc = new FacilityAdminService(prisma as any);
+    const records = await svc.getHealthRecords('user-fa-1', 'MAIN_PATIENT', 'p1');
+
+    const vis = records.find((r: any) => r.id === '6c2204e6-144f-47ee-8901-a3b5db483bc2');
+    const den = records.find((r: any) => r.id === 'den-dds');
+    const expMed = records.find((r: any) => r.id === 'explicit-med');
+    const ordMed = records.find((r: any) => r.id === 'ordinary-med');
+
+    expect(vis?.category).toBe('VISION');
+    expect(vis?.subcategory).toBe('LAB_REPORT');
+    expect(den?.category).toBe('DENTAL');
+    expect(den?.subcategory).toBe('LAB_REPORT');
+    expect(expMed?.category).toBe('MEDICAL');
+    expect(ordMed?.category).toBe('MEDICAL');
+    expect(ordMed?.subcategory).toBeNull();
+  });
+
+  it('rewrites local doctor photo URLs to protected facility-admin proxy endpoint and enforces mapping isolation', async () => {
+    const prisma = makePrismaMock({
+      doctorFacility: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            assignmentType: 'PRIMARY',
+            department: { id: 'dept-1', name: 'Cardiology' },
+            doctor: {
+              id: 'doc-with-photo',
+              fullName: 'Dr. James Anderson',
+              providerIdentifier: 'DOC-360-629522',
+              profilePhotoUrl: '/api/v1/doctors/photo/file/doctor-doc-with-photo-123.jpg',
+              primarySpecialization: 'Cardiology',
+              subSpecializations: [],
+              department: 'Cardiology',
+              licenseNumber: 'LIC-1',
+              medicalCouncil: 'Board',
+              registrationExpiryDate: null,
+              verificationStatus: 'VERIFIED',
+              yearsOfExperience: 10,
+              user: { email: 'doc@example.com', phone: '123', status: 'ACTIVE' },
+            },
+          },
+          {
+            assignmentType: 'SECONDARY',
+            department: null,
+            doctor: {
+              id: 'doc-no-photo',
+              fullName: 'Dr. No Photo',
+              providerIdentifier: 'DOC-360-000000',
+              profilePhotoUrl: null,
+              primarySpecialization: 'General Medicine',
+              subSpecializations: [],
+              department: null,
+              licenseNumber: 'LIC-2',
+              medicalCouncil: 'Board',
+              registrationExpiryDate: null,
+              verificationStatus: 'VERIFIED',
+              yearsOfExperience: 5,
+              user: { email: 'doc2@example.com', phone: '456', status: 'ACTIVE' },
+            },
+          },
+        ]),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+      appointment: { findMany: jest.fn().mockResolvedValue([]) },
+    });
+
+    const svc = new FacilityAdminService(prisma as any);
+    const doctors = await svc.getDoctors('user-fa-1');
+
+    expect(doctors[0].profilePhotoUrl).toBe('/api/v1/facility-admin/doctors/doc-with-photo/photo');
+    expect(doctors[1].profilePhotoUrl).toBeNull();
+
+    // Unmapped doctor photo must be rejected
+    await expect(svc.getDoctorPhoto('user-fa-1', 'unmapped-doc')).rejects.toThrow();
+  });
+
+  it('validates magic bytes, handles partial failures, appends sortOrder, and isolates facility gallery images', async () => {
+    const createdRows: any[] = [];
+    const prisma = makePrismaMock({
+      facilityImage: {
+        findMany: jest.fn().mockImplementation(async () => createdRows),
+        findFirst: jest.fn().mockImplementation(async ({ where }: any) => {
+          return createdRows.find((r) => r.id === where.id && r.facilityId === where.facilityId && !r.isDeleted) || null;
+        }),
+        aggregate: jest.fn().mockResolvedValue({ _max: { sortOrder: 2 } }),
+        create: jest.fn().mockImplementation(async ({ data }: any) => {
+          const row = { id: `img-${createdRows.length + 1}`, ...data, isDeleted: false, createdAt: new Date() };
+          createdRows.push(row);
+          return row;
+        }),
+        update: jest.fn().mockImplementation(async ({ where, data }: any) => {
+          const row = createdRows.find((r) => r.id === where.id);
+          if (row) Object.assign(row, data);
+          return row;
+        }),
+      },
+      facilityAuditLog: { create: jest.fn().mockResolvedValue({}) },
+    });
+
+    const svc = new FacilityAdminService(prisma as any);
+    const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+    const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+    const spoofed = Buffer.from('NOT_A_REAL_IMAGE_PAYLOAD');
+
+    const res = await svc.uploadFacilityImages(
+      'user-fa-1',
+      [
+        { originalname: 'lobby.jpg', mimetype: 'image/jpeg', size: fakeJpeg.length, buffer: fakeJpeg },
+        { originalname: 'spoof.png', mimetype: 'image/png', size: spoofed.length, buffer: spoofed },
+        { originalname: 'exterior.png', mimetype: 'image/png', size: fakePng.length, buffer: fakePng },
+      ],
+      'Main campus',
+    );
+
+    expect(res.uploaded).toHaveLength(2);
+    expect(res.failed).toHaveLength(1);
+    expect(res.failed[0].fileName).toBe('spoof.png');
+    expect(res.uploaded[0].sortOrder).toBe(3);
+    expect(res.uploaded[1].sortOrder).toBe(4);
+    expect(res.uploaded[0].url).toBe('/api/v1/facility-admin/facility/images/img-1/file');
+
+    // Clean up test files written to disk
+    await svc.deleteFacilityImage('user-fa-1', 'img-1');
+    await svc.deleteFacilityImage('user-fa-1', 'img-2');
+    expect(createdRows.every((r) => r.isDeleted)).toBe(true);
+
+    // Deleting an already-deleted or foreign image must throw 404
+    await expect(svc.deleteFacilityImage('user-fa-1', 'img-1')).rejects.toThrow();
+  });
+
+  it('strictly separates Admin Profile updates (users only) from Facility Management updates (facilities only)', async () => {
+    const userState = {
+      id: 'user-fa-1',
+      fullName: 'Old Name',
+      email: 'fa@metro.test',
+      phone: '+15550001111',
+      status: 'ACTIVE',
+      avatarUrl: null as string | null,
+      avatarKey: null as string | null,
+    };
+    const facilityState = {
+      id: 'fac-1',
+      name: 'Metro General',
+      legalName: 'Metro Health LLC',
+      facilityCode: 'FAC-METRO-001',
+      registrationNumber: 'REG-100',
+      facilityType: 'HOSPITAL',
+      ownershipType: 'PRIVATE',
+      buildingName: 'Tower A',
+      streetAddress: '1 Main St',
+      city: 'NYC',
+      district: 'Manhattan',
+      state: 'NY',
+      country: 'USA',
+      pinCode: '10001',
+      latitude: 40.7128,
+      longitude: -74.006,
+      timezone: 'America/New_York',
+      billingCurrency: 'USD',
+      phone: '+15559990000',
+      emergencyPhone: null,
+      email: 'info@metro.test',
+      website: null,
+      profilePhotoUrl: null as string | null,
+      verificationStatus: 'VERIFIED',
+      adminLoginEmail: 'fa@metro.test',
+      verificationNotes: 'SECRET INTERNAL NOTE',
+      verifiedBy: 'superadmin-id',
+      isDeleted: false,
+      updatedAt: new Date(),
+    };
+
+    const userUpdate = jest.fn(async ({ data }: any) => Object.assign(userState, data));
+    const facilityUpdate = jest.fn(async ({ data }: any) => Object.assign(facilityState, data));
+
+    const prisma = makePrismaMock({
+      user: {
+        findUnique: jest.fn(async ({ where }: any) => {
+          if (where.id === 'user-fa-1') return { ...userState };
+          if (where.phone === '+15550002222') return null;
+          return null;
+        }),
+        update: userUpdate,
+      },
+      facility: {
+        findFirst: jest.fn(async () => ({ ...facilityState })),
+        findUnique: jest.fn(async () => null),
+        update: facilityUpdate,
+      },
+      facilityAuditLog: { create: jest.fn().mockResolvedValue({}) },
+    });
+
+    const svc = new FacilityAdminService(prisma as any);
+
+    // 1. Profile update touches ONLY users table
+    const updatedMe = await svc.updateMe('user-fa-1', {
+      fullName: 'Alice Admin',
+      phone: '+15550002222',
+    });
+    expect(userUpdate).toHaveBeenCalledTimes(1);
+    expect(facilityUpdate).not.toHaveBeenCalled();
+    expect(updatedMe.user.fullName).toBe('Alice Admin');
+    expect(updatedMe.user.phone).toBe('+15550002222');
+
+    // Restricted account fields must be blocked on Profile update
+    await expect(svc.updateMe('user-fa-1', { email: 'hacker@evil.test' })).rejects.toThrow();
+    await expect(svc.updateMe('user-fa-1', { status: 'SUSPENDED' })).rejects.toThrow();
+
+    // 2. Facility update touches ONLY facilities table and strips internal governance fields
+    userUpdate.mockClear();
+    const updatedFac = await svc.updateOwnFacility('user-fa-1', {
+      name: 'Metro General Updated',
+      registrationNumber: 'REG-200',
+      buildingName: 'West Tower',
+      district: 'Midtown',
+      latitude: 40.75,
+      longitude: -73.98,
+    });
+    expect(facilityUpdate).toHaveBeenCalledTimes(1);
+    expect(userUpdate).not.toHaveBeenCalled();
+    expect(updatedFac.name).toBe('Metro General Updated');
+    expect(updatedFac.registrationNumber).toBe('REG-200');
+    expect((updatedFac as any).adminLoginEmail).toBeUndefined();
+    expect((updatedFac as any).verificationNotes).toBeUndefined();
+    expect((updatedFac as any).verifiedBy).toBeUndefined();
+
+    // Invalid coordinates & governance fields must be rejected
+    await expect(svc.updateOwnFacility('user-fa-1', { latitude: 120 })).rejects.toThrow();
+    await expect(svc.updateOwnFacility('user-fa-1', { verificationStatus: 'VERIFIED' })).rejects.toThrow();
+    await expect(svc.updateOwnFacility('user-fa-1', { profilePhotoUrl: '/evil' })).rejects.toThrow();
+  });
+
+  it('allows MAIN_FACILITY_ADMIN to add members via shared FacilityService and rejects FACILITY_MANAGER with 403', async () => {
+    const facilityServiceMock = {
+      listFacilityMembers: jest.fn(async (facilityId: string) => ({ facilityId, members: [] })),
+      addFacilityMember: jest.fn(async (facilityId: string, dto: any, actorId: string) => ({
+        id: 'mem-new',
+        facilityId,
+        facilityRole: dto.facilityRole,
+        assignedBy: actorId,
+      })),
+    };
+
+    const prisma = makePrismaMock({
+      user: {
+        findUnique: jest.fn(async ({ where }: any) => ({
+          id: where.id,
+          email: `${where.id}@metro.test`,
+          phone: '+15550001111',
+          status: 'ACTIVE',
+        })),
+      },
+      facilityMembership: {
+        findFirst: jest.fn(async ({ where }: any) => {
+          if (where.userId === 'user-main-2') {
+            return {
+              facilityRole: 'MAIN_FACILITY_ADMIN',
+              facility: { id: 'fac-1', name: 'Metro General', facilityCode: 'FAC-1', verificationStatus: 'VERIFIED' },
+            };
+          }
+          if (where.userId === 'user-mgr') {
+            return {
+              facilityRole: 'FACILITY_MANAGER',
+              facility: { id: 'fac-1', name: 'Metro General', facilityCode: 'FAC-1', verificationStatus: 'VERIFIED' },
+            };
+          }
+          return null;
+        }),
+      },
+    });
+
+    const svc = new FacilityAdminService(prisma as any, undefined, facilityServiceMock as any);
+
+    // Second Main Facility Admin added via FacilityMembership has equal permission to add more roles
+    const added = await svc.addMyFacilityMember('user-main-2', {
+      fullName: 'New Manager',
+      phone: '+15551234567',
+      email: 'newmgr@metro.test',
+      facilityRole: 'FACILITY_MANAGER',
+    });
+    expect(added.facilityId).toBe('fac-1');
+    expect(added.facilityRole).toBe('FACILITY_MANAGER');
+    expect(facilityServiceMock.addFacilityMember).toHaveBeenCalledWith(
+      'fac-1',
+      expect.objectContaining({ facilityRole: 'FACILITY_MANAGER' }),
+      'user-main-2',
+      undefined,
+    );
+
+    // Facility Manager MUST be rejected with 403 Forbidden on both list and add
+    await expect(svc.listMyFacilityMembers('user-mgr')).rejects.toThrow('Only Main Facility Admin');
+    await expect(
+      svc.addMyFacilityMember('user-mgr', {
+        fullName: 'Blocked',
+        phone: '+15557654321',
+        email: 'blocked@metro.test',
+        facilityRole: 'MAIN_FACILITY_ADMIN',
+      }),
+    ).rejects.toThrow('Only Main Facility Admin');
+  });
 });

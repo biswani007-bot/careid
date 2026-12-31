@@ -26,6 +26,7 @@ enum RoleName {
 
 model User {
   id                        String     @id @default(uuid())
+  fullName                  String?    @map("full_name")
   phone                     String     @unique
   email                     String?    @unique
   passwordHash              String?    @map("password_hash")
@@ -60,6 +61,7 @@ model User {
   reviewedProceduralConsents   ProceduralConsentEvidence[]   @relation("ProceduralConsentReviewedBy")
   invalidatedProceduralConsents ProceduralConsentEvidence[]  @relation("ProceduralConsentInvalidatedBy")
   proceduralConsentAuditEvents ProceduralConsentAuditEvent[] @relation("ProceduralConsentAuditActor")
+  facilityMemberships          FacilityMembership[]
 
   @@map("users")
 }
@@ -948,6 +950,10 @@ model Facility {
   treatmentOfferClearanceRecords TreatmentOfferClearanceRecord[]
   safetyHolds                    SafetyHoldRecord[]
   cashDiscountRequests           CashDiscountRequest[]
+  images                         FacilityImage[]
+  ehrIntegrations                FacilityEhrIntegration[]
+  memberships                    FacilityMembership[]
+  customRoles                    FacilityCustomRole[]
 
   @@map("facilities")
 }
@@ -1738,6 +1744,120 @@ model FacilityDocument {
   medicalAttachment MedicalAttachment? @relation(fields: [medicalAttachmentId], references: [id], onDelete: SetNull)
 
   @@map("facility_documents")
+}
+
+model FacilityImage {
+  id           String   @id @default(uuid())
+  facilityId   String   @map("facility_id")
+  storageKey   String   @map("storage_key")
+  originalName String?  @map("original_name")
+  mimeType     String   @map("mime_type")
+  sizeBytes    Int      @map("size_bytes")
+  caption      String?
+  sortOrder    Int      @default(0) @map("sort_order")
+  uploadedBy   String?  @map("uploaded_by")
+  isDeleted    Boolean  @default(false) @map("is_deleted")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  facility Facility @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+
+  @@index([facilityId, isDeleted, sortOrder])
+  @@map("facility_images")
+}
+
+model FacilityEhrIntegration {
+  id                    String    @id @default(uuid())
+  facilityId            String    @map("facility_id")
+  provider              String    @default("OPENDENTAL") @db.VarChar(50)
+  baseUrl               String    @default("https://api.opendental.com/api/v1") @map("base_url")
+  encryptedDeveloperKey String    @map("encrypted_developer_key")
+  encryptedCustomerKey  String    @map("encrypted_customer_key")
+  developerKeyLast4     String    @default("") @map("developer_key_last4") @db.VarChar(8)
+  customerKeyLast4      String    @default("") @map("customer_key_last4") @db.VarChar(8)
+  isActive              Boolean   @default(false) @map("is_active")
+  connectionStatus      String    @default("DISCONNECTED") @map("connection_status") @db.VarChar(30)
+  lastTestAt            DateTime? @map("last_test_at")
+  lastTestStatus        String?   @map("last_test_status") @db.VarChar(20)
+  lastTestMessage       String?   @map("last_test_message")
+  lastSyncAt            DateTime? @map("last_sync_at")
+  lastSyncStatus        String?   @map("last_sync_status") @db.VarChar(20)
+  lastSyncError         String?   @map("last_sync_error")
+  syncCounts            Json?     @map("sync_counts")
+  createdByUserId       String?   @map("created_by_user_id")
+  updatedByUserId       String?   @map("updated_by_user_id")
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  facility    Facility        @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  syncRecords EhrSyncRecord[]
+
+  @@unique([facilityId, provider])
+  @@index([facilityId])
+  @@map("facility_ehr_integrations")
+}
+
+model EhrSyncRecord {
+  id                  String   @id @default(uuid())
+  integrationId       String   @map("integration_id")
+  facilityId          String   @map("facility_id")
+  resourceType        String   @map("resource_type") @db.VarChar(30)
+  externalId          String   @map("external_id") @db.VarChar(120)
+  careidEntityId      String?  @map("careid_entity_id")
+  externalPayloadHash String?  @map("external_payload_hash") @db.VarChar(64)
+  metadata            Json?
+  lastSyncedAt        DateTime @default(now()) @map("last_synced_at")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  integration FacilityEhrIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+
+  @@unique([integrationId, resourceType, externalId])
+  @@index([facilityId, resourceType])
+  @@map("ehr_sync_records")
+}
+
+model FacilityCustomRole {
+  id          String   @id @default(uuid())
+  facilityId  String   @map("facility_id")
+  name        String   @db.VarChar(80)
+  code        String   @db.VarChar(80)
+  description String?  @db.VarChar(300)
+  permissions Json     @default("[]") @map("permissions")
+  isSystem    Boolean  @default(false) @map("is_system")
+  isProtected Boolean  @default(false) @map("is_protected")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdBy   String?  @map("created_by")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  facility    Facility             @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  memberships FacilityMembership[]
+
+  @@unique([facilityId, code])
+  @@index([facilityId, isActive])
+  @@map("facility_custom_roles")
+}
+
+model FacilityMembership {
+  id           String   @id @default(uuid())
+  facilityId   String   @map("facility_id")
+  userId       String   @map("user_id")
+  facilityRole String   @map("facility_role") @db.VarChar(40)
+  customRoleId String?  @map("custom_role_id")
+  permissions  Json     @default("[]") @map("permissions")
+  isActive     Boolean  @default(true) @map("is_active")
+  assignedBy   String?  @map("assigned_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  facility   Facility            @relation(fields: [facilityId], references: [id], onDelete: Cascade)
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  customRole FacilityCustomRole? @relation(fields: [customRoleId], references: [id], onDelete: SetNull)
+
+  @@unique([facilityId, userId])
+  @@index([userId, isActive])
+  @@index([facilityId, isActive])
+  @@map("facility_memberships")
 }
 
 model FacilityHistory {

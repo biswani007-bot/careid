@@ -8,6 +8,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Database,
   Layers,
@@ -16,10 +17,13 @@ import {
   RefreshCw,
   ShieldCheck,
   Server,
+  PlugZap,
+  ChevronRight,
 } from 'lucide-react';
 import { apiClient } from '@/services/apiClient';
 
 export const EhrIntegrationPage: React.FC = () => {
+  const navigate = useNavigate();
   const [syncing, setSyncing] = useState(false);
   const [latency, setLatency] = useState<number | null>(null);
   const [lastSyncTime, setLastSyncTime] = useState<string>(new Date().toLocaleTimeString());
@@ -142,6 +146,31 @@ export const EhrIntegrationPage: React.FC = () => {
               <p className="text-sm font-bold text-slate-800 mt-1">100% In-Sync (0 pending)</p>
             </div>
           </div>
+        </div>
+
+        {/* OpenDental EHR Integration Entry */}
+        <div className="bg-white rounded-2xl border border-[#e5dafc] p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="size-11 rounded-xl bg-[#f3efff] text-[#5b14b8] flex items-center justify-center shrink-0">
+              <PlugZap size={22} />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[#1a1a2e]">
+                OpenDental EHR Integration
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Configure shared facility-level OpenDental Developer &amp; Customer API keys, test connectivity, and run read-only synchronization.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/settings/ehr/opendental')}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#5b14b8] text-white text-sm font-semibold hover:bg-[#491096] transition-colors shrink-0"
+          >
+            Configure OpenDental
+            <ChevronRight size={16} />
+          </button>
         </div>
       </div>
     </div>

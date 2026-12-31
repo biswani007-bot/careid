@@ -55,6 +55,12 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
   bool _isSubmittingRating = false;
   String? _loadedRatingDoctorId;
 
+  // Primary Facility Gallery (isolated state; never touches unrelated models/services)
+  List<_FacilityGalleryImage> _facilityGalleryImages = const [];
+  bool _isLoadingFacilityGallery = false;
+  bool _facilityGalleryError = false;
+  String? _loadedGalleryDoctorId;
+
   @override
   void initState() {
     super.initState();
@@ -65,6 +71,7 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
       _doctor = doctors.isNotEmpty ? doctors.first : _defaultDoctor;
     }
     _loadDoctorRating();
+    _loadPrimaryFacilityGallery();
   }
 
   @override
@@ -81,6 +88,147 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
     if (_doctor.id.isNotEmpty && _loadedRatingDoctorId != _doctor.id) {
       _loadDoctorRating();
     }
+    if (_doctor.id.isNotEmpty && _loadedGalleryDoctorId != _doctor.id) {
+      _loadPrimaryFacilityGallery();
+    }
+  }
+
+  Future<void> _loadPrimaryFacilityGallery() async {
+    final doctorId = _doctor.id.trim();
+    if (doctorId.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _facilityGalleryImages = const [];
+          _isLoadingFacilityGallery = false;
+          _facilityGalleryError = false;
+        });
+      }
+      return;
+    }
+    _loadedGalleryDoctorId = doctorId;
+    if (mounted) {
+      setState(() {
+        _isLoadingFacilityGallery = true;
+        _facilityGalleryError = false;
+      });
+    }
+    try {
+      final res = await ApiClient.instance
+          .get('/doctors/${Uri.encodeComponent(doctorId)}/primary-facility-gallery');
+      if (!mounted || _doctor.id.trim() != doctorId) return;
+      if (res.isSuccess && res.data is Map) {
+        final top = Map<String, dynamic>.from(res.data as Map);
+        final raw = top['data'] is Map
+            ? Map<String, dynamic>.from(top['data'] as Map)
+            : top;
+        final rawImages = raw['images'] is List ? raw['images'] as List : const [];
+        final parsed = <_FacilityGalleryImage>[];
+        for (final item in rawImages) {
+          if (item is Map) {
+            final img = _FacilityGalleryImage.fromJson(
+              Map<String, dynamic>.from(item),
+            );
+            if (img.url.isNotEmpty) parsed.add(img);
+          }
+        }
+        setState(() {
+          _facilityGalleryImages = parsed;
+          _isLoadingFacilityGallery = false;
+          _facilityGalleryError = false;
+        });
+      } else {
+        setState(() {
+          _facilityGalleryImages = const [];
+          _isLoadingFacilityGallery = false;
+          _facilityGalleryError = true;
+        });
+      }
+    } catch (_) {
+      if (!mounted || _doctor.id.trim() != doctorId) return;
+      setState(() {
+        _facilityGalleryImages = const [];
+        _isLoadingFacilityGallery = false;
+        _facilityGalleryError = true;
+      });
+    }
+  }
+
+  void _openFacilityGalleryPreview(_FacilityGalleryImage image) {
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Container(
+                color: Colors.black,
+                constraints: const BoxConstraints(maxHeight: 540),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: InteractiveViewer(
+                        minScale: 1,
+                        maxScale: 4,
+                        child: CareIDAvatarImage(
+                          avatarUrl: image.url,
+                          fit: BoxFit.contain,
+                          placeholder: Container(
+                            width: 280,
+                            height: 220,
+                            color: const Color(0xFF1F1D2B),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.apartment_rounded,
+                              color: Colors.white70,
+                              size: 40,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (image.caption != null && image.caption!.trim().isNotEmpty)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        color: const Color(0xFF14121D),
+                        child: Text(
+                          image.caption!.trim(),
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: Colors.white,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black54,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _loadDoctorRating() async {
@@ -1281,113 +1429,192 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
         ),
         const SizedBox(height: 8),
 
-        // Gallery 2 Images Row
-        Row(
-          children: [
-            // Image 1: Suite 400 Reception
-            Expanded(
-              child: Container(
-                height: 112,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE5EEFF),
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.04),
-                      blurRadius: 2,
-                      offset: const Offset(0, 1),
+        if (_isLoadingFacilityGallery)
+          Row(
+            children: List.generate(
+              2,
+              (index) => Expanded(
+                child: Container(
+                  height: 112,
+                  margin: EdgeInsets.only(left: index == 0 ? 0 : 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF3EFFA),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  alignment: Alignment.center,
+                  child: const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Color(0xFF28006D),
                     ),
-                  ],
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.asset(
-                      'assets/images/234d680e4e5b9440a2ffdfdcb95d4adbf2d669fa.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (ctx, err, stack) => Container(
-                        color: const Color(0xFFE5EEFF),
-                        child: const Icon(Icons.apartment_rounded, color: Color(0xFF28006D)),
-                      ),
-                    ),
-                    Positioned(
-                      bottom: 6,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.85),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          'Suite 400 Reception',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF0B1C30),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-
-            // Image 2: Diagnostic Lab
-            Expanded(
-              child: Container(
-                height: 112,
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE5EEFF),
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.04),
-                      blurRadius: 2,
-                      offset: const Offset(0, 1),
-                    ),
-                  ],
+          )
+        else if (_facilityGalleryError)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8F6FC),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE5DFF2)),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.broken_image_outlined,
+                  size: 18,
+                  color: Color(0xFF6B5E80),
                 ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Image.asset(
-                      'assets/images/42c90d1d80fbf8098424047c3423d078576d1024.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (ctx, err, stack) => Container(
-                        color: const Color(0xFFE5EEFF),
-                        child: const Icon(Icons.biotech_rounded, color: Color(0xFF28006D)),
-                      ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Unable to load facility images.',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      color: const Color(0xFF494552),
                     ),
-                    Positioned(
-                      bottom: 6,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.85),
-                          borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _loadPrimaryFacilityGallery,
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    'Retry',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF28006D),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else if (_facilityGalleryImages.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8F6FC),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFE5DFF2)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEAE2FA),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.apartment_rounded,
+                    size: 18,
+                    color: Color(0xFF28006D),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    'No facility photos available yet.',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: const Color(0xFF5D566A),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          )
+        else
+          SizedBox(
+            height: 124,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _facilityGalleryImages.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (ctx, idx) {
+                final image = _facilityGalleryImages[idx];
+                final hasCaption =
+                    image.caption != null && image.caption!.trim().isNotEmpty;
+                return GestureDetector(
+                  onTap: () => _openFacilityGalleryPreview(image),
+                  child: Container(
+                    width: _facilityGalleryImages.length == 1 ? 260 : 186,
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE5EEFF),
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.05),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
                         ),
-                        child: Text(
-                          'Diagnostic Lab',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w600,
-                            color: const Color(0xFF0B1C30),
+                      ],
+                    ),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        CareIDAvatarImage(
+                          avatarUrl: image.url,
+                          fit: BoxFit.cover,
+                          placeholder: Container(
+                            color: const Color(0xFFE5EEFF),
+                            alignment: Alignment.center,
+                            child: const Icon(
+                              Icons.apartment_rounded,
+                              color: Color(0xFF28006D),
+                            ),
                           ),
                         ),
-                      ),
+                        if (hasCaption)
+                          Positioned(
+                            bottom: 6,
+                            left: 8,
+                            right: 8,
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.9),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  image.caption!.trim(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xFF0B1C30),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
+                  ),
+                );
+              },
             ),
-          ],
-        ),
+          ),
       ],
     );
   }
@@ -1783,6 +2010,30 @@ class _DoctorProfilePageState extends State<DoctorProfilePage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _FacilityGalleryImage {
+  final String id;
+  final String url;
+  final String? caption;
+  final int sortOrder;
+
+  const _FacilityGalleryImage({
+    required this.id,
+    required this.url,
+    this.caption,
+    this.sortOrder = 0,
+  });
+
+  factory _FacilityGalleryImage.fromJson(Map<String, dynamic> json) {
+    final rawCaption = json['caption']?.toString().trim();
+    return _FacilityGalleryImage(
+      id: json['id']?.toString() ?? '',
+      url: json['url']?.toString().trim() ?? '',
+      caption: (rawCaption != null && rawCaption.isNotEmpty) ? rawCaption : null,
+      sortOrder: (json['sortOrder'] as num?)?.toInt() ?? 0,
     );
   }
 }

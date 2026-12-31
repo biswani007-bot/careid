@@ -857,4 +857,29 @@ export class DoctorController {
     const callerUserId = req.user?.id || req.user?.userId;
     return this.doctorService.submitDoctorRating(doctorId, callerUserId, dto.rating);
   }
+
+  @Get(':id/primary-facility-gallery')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Get gallery image metadata for a doctor primary facility only' })
+  @ApiParam({ name: 'id', description: 'Doctor Profile ID' })
+  async getPrimaryFacilityGallery(@Param('id') doctorId: string) {
+    return this.doctorService.getPrimaryFacilityGallery(doctorId);
+  }
+
+  @Get(':id/primary-facility-gallery/:imageId/file')
+  @UseGuards(AuthGuard('jwt'))
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Stream a gallery image belonging to a doctor primary facility only' })
+  @ApiParam({ name: 'id', description: 'Doctor Profile ID' })
+  @ApiParam({ name: 'imageId', description: 'Facility Image ID' })
+  async getPrimaryFacilityGalleryImageFile(
+    @Param('id') doctorId: string,
+    @Param('imageId') imageId: string,
+    @Res() res: any,
+  ): Promise<void> {
+    return this.doctorService.servePrimaryFacilityGalleryImage(doctorId, imageId, res);
+  }
 }

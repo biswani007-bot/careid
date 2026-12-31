@@ -3,17 +3,32 @@ import {
   ForbiddenException,
   NotFoundException,
   BadRequestException,
+  ConflictException,
+  Optional,
 } from '@nestjs/common';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { DatabaseService } from '@database/database.service';
 import { SupportService } from '@modules/support/application/use-cases/support.service';
+import { FacilityService } from '@modules/facility/application/use-cases/facility.service';
+import { AddFacilityMemberDto } from '@modules/facility/presentation/dto/register-facility.dto';
+import {
+  FACILITY_MODULE_KEYS,
+  FACILITY_MODULES_META,
+  type FacilityModuleKey,
+  effectiveFacilityPermissions,
+  normalizeFacilityPermissions,
+  normalizeRoleCode,
+  assertFacilityModuleAccess,
+} from './facility-rbac';
 
 @Injectable()
 export class FacilityAdminService {
   constructor(
     private readonly prisma: DatabaseService,
     private readonly supportService?: SupportService,
+    @Optional() private readonly facilityService?: FacilityService,
   ) {}
 
   private patientDisplayName(p?: { firstName?: string | null; lastName?: string | null } | null): string {
@@ -33,28 +48,83 @@ export class FacilityAdminService {
     }
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, email: true, phone: true, status: true },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        phone: true,
+        status: true,
+        avatarUrl: true,
+        avatarKey: true,
+      },
     });
     if (!user || !user.email) {
       throw new ForbiddenException('No Facility Admin login email associated with this account');
     }
     const normalizedEmail = user.email.trim().toLowerCase();
-    const facility = await this.prisma.facility.findFirst({
-      where: {
-        isDeleted: false,
-        adminLoginEmail: { equals: normalizedEmail, mode: 'insensitive' },
-      },
-      include: {
-        departments: { orderBy: { name: 'asc' } },
-        licenses: true,
-        accreditations: true,
-        documents: { include: { medicalAttachment: true } },
-      },
-    });
+
+    // 1. Check explicit multi-admin FacilityMembership first (additive architecture)
+    let facility: any = null;
+    let facilityRole: 'MAIN_FACILITY_ADMIN' | 'FACILITY_MANAGER' = 'MAIN_FACILITY_ADMIN';
+    let rawPermissions: unknown = [];
+    let customRoleId: string | null = null;
+    let customRoleName: string | null = null;
+    if ((this.prisma as any).facilityMembership?.findFirst) {
+      const membership = await (this.prisma as any).facilityMembership.findFirst({
+        where: {
+          userId: user.id,
+          isActive: true,
+          facility: { isDeleted: false },
+        },
+        include: {
+          customRole: true,
+          facility: {
+            include: {
+              departments: { orderBy: { name: 'asc' } },
+              licenses: true,
+              accreditations: true,
+              documents: { include: { medicalAttachment: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (membership?.facility) {
+        facility = membership.facility;
+        facilityRole =
+          membership.facilityRole === 'FACILITY_MANAGER'
+            ? 'FACILITY_MANAGER'
+            : 'MAIN_FACILITY_ADMIN';
+        customRoleId = membership.customRoleId || null;
+        customRoleName = membership.customRole?.name || null;
+        rawPermissions =
+          membership.customRole && membership.customRole.isActive
+            ? membership.customRole.permissions
+            : membership.permissions;
+      }
+    }
+
+    // 2. Fall back to legacy Facility.adminLoginEmail for existing first-admin accounts
+    if (!facility) {
+      facility = await this.prisma.facility.findFirst({
+        where: {
+          isDeleted: false,
+          adminLoginEmail: { equals: normalizedEmail, mode: 'insensitive' },
+        },
+        include: {
+          departments: { orderBy: { name: 'asc' } },
+          licenses: true,
+          accreditations: true,
+          documents: { include: { medicalAttachment: true } },
+        },
+      });
+    }
+
     if (!facility) {
       throw new ForbiddenException('No active facility is assigned to this Facility Admin account');
     }
-    return { user, facility };
+    const permissions = effectiveFacilityPermissions(facilityRole, rawPermissions);
+    return { user, facility, facilityRole, permissions, customRoleId, customRoleName };
   }
 
   private async assertDoctorMappedToFacility(facilityId: string, doctorId: string) {
@@ -170,15 +240,47 @@ export class FacilityAdminService {
     return { petNameMap, familyNameMap };
   }
 
+  private buildAdminAvatarUrl(user: { avatarKey?: string | null; avatarUrl?: string | null }): string | null {
+    if (user.avatarKey) return '/api/v1/facility-admin/me/photo';
+    const raw = typeof user.avatarUrl === 'string' ? user.avatarUrl.trim() : '';
+    if (raw && /^https?:\/\//i.test(raw)) return raw;
+    if (raw && raw.includes('/facility-admin/me/photo')) return raw;
+    return null;
+  }
+
+  private buildFacilityLogoUrl(rawPhotoUrl?: string | null): string | null {
+    const raw = typeof rawPhotoUrl === 'string' ? rawPhotoUrl.trim() : '';
+    if (!raw) return null;
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (raw.includes('facility-logo-')) return '/api/v1/facility-admin/facility/logo';
+    if (raw.includes('/facility-admin/facility/logo')) return raw;
+    return null;
+  }
+
+  private getFacilityLogoDir(): string {
+    return path.resolve(process.cwd(), 'data', 'uploads', 'facilities', 'logos');
+  }
+
   async getMe(userId: string) {
-    const { user, facility } = await this.resolveAuthenticatedFacility(userId);
+    const { user, facility, facilityRole, permissions, customRoleId, customRoleName } =
+      await this.resolveAuthenticatedFacility(userId);
     return {
       user: {
         id: user.id,
+        fullName: (user as any).fullName || null,
         email: user.email,
         phone: user.phone,
         status: user.status,
         role: 'FACILITY_ADMIN',
+        facilityRole,
+        customRoleId,
+        customRoleName:
+          customRoleName ||
+          (facilityRole === 'MAIN_FACILITY_ADMIN'
+            ? 'Main Facility Admin'
+            : 'Facility Manager'),
+        permissions,
+        avatarUrl: this.buildAdminAvatarUrl(user as any),
       },
       facility: {
         id: facility.id,
@@ -191,14 +293,148 @@ export class FacilityAdminService {
         timezone: facility.timezone,
         billingCurrency: facility.billingCurrency,
         verificationStatus: facility.verificationStatus,
-        profilePhotoUrl: facility.profilePhotoUrl,
-        adminLoginEmail: facility.adminLoginEmail,
+        profilePhotoUrl: this.buildFacilityLogoUrl(facility.profilePhotoUrl),
       },
     };
   }
 
+  async updateMe(userId: string, body: Record<string, any>) {
+    const { user } = await this.resolveAuthenticatedFacility(userId);
+
+    const blockedFields = [
+      'id',
+      'email',
+      'passwordHash',
+      'status',
+      'accountVerificationStatus',
+      'accountVerifiedAt',
+      'accountVerificationMethod',
+      'accountVerifiedById',
+      'avatarUrl',
+      'avatarKey',
+      'role',
+      'roles',
+    ];
+    for (const f of blockedFields) {
+      if (body[f] !== undefined) {
+        throw new ForbiddenException(`Cannot modify restricted account field: ${f}`);
+      }
+    }
+
+    const updateData: Record<string, any> = {};
+    if (body.fullName !== undefined) {
+      const name = String(body.fullName ?? '').trim();
+      if (name.length > 150) {
+        throw new BadRequestException('Full name must be 150 characters or fewer.');
+      }
+      updateData.fullName = name.length > 0 ? name : null;
+    }
+    if (body.phone !== undefined) {
+      const phone = String(body.phone ?? '').trim();
+      if (!phone) {
+        throw new BadRequestException('Phone number cannot be empty.');
+      }
+      if (!/^[+0-9()\s-]{6,25}$/.test(phone)) {
+        throw new BadRequestException('Please enter a valid phone number.');
+      }
+      if (phone !== user.phone) {
+        const conflict = await this.prisma.user.findUnique({
+          where: { phone },
+          select: { id: true },
+        });
+        if (conflict && conflict.id !== user.id) {
+          throw new BadRequestException('This phone number is already associated with another account.');
+        }
+        updateData.phone = phone;
+      }
+    }
+
+    if (Object.keys(updateData).length > 0) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: updateData,
+      });
+    }
+
+    return this.getMe(userId);
+  }
+
+  async uploadMyAvatar(
+    userId: string,
+    file?: { originalname?: string; mimetype?: string; size?: number; buffer?: Buffer },
+  ) {
+    const { user } = await this.resolveAuthenticatedFacility(userId);
+    if (!file?.buffer || file.buffer.length === 0) {
+      throw new BadRequestException('Please select an image file to upload.');
+    }
+    if (file.buffer.length > 5 * 1024 * 1024) {
+      throw new BadRequestException('Profile photo must be 5 MB or smaller.');
+    }
+    const detected = this.detectAllowedImageType(file.buffer, file.mimetype, file.originalname);
+    if (!detected) {
+      throw new BadRequestException('Unsupported image format. Allowed: JPG, JPEG, PNG, WebP.');
+    }
+
+    const photosDir = path.resolve(process.cwd(), 'data', 'uploads', 'photos');
+    await fs.mkdir(photosDir, { recursive: true });
+    const safeName = `fa-admin-${user.id}-${randomUUID()}.${detected.ext}`;
+    const fullPath = path.join(photosDir, safeName);
+    if (!fullPath.startsWith(photosDir + path.sep)) {
+      throw new BadRequestException('Invalid photo storage path.');
+    }
+
+    await fs.writeFile(fullPath, file.buffer);
+    const oldKey = (user as any).avatarKey ? path.basename(String((user as any).avatarKey)) : '';
+
+    try {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          avatarKey: safeName,
+          avatarUrl: '/api/v1/facility-admin/me/photo',
+        },
+      });
+    } catch (err) {
+      await fs.unlink(fullPath).catch(() => undefined);
+      throw err;
+    }
+
+    if (oldKey && oldKey.startsWith('fa-admin-')) {
+      const oldPath = path.join(photosDir, oldKey);
+      if (oldPath.startsWith(photosDir + path.sep)) {
+        await fs.unlink(oldPath).catch(() => undefined);
+      }
+    }
+
+    return {
+      avatarUrl: '/api/v1/facility-admin/me/photo',
+    };
+  }
+
+  async getMyAvatarFile(userId: string): Promise<{ buffer: Buffer; contentType: string }> {
+    const { user } = await this.resolveAuthenticatedFacility(userId);
+    const rawKey = String((user as any).avatarKey || '').trim();
+    if (!rawKey) {
+      throw new NotFoundException('Profile photo not found');
+    }
+    const safeName = this.sanitizePhotoFilename(rawKey);
+    const photosDir = path.resolve(process.cwd(), 'data', 'uploads', 'photos');
+    const fullPath = path.join(photosDir, safeName);
+    if (!fullPath.startsWith(photosDir + path.sep)) {
+      throw new NotFoundException('Profile photo unavailable');
+    }
+    try {
+      const buffer = await fs.readFile(fullPath);
+      return { buffer, contentType: this.getImageContentType(safeName) };
+    } catch {
+      throw new NotFoundException('Profile photo file not found');
+    }
+  }
+
   async getDashboard(userId: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'DASHBOARD');
     const fid = facility.id;
     const { start: todayStart, end: todayEnd, todayKey, timezone: facilityTimezone } =
       this.getFacilityTodayBounds(facility.timezone);
@@ -389,7 +625,9 @@ export class FacilityAdminService {
   }
 
   async getDoctors(userId: string, search?: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'DOCTOR_MANAGEMENT');
     const fid = facility.id;
 
     const mappings = await this.prisma.doctorFacility.findMany({
@@ -448,7 +686,7 @@ export class FacilityAdminService {
         id: d.id,
         fullName: d.fullName,
         providerIdentifier: d.providerIdentifier,
-        profilePhotoUrl: d.profilePhotoUrl,
+        profilePhotoUrl: this.buildDoctorPhotoUrl(d.id, d.profilePhotoUrl),
         specialty: d.primarySpecialization,
         subSpecialty: d.subSpecializations?.[0] || null,
         department: m.department?.name || d.department || null,
@@ -471,7 +709,9 @@ export class FacilityAdminService {
   }
 
   async getDoctorDetail(userId: string, doctorId: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'DOCTOR_MANAGEMENT');
     const mapping = await this.assertDoctorMappedToFacility(facility.id, doctorId);
     const d = mapping.doctor;
     const { start: todayStart } = this.getFacilityTodayBounds(facility.timezone);
@@ -503,7 +743,7 @@ export class FacilityAdminService {
       id: d.id,
       fullName: d.fullName,
       providerIdentifier: d.providerIdentifier,
-      profilePhotoUrl: d.profilePhotoUrl,
+      profilePhotoUrl: this.buildDoctorPhotoUrl(d.id, d.profilePhotoUrl),
       specialty: d.primarySpecialization,
       subSpecialty: d.subSpecializations?.[0] || null,
       department: mapping.department?.name || d.department || null,
@@ -551,7 +791,9 @@ export class FacilityAdminService {
     view: 'day' | 'week' | 'month' = 'week',
     dateStr?: string,
   ) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'DOCTOR_MANAGEMENT');
     await this.assertDoctorMappedToFacility(facility.id, doctorId);
 
     const anchor = dateStr && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)
@@ -787,7 +1029,9 @@ export class FacilityAdminService {
       limit?: number;
     },
   ) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'APPOINTMENTS');
     const fid = facility.id;
     const { start: todayStart, end: todayEnd } = this.getFacilityTodayBounds(facility.timezone);
     const mappedDoctorIds = await this.getMappedDoctorIds(fid);
@@ -959,6 +1203,46 @@ export class FacilityAdminService {
     });
   }
 
+  private buildDoctorPhotoUrl(doctorId: string, rawPhotoUrl?: string | null): string | null {
+    const raw = typeof rawPhotoUrl === 'string' ? rawPhotoUrl.trim() : '';
+    if (!raw) return null;
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (raw.includes('/doctors/photo/file/') || raw.includes('/photo/file/')) {
+      return `/api/v1/facility-admin/doctors/${encodeURIComponent(doctorId)}/photo`;
+    }
+    return raw;
+  }
+
+  async getDoctorPhoto(
+    userId: string,
+    doctorId: string,
+  ): Promise<{ buffer: Buffer; contentType: string }> {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'DOCTOR_MANAGEMENT');
+    const mapping = await this.assertDoctorMappedToFacility(facility.id, doctorId);
+    const raw = typeof mapping.doctor.profilePhotoUrl === 'string'
+      ? mapping.doctor.profilePhotoUrl.trim()
+      : '';
+    if (!raw) {
+      throw new NotFoundException('Doctor profile photo not found');
+    }
+
+    const safeName = this.sanitizePhotoFilename(raw);
+    const photosDir = path.resolve(process.cwd(), 'data', 'uploads', 'photos');
+    const fullPath = path.join(photosDir, safeName);
+    if (!fullPath.startsWith(photosDir + path.sep)) {
+      throw new NotFoundException('Photo unavailable');
+    }
+
+    try {
+      const buffer = await fs.readFile(fullPath);
+      return { buffer, contentType: this.getImageContentType(safeName) };
+    } catch {
+      throw new NotFoundException('Doctor profile photo file not found');
+    }
+  }
+
   private buildSubjectPhotoUrl(
     subjectType: 'MAIN_PATIENT' | 'FAMILY_MEMBER' | 'PET',
     id: string,
@@ -996,7 +1280,9 @@ export class FacilityAdminService {
     subjectType: 'MAIN_PATIENT' | 'FAMILY_MEMBER' | 'PET',
     subjectId: string,
   ): Promise<{ buffer: Buffer; contentType: string }> {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, ['PATIENT_DETAILS', 'HEALTH_RECORDS']);
     const scopedPatientIds = await this.getScopedPatientIds(facility.id);
     if (scopedPatientIds.length === 0) {
       throw new NotFoundException('Photo not found for this facility');
@@ -1067,8 +1353,12 @@ export class FacilityAdminService {
     }
   }
 
-  async getPatients(userId: string, search?: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+  async getPatients(userId: string, search?: string, internalSkipModuleCheck = false) {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    if (!internalSkipModuleCheck) {
+      assertFacilityModuleAccess(facilityRole, permissions, ['PATIENTS', 'PATIENT_DETAILS']);
+    }
     const patientIds = await this.getScopedPatientIds(facility.id);
     if (patientIds.length === 0) return [];
 
@@ -1170,7 +1460,15 @@ export class FacilityAdminService {
   }
 
   async getPatientSubjects(userId: string, search?: string) {
-    const patients = await this.getPatients(userId, undefined);
+    const { facilityRole, permissions } = await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, [
+      'PATIENTS',
+      'PATIENT_DETAILS',
+      'HEALTH_RECORDS',
+      'CONSULTATIONS',
+      'PRESCRIPTIONS',
+    ]);
+    const patients = await this.getPatients(userId, undefined, true);
     const q = (search || '').trim().toLowerCase();
     const subjects: Array<{
       key: string;
@@ -1244,7 +1542,9 @@ export class FacilityAdminService {
     patientId: string,
     subjectType?: 'MAIN_PATIENT' | 'FAMILY_MEMBER' | 'PET',
   ) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, ['PATIENTS', 'PATIENT_DETAILS']);
     const mappedDoctorIds = await this.getMappedDoctorIds(facility.id);
     const apptScope = this.buildFacilityAppointmentWhere(facility.id, mappedDoctorIds);
     const scopedPatientIds = await this.getScopedPatientIds(facility.id);
@@ -1482,16 +1782,91 @@ export class FacilityAdminService {
     subjectType?: 'MAIN_PATIENT' | 'FAMILY_MEMBER' | 'PET',
     subjectId?: string,
   ) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'HEALTH_RECORDS');
     const patientIds = await this.getScopedPatientIds(facility.id);
     if (patientIds.length === 0) return [];
 
-    const classifyMedicalSource = (sourceType?: string | null): 'LAB_REPORT' | 'PRESCRIPTION' | 'IMMUNIZATION' | 'GENERAL' => {
-      const s = String(sourceType || '').toLowerCase();
-      if (s.includes('prescri')) return 'PRESCRIPTION';
-      if (s.includes('lab')) return 'LAB_REPORT';
-      if (s.includes('immun') || s.includes('vaccin')) return 'IMMUNIZATION';
-      return 'GENERAL';
+    const parseOcrMeta = (clinicalNotes?: string | null): Record<string, any> | null => {
+      if (!clinicalNotes || typeof clinicalNotes !== 'string') return null;
+      const trimmed = clinicalNotes.trim();
+      if (!trimmed.startsWith('{')) return null;
+      try {
+        const parsed = JSON.parse(trimmed);
+        return parsed && typeof parsed === 'object' ? parsed : null;
+      } catch {
+        return null;
+      }
+    };
+
+    const classifyMedicalRecordMetadata = (r: {
+      sourceType?: string | null;
+      chiefComplaint?: string | null;
+      clinicalNotes?: string | null;
+    }): {
+      category: 'MEDICAL' | 'DENTAL' | 'VISION';
+      subcategory: 'LAB_REPORT' | 'PRESCRIPTION' | 'IMMUNIZATION' | null;
+    } => {
+      const ocr = parseOcrMeta(r.clinicalNotes);
+      const docType = String(ocr?.documentType || '').trim().toLowerCase();
+      const selectedSub = String(ocr?.selectedSubCategory || '').trim().toLowerCase();
+      const ocrCategory = String(ocr?.category || ocr?.domain || '').trim().toLowerCase();
+      const ocrFacility = String(ocr?.facilityName || '').trim().toLowerCase();
+      const ocrDoctor = String(ocr?.attendingDoctor || '').trim().toLowerCase();
+      const complaint = String(r.chiefComplaint || '').trim().toLowerCase();
+      const source = String(r.sourceType || '').trim().toLowerCase();
+
+      const dentalPattern = /\b(dental|dentist|tooth|teeth|oral|orthodont\w*|bitewing|prophylaxis|periodont\w*|caries|endodont\w*|dds|dmd)\b/i;
+      const visionPattern = /\b(vision|optom\w*|orthopt\w*|ophthalm\w*|retinal|optical|eye\s*(?:&|and)\s*vision|eye\s+care|eye\s+exam\w*|visual\s+acuity|od)\b/i;
+
+      // 1. Respect explicit structured category/domain metadata first, then other reliable structured fields
+      let category: 'MEDICAL' | 'DENTAL' | 'VISION' = 'MEDICAL';
+      if (ocrCategory) {
+        if (dentalPattern.test(ocrCategory)) category = 'DENTAL';
+        else if (visionPattern.test(ocrCategory)) category = 'VISION';
+      } else {
+        const domainText = `${docType} ${complaint} ${ocrFacility} ${ocrDoctor}`;
+        if (dentalPattern.test(domainText)) {
+          category = 'DENTAL';
+        } else if (visionPattern.test(domainText)) {
+          category = 'VISION';
+        }
+      }
+
+      // 2. Subcategory classification (independent of main category; strictly 3 subcategories or null)
+      let subcategory: 'LAB_REPORT' | 'PRESCRIPTION' | 'IMMUNIZATION' | null = null;
+      if (
+        docType === 'lab report' ||
+        docType === 'laboratory report' ||
+        selectedSub === 'lab report' ||
+        complaint === 'lab_report' ||
+        complaint === 'lab report' ||
+        source.includes('lab')
+      ) {
+        subcategory = 'LAB_REPORT';
+      } else if (
+        docType === 'prescription' ||
+        selectedSub === 'prescription' ||
+        source.includes('prescri') ||
+        complaint.startsWith('rx:') ||
+        complaint.startsWith('prescription')
+      ) {
+        subcategory = 'PRESCRIPTION';
+      } else if (
+        docType.includes('immun') ||
+        docType.includes('vaccin') ||
+        selectedSub.includes('immun') ||
+        selectedSub.includes('vaccin') ||
+        complaint === 'vaccination' ||
+        complaint === 'immunization' ||
+        source.includes('immun') ||
+        source.includes('vaccin')
+      ) {
+        subcategory = 'IMMUNIZATION';
+      }
+
+      return { category, subcategory };
     };
 
     // Strict subject-isolated mode (patient-first workflow with hierarchical categories)
@@ -1536,7 +1911,15 @@ export class FacilityAdminService {
               where: medWhere,
               orderBy: { createdAt: 'desc' },
               take: 100,
-              select: { id: true, title: true, sourceType: true, status: true, createdAt: true },
+              select: {
+                id: true,
+                title: true,
+                sourceType: true,
+                chiefComplaint: true,
+                clinicalNotes: true,
+                status: true,
+                createdAt: true,
+              },
             }),
             (this.prisma as any).laboratoryReport?.findMany
               ? (this.prisma as any).laboratoryReport.findMany({
@@ -1589,19 +1972,22 @@ export class FacilityAdminService {
           ]);
 
         const unified = [
-          ...medRecords.map((r) => ({
-            id: r.id,
-            title: r.title,
-            category: 'MEDICAL' as const,
-            subcategory: classifyMedicalSource(r.sourceType),
-            recordType: r.sourceType || 'MEDICAL_RECORD',
-            sourceType: r.sourceType || 'UPLOAD',
-            recordDate: r.createdAt.toISOString().split('T')[0],
-            status: r.status,
-            patientId: subjectId,
-            patientName: subjectName,
-            createdAt: r.createdAt.toISOString(),
-          })),
+          ...medRecords.map((r) => {
+            const cls = classifyMedicalRecordMetadata(r);
+            return {
+              id: r.id,
+              title: r.title,
+              category: cls.category,
+              subcategory: cls.subcategory,
+              recordType: r.sourceType || 'MEDICAL_RECORD',
+              sourceType: r.sourceType || 'UPLOAD',
+              recordDate: r.createdAt.toISOString().split('T')[0],
+              status: r.status,
+              patientId: subjectId,
+              patientName: subjectName,
+              createdAt: r.createdAt.toISOString(),
+            };
+          }),
           ...labReports.map((l: any) => ({
             id: `lab-${l.id}`,
             title: l.laboratoryName
@@ -1651,7 +2037,7 @@ export class FacilityAdminService {
               ? `${d.procedureName}${d.toothNumber ? ` (Tooth ${d.toothNumber})` : ''}`
               : 'Dental Record',
             category: 'DENTAL' as const,
-            subcategory: 'GENERAL' as const,
+            subcategory: null,
             recordType: 'DENTAL_RECORD',
             sourceType: 'DENTAL',
             recordDate: (d.treatmentDate || d.createdAt).toISOString().split('T')[0],
@@ -1664,7 +2050,7 @@ export class FacilityAdminService {
             id: `vis-${vr.id}`,
             title: vr.recommendations || vr.clinicalNotes || 'Vision Examination',
             category: 'VISION' as const,
-            subcategory: 'GENERAL' as const,
+            subcategory: null,
             recordType: 'VISION_RECORD',
             sourceType: 'VISION',
             recordDate: (vr.examinationDate || vr.createdAt).toISOString().split('T')[0],
@@ -1702,6 +2088,8 @@ export class FacilityAdminService {
               id: true,
               title: true,
               sourceType: true,
+              chiefComplaint: true,
+              clinicalNotes: true,
               status: true,
               createdAt: true,
             },
@@ -1735,24 +2123,27 @@ export class FacilityAdminService {
             : Promise.resolve([]),
         ]);
         const combined = [
-          ...medRecords.map((r) => ({
-            id: r.id,
-            title: r.title,
-            category: 'MEDICAL' as const,
-            subcategory: classifyMedicalSource(r.sourceType),
-            recordType: r.sourceType || 'PET_MEDICAL_RECORD',
-            sourceType: r.sourceType || 'UPLOAD',
-            recordDate: r.createdAt.toISOString().split('T')[0],
-            status: r.status,
-            patientId: pet.id,
-            patientName: pet.name,
-            createdAt: r.createdAt.toISOString(),
-          })),
+          ...medRecords.map((r) => {
+            const cls = classifyMedicalRecordMetadata(r);
+            return {
+              id: r.id,
+              title: r.title,
+              category: cls.category,
+              subcategory: cls.subcategory,
+              recordType: r.sourceType || 'PET_MEDICAL_RECORD',
+              sourceType: r.sourceType || 'UPLOAD',
+              recordDate: r.createdAt.toISOString().split('T')[0],
+              status: r.status,
+              patientId: pet.id,
+              patientName: pet.name,
+              createdAt: r.createdAt.toISOString(),
+            };
+          }),
           ...petClinicalRecords.map((pr: any) => ({
             id: `pcr-${pr.id}`,
             title: pr.diagnosis || 'Veterinary Clinical Record',
             category: 'MEDICAL' as const,
-            subcategory: 'GENERAL' as const,
+            subcategory: null,
             recordType: 'VETERINARY_CLINICAL',
             sourceType: pr.doctorName ? `Dr. ${pr.doctorName}` : 'VETERINARY_VISIT',
             recordDate: pr.createdAt.toISOString().split('T')[0],
@@ -1791,6 +2182,8 @@ export class FacilityAdminService {
         id: true,
         title: true,
         sourceType: true,
+        chiefComplaint: true,
+        clinicalNotes: true,
         status: true,
         patientProfileId: true,
         patientProfile: { select: { firstName: true, lastName: true } },
@@ -1798,23 +2191,521 @@ export class FacilityAdminService {
       },
     });
 
-    return records.map((r) => ({
-      id: r.id,
-      title: r.title,
-      category: 'MEDICAL' as const,
-      subcategory: classifyMedicalSource(r.sourceType),
-      recordType: r.sourceType || 'MEDICAL_RECORD',
-      sourceType: r.sourceType || 'UPLOAD',
-      recordDate: r.createdAt.toISOString().split('T')[0],
-      status: r.status,
-      patientId: r.patientProfileId,
-      patientName: this.patientDisplayName(r.patientProfile),
-      createdAt: r.createdAt.toISOString(),
-    }));
+    return records.map((r) => {
+      const cls = classifyMedicalRecordMetadata(r);
+      return {
+        id: r.id,
+        title: r.title,
+        category: cls.category,
+        subcategory: cls.subcategory,
+        recordType: r.sourceType || 'MEDICAL_RECORD',
+        sourceType: r.sourceType || 'UPLOAD',
+        recordDate: r.createdAt.toISOString().split('T')[0],
+        status: r.status,
+        patientId: r.patientProfileId,
+        patientName: this.patientDisplayName(r.patientProfile),
+        createdAt: r.createdAt.toISOString(),
+      };
+    });
+  }
+
+  private buildAttachmentStreamUrl(
+    attachmentId: string,
+    subjectType: 'MAIN_PATIENT' | 'FAMILY_MEMBER' | 'PET',
+    subjectId: string,
+  ): string {
+    return `/api/v1/facility-admin/health-records/attachments/${encodeURIComponent(attachmentId)}?subjectType=${encodeURIComponent(subjectType)}&subjectId=${encodeURIComponent(subjectId)}`;
+  }
+
+  private getFileContentType(filename: string, fallbackMime?: string | null): string {
+    const ext = path.extname(filename).toLowerCase();
+    if (ext === '.pdf') return 'application/pdf';
+    if (ext === '.png') return 'image/png';
+    if (ext === '.webp') return 'image/webp';
+    if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+    return fallbackMime || 'application/octet-stream';
+  }
+
+  async getHealthRecordAttachmentFile(
+    userId: string,
+    attachmentId: string,
+    subjectType: 'MAIN_PATIENT' | 'FAMILY_MEMBER' | 'PET',
+    subjectId: string,
+  ): Promise<{ buffer: Buffer; contentType: string; fileName: string }> {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'HEALTH_RECORDS');
+    const scopedPatientIds = await this.getScopedPatientIds(facility.id);
+    if (scopedPatientIds.length === 0) {
+      throw new NotFoundException('Attachment not found for this facility');
+    }
+
+    const att = (this.prisma as any).medicalAttachment?.findFirst
+      ? await (this.prisma as any).medicalAttachment.findFirst({
+          where: { id: attachmentId, isDeleted: false },
+          include: {
+            medicalRecord: { select: { id: true, patientProfileId: true, familyMemberId: true, petId: true, isDeleted: true } },
+          },
+        })
+      : null;
+
+    if (!att) {
+      throw new NotFoundException('Attachment not found');
+    }
+
+    // Strict facility + subject isolation check
+    if (subjectType === 'MAIN_PATIENT') {
+      if (!scopedPatientIds.includes(subjectId)) {
+        throw new NotFoundException('Patient is not associated with your assigned facility');
+      }
+      if (att.patientProfileId !== subjectId || att.familyMemberId || att.medicalRecord?.petId) {
+        throw new NotFoundException('Attachment does not belong to the selected patient');
+      }
+    } else if (subjectType === 'FAMILY_MEMBER') {
+      const fm = (this.prisma as any).familyMember?.findFirst
+        ? await (this.prisma as any).familyMember.findFirst({
+            where: { id: subjectId, patientProfileId: { in: scopedPatientIds } },
+            select: { id: true },
+          })
+        : null;
+      if (!fm || att.familyMemberId !== fm.id) {
+        throw new NotFoundException('Attachment does not belong to the selected family member');
+      }
+    } else {
+      const owners = await this.prisma.patientProfile.findMany({
+        where: { id: { in: scopedPatientIds } },
+        select: { userId: true },
+      });
+      const pet = (this.prisma as any).pet?.findFirst
+        ? await (this.prisma as any).pet.findFirst({
+            where: { id: subjectId, ownerUserId: { in: owners.map((o) => o.userId) }, isDeleted: false },
+            select: { id: true },
+          })
+        : null;
+      if (!pet || att.medicalRecord?.petId !== pet.id) {
+        throw new NotFoundException('Attachment does not belong to the selected pet');
+      }
+    }
+
+    const rawKey = String(att.storageKey || att.fileName || '').trim();
+    const safeName = path.basename(rawKey);
+    if (!safeName || !/^[a-zA-Z0-9._-]+\.(pdf|jpg|jpeg|png|webp)$/i.test(safeName)) {
+      throw new NotFoundException('Attachment file format is unsupported or unavailable');
+    }
+
+    const attachmentsDir = path.resolve(process.cwd(), 'data', 'uploads', 'attachments');
+    const fullPath = path.join(attachmentsDir, safeName);
+    if (!fullPath.startsWith(attachmentsDir + path.sep)) {
+      throw new NotFoundException('Attachment unavailable');
+    }
+
+    try {
+      const buffer = await fs.readFile(fullPath);
+      return {
+        buffer,
+        contentType: this.getFileContentType(safeName, att.mimeType),
+        fileName: att.originalName || safeName,
+      };
+    } catch {
+      throw new NotFoundException('Attachment file not found on storage');
+    }
+  }
+
+  async getHealthRecordDetail(
+    userId: string,
+    recordId: string,
+    subjectType: 'MAIN_PATIENT' | 'FAMILY_MEMBER' | 'PET',
+    subjectId: string,
+  ) {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'HEALTH_RECORDS');
+    const scopedPatientIds = await this.getScopedPatientIds(facility.id);
+    if (scopedPatientIds.length === 0) {
+      throw new NotFoundException('Record not found for this facility');
+    }
+
+    // Validate subject belongs to facility
+    if (subjectType === 'MAIN_PATIENT') {
+      if (!scopedPatientIds.includes(subjectId)) {
+        throw new NotFoundException('Patient is not associated with your assigned facility');
+      }
+    } else if (subjectType === 'FAMILY_MEMBER') {
+      const fm = (this.prisma as any).familyMember?.findFirst
+        ? await (this.prisma as any).familyMember.findFirst({
+            where: { id: subjectId, patientProfileId: { in: scopedPatientIds } },
+            select: { id: true },
+          })
+        : null;
+      if (!fm) throw new NotFoundException('Family member is not associated with your assigned facility');
+    } else {
+      const owners = await this.prisma.patientProfile.findMany({
+        where: { id: { in: scopedPatientIds } },
+        select: { userId: true },
+      });
+      const pet = (this.prisma as any).pet?.findFirst
+        ? await (this.prisma as any).pet.findFirst({
+            where: { id: subjectId, ownerUserId: { in: owners.map((o) => o.userId) }, isDeleted: false },
+            select: { id: true },
+          })
+        : null;
+      if (!pet) throw new NotFoundException('Pet is not associated with your assigned facility');
+    }
+
+    const mapAttachments = (atts: any[] = []) =>
+      atts.map((a) => ({
+        id: a.id,
+        fileName: a.originalName || a.fileName || 'Document',
+        mimeType: a.mimeType || 'application/octet-stream',
+        url: this.buildAttachmentStreamUrl(a.id, subjectType, subjectId),
+      }));
+
+    if (recordId.startsWith('rx-')) {
+      const realId = recordId.slice(3);
+      const rx = (this.prisma as any).prescription?.findFirst
+        ? await (this.prisma as any).prescription.findFirst({
+            where: {
+              id: realId,
+              ...(subjectType === 'MAIN_PATIENT'
+                ? { patientProfileId: subjectId, familyMemberId: null }
+                : { familyMemberId: subjectId }),
+            },
+            include: {
+              doctorProfile: { select: { fullName: true } },
+              items: true,
+            },
+          })
+        : null;
+      if (!rx) throw new NotFoundException('Prescription not found');
+      return {
+        id: recordId,
+        title: rx.title || rx.diagnosis || 'Prescription',
+        category: 'MEDICAL',
+        subcategory: 'PRESCRIPTION',
+        status: rx.status || 'ACTIVE',
+        recordDate: (rx.prescribedAt || rx.createdAt).toISOString().split('T')[0],
+        sourceType: 'PRESCRIPTION',
+        attachments: [],
+        ocrText: null,
+        structuredContent: {
+          attendingDoctor: rx.doctorProfile?.fullName || null,
+          documentedDiagnosis: rx.diagnosis || null,
+          clinicalNotes: rx.notes || null,
+          followUpInstructions: rx.followUpInstructions || null,
+          medications: (rx.items || []).map((it: any) => ({
+            name: it.medicationName || it.name || 'Medication',
+            dosage: it.dosage || it.strength || null,
+            frequency: it.frequency || null,
+            duration: it.duration || null,
+            instructions: it.instructions || null,
+          })),
+        },
+      };
+    }
+
+    if (recordId.startsWith('lab-')) {
+      const realId = recordId.slice(4);
+      const lab = (this.prisma as any).laboratoryReport?.findFirst
+        ? await (this.prisma as any).laboratoryReport.findFirst({
+            where: {
+              id: realId,
+              ...(subjectType === 'MAIN_PATIENT'
+                ? { patientProfileId: subjectId, familyMemberId: null }
+                : { familyMemberId: subjectId }),
+            },
+            include: { attachment: true, testItems: true },
+          })
+        : null;
+      if (!lab) throw new NotFoundException('Laboratory report not found');
+      return {
+        id: recordId,
+        title: lab.laboratoryName
+          ? `${lab.laboratoryName}${lab.specimenType ? ` — ${lab.specimenType}` : ''}`
+          : 'Laboratory Report',
+        category: 'MEDICAL',
+        subcategory: 'LAB_REPORT',
+        status: lab.status || 'FINAL',
+        recordDate: (lab.reportedDate || lab.createdAt).toISOString().split('T')[0],
+        sourceType: lab.sourceType || 'LABORATORY',
+        attachments: lab.attachment && !lab.attachment.isDeleted ? mapAttachments([lab.attachment]) : [],
+        ocrText: null,
+        structuredContent: {
+          facilityName: lab.laboratoryName || null,
+          specimenType: lab.specimenType || null,
+          clinicalNotes: lab.overallNotes || null,
+          laboratoryInvestigations: (lab.testItems || []).map((t: any) => ({
+            testName: t.testName,
+            value: t.textValue || (t.numericValue != null ? String(t.numericValue) : null),
+            unit: t.unit || null,
+            referenceRange: t.referenceRange || null,
+          })),
+        },
+      };
+    }
+
+    if (recordId.startsWith('vac-')) {
+      const realId = recordId.slice(4);
+      const vac = (this.prisma as any).vaccinationRecord?.findFirst
+        ? await (this.prisma as any).vaccinationRecord.findFirst({
+            where: {
+              id: realId,
+              isDeleted: false,
+              ...(subjectType === 'MAIN_PATIENT'
+                ? { patientProfileId: subjectId, familyMemberId: null }
+                : { familyMemberId: subjectId }),
+            },
+            include: { vaccine: { select: { name: true } } },
+          })
+        : null;
+      if (!vac) throw new NotFoundException('Vaccination record not found');
+      return {
+        id: recordId,
+        title: vac.vaccine?.name ? `${vac.vaccine.name} (Dose ${vac.doseNumber || 1})` : 'Immunization',
+        category: 'MEDICAL',
+        subcategory: 'IMMUNIZATION',
+        status: vac.status || 'COMPLETED',
+        recordDate: (vac.administeredDate || vac.createdAt).toISOString().split('T')[0],
+        sourceType: vac.facilityName || 'IMMUNIZATION',
+        attachments: [],
+        ocrText: null,
+        structuredContent: {
+          vaccineName: vac.vaccine?.name || null,
+          doseNumber: vac.doseNumber || null,
+          facilityName: vac.facilityName || null,
+          administeredBy: vac.administeredBy || null,
+          batchNumber: vac.batchNumber || null,
+          clinicalNotes: vac.notes || null,
+        },
+      };
+    }
+
+    if (recordId.startsWith('den-')) {
+      const realId = recordId.slice(4);
+      const d = (this.prisma as any).dentalRecord?.findFirst
+        ? await (this.prisma as any).dentalRecord.findFirst({
+            where: {
+              id: realId,
+              isArchived: false,
+              ...(subjectType === 'MAIN_PATIENT'
+                ? { patientProfileId: subjectId, familyMemberId: null }
+                : { familyMemberId: subjectId }),
+            },
+            include: { attachments: { where: { isDeleted: false } } },
+          })
+        : null;
+      if (!d) throw new NotFoundException('Dental record not found');
+      return {
+        id: recordId,
+        title: d.procedureName ? `${d.procedureName}${d.toothNumber ? ` (Tooth ${d.toothNumber})` : ''}` : 'Dental Record',
+        category: 'DENTAL',
+        subcategory: null,
+        status: d.status || 'COMPLETED',
+        recordDate: (d.treatmentDate || d.createdAt).toISOString().split('T')[0],
+        sourceType: 'DENTAL',
+        attachments: mapAttachments(d.attachments),
+        ocrText: null,
+        structuredContent: {
+          procedureName: d.procedureName || null,
+          toothNumber: d.toothNumber || null,
+          toothSurface: d.toothSurface || null,
+          clinicalNotes: d.clinicalFindings || null,
+        },
+      };
+    }
+
+    if (recordId.startsWith('vis-')) {
+      const realId = recordId.slice(4);
+      const vr = (this.prisma as any).visionRecord?.findFirst
+        ? await (this.prisma as any).visionRecord.findFirst({
+            where: {
+              id: realId,
+              isArchived: false,
+              ...(subjectType === 'MAIN_PATIENT'
+                ? { patientProfileId: subjectId, familyMemberId: null }
+                : { familyMemberId: subjectId }),
+            },
+            include: { attachments: { where: { isDeleted: false } } },
+          })
+        : null;
+      if (!vr) throw new NotFoundException('Vision record not found');
+      return {
+        id: recordId,
+        title: vr.recommendations || vr.clinicalNotes || 'Vision Examination',
+        category: 'VISION',
+        subcategory: null,
+        status: vr.status || 'FINAL',
+        recordDate: (vr.examinationDate || vr.createdAt).toISOString().split('T')[0],
+        sourceType: 'VISION',
+        attachments: mapAttachments(vr.attachments),
+        ocrText: null,
+        structuredContent: {
+          clinicalNotes: vr.clinicalNotes || null,
+          recommendations: vr.recommendations || null,
+          rightEyeOd: {
+            sphere: vr.odSphere ?? null,
+            cylinder: vr.odCylinder ?? null,
+            axis: vr.odAxis ?? null,
+            visualAcuity: vr.odVisualAcuity || null,
+          },
+          leftEyeOs: {
+            sphere: vr.osSphere ?? null,
+            cylinder: vr.osCylinder ?? null,
+            axis: vr.osAxis ?? null,
+            visualAcuity: vr.osVisualAcuity || null,
+          },
+        },
+      };
+    }
+
+    if (recordId.startsWith('pcr-')) {
+      const realId = recordId.slice(4);
+      const pr = (this.prisma as any).petClinicalRecord?.findFirst
+        ? await (this.prisma as any).petClinicalRecord.findFirst({
+            where: { id: realId, petId: subjectId },
+          })
+        : null;
+      if (!pr) throw new NotFoundException('Pet clinical record not found');
+      return {
+        id: recordId,
+        title: pr.diagnosis || 'Veterinary Clinical Record',
+        category: 'MEDICAL',
+        subcategory: null,
+        status: 'FINAL',
+        recordDate: pr.createdAt.toISOString().split('T')[0],
+        sourceType: pr.doctorName ? `Dr. ${pr.doctorName}` : 'VETERINARY_VISIT',
+        attachments: [],
+        ocrText: null,
+        structuredContent: {
+          attendingDoctor: pr.doctorName || null,
+          documentedDiagnosis: pr.diagnosis || null,
+          treatmentPlan: pr.treatmentPlan || null,
+          clinicalNotes: pr.notes || null,
+          vitals: {
+            weightKg: pr.weightKg ?? null,
+            temperatureC: pr.temperatureC ?? null,
+          },
+        },
+      };
+    }
+
+    if (recordId.startsWith('pvac-')) {
+      const realId = recordId.slice(5);
+      const pv = (this.prisma as any).petVaccination?.findFirst
+        ? await (this.prisma as any).petVaccination.findFirst({
+            where: { id: realId, petId: subjectId },
+          })
+        : null;
+      if (!pv) throw new NotFoundException('Pet vaccination record not found');
+      return {
+        id: recordId,
+        title: pv.vaccineName || 'Pet Immunization',
+        category: 'MEDICAL',
+        subcategory: 'IMMUNIZATION',
+        status: 'COMPLETED',
+        recordDate: pv.administeredDate || pv.createdAt.toISOString().split('T')[0],
+        sourceType: pv.clinicName || 'VETERINARY_IMMUNIZATION',
+        attachments: [],
+        ocrText: null,
+        structuredContent: {
+          vaccineName: pv.vaccineName || null,
+          facilityName: pv.clinicName || null,
+          veterinarian: pv.veterinarian || null,
+          dose: pv.dose || null,
+          batchNumber: pv.batchNumber || null,
+          clinicalNotes: pv.notes || null,
+        },
+      };
+    }
+
+    // Default: MedicalRecord (UUID)
+    const mrWhere: Record<string, any> = { id: recordId, isDeleted: false };
+    if (subjectType === 'MAIN_PATIENT') {
+      mrWhere.patientProfileId = subjectId;
+      mrWhere.familyMemberId = null;
+      mrWhere.petId = null;
+    } else if (subjectType === 'FAMILY_MEMBER') {
+      mrWhere.familyMemberId = subjectId;
+      mrWhere.petId = null;
+    } else {
+      mrWhere.petId = subjectId;
+    }
+
+    const mr = await this.prisma.medicalRecord.findFirst({
+      where: mrWhere,
+      include: {
+        attachments: { where: { isDeleted: false }, orderBy: { createdAt: 'desc' } },
+      },
+    });
+    if (!mr) throw new NotFoundException('Health record not found');
+
+    let parsedOcr: Record<string, any> | null = null;
+    if (mr.clinicalNotes && typeof mr.clinicalNotes === 'string' && mr.clinicalNotes.trim().startsWith('{')) {
+      try {
+        const obj = JSON.parse(mr.clinicalNotes.trim());
+        if (obj && typeof obj === 'object') parsedOcr = obj;
+      } catch {
+        parsedOcr = null;
+      }
+    }
+
+    const docType = String(parsedOcr?.documentType || '').trim().toLowerCase();
+    const selectedSub = String(parsedOcr?.selectedSubCategory || '').trim().toLowerCase();
+    const ocrCategory = String(parsedOcr?.category || parsedOcr?.domain || '').trim().toLowerCase();
+    const ocrFacility = String(parsedOcr?.facilityName || '').trim().toLowerCase();
+    const ocrDoctor = String(parsedOcr?.attendingDoctor || '').trim().toLowerCase();
+    const complaint = String(mr.chiefComplaint || '').trim().toLowerCase();
+    const source = String(mr.sourceType || '').trim().toLowerCase();
+    const dentalPattern = /\b(dental|dentist|tooth|teeth|oral|orthodont\w*|bitewing|prophylaxis|periodont\w*|caries|endodont\w*|dds|dmd)\b/i;
+    const visionPattern = /\b(vision|optom\w*|orthopt\w*|ophthalm\w*|retinal|optical|eye\s*(?:&|and)\s*vision|eye\s+care|eye\s+exam\w*|visual\s+acuity|od)\b/i;
+    let category: 'MEDICAL' | 'DENTAL' | 'VISION' = 'MEDICAL';
+    if (ocrCategory) {
+      if (dentalPattern.test(ocrCategory)) category = 'DENTAL';
+      else if (visionPattern.test(ocrCategory)) category = 'VISION';
+    } else {
+      const domainText = `${docType} ${complaint} ${ocrFacility} ${ocrDoctor}`;
+      if (dentalPattern.test(domainText)) category = 'DENTAL';
+      else if (visionPattern.test(domainText)) category = 'VISION';
+    }
+    let subcategory: 'LAB_REPORT' | 'PRESCRIPTION' | 'IMMUNIZATION' | null = null;
+    if (docType === 'lab report' || docType === 'laboratory report' || selectedSub === 'lab report' || complaint === 'lab_report' || complaint === 'lab report' || source.includes('lab')) {
+      subcategory = 'LAB_REPORT';
+    } else if (docType === 'prescription' || selectedSub === 'prescription' || source.includes('prescri') || complaint.startsWith('rx:') || complaint.startsWith('prescription')) {
+      subcategory = 'PRESCRIPTION';
+    } else if (docType.includes('immun') || docType.includes('vaccin') || selectedSub.includes('immun') || selectedSub.includes('vaccin') || complaint === 'vaccination' || complaint === 'immunization' || source.includes('immun') || source.includes('vaccin')) {
+      subcategory = 'IMMUNIZATION';
+    }
+
+    return {
+      id: mr.id,
+      title: mr.title,
+      category,
+      subcategory,
+      status: mr.status,
+      recordDate: mr.createdAt.toISOString().split('T')[0],
+      sourceType: mr.sourceType || 'UPLOAD',
+      attachments: mapAttachments(mr.attachments),
+      ocrText: parsedOcr ? null : mr.clinicalNotes || null,
+      structuredContent: parsedOcr
+        ? {
+            ...parsedOcr,
+            chiefComplaint: mr.chiefComplaint || null,
+            treatmentPlan: mr.treatmentPlan || null,
+            followUpInstructions: mr.followUpInstructions || null,
+          }
+        : mr.chiefComplaint || mr.treatmentPlan || mr.followUpInstructions
+        ? {
+            chiefComplaint: mr.chiefComplaint || null,
+            treatmentPlan: mr.treatmentPlan || null,
+            followUpInstructions: mr.followUpInstructions || null,
+          }
+        : null,
+    };
   }
 
   async getConsultations(userId: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'CONSULTATIONS');
     const mappedDoctorIds = await this.getMappedDoctorIds(facility.id);
     const items = await this.prisma.appointment.findMany({
       where: this.buildFacilityAppointmentWhere(facility.id, mappedDoctorIds),
@@ -1841,7 +2732,9 @@ export class FacilityAdminService {
   }
 
   async getPrescriptions(userId: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'PRESCRIPTIONS');
     const mapped = await this.prisma.doctorFacility.findMany({
       where: { facilityId: facility.id, isActive: true },
       select: { doctorId: true },
@@ -1881,13 +2774,47 @@ export class FacilityAdminService {
     }));
   }
 
+  private mapOwnFacilityResponse(facility: any) {
+    return {
+      id: facility.id,
+      name: facility.name,
+      legalName: facility.legalName || null,
+      facilityCode: facility.facilityCode,
+      registrationNumber: facility.registrationNumber || null,
+      facilityType: facility.facilityType,
+      ownershipType: facility.ownershipType,
+      buildingName: facility.buildingName || null,
+      streetAddress: facility.streetAddress || '',
+      city: facility.city || '',
+      district: facility.district || null,
+      state: facility.state || '',
+      country: facility.country || '',
+      pinCode: facility.pinCode || null,
+      latitude: facility.latitude ?? null,
+      longitude: facility.longitude ?? null,
+      timezone: facility.timezone || 'UTC',
+      billingCurrency: facility.billingCurrency || 'USD',
+      phone: facility.phone || '',
+      emergencyPhone: facility.emergencyPhone || null,
+      email: facility.email || null,
+      website: facility.website || null,
+      profilePhotoUrl: this.buildFacilityLogoUrl(facility.profilePhotoUrl),
+      verificationStatus: facility.verificationStatus,
+      updatedAt: facility.updatedAt instanceof Date ? facility.updatedAt.toISOString() : facility.updatedAt || null,
+    };
+  }
+
   async getOwnFacility(userId: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
-    return facility;
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'FACILITY_MANAGEMENT');
+    return this.mapOwnFacilityResponse(facility);
   }
 
   async updateOwnFacility(userId: string, body: Record<string, any>) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'FACILITY_MANAGEMENT');
 
     const blockedFields = [
       'id',
@@ -1899,6 +2826,7 @@ export class FacilityAdminService {
       'verifiedAt',
       'isDeleted',
       'deletedAt',
+      'profilePhotoUrl',
     ];
     for (const f of blockedFields) {
       if (body[f] !== undefined) {
@@ -1910,6 +2838,7 @@ export class FacilityAdminService {
     const stringFields = [
       'name',
       'legalName',
+      'registrationNumber',
       'facilityType',
       'ownershipType',
       'buildingName',
@@ -1925,7 +2854,6 @@ export class FacilityAdminService {
       'emergencyPhone',
       'email',
       'website',
-      'profilePhotoUrl',
     ];
     for (const key of stringFields) {
       if (body[key] !== undefined) {
@@ -1935,6 +2863,46 @@ export class FacilityAdminService {
     }
     if (allowed.name === null) {
       throw new BadRequestException('Facility name cannot be empty');
+    }
+    if (allowed.registrationNumber === null) {
+      throw new BadRequestException('Registration number cannot be empty');
+    }
+    if (allowed.phone === null) {
+      throw new BadRequestException('Facility phone cannot be empty');
+    }
+    if (body.latitude !== undefined) {
+      const raw = String(body.latitude ?? '').trim();
+      if (!raw) {
+        allowed.latitude = null;
+      } else {
+        const num = Number(raw);
+        if (!Number.isFinite(num) || num < -90 || num > 90) {
+          throw new BadRequestException('Latitude must be a valid number between -90 and 90.');
+        }
+        allowed.latitude = num;
+      }
+    }
+    if (body.longitude !== undefined) {
+      const raw = String(body.longitude ?? '').trim();
+      if (!raw) {
+        allowed.longitude = null;
+      } else {
+        const num = Number(raw);
+        if (!Number.isFinite(num) || num < -180 || num > 180) {
+          throw new BadRequestException('Longitude must be a valid number between -180 and 180.');
+        }
+        allowed.longitude = num;
+      }
+    }
+
+    if (allowed.registrationNumber && allowed.registrationNumber !== facility.registrationNumber) {
+      const conflict = await this.prisma.facility.findUnique({
+        where: { registrationNumber: allowed.registrationNumber },
+        select: { id: true },
+      });
+      if (conflict && conflict.id !== facility.id) {
+        throw new BadRequestException('Another facility is already registered with this registration number.');
+      }
     }
 
     const updated = await this.prisma.facility.update({
@@ -1951,7 +2919,787 @@ export class FacilityAdminService {
       },
     });
 
-    return updated;
+    return this.mapOwnFacilityResponse(updated);
+  }
+
+  async uploadFacilityLogo(
+    userId: string,
+    file?: { originalname?: string; mimetype?: string; size?: number; buffer?: Buffer },
+  ) {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'FACILITY_MANAGEMENT');
+    if (!file?.buffer || file.buffer.length === 0) {
+      throw new BadRequestException('Please select a logo image file to upload.');
+    }
+    if (file.buffer.length > 5 * 1024 * 1024) {
+      throw new BadRequestException('Facility logo must be 5 MB or smaller.');
+    }
+    const detected = this.detectAllowedImageType(file.buffer, file.mimetype, file.originalname);
+    if (!detected) {
+      throw new BadRequestException('Unsupported image format. Allowed: JPG, JPEG, PNG, WebP.');
+    }
+
+    const logoDir = this.getFacilityLogoDir();
+    await fs.mkdir(logoDir, { recursive: true });
+    const safeName = `facility-logo-${facility.id}-${randomUUID()}.${detected.ext}`;
+    const fullPath = path.join(logoDir, safeName);
+    if (!fullPath.startsWith(logoDir + path.sep)) {
+      throw new BadRequestException('Invalid logo storage path.');
+    }
+
+    await fs.writeFile(fullPath, file.buffer);
+    const oldRaw = String(facility.profilePhotoUrl || '');
+    const oldFile = oldRaw.includes('facility-logo-') ? path.basename(oldRaw) : '';
+
+    try {
+      await this.prisma.facility.update({
+        where: { id: facility.id },
+        data: { profilePhotoUrl: safeName },
+      });
+    } catch (err) {
+      await fs.unlink(fullPath).catch(() => undefined);
+      throw err;
+    }
+
+    if (oldFile && oldFile.startsWith('facility-logo-')) {
+      const oldPath = path.join(logoDir, oldFile);
+      if (oldPath.startsWith(logoDir + path.sep)) {
+        await fs.unlink(oldPath).catch(() => undefined);
+      }
+    }
+
+    await this.prisma.facilityAuditLog.create({
+      data: {
+        facilityId: facility.id,
+        action: 'FACILITY_LOGO_UPDATED',
+        performedBy: userId,
+        details: 'Updated facility logo',
+      },
+    });
+
+    return {
+      profilePhotoUrl: '/api/v1/facility-admin/facility/logo',
+    };
+  }
+
+  async getFacilityLogoFile(userId: string): Promise<{ buffer: Buffer; contentType: string }> {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'FACILITY_MANAGEMENT');
+    const raw = String(facility.profilePhotoUrl || '').trim();
+    if (!raw || !raw.includes('facility-logo-')) {
+      throw new NotFoundException('Facility logo not found');
+    }
+    const safeName = this.sanitizePhotoFilename(raw);
+    const logoDir = this.getFacilityLogoDir();
+    const fullPath = path.join(logoDir, safeName);
+    if (!fullPath.startsWith(logoDir + path.sep)) {
+      throw new NotFoundException('Facility logo unavailable');
+    }
+    try {
+      const buffer = await fs.readFile(fullPath);
+      return { buffer, contentType: this.getImageContentType(safeName) };
+    } catch {
+      throw new NotFoundException('Facility logo file not found');
+    }
+  }
+
+  // ─── Facility Images Gallery ──────────────────────────────────────────────
+
+  private getFacilityGalleryDir(): string {
+    return path.resolve(process.cwd(), 'data', 'uploads', 'facilities', 'gallery');
+  }
+
+  private detectAllowedImageType(
+    buffer: Buffer,
+    mimeType?: string,
+    originalName?: string,
+  ): { ext: string; contentType: string } | null {
+    const ext = path.extname(originalName || '').toLowerCase();
+    const mime = String(mimeType || '').toLowerCase().trim();
+
+    const isJpegMagic =
+      buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+    const isPngMagic =
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a;
+    const isWebpMagic =
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+    if (isJpegMagic && (mime === 'image/jpeg' || mime === 'image/jpg' || ext === '.jpg' || ext === '.jpeg')) {
+      return { ext: 'jpg', contentType: 'image/jpeg' };
+    }
+    if (isPngMagic && (mime === 'image/png' || ext === '.png')) {
+      return { ext: 'png', contentType: 'image/png' };
+    }
+    if (isWebpMagic && (mime === 'image/webp' || ext === '.webp')) {
+      return { ext: 'webp', contentType: 'image/webp' };
+    }
+    return null;
+  }
+
+  private mapFacilityImageResponse(img: any) {
+    return {
+      id: img.id,
+      originalName: img.originalName || 'Facility Image',
+      mimeType: img.mimeType,
+      sizeBytes: img.sizeBytes,
+      caption: img.caption || null,
+      sortOrder: img.sortOrder ?? 0,
+      createdAt: img.createdAt instanceof Date ? img.createdAt.toISOString() : String(img.createdAt || ''),
+      url: `/api/v1/facility-admin/facility/images/${encodeURIComponent(img.id)}/file`,
+    };
+  }
+
+  async getFacilityImages(userId: string) {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'FACILITY_MANAGEMENT');
+    const rows = await (this.prisma as any).facilityImage.findMany({
+      where: { facilityId: facility.id, isDeleted: false },
+      orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+    });
+    return rows.map((img: any) => this.mapFacilityImageResponse(img));
+  }
+
+  async uploadFacilityImages(
+    userId: string,
+    files: Array<{ originalname?: string; mimetype?: string; size?: number; buffer?: Buffer }>,
+    caption?: string,
+  ) {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'FACILITY_MANAGEMENT');
+    if (!Array.isArray(files) || files.length === 0) {
+      throw new BadRequestException('Please select at least one image to upload.');
+    }
+
+    const maxSizeBytes = 5 * 1024 * 1024;
+    const cleanCaption = caption && caption.trim() ? caption.trim().slice(0, 200) : null;
+    const galleryDir = this.getFacilityGalleryDir();
+    await fs.mkdir(galleryDir, { recursive: true });
+
+    const existingAgg = await (this.prisma as any).facilityImage.aggregate({
+      where: { facilityId: facility.id, isDeleted: false },
+      _max: { sortOrder: true },
+    });
+    let nextSort = (existingAgg?._max?.sortOrder ?? -1) + 1;
+
+    const uploaded: any[] = [];
+    const failed: Array<{ fileName: string; reason: string }> = [];
+
+    for (const file of files) {
+      const fileName = String(file?.originalname || 'image').slice(0, 180);
+      try {
+        if (!file?.buffer || file.buffer.length === 0) {
+          failed.push({ fileName, reason: 'Empty file.' });
+          continue;
+        }
+        if (file.buffer.length > maxSizeBytes) {
+          failed.push({ fileName, reason: 'File exceeds the 5 MB limit.' });
+          continue;
+        }
+        const detected = this.detectAllowedImageType(file.buffer, file.mimetype, fileName);
+        if (!detected) {
+          failed.push({
+            fileName,
+            reason: 'Unsupported or invalid image format. Allowed: JPG, JPEG, PNG, WebP.',
+          });
+          continue;
+        }
+
+        const safeFileName = `facility-${facility.id}-${randomUUID()}.${detected.ext}`;
+        const fullPath = path.join(galleryDir, safeFileName);
+        if (!fullPath.startsWith(galleryDir + path.sep)) {
+          failed.push({ fileName, reason: 'Invalid storage path.' });
+          continue;
+        }
+
+        await fs.writeFile(fullPath, file.buffer);
+        try {
+          const created = await (this.prisma as any).facilityImage.create({
+            data: {
+              facilityId: facility.id,
+              storageKey: safeFileName,
+              originalName: path.basename(fileName),
+              mimeType: detected.contentType,
+              sizeBytes: file.buffer.length,
+              caption: cleanCaption,
+              sortOrder: nextSort++,
+              uploadedBy: userId,
+            },
+          });
+          uploaded.push(this.mapFacilityImageResponse(created));
+        } catch (dbErr) {
+          await fs.unlink(fullPath).catch(() => undefined);
+          throw dbErr;
+        }
+      } catch {
+        failed.push({ fileName, reason: 'Failed to save image.' });
+      }
+    }
+
+    if (uploaded.length > 0) {
+      await this.prisma.facilityAuditLog.create({
+        data: {
+          facilityId: facility.id,
+          action: 'FACILITY_IMAGES_UPLOADED',
+          performedBy: userId,
+          details: `Uploaded ${uploaded.length} gallery image(s)` + (failed.length ? ` (${failed.length} failed)` : ''),
+        },
+      });
+    }
+
+    return { uploaded, failed };
+  }
+
+  async getFacilityImageFile(
+    userId: string,
+    imageId: string,
+  ): Promise<{ buffer: Buffer; contentType: string }> {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'FACILITY_MANAGEMENT');
+    const img = await (this.prisma as any).facilityImage.findFirst({
+      where: { id: imageId, facilityId: facility.id, isDeleted: false },
+    });
+    if (!img) {
+      throw new NotFoundException('Facility image not found');
+    }
+
+    const safeName = this.sanitizePhotoFilename(img.storageKey);
+    const galleryDir = this.getFacilityGalleryDir();
+    const fullPath = path.join(galleryDir, safeName);
+    if (!fullPath.startsWith(galleryDir + path.sep)) {
+      throw new NotFoundException('Facility image unavailable');
+    }
+
+    try {
+      const buffer = await fs.readFile(fullPath);
+      return {
+        buffer,
+        contentType: img.mimeType || this.getImageContentType(safeName),
+      };
+    } catch {
+      throw new NotFoundException('Facility image file not found');
+    }
+  }
+
+  async deleteFacilityImage(userId: string, imageId: string) {
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'FACILITY_MANAGEMENT');
+    const img = await (this.prisma as any).facilityImage.findFirst({
+      where: { id: imageId, facilityId: facility.id, isDeleted: false },
+    });
+    if (!img) {
+      throw new NotFoundException('Facility image not found');
+    }
+
+    await (this.prisma as any).facilityImage.update({
+      where: { id: img.id },
+      data: { isDeleted: true },
+    });
+
+    const safeName = path.basename(String(img.storageKey || ''));
+    if (safeName) {
+      const galleryDir = this.getFacilityGalleryDir();
+      const fullPath = path.join(galleryDir, safeName);
+      if (fullPath.startsWith(galleryDir + path.sep)) {
+        await fs.unlink(fullPath).catch(() => undefined);
+      }
+    }
+
+    await this.prisma.facilityAuditLog.create({
+      data: {
+        facilityId: facility.id,
+        action: 'FACILITY_IMAGE_DELETED',
+        performedBy: userId,
+        details: `Deleted gallery image ${img.id}`,
+      },
+    });
+
+    return { success: true, id: img.id };
+  }
+
+  // ─── Facility Role Management (MAIN_FACILITY_ADMIN only) ──────────────────
+
+  private assertMainFacilityAdmin(facilityRole?: string) {
+    if (facilityRole !== 'MAIN_FACILITY_ADMIN') {
+      throw new ForbiddenException(
+        'Only Main Facility Admin accounts can view or add facility role accounts.',
+      );
+    }
+  }
+
+  async listMyFacilityMembers(userId: string) {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+    if (!this.facilityService) {
+      throw new BadRequestException('Facility membership service is unavailable.');
+    }
+    return this.facilityService.listFacilityMembers(facility.id);
+  }
+
+  async addMyFacilityMember(
+    userId: string,
+    dto: AddFacilityMemberDto,
+    file?: { originalname?: string; mimetype?: string; size?: number; buffer?: Buffer },
+  ) {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+    if (!this.facilityService) {
+      throw new BadRequestException('Facility membership service is unavailable.');
+    }
+    // Never trust a client-supplied facilityId; always use server-resolved facility.id
+    return this.facilityService.addFacilityMember(facility.id, dto, userId, file);
+  }
+
+  // ─── Role-Based Access Control (MAIN_FACILITY_ADMIN only) ─────────────────
+
+  async getRbacMembers(userId: string) {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+
+    const rows = await (this.prisma as any).facilityMembership.findMany({
+      where: {
+        facilityId: facility.id,
+        isActive: true,
+        facilityRole: 'FACILITY_MANAGER',
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            status: true,
+          },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    return {
+      facilityId: facility.id,
+      facilityName: facility.name,
+      availableModules: FACILITY_MODULES_META,
+      managers: rows.map((m: any) => ({
+        id: m.id,
+        facilityId: m.facilityId,
+        userId: m.userId,
+        facilityRole: m.facilityRole,
+        permissions: normalizeFacilityPermissions(m.permissions),
+        isActive: m.isActive,
+        user: {
+          id: m.user?.id || m.userId,
+          fullName: m.user?.fullName || null,
+          email: m.user?.email || null,
+          phone: m.user?.phone || null,
+          status: m.user?.status || 'ACTIVE',
+        },
+      })),
+    };
+  }
+
+  async updateRbacMemberPermissions(
+    userId: string,
+    memberId: string,
+    rawPermissions: unknown,
+  ) {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+
+    if (!Array.isArray(rawPermissions)) {
+      throw new BadRequestException('Permissions must be an array of module keys.');
+    }
+    const validSet = new Set<string>(FACILITY_MODULE_KEYS);
+    for (const item of rawPermissions) {
+      if (typeof item !== 'string' || !validSet.has(item.trim().toUpperCase())) {
+        throw new BadRequestException(`Invalid module permission key: ${String(item)}`);
+      }
+    }
+    const normalized = normalizeFacilityPermissions(rawPermissions);
+
+    const target = await (this.prisma as any).facilityMembership.findFirst({
+      where: {
+        id: memberId,
+        facilityId: facility.id,
+        isActive: true,
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            fullName: true,
+            email: true,
+            phone: true,
+            status: true,
+          },
+        },
+      },
+    });
+    if (!target) {
+      throw new NotFoundException('Facility Manager membership not found in your facility.');
+    }
+    if (target.facilityRole !== 'FACILITY_MANAGER') {
+      throw new ForbiddenException(
+        'Main Facility Admin always retains full access and cannot be restricted.',
+      );
+    }
+
+    const updated = await (this.prisma as any).facilityMembership.update({
+      where: { id: target.id },
+      data: { permissions: normalized },
+    });
+
+    try {
+      await this.prisma.facilityAuditLog.create({
+        data: {
+          facilityId: facility.id,
+          action: 'FACILITY_MANAGER_PERMISSIONS_UPDATED',
+          performedBy: userId,
+          details: `Updated permissions for ${target.user?.email || target.userId}: ${normalized.join(', ') || '(none)'}`,
+        },
+      });
+    } catch {
+      // Do not fail permission update if audit log insert fails
+    }
+
+    return {
+      id: updated.id,
+      facilityId: updated.facilityId,
+      userId: updated.userId,
+      facilityRole: updated.facilityRole,
+      permissions: normalized,
+      isActive: updated.isActive,
+      user: target.user,
+    };
+  }
+
+  // ─── Dynamic Facility Roles Management (MAIN_FACILITY_ADMIN only) ─────────
+
+  private async ensureDefaultFacilityRoles(facilityId: string, actorUserId?: string) {
+    const model = (this.prisma as any).facilityCustomRole;
+    if (!model?.findFirst) return;
+
+    const existingMain = await model.findFirst({
+      where: { facilityId, code: 'MAIN_FACILITY_ADMIN' },
+    });
+    if (!existingMain) {
+      await model.create({
+        data: {
+          facilityId,
+          name: 'Main Facility Admin',
+          code: 'MAIN_FACILITY_ADMIN',
+          description: 'Full unrestricted access to all facility modules and role management.',
+          permissions: [...FACILITY_MODULE_KEYS],
+          isSystem: true,
+          isProtected: true,
+          isActive: true,
+          createdBy: actorUserId || null,
+        },
+      });
+    }
+
+    // Normalize any legacy FACILITY_MANAGER row to a normal dynamic custom role
+    const existingMgr = await model.findFirst({
+      where: { facilityId, code: 'FACILITY_MANAGER' },
+    });
+    if (existingMgr && existingMgr.isSystem) {
+      await model.update({
+        where: { id: existingMgr.id },
+        data: { isSystem: false, isProtected: false },
+      });
+    }
+
+    // Backfill legacy FACILITY_MANAGER memberships missing customRoleId without recreating deleted roles
+    const orphanMgrMemberships = await (this.prisma as any).facilityMembership.findMany({
+      where: {
+        facilityId,
+        facilityRole: 'FACILITY_MANAGER',
+        customRoleId: null,
+        isActive: true,
+      },
+      select: { id: true, permissions: true },
+    });
+    if (orphanMgrMemberships.length > 0) {
+      let mgrRole = existingMgr;
+      if (!mgrRole) {
+        mgrRole = await model.create({
+          data: {
+            facilityId,
+            name: 'Facility Manager',
+            code: 'FACILITY_MANAGER',
+            description: 'Operational facility role with customizable module permissions.',
+            permissions: normalizeFacilityPermissions(orphanMgrMemberships[0]?.permissions),
+            isSystem: false,
+            isProtected: false,
+            isActive: true,
+            createdBy: actorUserId || null,
+          },
+        });
+      }
+      await (this.prisma as any).facilityMembership.updateMany({
+        where: {
+          facilityId,
+          facilityRole: 'FACILITY_MANAGER',
+          customRoleId: null,
+        },
+        data: { customRoleId: mgrRole.id },
+      });
+    }
+  }
+
+  async getRbacRoles(userId: string) {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+    await this.ensureDefaultFacilityRoles(facility.id, userId);
+
+    const roleRows = await (this.prisma as any).facilityCustomRole.findMany({
+      where: { facilityId: facility.id, isActive: true },
+      orderBy: [{ isProtected: 'desc' }, { isSystem: 'desc' }, { createdAt: 'asc' }],
+    });
+
+    const memberships = await (this.prisma as any).facilityMembership.findMany({
+      where: { facilityId: facility.id, isActive: true },
+      select: { id: true, userId: true, facilityRole: true, customRoleId: true },
+    });
+
+    // Include legacy adminLoginEmail user in Main Facility Admin count if not already in memberships
+    let legacyAdminExtra = 0;
+    if (facility.adminLoginEmail) {
+      const legacyUser = await this.prisma.user.findFirst({
+        where: { email: { equals: facility.adminLoginEmail, mode: 'insensitive' } },
+        select: { id: true },
+      });
+      if (legacyUser && !memberships.some((m: any) => m.userId === legacyUser.id)) {
+        legacyAdminExtra = 1;
+      }
+    }
+
+    const roles = roleRows.map((r: any) => {
+      let memberCount = 0;
+      if (r.code === 'MAIN_FACILITY_ADMIN') {
+        memberCount =
+          memberships.filter(
+            (m: any) => m.customRoleId === r.id || (!m.customRoleId && m.facilityRole === 'MAIN_FACILITY_ADMIN'),
+          ).length + legacyAdminExtra;
+      } else {
+        memberCount = memberships.filter((m: any) => m.customRoleId === r.id).length;
+      }
+
+      return {
+        id: r.id,
+        facilityId: r.facilityId,
+        name: r.name,
+        code: r.code,
+        description: r.description || '',
+        permissions: r.isProtected
+          ? [...FACILITY_MODULE_KEYS]
+          : normalizeFacilityPermissions(r.permissions),
+        isSystem: Boolean(r.isSystem),
+        isProtected: Boolean(r.isProtected),
+        isActive: Boolean(r.isActive),
+        memberCount,
+        accessStatus: r.isProtected ? 'Protected' : 'Active',
+        createdAt: r.createdAt instanceof Date ? r.createdAt.toISOString() : r.createdAt,
+      };
+    });
+
+    return {
+      facilityId: facility.id,
+      facilityName: facility.name,
+      availableModules: FACILITY_MODULES_META,
+      roles,
+    };
+  }
+
+  async createRbacRole(
+    userId: string,
+    body: { name?: string; description?: string },
+  ) {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+    await this.ensureDefaultFacilityRoles(facility.id, userId);
+
+    const name = String(body?.name || '').trim();
+    const description = String(body?.description || '').trim();
+    if (!name || name.length < 2 || name.length > 80) {
+      throw new BadRequestException('Role name is required (2–80 characters).');
+    }
+    if (description.length > 300) {
+      throw new BadRequestException('Description must be 300 characters or fewer.');
+    }
+    const code = normalizeRoleCode(name);
+    if (!code) {
+      throw new BadRequestException('Role name must contain alphanumeric characters.');
+    }
+
+    const dup = await (this.prisma as any).facilityCustomRole.findFirst({
+      where: {
+        facilityId: facility.id,
+        OR: [{ code }, { name: { equals: name, mode: 'insensitive' } }],
+      },
+    });
+    if (dup) {
+      throw new ConflictException(`A role named "${name}" already exists in this facility.`);
+    }
+
+    const created = await (this.prisma as any).facilityCustomRole.create({
+      data: {
+        facilityId: facility.id,
+        name,
+        code,
+        description: description || null,
+        permissions: [],
+        isSystem: false,
+        isProtected: false,
+        isActive: true,
+        createdBy: userId,
+      },
+    });
+
+    try {
+      await this.prisma.facilityAuditLog.create({
+        data: {
+          facilityId: facility.id,
+          action: 'FACILITY_CUSTOM_ROLE_CREATED',
+          performedBy: userId,
+          details: `Created custom role "${name}" (${code})`,
+        },
+      });
+    } catch {
+      // Non-blocking audit log
+    }
+
+    return {
+      id: created.id,
+      facilityId: created.facilityId,
+      name: created.name,
+      code: created.code,
+      description: created.description || '',
+      permissions: [],
+      isSystem: false,
+      isProtected: false,
+      isActive: true,
+      memberCount: 0,
+      accessStatus: 'Active',
+    };
+  }
+
+  async updateRbacRolePermissions(
+    userId: string,
+    roleId: string,
+    rawPermissions: unknown,
+  ) {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+    await this.ensureDefaultFacilityRoles(facility.id, userId);
+
+    if (!Array.isArray(rawPermissions)) {
+      throw new BadRequestException('Permissions must be an array of module keys.');
+    }
+    const validSet = new Set<string>(FACILITY_MODULE_KEYS);
+    for (const item of rawPermissions) {
+      if (typeof item !== 'string' || !validSet.has(item.trim().toUpperCase())) {
+        throw new BadRequestException(`Invalid module permission key: ${String(item)}`);
+      }
+    }
+    const normalized = normalizeFacilityPermissions(rawPermissions);
+
+    const role = await (this.prisma as any).facilityCustomRole.findFirst({
+      where: { id: roleId, facilityId: facility.id, isActive: true },
+    });
+    if (!role) {
+      throw new NotFoundException('Role not found in your facility.');
+    }
+    if (role.isProtected || role.code === 'MAIN_FACILITY_ADMIN') {
+      throw new ForbiddenException(
+        'Main Facility Admin is protected and always retains full access.',
+      );
+    }
+
+    const updated = await (this.prisma as any).facilityCustomRole.update({
+      where: { id: role.id },
+      data: { permissions: normalized },
+    });
+
+    // Sync membership cache for all members assigned to this role
+    await (this.prisma as any).facilityMembership.updateMany({
+      where: {
+        facilityId: facility.id,
+        customRoleId: role.id,
+      },
+      data: { permissions: normalized },
+    });
+
+    try {
+      await this.prisma.facilityAuditLog.create({
+        data: {
+          facilityId: facility.id,
+          action: 'FACILITY_ROLE_PERMISSIONS_UPDATED',
+          performedBy: userId,
+          details: `Updated permissions for role "${role.name}": ${normalized.join(', ') || '(none)'}`,
+        },
+      });
+    } catch {
+      // Non-blocking audit log
+    }
+
+    return {
+      id: updated.id,
+      facilityId: updated.facilityId,
+      name: updated.name,
+      code: updated.code,
+      description: updated.description || '',
+      permissions: normalized,
+      isSystem: Boolean(updated.isSystem),
+      isProtected: Boolean(updated.isProtected),
+      isActive: Boolean(updated.isActive),
+    };
+  }
+
+  async deleteRbacRole(userId: string, roleId: string) {
+    const { facility, facilityRole } = await this.resolveAuthenticatedFacility(userId);
+    this.assertMainFacilityAdmin(facilityRole);
+
+    const role = await (this.prisma as any).facilityCustomRole.findFirst({
+      where: { id: roleId, facilityId: facility.id, isActive: true },
+    });
+    if (!role) {
+      throw new NotFoundException('Role not found in your facility.');
+    }
+    if (role.isProtected || role.isSystem) {
+      throw new ForbiddenException('System and protected roles cannot be deleted.');
+    }
+
+    const assignedCount = await (this.prisma as any).facilityMembership.count({
+      where: { facilityId: facility.id, customRoleId: role.id, isActive: true },
+    });
+    if (assignedCount > 0) {
+      throw new ConflictException(
+        `Cannot delete "${role.name}" because ${assignedCount} active member(s) are assigned to it.`,
+      );
+    }
+
+    await (this.prisma as any).facilityCustomRole.update({
+      where: { id: role.id },
+      data: { isActive: false },
+    });
+
+    return { deleted: true, id: role.id };
   }
 
   // ─── Office Chat (reuses existing Conversation & DirectMessage tables) ───
@@ -1983,7 +3731,9 @@ export class FacilityAdminService {
   }
 
   async getChatConversations(userId: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'OFFICE_CHAT');
     const mappedDoctors = await this.prisma.doctorFacility.findMany({
       where: { facilityId: facility.id, isActive: true },
       select: { doctorId: true },
@@ -2041,7 +3791,9 @@ export class FacilityAdminService {
   }
 
   async getChatMessages(userId: string, conversationId: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'OFFICE_CHAT');
     const conv = await this.assertConversationInFacility(facility.id, conversationId);
 
     // Mark incoming messages as read
@@ -2083,7 +3835,9 @@ export class FacilityAdminService {
   }
 
   async sendChatMessage(userId: string, conversationId: string, content: string) {
-    const { facility } = await this.resolveAuthenticatedFacility(userId);
+    const { facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'OFFICE_CHAT');
     const conv = await this.assertConversationInFacility(facility.id, conversationId);
     const trimmed = String(content || '').trim();
     if (!trimmed) {
@@ -2121,7 +3875,8 @@ export class FacilityAdminService {
   // ─── Support Tickets (reuses existing SupportService, strictly user-scoped) ───
 
   async getSupportTickets(userId: string) {
-    await this.resolveAuthenticatedFacility(userId);
+    const { facilityRole, permissions } = await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'SUPPORT');
     if (!this.supportService) {
       return [];
     }
@@ -2136,7 +3891,9 @@ export class FacilityAdminService {
     userId: string,
     body: { subject: string; description: string; category?: string; priority?: string },
   ) {
-    const { user, facility } = await this.resolveAuthenticatedFacility(userId);
+    const { user, facility, facilityRole, permissions } =
+      await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'SUPPORT');
     if (!this.supportService) {
       throw new BadRequestException('Support service is unavailable');
     }
@@ -2154,7 +3911,8 @@ export class FacilityAdminService {
   }
 
   async replySupportTicket(userId: string, ticketId: string, message: string) {
-    await this.resolveAuthenticatedFacility(userId);
+    const { facilityRole, permissions } = await this.resolveAuthenticatedFacility(userId);
+    assertFacilityModuleAccess(facilityRole, permissions, 'SUPPORT');
     if (!this.supportService) {
       throw new BadRequestException('Support service is unavailable');
     }
