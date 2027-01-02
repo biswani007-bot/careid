@@ -355,9 +355,11 @@ export interface FacilityAppointmentItem {
   id: string;
   patientId?: string;
   patientName: string;
+  petName?: string | null;
   doctorName: string;
   doctorIdentifier?: string;
   doctorSpecialty?: string;
+  doctorPracticeType?: string;
   appointmentDate: string;
   startTime: string;
   type: string;

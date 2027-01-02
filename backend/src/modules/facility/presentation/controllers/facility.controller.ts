@@ -315,6 +315,20 @@ export class FacilityController {
     return this.facilityService.listFacilityMembers(id);
   }
 
+  @Get(':id/logo')
+  @Roles('ADMIN', 'SUPER_ADMIN')
+  @ApiOperation({ summary: 'Stream facility branding logo (Admin / Super Admin)' })
+  @ApiParam({ name: 'id', description: 'Facility Profile ID' })
+  async getFacilityLogo(
+    @Param('id') id: string,
+    @Res() res: Response,
+  ) {
+    const { buffer, contentType } = await this.facilityService.getFacilityLogoFile(id);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(buffer);
+  }
+
   @Get(':id/members/:userId/photo')
   @Roles('SUPER_ADMIN')
   @ApiOperation({ summary: 'Stream a facility member personal profile avatar (Super Admin only)' })

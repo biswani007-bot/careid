@@ -1087,7 +1087,7 @@ export class FacilityAdminService {
         where,
         skip,
         take: limit,
-        orderBy: [{ appointmentDate: 'desc' }, { startTime: 'desc' }],
+        orderBy: [{ appointmentDate: 'desc' }, { startTime: 'desc' }, { id: 'desc' }],
         include: {
           patientProfile: { select: { id: true, firstName: true, lastName: true } },
           doctorProfile: {

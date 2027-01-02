@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Award,
   FileText,
+  ChevronLeft,
   ChevronRight,
   Calendar,
   Briefcase,
@@ -42,6 +43,7 @@ import {
   type SubjectType,
 } from '@/services/facilityAdminService';
 import { HealthRecordDocumentModal } from './HealthRecordDocumentModal';
+import { useFacilityAdminAccess } from './FacilityAdminAccessContext';
 
 const getErrorMessage = (err: unknown, fallback: string): string =>
   err instanceof Error ? err.message : fallback;
@@ -193,13 +195,111 @@ const ErrorBox: React.FC<{ message?: string }> = ({ message }) => (
   </div>
 );
 
+const RECENT_APPOINTMENTS_PAGE_SIZE = 10;
+
+const buildPageItems = (current: number, totalPages: number): Array<number | 'ellipsis'> => {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const items: Array<number | 'ellipsis'> = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(totalPages - 1, current + 1);
+  if (start > 2) items.push('ellipsis');
+  for (let p = start; p <= end; p++) items.push(p);
+  if (end < totalPages - 1) items.push('ellipsis');
+  items.push(totalPages);
+  return items;
+};
+
 // 1. Dashboard
 export const FacilityAdminDashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const { hasAccess } = useFacilityAdminAccess();
+  const canQueryAppointments = hasAccess('APPOINTMENTS');
   const { data, isLoading, error } = useFacilityAdminQuery(() => facilityAdminApi.getDashboard(), []);
+
+  const [recentPage, setRecentPage] = useState(1);
+  const [recentItems, setRecentItems] = useState<Array<{
+    id: string;
+    patientName: string;
+    petName?: string | null;
+    doctorName: string;
+    doctorPracticeType?: string;
+    appointmentDate: string;
+    startTime: string;
+    status: string;
+  }> | null>(null);
+  const [recentTotal, setRecentTotal] = useState(0);
+  const [recentTotalPages, setRecentTotalPages] = useState(1);
+  const [recentLoading, setRecentLoading] = useState(false);
+  const [recentError, setRecentError] = useState<string | null>(null);
+  const [recentRetryTick, setRecentRetryTick] = useState(0);
+
+  const facilityId = data?.facility?.id;
+
+  // Reset to page 1 when facility context changes
+  useEffect(() => {
+    setRecentPage(1);
+  }, [facilityId]);
+
+  useEffect(() => {
+    if (!facilityId || !canQueryAppointments) return;
+    let cancelled = false;
+    setRecentLoading(true);
+    setRecentError(null);
+
+    facilityAdminApi
+      .getAppointments({ page: recentPage, limit: RECENT_APPOINTMENTS_PAGE_SIZE })
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res?.items) ? res.items : [];
+        const total = Number(res?.pagination?.total ?? rows.length);
+        const totalPages = Math.max(
+          1,
+          Number(res?.pagination?.totalPages ?? Math.ceil(total / RECENT_APPOINTMENTS_PAGE_SIZE)),
+        );
+        setRecentItems(rows);
+        setRecentTotal(total);
+        setRecentTotalPages(totalPages);
+        if (recentPage > totalPages) {
+          setRecentPage(totalPages);
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setRecentError(err instanceof Error ? err.message : 'Unable to load appointments.');
+      })
+      .finally(() => {
+        if (!cancelled) setRecentLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [facilityId, canQueryAppointments, recentPage, recentRetryTick]);
+
   if (isLoading) return <LoadingBox text="Loading dashboard..." />;
   if (error || !data) return <ErrorBox message={error?.message} />;
   const st = data.stats || {};
+
+  const displayedAppointments =
+    canQueryAppointments && recentItems !== null ? recentItems : data.recentAppointments || [];
+  const totalCount = canQueryAppointments && recentItems !== null
+    ? recentTotal
+    : Number(st.totalAppointments ?? displayedAppointments.length);
+  const totalPages = canQueryAppointments
+    ? Math.max(1, recentTotalPages)
+    : 1;
+  const pageStart = totalCount === 0 ? 0 : (recentPage - 1) * RECENT_APPOINTMENTS_PAGE_SIZE + 1;
+  const pageEnd = Math.min(totalCount, recentPage * RECENT_APPOINTMENTS_PAGE_SIZE);
+  const pageButtons = buildPageItems(recentPage, totalPages);
+
+  const goToPage = (target: number) => {
+    if (recentLoading) return;
+    const clamped = Math.min(totalPages, Math.max(1, target));
+    if (clamped !== recentPage) setRecentPage(clamped);
+  };
+
   return (
     <div className="space-y-6">
       <div>
@@ -261,13 +361,42 @@ export const FacilityAdminDashboardPage: React.FC = () => {
           )}
         </div>
 
-        <div className="bg-white rounded-2xl border border-[#e8e4ef] p-5">
-          <h2 className="text-base font-bold text-[#191c1d] mb-3">Recent Appointments</h2>
-          {(data.recentAppointments || []).length === 0 ? (
-            <div className="text-sm text-[#7a7583]">No appointments recorded for this facility yet.</div>
+        <div className="bg-white rounded-2xl border border-[#e8e4ef] p-5 flex flex-col">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="text-base font-bold text-[#191c1d]">Recent Appointments</h2>
+            {canQueryAppointments && totalCount > 0 && (
+              <span className="text-xs font-medium text-[#7a7583] whitespace-nowrap">
+                {pageStart}–{pageEnd} of {totalCount}
+              </span>
+            )}
+          </div>
+
+          {recentError ? (
+            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle size={15} className="shrink-0" />
+                <span className="break-words">{recentError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRecentRetryTick((t) => t + 1)}
+                className="px-2.5 py-1 rounded-lg border border-red-300 bg-white text-red-700 font-semibold hover:bg-red-50 shrink-0 cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          ) : recentLoading && recentItems === null ? (
+            <div className="py-10 flex items-center justify-center gap-2 text-sm text-[#7a7583]">
+              <Loader2 size={16} className="animate-spin text-[#5b14b8]" />
+              Loading appointments...
+            </div>
+          ) : displayedAppointments.length === 0 ? (
+            <div className="text-sm text-[#7a7583] py-6 text-center">
+              No appointments recorded for this facility yet.
+            </div>
           ) : (
-            <div className="divide-y divide-[#f0ecf7]">
-              {(data.recentAppointments || []).map((a) => {
+            <div className={`divide-y divide-[#f0ecf7] transition-opacity ${recentLoading ? 'opacity-60 pointer-events-none' : ''}`}>
+              {displayedAppointments.map((a) => {
                 const isVet = String(a.doctorPracticeType || '').toUpperCase().includes('VET');
                 return (
                   <div key={a.id} className="py-3 flex items-center justify-between gap-2">
@@ -292,6 +421,66 @@ export const FacilityAdminDashboardPage: React.FC = () => {
                   </div>
                 );
               })}
+            </div>
+          )}
+
+          {canQueryAppointments && totalCount > 0 && totalPages > 1 && (
+            <div className="mt-4 pt-3 border-t border-[#f0ecf7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs text-[#7a7583] flex items-center gap-2">
+                {recentLoading && <Loader2 size={13} className="animate-spin text-[#5b14b8]" />}
+                <span>
+                  Page <span className="font-semibold text-[#191c1d]">{recentPage}</span> of{' '}
+                  <span className="font-semibold text-[#191c1d]">{totalPages}</span>
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={recentPage <= 1 || recentLoading}
+                  onClick={() => goToPage(recentPage - 1)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#d6cfe3] bg-white text-xs font-medium text-[#494552] hover:bg-[#f3efff] hover:border-[#b9a0ec] hover:text-[#5b14b8] disabled:opacity-45 disabled:pointer-events-none cursor-pointer transition-colors"
+                >
+                  <ChevronLeft size={14} />
+                  Previous
+                </button>
+
+                {pageButtons.map((item, idx) =>
+                  item === 'ellipsis' ? (
+                    <span
+                      key={`ellipsis-${idx}`}
+                      className="px-1.5 text-xs text-[#7a7583] select-none"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      disabled={recentLoading}
+                      onClick={() => goToPage(item)}
+                      aria-current={item === recentPage ? 'page' : undefined}
+                      className={`min-w-[30px] h-[30px] px-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:pointer-events-none ${
+                        item === recentPage
+                          ? 'bg-[#5b14b8] text-white border border-[#5b14b8] shadow-sm'
+                          : 'bg-white text-[#494552] border border-[#d6cfe3] hover:bg-[#f3efff] hover:border-[#b9a0ec] hover:text-[#5b14b8]'
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  ),
+                )}
+
+                <button
+                  type="button"
+                  disabled={recentPage >= totalPages || recentLoading}
+                  onClick={() => goToPage(recentPage + 1)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#d6cfe3] bg-white text-xs font-medium text-[#494552] hover:bg-[#f3efff] hover:border-[#b9a0ec] hover:text-[#5b14b8] disabled:opacity-45 disabled:pointer-events-none cursor-pointer transition-colors"
+                >
+                  Next
+                  <ChevronRight size={14} />
+                </button>
+              </div>
             </div>
           )}
         </div>

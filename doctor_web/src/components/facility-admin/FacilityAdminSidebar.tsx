@@ -32,7 +32,7 @@ export const FacilityAdminSidebar: React.FC<FacilityAdminSidebarProps> = ({
 }) => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { me, isMainFacilityAdmin, hasAccess } = useFacilityAdminAccess();
+  const { isMainFacilityAdmin, hasAccess } = useFacilityAdminAccess();
   const path = location.pathname;
   const [patientsOpen, setPatientsOpen] = useState(
     path.startsWith('/facility-admin/patients'),
@@ -93,18 +93,16 @@ export const FacilityAdminSidebar: React.FC<FacilityAdminSidebarProps> = ({
 
   return (
     <aside className="w-64 shrink-0 bg-white border-r border-[#e8e4ef] flex flex-col h-screen sticky top-0">
-      <div className="px-5 py-5 border-b border-[#f0ecf7] flex items-center gap-3">
+      <div className="px-5 py-4 border-b border-[#f0ecf7] flex flex-col items-start gap-2">
         <img src={careidLogo} alt="CareID" className="h-9 w-auto object-contain" />
-        <div className="min-w-0">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#5b14b8] truncate">
-            {me?.user?.customRoleName || (isMainFacilityAdmin ? 'Facility Admin' : 'Facility Manager')}
+        {facilityName && (
+          <div
+            className="w-full text-sm font-semibold text-[#28006d] leading-snug break-words"
+            title={facilityName}
+          >
+            {facilityName}
           </div>
-          {facilityName && (
-            <div className="text-xs text-[#494552] truncate" title={facilityName}>
-              {facilityName}
-            </div>
-          )}
-        </div>
+        )}
       </div>
 
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">

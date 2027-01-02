@@ -71,6 +71,7 @@ export interface FacilityItem {
   emergencyTelephone?: string;
   administrativeEmail: string;
   adminLoginEmail?: string;
+  profilePhotoUrl?: string;
   billingContact?: string;
   timezone?: string;
   billingCurrency?: string;
@@ -344,6 +345,7 @@ export function mapBackendFacilityToItem(
     emergencyTelephone: bf.emergencyPhone || '',
     administrativeEmail: bf.email || '—',
     adminLoginEmail: bf.adminLoginEmail || '',
+    profilePhotoUrl: bf.profilePhotoUrl || undefined,
     billingContact: '',
     timezone: bf.timezone || 'UTC',
     billingCurrency: (bf as any).billingCurrency || 'USD',

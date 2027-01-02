@@ -56,7 +56,7 @@ export class FacilityService {
       email: f.email || undefined,
       adminLoginEmail: f.adminLoginEmail || undefined,
       website: f.website || undefined,
-      profilePhotoUrl: f.profilePhotoUrl || undefined,
+      profilePhotoUrl: this.buildFacilityLogoUrl(f.id, f.profilePhotoUrl),
       verificationStatus: f.verificationStatus,
       verificationNotes: f.verificationNotes || undefined,
       verifiedBy: f.verifiedBy || undefined,
@@ -502,6 +502,55 @@ export class FacilityService {
       return { buffer, contentType };
     } catch {
       throw new NotFoundException('Member avatar file not found');
+    }
+  }
+
+  private buildFacilityLogoUrl(facilityId: string, rawPhotoUrl?: string | null): string | undefined {
+    const raw = String(rawPhotoUrl || '').trim();
+    if (!raw) return undefined;
+    if (/^https?:\/\//i.test(raw)) return raw;
+    if (raw.includes('facility-logo-')) {
+      const safeFile = path.basename(raw);
+      return `/api/v1/facilities/${encodeURIComponent(facilityId)}/logo?v=${encodeURIComponent(safeFile)}`;
+    }
+    return undefined;
+  }
+
+  async getFacilityLogoFile(facilityId: string): Promise<{ buffer: Buffer; contentType: string }> {
+    const prisma = (this.repository as any).db || (this.repository as any).prisma;
+    const facility = await prisma.facility.findFirst({
+      where: { id: facilityId, isDeleted: false },
+      select: { id: true, profilePhotoUrl: true },
+    });
+    if (!facility) {
+      throw new NotFoundException('Facility not found');
+    }
+
+    const raw = String(facility.profilePhotoUrl || '').trim();
+    if (!raw || !raw.includes('facility-logo-')) {
+      throw new NotFoundException('Facility logo not found');
+    }
+
+    const safeName = path.basename(raw);
+    if (!safeName || !/^[a-zA-Z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(safeName)) {
+      throw new NotFoundException('Facility logo unavailable');
+    }
+
+    const logoDir = path.resolve(process.cwd(), 'data', 'uploads', 'facilities', 'logos');
+    const fullPath = path.join(logoDir, safeName);
+    if (!fullPath.startsWith(logoDir + path.sep)) {
+      throw new NotFoundException('Facility logo unavailable');
+    }
+
+    const ext = path.extname(safeName).toLowerCase();
+    const contentType =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+
+    try {
+      const buffer = await fs.promises.readFile(fullPath);
+      return { buffer, contentType };
+    } catch {
+      throw new NotFoundException('Facility logo file not found');
     }
   }
 

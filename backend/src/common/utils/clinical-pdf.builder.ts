@@ -6,6 +6,14 @@
  * Produces compliant PDF documents for prescriptions and unified medical records.
  */
 
+import * as fs from 'fs';
+import * as path from 'path';
+import {
+  PdfCanvas,
+  type PdfImageXObject,
+  type RgbColor,
+} from '../../modules/financing/application/utils/pdf-layout.helper';
+
 export interface PdfTextLine {
   text: string;
   bold?: boolean;
@@ -220,14 +228,130 @@ export class ClinicalPdfBuilder {
     return Buffer.from(pdf, 'latin1');
   }
 
+  private static cachedCareIdLogo: PdfImageXObject | null | undefined;
+
+  private static getCareIdLogo(): PdfImageXObject | null {
+    if (this.cachedCareIdLogo !== undefined) {
+      return this.cachedCareIdLogo;
+    }
+    const candidates = [
+      path.resolve(__dirname, '../../modules/financing/assets/careid-logo.png'),
+      path.resolve(process.cwd(), 'src/modules/financing/assets/careid-logo.png'),
+      path.resolve(process.cwd(), 'dist/modules/financing/assets/careid-logo.png'),
+      path.resolve(process.cwd(), 'dist/src/modules/financing/assets/careid-logo.png'),
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          const decoded = PdfCanvas.decodePngToPdfRgbXObject(fs.readFileSync(candidate));
+          if (decoded) {
+            this.cachedCareIdLogo = decoded;
+            return decoded;
+          }
+        }
+      } catch {
+        // Continue to next candidate
+      }
+    }
+    this.cachedCareIdLogo = null;
+    return null;
+  }
+
+  private static buildMultiPageCanvasPdf(
+    pageStreams: string[],
+    logo: PdfImageXObject | null,
+  ): Buffer {
+    const objects: Array<{ id: number; body: string | Buffer }> = [];
+    let nextId = 1;
+    const alloc = () => nextId++;
+
+    const catalogId = alloc();
+    const pagesId = alloc();
+    const fontRegularId = alloc();
+    const fontBoldId = alloc();
+    const imageId = logo ? alloc() : null;
+
+    const pageIds: number[] = [];
+    const contentIds: number[] = [];
+    for (let i = 0; i < pageStreams.length; i++) {
+      pageIds.push(alloc());
+      contentIds.push(alloc());
+    }
+
+    objects.push({
+      id: catalogId,
+      body: `${catalogId} 0 obj\n<< /Type /Catalog /Pages ${pagesId} 0 R >>\nendobj\n`,
+    });
+    objects.push({
+      id: pagesId,
+      body: `${pagesId} 0 obj\n<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>\nendobj\n`,
+    });
+    objects.push({
+      id: fontRegularId,
+      body: `${fontRegularId} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n`,
+    });
+    objects.push({
+      id: fontBoldId,
+      body: `${fontBoldId} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n`,
+    });
+
+    if (logo && imageId !== null) {
+      const head = Buffer.from(
+        `${imageId} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${logo.width} /Height ${logo.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${logo.deflatedRgb.length} >>\nstream\n`,
+        'latin1',
+      );
+      const tail = Buffer.from('\nendstream\nendobj\n', 'latin1');
+      objects.push({ id: imageId, body: Buffer.concat([head, logo.deflatedRgb, tail]) });
+    }
+
+    const xObjPart = imageId !== null ? ` /XObject << /Im1 ${imageId} 0 R >>` : '';
+    for (let i = 0; i < pageStreams.length; i++) {
+      const pId = pageIds[i];
+      const cId = contentIds[i];
+      const streamBuf = Buffer.from(pageStreams[i], 'latin1');
+      objects.push({
+        id: pId,
+        body: `${pId} 0 obj\n<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${PdfCanvas.A4_WIDTH.toFixed(2)} ${PdfCanvas.A4_HEIGHT.toFixed(2)}] /Resources << /Font << /F1 ${fontRegularId} 0 R /F2 ${fontBoldId} 0 R >>${xObjPart} >> /Contents ${cId} 0 R >>\nendobj\n`,
+      });
+      objects.push({
+        id: cId,
+        body: `${cId} 0 obj\n<< /Length ${streamBuf.length} >>\nstream\n${pageStreams[i]}endstream\nendobj\n`,
+      });
+    }
+
+    objects.sort((a, b) => a.id - b.id);
+    const chunks: Buffer[] = [Buffer.from('%PDF-1.4\n', 'latin1')];
+    const offsets: number[] = [0];
+    let pos = chunks[0].length;
+    for (const obj of objects) {
+      offsets[obj.id] = pos;
+      const buf = typeof obj.body === 'string' ? Buffer.from(obj.body, 'latin1') : obj.body;
+      chunks.push(buf);
+      pos += buf.length;
+    }
+    const xrefStart = pos;
+    let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+    for (let id = 1; id <= objects.length; id++) {
+      xref += `${String(offsets[id] || 0).padStart(10, '0')} 00000 n \n`;
+    }
+    xref += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+    chunks.push(Buffer.from(xref, 'latin1'));
+    return Buffer.concat(chunks);
+  }
+
   /**
-   * Builds a formal digital prescription PDF.
+   * Builds a clean, hospital-grade A4 digital prescription PDF using CareID branding.
+   * Presentation-only: does not add QR codes, verification links, or synthetic data.
    */
   public static generatePrescriptionPdf(data: {
     prescriptionId: string;
     rxNumber: string;
     issuedAt: string;
+    title?: string | null;
+    diagnosis?: string | null;
+    diagnosisCode?: string | null;
     patient: {
+      id?: string | null;
       patientNumber?: string | null;
       fullName?: string | null;
       phone?: string | null;
@@ -238,11 +362,16 @@ export class ClinicalPdfBuilder {
     prescriber: {
       fullName?: string | null;
       specialization?: string | null;
+      licenseNumber?: string | null;
+      providerIdentifier?: string | null;
       verifiedBy?: string | null;
     };
-    facilityName: string;
+    facilityName?: string | null;
     medications: Array<{
       name: string;
+      strength?: string;
+      form?: string;
+      route?: string;
       dosage?: string;
       frequency?: string;
       duration?: string;
@@ -254,50 +383,568 @@ export class ClinicalPdfBuilder {
     status: string;
     disclaimer?: string;
   }): Buffer {
-    const sections = [
-      {
-        heading: `PRESCRIPTION: ${data.rxNumber}`,
-        lines: [
-          { text: `Facility: ${data.facilityName || 'CareID Health Facility'}`, bold: true, size: 10 },
-          { text: `Issued Date: ${data.issuedAt} | Status: ${data.status}`, size: 9 },
-          { text: `Prescription ID: ${data.prescriptionId}`, size: 8 },
-        ],
-      },
-      {
-        heading: 'PATIENT INFORMATION',
-        lines: [
-          { text: `Name: ${data.patient.fullName || 'Anonymous Patient'}`, bold: true, size: 10 },
-          { text: `Patient Number: ${data.patient.patientNumber || 'N/A'} | Gender: ${data.patient.gender || 'N/A'} | DOB: ${data.patient.dateOfBirth ? data.patient.dateOfBirth.substring(0, 10) : 'N/A'}`, size: 9 },
-          { text: `Contact: Phone: ${data.patient.phone || 'N/A'} | Email: ${data.patient.email || 'N/A'}`, size: 8 },
-        ],
-      },
-      {
-        heading: 'PRESCRIBING PHYSICIAN',
-        lines: [
-          { text: `Physician: ${data.prescriber.fullName || 'Attending Physician'}`, bold: true, size: 10 },
-          { text: `Specialization: ${data.prescriber.specialization || 'General Practice'}`, size: 9 },
-          { text: `Verification: Registered & Signed Digital Practitioner`, size: 8 },
-        ],
-      },
-      {
-        heading: 'MEDICATIONS & REGIMEN',
-        lines: (data.medications || []).flatMap((med, idx) => [
-          { text: `${idx + 1}. ${med.name.toUpperCase()} - ${med.dosage || 'Standard Dose'}`, bold: true, size: 10, indent: 5 },
-          { text: `   Frequency: ${med.frequency || 'As directed'} | Duration: ${med.duration || 'Standard course'}`, size: 9, indent: 5 },
-          ...(med.instructions ? [{ text: `   Instructions: ${med.instructions}`, size: 8, indent: 10 }] : []),
-        ]),
-      },
-      {
-        heading: 'REFILL AUTHORIZATION & INSTRUCTIONS',
-        lines: [
-          { text: `Authorized Refills Completed: ${data.refillCount} of ${data.maxRefills !== null && data.maxRefills !== undefined ? data.maxRefills : 'Unlimited authorized'}`, bold: true, size: 9 },
-          ...(data.instructions ? [{ text: `Clinical Notes / Patient Instructions: ${data.instructions}`, size: 8 }] : []),
-          { text: data.disclaimer || 'Valid with participating CareID pharmacies. Tamper-evident digital medical record.', size: 8 },
-        ],
-      },
+    const W = PdfCanvas.A4_WIDTH; // 595.28
+    const H = PdfCanvas.A4_HEIGHT; // 841.89
+    const M = 38; // balanced print margin
+    const CW = W - M * 2; // 519.28 content width
+
+    // Premium CareID Clinical Palette (Deep Purple + Clinical Teal)
+    const DEEP_PURPLE: RgbColor = { r: 0.157, g: 0.0, b: 0.427 }; // #28006D
+    const PURPLE: RgbColor = { r: 0.357, g: 0.078, b: 0.722 }; // #5B14B8
+    const TEAL: RgbColor = { r: 0.0, g: 0.416, b: 0.376 }; // #006A60
+    const TEAL_LIGHT: RgbColor = { r: 0.051, g: 0.58, b: 0.533 }; // #0D9488
+    const TEAL_BG: RgbColor = { r: 0.922, g: 0.976, b: 0.969 }; // #EBF9F7
+    const LAVENDER_BG: RgbColor = { r: 0.965, g: 0.949, b: 0.992 }; // #F6F2FD
+    const LAVENDER_MID: RgbColor = { r: 0.925, g: 0.894, b: 0.98 }; // #ECE4FA
+    const ALT_ROW: RgbColor = { r: 0.984, g: 0.978, b: 0.996 }; // #FBF9FE
+    const WHITE: RgbColor = { r: 1, g: 1, b: 1 };
+    const TEXT: RgbColor = { r: 0.102, g: 0.114, b: 0.149 }; // #1A1D26
+    const MUTED: RgbColor = { r: 0.38, g: 0.357, b: 0.435 }; // #615B6F
+    const LABEL: RgbColor = { r: 0.47, g: 0.443, b: 0.525 }; // #787186
+    const BORDER: RgbColor = { r: 0.855, g: 0.82, b: 0.91 }; // #DAD1E8
+    const DIVIDER: RgbColor = { r: 0.91, g: 0.886, b: 0.945 }; // #E8E2F1
+    const AMBER_BG: RgbColor = { r: 1, g: 0.976, b: 0.902 }; // #FFF9E6
+    const AMBER_TEXT: RgbColor = { r: 0.573, g: 0.251, b: 0.055 }; // #92400E
+
+    const logo = this.getCareIdLogo();
+    const pages: PdfCanvas[] = [];
+    let c = new PdfCanvas();
+    let y = H - M;
+
+    const drawGradientBar = (x: number, barY: number, width: number, height: number, steps = 28) => {
+      const sw = width / steps;
+      for (let i = 0; i < steps; i++) {
+        const t = i / (steps - 1);
+        const col: RgbColor = {
+          r: DEEP_PURPLE.r + (TEAL_LIGHT.r - DEEP_PURPLE.r) * t,
+          g: DEEP_PURPLE.g + (TEAL_LIGHT.g - DEEP_PURPLE.g) * t,
+          b: DEEP_PURPLE.b + (TEAL_LIGHT.b - DEEP_PURPLE.b) * t,
+        };
+        c.fillRect(x + i * sw, barY, sw + 0.5, height, col);
+      }
+    };
+
+    const formatIssuedDate = (raw?: string | null): string => {
+      if (!raw) return 'Not recorded';
+      const d = new Date(raw);
+      if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
+      return d.toISOString().slice(0, 10);
+    };
+
+    const formatDobAge = (raw?: string | null): string => {
+      if (!raw) return 'Not recorded';
+      const d = new Date(raw);
+      if (Number.isNaN(d.getTime())) return String(raw).slice(0, 10);
+      const dobStr = d.toISOString().slice(0, 10);
+      const ref = data.issuedAt ? new Date(data.issuedAt) : new Date();
+      let age = ref.getUTCFullYear() - d.getUTCFullYear();
+      const mDiff = ref.getUTCMonth() - d.getUTCMonth();
+      if (mDiff < 0 || (mDiff === 0 && ref.getUTCDate() < d.getUTCDate())) {
+        age--;
+      }
+      return age >= 0 && age < 130 ? `${dobStr}  (${age} yrs)` : dobStr;
+    };
+
+    const issuedDateStr = formatIssuedDate(data.issuedAt);
+    const statusUpper = String(data.status || 'ACTIVE').toUpperCase();
+    const isPositiveStatus = ['ACTIVE', 'VERIFIED', 'COMPLETED', 'DISPENSED', 'COLLECTED'].includes(statusUpper);
+
+    const drawHeader = (isContinuation: boolean) => {
+      // Top purple-to-teal gradient ribbon
+      drawGradientBar(0, H - 10, W, 10);
+
+      // Soft lavender header wash
+      const headerTop = H - 10;
+      const headerH = isContinuation ? 56 : 82;
+      const headerBottom = headerTop - headerH;
+      c.fillRect(0, headerBottom, W, headerH, LAVENDER_BG);
+
+      // Prominent CareID logo + title
+      if (logo) {
+        const logoH = isContinuation ? 26 : 38;
+        const logoW = Math.min(145, logoH * (logo.width / logo.height));
+        const logoY = headerBottom + (headerH - logoH) / 2;
+        c.drawImage(M, logoY, logoW, logoH, 'Im1');
+        // Subtle vertical divider between logo and title
+        const divX = M + logoW + 12;
+        c.drawLine(divX, headerBottom + 14, divX, headerTop - 14, BORDER, 0.8);
+        c.drawText(
+          'CAREID CLINICAL PRESCRIPTION',
+          divX + 12,
+          headerBottom + (isContinuation ? 29 : 44),
+          isContinuation ? 10.5 : 12.5,
+          DEEP_PURPLE,
+          true,
+        );
+        if (!isContinuation) {
+          c.drawText(
+            data.facilityName ? data.facilityName.trim() : 'Electronic Medical Prescription',
+            divX + 12,
+            headerBottom + 29,
+            8.5,
+            TEAL,
+            true,
+          );
+          c.drawText(
+            'Hospital-Grade Digital Clinical Order',
+            divX + 12,
+            headerBottom + 16,
+            7.5,
+            MUTED,
+            false,
+          );
+        } else {
+          c.drawText('Continuation Sheet', divX + 12, headerBottom + 17, 7.8, MUTED, false);
+        }
+      } else {
+        c.drawText(
+          'CAREID CLINICAL PRESCRIPTION',
+          M,
+          headerBottom + (isContinuation ? 29 : 44),
+          isContinuation ? 11.5 : 14,
+          DEEP_PURPLE,
+          true,
+        );
+        if (!isContinuation) {
+          c.drawText(
+            data.facilityName ? data.facilityName.trim() : 'Electronic Medical Prescription',
+            M,
+            headerBottom + 28,
+            8.5,
+            TEAL,
+            true,
+          );
+        }
+      }
+
+      // Right-aligned RX Number, Issued Date, and Status pill
+      c.drawRightAlignedText(
+        data.rxNumber || 'RX',
+        W - M,
+        headerBottom + (isContinuation ? 31 : 51),
+        isContinuation ? 11.5 : 14.5,
+        PURPLE,
+        true,
+      );
+      c.drawRightAlignedText(
+        `Issued: ${issuedDateStr}`,
+        W - M,
+        headerBottom + (isContinuation ? 17 : 36),
+        8.5,
+        TEXT,
+        false,
+      );
+      if (!isContinuation) {
+        const pillText = statusUpper;
+        const pillW = Math.max(62, PdfCanvas.estimateTextWidth(pillText, 7.6, true) + 18);
+        const pillX = W - M - pillW;
+        const pillY = headerBottom + 15;
+        c.strokeRect(
+          pillX,
+          pillY,
+          pillW,
+          15,
+          isPositiveStatus ? TEAL : AMBER_TEXT,
+          0.7,
+          isPositiveStatus ? TEAL_BG : AMBER_BG,
+        );
+        c.drawText(
+          pillText,
+          pillX + (pillW - PdfCanvas.estimateTextWidth(pillText, 7.6, true)) / 2,
+          pillY + 4.8,
+          7.6,
+          isPositiveStatus ? TEAL : AMBER_TEXT,
+          true,
+        );
+      }
+
+      // Crisp bottom accent rule on header
+      drawGradientBar(0, headerBottom - 2, W, 2, 20);
+      y = headerBottom - 20;
+    };
+
+    const drawFooter = (canvas: PdfCanvas, pageNum: number, totalPages: number) => {
+      // Minimal bottom purple-to-teal accent line
+      const steps = 20;
+      const sw = CW / steps;
+      for (let i = 0; i < steps; i++) {
+        const t = i / (steps - 1);
+        const col: RgbColor = {
+          r: PURPLE.r + (TEAL_LIGHT.r - PURPLE.r) * t,
+          g: PURPLE.g + (TEAL_LIGHT.g - PURPLE.g) * t,
+          b: PURPLE.b + (TEAL_LIGHT.b - PURPLE.b) * t,
+        };
+        canvas.fillRect(M + i * sw, 46, sw + 0.4, 1.2, col);
+      }
+      canvas.drawText('CareID', M, 31, 8.2, DEEP_PURPLE, true);
+      canvas.drawText(
+        `  |  ${data.rxNumber || ''}  |  Issued: ${issuedDateStr}  |  Confidential Medical Record`,
+        M + PdfCanvas.estimateTextWidth('CareID', 8.2, true),
+        31,
+        7.5,
+        MUTED,
+        false,
+      );
+      canvas.drawRightAlignedText(`Page ${pageNum} of ${totalPages}`, W - M, 31, 7.8, DEEP_PURPLE, true);
+      canvas.fillRect(0, 0, W, 8, DEEP_PURPLE);
+    };
+
+    const newPage = (isContinuation: boolean) => {
+      c = new PdfCanvas();
+      pages.push(c);
+      drawHeader(isContinuation);
+    };
+
+    // Table geometry (519.28 total width)
+    const cols = [
+      { key: 'num', label: '#', width: 24 },
+      { key: 'medicine', label: 'MEDICINE / STRENGTH / FORM', width: 142 },
+      { key: 'route', label: 'ROUTE', width: 45 },
+      { key: 'dosage', label: 'DOSAGE', width: 52 },
+      { key: 'frequency', label: 'FREQUENCY', width: 76 },
+      { key: 'duration', label: 'DURATION', width: 52 },
+      { key: 'instructions', label: 'INSTRUCTIONS', width: CW - 391 }, // 128.28
     ];
 
-    return this.buildPdf('CAREID CLINICAL PRESCRIPTION', sections);
+    const drawMedTableHeader = () => {
+      const th = 26;
+      c.fillRect(M, y - th, CW, th, PURPLE);
+      let cx = M;
+      for (let i = 0; i < cols.length; i++) {
+        const col = cols[i];
+        c.drawText(col.label, cx + 6, y - 16.5, 6.8, WHITE, true);
+        if (i > 0) {
+          c.drawLine(cx, y - th + 4, cx, y - 4, { r: 0.52, g: 0.28, b: 0.84 }, 0.45);
+        }
+        cx += col.width;
+      }
+      y -= th;
+    };
+
+    const drawLabelValue = (
+      x: number,
+      rowY: number,
+      label: string,
+      value: string,
+      maxTotalW: number,
+    ) => {
+      c.drawText(label, x, rowY, 7.3, LABEL, true);
+      const labelW = PdfCanvas.estimateTextWidth(`${label}  `, 7.3, true);
+      c.drawText(
+        PdfCanvas.truncateToWidth(value, Math.max(40, maxTotalW - labelW), 8.2, false),
+        x + labelW,
+        rowY,
+        8.2,
+        TEXT,
+        false,
+      );
+    };
+
+    // Start Page 1
+    newPage(false);
+
+    // 1. Prescription Reference Bar
+    const refH = 28;
+    c.strokeRect(M, y - refH, CW, refH, BORDER, 0.7, WHITE);
+    c.fillRect(M, y - refH, 3.5, refH, TEAL);
+    drawLabelValue(M + 11, y - 17, 'PRESCRIPTION ID:', data.prescriptionId, CW - 160);
+    c.drawRightAlignedText(`Issue Date: ${issuedDateStr}`, W - M - 11, y - 17, 8.2, DEEP_PURPLE, true);
+    y -= refH + 16;
+
+    // 2. Two-Column Patient & Prescribing Physician Cards
+    const gap = 14;
+    const cardW = (CW - gap) / 2;
+    const cardH = 104;
+    const cardHeaderH = 22;
+
+    // Left Card: Patient Information
+    c.strokeRect(M, y - cardH, cardW, cardH, BORDER, 0.8, WHITE);
+    c.fillRect(M, y - cardHeaderH, cardW, cardHeaderH, LAVENDER_MID);
+    c.fillRect(M, y - cardHeaderH, 3.5, cardHeaderH, PURPLE);
+    c.drawText('PATIENT INFORMATION', M + 11, y - 14.5, 7.6, DEEP_PURPLE, true);
+
+    c.drawText(
+      PdfCanvas.truncateToWidth(data.patient.fullName || 'Not recorded', cardW - 22, 11.5, true),
+      M + 11,
+      y - 40,
+      11.5,
+      TEXT,
+      true,
+    );
+    c.drawLine(M + 11, y - 47, M + cardW - 11, y - 47, DIVIDER, 0.6);
+    const patIdDisplay = data.patient.patientNumber || data.patient.id || 'Not recorded';
+    drawLabelValue(M + 11, y - 61, 'PATIENT ID:', patIdDisplay, cardW - 22);
+    drawLabelValue(M + 11, y - 76, 'DOB / AGE:', formatDobAge(data.patient.dateOfBirth), cardW - 22);
+    drawLabelValue(M + 11, y - 91, 'GENDER:', data.patient.gender || 'Not recorded', cardW - 22);
+
+    // Right Card: Prescribing Physician
+    const rxCardX = M + cardW + gap;
+    c.strokeRect(rxCardX, y - cardH, cardW, cardH, BORDER, 0.8, WHITE);
+    c.fillRect(rxCardX, y - cardHeaderH, cardW, cardHeaderH, TEAL_BG);
+    c.fillRect(rxCardX, y - cardHeaderH, 3.5, cardHeaderH, TEAL);
+    c.drawText('PRESCRIBING PHYSICIAN', rxCardX + 11, y - 14.5, 7.6, TEAL, true);
+
+    c.drawText(
+      PdfCanvas.truncateToWidth(data.prescriber.fullName || 'Not recorded', cardW - 22, 11.5, true),
+      rxCardX + 11,
+      y - 40,
+      11.5,
+      TEXT,
+      true,
+    );
+    c.drawLine(rxCardX + 11, y - 47, rxCardX + cardW - 11, y - 47, DIVIDER, 0.6);
+    drawLabelValue(rxCardX + 11, y - 61, 'SPECIALIZATION:', data.prescriber.specialization || 'Not recorded', cardW - 22);
+    drawLabelValue(rxCardX + 11, y - 76, 'REG / LICENSE:', data.prescriber.licenseNumber || 'Not recorded', cardW - 22);
+    drawLabelValue(rxCardX + 11, y - 91, 'PROVIDER ID:', data.prescriber.providerIdentifier || 'Not recorded', cardW - 22);
+
+    y -= cardH + 16;
+
+    // 3. Facility Row (ONLY rendered when actually stored on the prescription)
+    if (data.facilityName && data.facilityName.trim()) {
+      const fh = 26;
+      c.strokeRect(M, y - fh, CW, fh, BORDER, 0.7, TEAL_BG);
+      c.fillRect(M, y - fh, 3.5, fh, TEAL);
+      c.drawText('FACILITY', M + 11, y - 16, 7.5, TEAL, true);
+      c.drawText(
+        PdfCanvas.truncateToWidth(data.facilityName.trim(), CW - 86, 9, true),
+        M + 64,
+        y - 16,
+        9,
+        TEXT,
+        true,
+      );
+      y -= fh + 14;
+    }
+
+    // 4. Diagnosis & Order Summary Card
+    const hasTitle = Boolean(data.title && data.title.trim());
+    const hasDiag = Boolean(data.diagnosis && data.diagnosis.trim());
+    const hasDiagCode = Boolean(data.diagnosisCode && data.diagnosisCode.trim());
+    if (hasTitle || hasDiag || hasDiagCode) {
+      const diagItems: Array<{ label: string; value: string }> = [];
+      if (hasTitle) diagItems.push({ label: 'PRESCRIPTION TITLE:', value: data.title!.trim() });
+      if (hasDiag || hasDiagCode) {
+        const diagVal = [
+          hasDiag ? data.diagnosis!.trim() : '',
+          hasDiagCode ? `(${data.diagnosisCode!.trim()})` : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        diagItems.push({ label: 'DIAGNOSIS:', value: diagVal });
+      }
+      const wrappedRows = diagItems.map((it) => ({
+        label: it.label,
+        lines: PdfCanvas.wrapText(it.value, CW - 125, 8.8, false),
+      }));
+      const contentH = wrappedRows.reduce((acc, r) => acc + Math.max(1, r.lines.length) * 13 + 3, 0);
+      const dh = 26 + contentH + 6;
+      c.strokeRect(M, y - dh, CW, dh, BORDER, 0.8, LAVENDER_BG);
+      c.fillRect(M, y - dh, 4, dh, PURPLE);
+      c.drawText('DIAGNOSIS & ORDER SUMMARY', M + 12, y - 15.5, 7.6, PURPLE, true);
+      let dy = y - 31;
+      for (const row of wrappedRows) {
+        c.drawText(row.label, M + 12, dy, 7.4, LABEL, true);
+        let ly = dy;
+        for (const l of row.lines) {
+          c.drawText(l, M + 114, ly, 8.8, TEXT, true);
+          ly -= 12.5;
+        }
+        dy = ly - 3;
+      }
+      y -= dh + 20;
+    }
+
+    // 5. Rx Prescribed Medications Table
+    c.drawText('Rx', M, y - 2, 14, PURPLE, true);
+    c.drawText('PRESCRIBED MEDICATIONS', M + 22, y - 2, 10, DEEP_PURPLE, true);
+    const meds = Array.isArray(data.medications) ? data.medications : [];
+    const medCountLabel = `${meds.length} ${meds.length === 1 ? 'Medication' : 'Medications'}`;
+    c.drawRightAlignedText(medCountLabel, W - M, y - 2, 8, TEAL, true);
+    y -= 10;
+    drawMedTableHeader();
+
+    if (meds.length === 0) {
+      c.strokeRect(M, y - 34, CW, 34, BORDER, 0.7, WHITE);
+      c.drawText('No medications recorded.', M + 12, y - 20, 8.8, MUTED, false);
+      y -= 34;
+    } else {
+      meds.forEach((med, idx) => {
+        const medSub = [
+          med.strength ? `Strength: ${med.strength}` : '',
+          med.form ? `Form: ${med.form}` : '',
+        ]
+          .filter(Boolean)
+          .join('  |  ');
+
+        const nameLines = PdfCanvas.wrapText(med.name || 'Unnamed Medication', cols[1].width - 12, 8.8, true);
+        const subLines = medSub ? PdfCanvas.wrapText(medSub, cols[1].width - 12, 7.4, false) : [];
+        const routeLines = PdfCanvas.wrapText(med.route || '-', cols[2].width - 10, 8);
+        const dosageLines = PdfCanvas.wrapText(med.dosage || '-', cols[3].width - 10, 8, true);
+        const freqLines = PdfCanvas.wrapText(med.frequency || '-', cols[4].width - 10, 7.9);
+        const durLines = PdfCanvas.wrapText(med.duration || '-', cols[5].width - 10, 8);
+        const instLines = PdfCanvas.wrapText(med.instructions || '-', cols[6].width - 12, 7.7);
+
+        const col1Height = nameLines.length * 11 + (subLines.length > 0 ? subLines.length * 9.5 + 2 : 0);
+        const maxOtherLines = Math.max(
+          routeLines.length,
+          dosageLines.length,
+          freqLines.length,
+          durLines.length,
+          instLines.length,
+          1,
+        );
+        const rowH = Math.max(38, Math.max(col1Height, maxOtherLines * 10.5) + 18);
+
+        if (y - rowH < 78) {
+          newPage(true);
+          drawMedTableHeader();
+        }
+
+        const bg = idx % 2 === 1 ? ALT_ROW : WHITE;
+        c.fillRect(M, y - rowH, CW, rowH, bg);
+        c.strokeRect(M, y - rowH, CW, rowH, BORDER, 0.55);
+
+        // Subtle vertical column dividers
+        let vx = M;
+        for (let i = 1; i < cols.length; i++) {
+          vx += cols[i - 1].width;
+          c.drawLine(vx, y - rowH, vx, y, DIVIDER, 0.45);
+        }
+
+        let cx = M;
+        // #
+        c.drawText(String(idx + 1), cx + 8, y - 16.5, 8.2, PURPLE, true);
+        cx += cols[0].width;
+
+        // Medicine / Strength / Form
+        let my = y - 16;
+        for (const nl of nameLines) {
+          c.drawText(nl, cx + 6, my, 8.8, DEEP_PURPLE, true);
+          my -= 11;
+        }
+        if (subLines.length > 0) {
+          my -= 1.5;
+          for (const sl of subLines) {
+            c.drawText(sl, cx + 6, my, 7.4, MUTED, false);
+            my -= 9.5;
+          }
+        }
+        cx += cols[1].width;
+
+        // Route
+        let ry = y - 16;
+        for (const l of routeLines) {
+          c.drawText(l, cx + 5, ry, 8, TEAL, true);
+          ry -= 10.5;
+        }
+        cx += cols[2].width;
+
+        // Dosage
+        let doy = y - 16;
+        for (const l of dosageLines) {
+          c.drawText(l, cx + 5, doy, 8, TEXT, true);
+          doy -= 10.5;
+        }
+        cx += cols[3].width;
+
+        // Frequency
+        let fy = y - 16;
+        for (const l of freqLines) {
+          c.drawText(l, cx + 5, fy, 7.9, TEXT, false);
+          fy -= 10.5;
+        }
+        cx += cols[4].width;
+
+        // Duration
+        let duy = y - 16;
+        for (const l of durLines) {
+          c.drawText(l, cx + 5, duy, 8, TEXT, false);
+          duy -= 10.5;
+        }
+        cx += cols[5].width;
+
+        // Instructions
+        let iy = y - 16;
+        for (const l of instLines) {
+          c.drawText(l, cx + 6, iy, 7.7, MUTED, false);
+          iy -= 10.2;
+        }
+
+        y -= rowH;
+      });
+    }
+
+    y -= 20;
+
+    // 6. Notes & Refill Information Card (subtle teal-tinted card)
+    const noteLines = data.instructions && data.instructions.trim()
+      ? PdfCanvas.wrapText(data.instructions.trim(), CW - 24, 8.4)
+      : [];
+    const refillText = `Authorized Refills: ${data.refillCount} completed${
+      data.maxRefills !== null && data.maxRefills !== undefined ? ` of ${data.maxRefills}` : ' (no cap specified)'
+    }`;
+    const infoBoxH = 38 + (noteLines.length > 0 ? noteLines.length * 11.8 + 12 : 0);
+    if (y - infoBoxH < 72) {
+      newPage(true);
+    }
+    c.strokeRect(M, y - infoBoxH, CW, infoBoxH, BORDER, 0.75, TEAL_BG);
+    c.fillRect(M, y - infoBoxH, 3.5, infoBoxH, TEAL);
+    c.drawText('NOTES & REFILL INFORMATION', M + 12, y - 15, 7.6, TEAL, true);
+    let ny = y - 28;
+    if (noteLines.length > 0) {
+      for (const nl of noteLines) {
+        c.drawText(nl, M + 12, ny, 8.4, TEXT, false);
+        ny -= 11.8;
+      }
+      ny -= 4;
+    }
+    c.drawText(refillText, M + 12, ny, 8, MUTED, false);
+    y -= infoBoxH + 22;
+
+    // 7. Prescriber Sign-Off Line (cleanly balances single-page prescriptions without inventing data)
+    const sigBlockH = 44;
+    if (y - sigBlockH < 66) {
+      newPage(true);
+    }
+    const sigY = Math.max(96, Math.min(y - 8, 170));
+    const sigW = 190;
+    const sigX = W - M - sigW;
+    c.drawLine(sigX, sigY, W - M, sigY, BORDER, 0.8);
+    c.drawRightAlignedText(
+      PdfCanvas.truncateToWidth(data.prescriber.fullName || 'Prescribing Physician', sigW, 9, true),
+      W - M,
+      sigY - 13,
+      9,
+      DEEP_PURPLE,
+      true,
+    );
+    const sigSub = [
+      data.prescriber.specialization || '',
+      data.prescriber.licenseNumber ? `Reg: ${data.prescriber.licenseNumber}` : '',
+    ]
+      .filter(Boolean)
+      .join('  |  ');
+    if (sigSub) {
+      c.drawRightAlignedText(
+        PdfCanvas.truncateToWidth(sigSub, sigW, 7.5, false),
+        W - M,
+        sigY - 25,
+        7.5,
+        MUTED,
+        false,
+      );
+    }
+    c.drawText('End of Clinical Prescription', M, sigY - 13, 7.8, LABEL, false);
+
+    // Draw consistent footers with total page count
+    for (let i = 0; i < pages.length; i++) {
+      drawFooter(pages[i], i + 1, pages.length);
+    }
+
+    return this.buildMultiPageCanvasPdf(
+      pages.map((p) => p.toStreamString()),
+      logo,
+    );
   }
 
   /**

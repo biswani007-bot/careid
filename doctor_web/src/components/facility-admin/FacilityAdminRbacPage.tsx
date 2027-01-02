@@ -181,13 +181,13 @@ export const FacilityAdminRbacPage: React.FC = () => {
   }
 
   return (
-    <div className="space-y-5 max-w-6xl mx-auto">
+    <div className="w-full space-y-4">
       {/* Header */}
       <div className="bg-white rounded-2xl border border-[#e8e4ef] shadow-[0_1px_4px_rgba(25,28,29,0.04)] overflow-hidden">
-        <div className="h-1.5 bg-gradient-to-r from-[#5b14b8] via-[#7c3aed] to-[#a78bfa]" />
-        <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="text-2xl font-bold tracking-tight text-[#191c1d]">
+        <div className="h-1 bg-gradient-to-r from-[#5b14b8] via-[#7c3aed] to-[#a78bfa]" />
+        <div className="px-5 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#191c1d]">
               Role-Based Access
             </h1>
             <p className="text-xs sm:text-sm text-[#60596c]">
@@ -205,7 +205,7 @@ export const FacilityAdminRbacPage: React.FC = () => {
                   setNewRoleDesc('');
                   setIsCreateRoleOpen(true);
                 }}
-                className="px-4 py-2.5 rounded-xl bg-[#f3efff] text-[#5b14b8] border border-[#e5dafc] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#e7ddff] transition-colors shrink-0"
+                className="px-4 py-2 rounded-xl bg-[#f3efff] text-[#5b14b8] border border-[#d8cef0] text-sm font-semibold inline-flex items-center justify-center gap-2 hover:bg-[#e7ddff] hover:border-[#b9a1f2] transition-colors shrink-0 cursor-pointer"
               >
                 <Plus size={16} />
                 Create Role
@@ -213,7 +213,7 @@ export const FacilityAdminRbacPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setIsAddMemberOpen(true)}
-                className="px-4 py-2.5 rounded-xl bg-[#5b14b8] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-sm hover:bg-[#491096] transition-colors shrink-0"
+                className="px-4 py-2 rounded-xl bg-[#5b14b8] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 shadow-sm hover:bg-[#491096] transition-colors shrink-0 cursor-pointer"
               >
                 <UserPlus size={16} />
                 Add Role
@@ -224,21 +224,41 @@ export const FacilityAdminRbacPage: React.FC = () => {
       </div>
 
       {successMsg && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 font-medium flex items-center gap-2">
-          <CheckCircle2 size={16} className="shrink-0" />
-          <span>{successMsg}</span>
+        <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-700 font-medium flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 size={15} className="shrink-0" />
+            <span className="truncate">{successMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMsg('')}
+            className="p-0.5 rounded-md text-emerald-600 hover:bg-emerald-100 shrink-0 cursor-pointer"
+            aria-label="Dismiss message"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
       {error && (
-        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium flex items-center gap-2">
-          <AlertCircle size={16} className="shrink-0" />
-          <span>{error}</span>
+        <div className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertCircle size={15} className="shrink-0" />
+            <span className="break-words">{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setError('')}
+            className="p-0.5 rounded-md text-red-600 hover:bg-red-100 shrink-0 cursor-pointer"
+            aria-label="Dismiss error"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
 
-      {/* Compact Roles Table */}
+      {/* Facility Roles Table */}
       <div className="bg-white rounded-2xl border border-[#e8e4ef] shadow-[0_1px_3px_rgba(25,28,29,0.03)] overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#f1edf7] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="px-5 py-3 border-b border-[#f1edf7] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="text-sm font-bold text-[#191c1d]">
             Facility Roles ({filteredRoles.length})
           </div>
@@ -252,7 +272,7 @@ export const FacilityAdminRbacPage: React.FC = () => {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search roles..."
-              className="w-full pl-8 pr-3 py-2 rounded-xl border border-[#d6cfe3] bg-white text-xs text-[#191c1d] placeholder:text-[#9c95a8] focus:outline-none focus:border-[#5b14b8]"
+              className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-[#d6cfe3] bg-white text-xs text-[#191c1d] placeholder:text-[#9c95a8] focus:outline-none focus:border-[#5b14b8]"
             />
           </div>
         </div>
@@ -268,25 +288,35 @@ export const FacilityAdminRbacPage: React.FC = () => {
           </div>
         ) : (
           <>
-            {/* Desktop & Tablet Table */}
-            <div className="hidden md:block overflow-y-auto max-h-[460px]">
-              <table className="w-full table-fixed text-sm">
-                <thead className="sticky top-0 z-10 bg-[#f9f7fc] text-[#60596c] uppercase text-[11px] border-b border-[#e8e4ef]">
+            {/* Desktop Table */}
+            <div className="hidden lg:block overflow-x-auto overflow-y-auto max-h-[calc(100vh-260px)] min-h-[180px]">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 z-10 bg-[#f9f7fc] text-[#60596c] uppercase text-[11px] tracking-wide border-b border-[#e8e4ef]">
                   <tr>
-                    <th className="w-[22%] px-4 py-3 text-left font-semibold">Role Name</th>
-                    <th className="w-[28%] px-4 py-3 text-left font-semibold">Description</th>
-                    <th className="w-[12%] px-3 py-3 text-center font-semibold">Members</th>
-                    <th className="w-[16%] px-3 py-3 text-left font-semibold">Access Status</th>
-                    <th className="w-[22%] px-4 py-3 text-right font-semibold">Actions</th>
+                    <th className="px-4 py-3 text-left font-semibold whitespace-nowrap min-w-[160px]">
+                      Role Name
+                    </th>
+                    <th className="px-4 py-3 text-left font-semibold w-full">
+                      Description
+                    </th>
+                    <th className="px-3 py-3 text-center font-semibold whitespace-nowrap w-px">
+                      Members
+                    </th>
+                    <th className="px-3 py-3 text-left font-semibold whitespace-nowrap w-px">
+                      Access Status
+                    </th>
+                    <th className="px-4 py-3 text-right font-semibold whitespace-nowrap w-px">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#f1edf7]">
                   {filteredRoles.map((role) => (
                     <tr key={role.id} className="hover:bg-[#faf8ff] transition-colors">
-                      <td className="px-4 py-3 font-semibold text-[#191c1d] align-middle">
-                        <span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+                      <td className="px-4 py-3 font-semibold text-[#191c1d] align-middle whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1.5 max-w-[240px]">
                           {role.isProtected && (
-                            <ShieldCheck size={14} className="text-[#5b14b8] shrink-0" />
+                            <ShieldCheck size={15} className="text-[#5b14b8] shrink-0" />
                           )}
                           <span className="truncate" title={role.name}>
                             {role.name}
@@ -294,7 +324,7 @@ export const FacilityAdminRbacPage: React.FC = () => {
                         </span>
                       </td>
                       <td
-                        className="px-4 py-3 text-xs text-[#60596c] align-middle leading-snug break-words"
+                        className="px-4 py-3 text-xs text-[#60596c] align-middle leading-relaxed break-words"
                         title={role.isProtected ? 'Full Access' : role.description || 'Custom Permissions'}
                       >
                         <span className="line-clamp-2">
@@ -303,25 +333,27 @@ export const FacilityAdminRbacPage: React.FC = () => {
                             : role.description || 'Custom Permissions'}
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-center align-middle">
+                      <td className="px-3 py-3 text-center align-middle whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => setViewingMembersRole(role)}
-                          title={`View members assigned to ${role.name}`}
-                          aria-label={`View ${role.memberCount} members assigned to ${role.name}`}
-                          className="inline-flex items-center justify-center gap-1.5 min-w-[48px] px-2.5 py-1 rounded-lg border border-[#d8cef0] bg-[#f6f3fb] text-xs font-semibold text-[#5b14b8] hover:bg-[#ede6ff] hover:border-[#b9a1f2] active:bg-[#e2d6ff] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 cursor-pointer transition-all"
+                          title={`View ${role.memberCount} ${role.memberCount === 1 ? 'member' : 'members'} assigned to ${role.name}`}
+                          aria-label={`View ${role.memberCount} ${role.memberCount === 1 ? 'member' : 'members'}`}
+                          className="inline-flex items-center justify-center gap-2 h-9 min-w-[116px] px-3.5 py-2 rounded-lg border border-[#b9a0ec] bg-[#f3edff] text-xs font-medium text-[#4c0da3] shadow-[0_1px_2px_rgba(91,20,184,0.08)] hover:bg-[#e4d5ff] hover:border-[#6d28d9] hover:text-[#3b0780] hover:shadow-[0_2px_5px_rgba(91,20,184,0.16)] active:bg-[#d6bfff] active:scale-[0.97] active:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-2 cursor-pointer transition-all duration-150"
                         >
-                          <Users size={13} className="shrink-0" />
-                          <span className="tabular-nums">{role.memberCount}</span>
+                          <Users size={15} className="shrink-0" aria-hidden="true" />
+                          <span className="tabular-nums whitespace-nowrap">
+                            {role.memberCount} {role.memberCount === 1 ? 'Member' : 'Members'}
+                          </span>
                         </button>
                       </td>
                       <td className="px-3 py-3 align-middle whitespace-nowrap">
                         {role.isProtected ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#f3efff] text-[#5b14b8] border border-[#e5dafc]">
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#f3efff] text-[#5b14b8] border border-[#e5dafc]">
                             Protected
                           </span>
                         ) : (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             Active ({role.permissions.length}/{modules.length})
                           </span>
                         )}
@@ -332,11 +364,11 @@ export const FacilityAdminRbacPage: React.FC = () => {
                             Not Editable
                           </span>
                         ) : (
-                          <div className="inline-flex items-center justify-end gap-1.5">
+                          <div className="inline-flex items-center justify-end gap-2">
                             <button
                               type="button"
                               onClick={() => openManagePermissions(role)}
-                              className="px-3 py-1.5 rounded-lg bg-[#5b14b8] text-white text-xs font-semibold hover:bg-[#491096] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 transition-all"
+                              className="px-3 py-1.5 rounded-lg bg-[#5b14b8] text-white text-xs font-semibold hover:bg-[#491096] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 cursor-pointer transition-all"
                             >
                               Manage Permission
                             </button>
@@ -352,7 +384,7 @@ export const FacilityAdminRbacPage: React.FC = () => {
                                     ? `Cannot delete: ${role.memberCount} active member(s) assigned`
                                     : `Delete role ${role.name}`
                                 }
-                                className="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-1 transition-colors"
+                                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-1 cursor-pointer transition-colors"
                                 aria-label={`Delete ${role.name}`}
                               >
                                 <Trash2 size={14} />
@@ -367,15 +399,15 @@ export const FacilityAdminRbacPage: React.FC = () => {
               </table>
             </div>
 
-            {/* Mobile Card List */}
-            <div className="md:hidden divide-y divide-[#f1edf7] max-h-[520px] overflow-y-auto">
+            {/* Tablet & Mobile Card List */}
+            <div className="lg:hidden divide-y divide-[#f1edf7] max-h-[calc(100vh-260px)] overflow-y-auto">
               {filteredRoles.map((role) => (
                 <div key={role.id} className="p-4 space-y-3 hover:bg-[#faf8ff] transition-colors">
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="font-semibold text-sm text-[#191c1d] flex items-center gap-1.5">
                         {role.isProtected && (
-                          <ShieldCheck size={14} className="text-[#5b14b8] shrink-0" />
+                          <ShieldCheck size={15} className="text-[#5b14b8] shrink-0" />
                         )}
                         <span className="break-words">{role.name}</span>
                       </div>
@@ -386,11 +418,11 @@ export const FacilityAdminRbacPage: React.FC = () => {
                       </p>
                     </div>
                     {role.isProtected ? (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#f3efff] text-[#5b14b8] border border-[#e5dafc] shrink-0">
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#f3efff] text-[#5b14b8] border border-[#e5dafc] shrink-0">
                         Protected
                       </span>
                     ) : (
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
                         Active ({role.permissions.length}/{modules.length})
                       </span>
                     )}
@@ -400,12 +432,12 @@ export const FacilityAdminRbacPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setViewingMembersRole(role)}
-                      title={`View members assigned to ${role.name}`}
-                      aria-label={`View ${role.memberCount} members assigned to ${role.name}`}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[#d8cef0] bg-[#f6f3fb] text-xs font-semibold text-[#5b14b8] hover:bg-[#ede6ff] hover:border-[#b9a1f2] active:bg-[#e2d6ff] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 cursor-pointer transition-all"
+                      title={`View ${role.memberCount} ${role.memberCount === 1 ? 'member' : 'members'} assigned to ${role.name}`}
+                      aria-label={`View ${role.memberCount} ${role.memberCount === 1 ? 'member' : 'members'}`}
+                      className="inline-flex items-center justify-center gap-2 min-h-[40px] min-w-[116px] px-3.5 py-2 rounded-lg border border-[#b9a0ec] bg-[#f3edff] text-xs font-medium text-[#4c0da3] shadow-[0_1px_2px_rgba(91,20,184,0.08)] hover:bg-[#e4d5ff] hover:border-[#6d28d9] hover:text-[#3b0780] hover:shadow-[0_2px_5px_rgba(91,20,184,0.16)] active:bg-[#d6bfff] active:scale-[0.97] active:shadow-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-2 cursor-pointer transition-all duration-150"
                     >
-                      <Users size={13} className="shrink-0" />
-                      <span className="tabular-nums">
+                      <Users size={15} className="shrink-0" aria-hidden="true" />
+                      <span className="tabular-nums whitespace-nowrap">
                         {role.memberCount} {role.memberCount === 1 ? 'Member' : 'Members'}
                       </span>
                     </button>
@@ -415,11 +447,11 @@ export const FacilityAdminRbacPage: React.FC = () => {
                         Not Editable
                       </span>
                     ) : (
-                      <div className="inline-flex items-center gap-1.5">
+                      <div className="inline-flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => openManagePermissions(role)}
-                          className="px-3 py-1.5 rounded-lg bg-[#5b14b8] text-white text-xs font-semibold hover:bg-[#491096] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 transition-all"
+                          className="px-3 py-1.5 rounded-lg bg-[#5b14b8] text-white text-xs font-semibold hover:bg-[#491096] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#5b14b8] focus-visible:ring-offset-1 cursor-pointer transition-all"
                         >
                           Manage Permission
                         </button>
@@ -435,7 +467,7 @@ export const FacilityAdminRbacPage: React.FC = () => {
                                 ? `Cannot delete: ${role.memberCount} active member(s) assigned`
                                 : `Delete role ${role.name}`
                             }
-                            className="p-1.5 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-1 transition-colors"
+                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-red-200 text-red-600 hover:bg-red-50 hover:border-red-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400 focus-visible:ring-offset-1 cursor-pointer transition-colors"
                             aria-label={`Delete ${role.name}`}
                           >
                             <Trash2 size={14} />

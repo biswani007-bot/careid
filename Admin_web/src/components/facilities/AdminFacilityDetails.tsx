@@ -85,6 +85,74 @@ const editFacilitySchema = z.object({
 
 type EditFacilityFormValues = z.infer<typeof editFacilitySchema>;
 
+const FacilityBrandingLogo: React.FC<{ logoUrl?: string | null; name: string }> = ({
+  logoUrl,
+  name,
+}) => {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let created: string | null = null;
+    setFailed(false);
+    setBlobUrl(null);
+    if (!logoUrl) return undefined;
+    if (/^https?:\/\//i.test(logoUrl) && !logoUrl.includes('/api/v1/facilities/')) {
+      setBlobUrl(logoUrl);
+      return undefined;
+    }
+    fetchAdminProtectedImage(logoUrl)
+      .then((url) => {
+        if (!active) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        created = url;
+        setBlobUrl(url);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+    return () => {
+      active = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [logoUrl]);
+
+  if (blobUrl && !failed) {
+    return (
+      <div
+        className="facility-master-logo"
+        style={{
+          backgroundColor: '#ffffff',
+          border: '1px solid #e1e2e4',
+          padding: 4,
+          overflow: 'hidden',
+        }}
+      >
+        <img
+          src={blobUrl}
+          alt={`${name} logo`}
+          onError={() => setFailed(true)}
+          style={{
+            width: '100%',
+            height: '100%',
+            objectFit: 'contain',
+            display: 'block',
+          }}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="facility-master-logo">
+      <Building2 size={28} />
+    </div>
+  );
+};
+
 const MemberAvatar: React.FC<{ name: string; avatarUrl?: string | null }> = ({ name, avatarUrl }) => {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
@@ -701,9 +769,7 @@ export const AdminFacilityDetails: React.FC<AdminFacilityDetailsProps> = ({
           <section className="facility-master-card" aria-label="Facility Master Record">
             <div className="facility-master-top">
               <div className="facility-master-identity">
-                <div className="facility-master-logo">
-                  <Building2 size={28} />
-                </div>
+                <FacilityBrandingLogo logoUrl={facility.profilePhotoUrl} name={facility.legalName} />
                 <div className="facility-master-info">
                   <div className="facility-master-title-row">
                     <h1 className="facility-master-title">{facility.legalName}</h1>

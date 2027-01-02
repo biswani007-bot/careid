@@ -4087,7 +4087,26 @@ export class DoctorService {
     ipAddress?: string,
   ): Promise<Buffer> {
     const data = await this.exportPrescription(userId, prescriptionId, roles, ipAddress);
-    return ClinicalPdfBuilder.generatePrescriptionPdf(data);
+    const raw = await this.repository.findPrescriptionById(prescriptionId);
+    const pdfMedications =
+      Array.isArray(raw?.pdfMedications) && raw.pdfMedications.length > 0
+        ? raw.pdfMedications
+        : data.medications;
+
+    return ClinicalPdfBuilder.generatePrescriptionPdf({
+      ...data,
+      title: raw?.title || null,
+      diagnosis: raw?.diagnosis || null,
+      diagnosisCode: raw?.diagnosisCode || null,
+      // Do NOT arbitrarily assign a doctor's first active facility when the prescription itself has none
+      facilityName: raw?.ownFacilityName ?? null,
+      prescriber: {
+        ...data.prescriber,
+        licenseNumber: raw?.doctorLicenseNumber || null,
+        providerIdentifier: raw?.doctorProviderIdentifier || null,
+      },
+      medications: pdfMedications,
+    });
   }
 
   async getPrescriptionRefills(
